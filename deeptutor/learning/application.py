@@ -2061,6 +2061,7 @@ class _TeachingOperations:
                 (cls.DELETED_BY, target, session_id)
             )
         from deeptutor.learning.condition_store import ConditionRecordStore
+        from deeptutor.learning.trait_store import TraitStore
 
         ConditionRecordStore.delete_turns_in(
             conn,
@@ -2068,6 +2069,9 @@ class _TeachingOperations:
             workspace_id=workspace_id,
             session_id=session_id,
             turn_ids=targets,
+        )
+        TraitStore.delete_turns_in(
+            conn, user_id=user_id, session_id=session_id, turn_ids=targets
         )
         cls.supersede_turns(
             conn, session_id=session_id, turn_ids=targets, by_turn_id=cls.DELETED_BY
@@ -2918,6 +2922,7 @@ class _PathOperations:
                     user_id, workspace_id, session_id
                 )
                 from deeptutor.learning.condition_store import ConditionRecordStore
+                from deeptutor.learning.trait_store import TraitStore
 
                 ConditionRecordStore.delete_session_in(
                     conn,
@@ -2925,6 +2930,7 @@ class _PathOperations:
                     workspace_id=workspace_id,
                     session_id=session_id,
                 )
+                TraitStore.delete_session_in(conn, user_id=user_id, session_id=session_id)
                 revoke_turn_focus(
                     conn,
                     session_id=session_id,

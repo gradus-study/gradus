@@ -1,15 +1,26 @@
 """Synthetic learning traits exercised through real SQLite persistence."""
 
+import asyncio
+from datetime import datetime, timezone
 from itertools import count
 import sqlite3
+from types import SimpleNamespace
 from uuid import UUID
 
 from pydantic import ValidationError
 import pytest
 
+from deeptutor.learning.application import LearningApplication
 from deeptutor.learning.db import LearningDatabase
+from deeptutor.learning.session_cleanup import AcademicSessionCleanup
+from deeptutor.learning.storage import LearningStore
 from deeptutor.learning.trait_store import CounterexampleInput, TraitInput, TraitStore
-from deeptutor.services.session.events import SessionScope
+from deeptutor.learning.turn_operations import AcademicTurnService
+from deeptutor.multi_user.paths import user_context
+from deeptutor.services.session.events import SessionEvent, SessionScope
+from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+from deeptutor.services.session.turn_changes import TurnChangeLifecycle
+from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 
 
 @pytest.fixture
@@ -559,3 +570,187 @@ def test_deleting_a_trait_supported_twice_by_one_conversation_records_it_once(st
     assert store.list_removals()[0]["sessions"] == [
         {"session_id": "support-a", "role": "support"}
     ]
+
+
+@pytest.fixture
+def deletion_entries(tmp_path, database, monkeypatch, make_user):
+    # Deletion must still forget evidence when collection is switched off.
+    monkeypatch.setenv("DEEPTUTOR_STUDENT_MODEL_ENABLED", "false")
+    monkeypatch.setattr(
+        "deeptutor.learning.application.time", SimpleNamespace(time=lambda: 100.0)
+    )
+    scope = SessionScope("student-a", "workspace-a")
+    learning = LearningStore(tmp_path / "learning", scope=scope)
+    cleanup = AcademicSessionCleanup(scope, lambda: learning)
+    application = LearningApplication(database, scope=scope)
+    identifiers = count(100)
+    fixed_clock = SimpleNamespace(
+        now=lambda _tz: datetime(2026, 1, 1, tzinfo=timezone.utc)
+    )
+    for module in ("deletion_outbox", "turn_changes"):
+        monkeypatch.setattr(f"deeptutor.services.session.{module}.datetime", fixed_clock)
+        monkeypatch.setattr(
+            f"deeptutor.services.session.{module}.uuid",
+            SimpleNamespace(uuid4=lambda: UUID(int=next(identifiers))),
+        )
+    monkeypatch.setattr(
+        "deeptutor.services.session.sqlite_store.time", SimpleNamespace(time=lambda: 100.0)
+    )
+    sessions = SQLiteSessionStore(tmp_path / "sessions.sqlite3", session_scope=scope)
+    sessions.deletions._clock = lambda: 100.0
+    sessions.turn_voids._clock = lambda: 100.0
+    sessions.deletions.registry.subscribe(
+        SessionEvent.deleted, cleanup, subscriber_id="academic"
+    )
+    sessions.deletions.set_consumer_enabled(subscriber_id="academic", enabled=True)
+    hooks = AcademicTurnService(scope, sessions.deletions.registry, lambda: application)
+    sessions.turn_change_lifecycle = TurnChangeLifecycle(sessions, lambda: hooks, scope)
+    user = make_user(scope.user_id)
+    workspace = WorkspaceScope(scope.workspace_id, user.scope.root, tmp_path / "content")
+    messages = {}
+    with user_context(user), workspace_context(workspace):
+        for session_id in ("session-a", "session-b", "counter-a", "counter-b"):
+            sessions._create_session_sync(session_id=session_id)
+        for turn_id in ("turn-a", "turn-b"):
+            sessions._begin_turn_sync("session-a", turn_id=turn_id)
+            messages[turn_id] = sessions._add_message_sync(
+                "session-a", "user", "Synthetic token comparison.",
+                metadata={"turn_id": turn_id},
+            )
+            sessions._transition_turn_sync(turn_id, "completed")
+
+    def delete_session(session_id):
+        with user_context(user), workspace_context(workspace):
+            asyncio.run(sessions.delete_session(session_id))
+        assert sessions._get_session_sync(session_id) is None
+
+    def delete_turns(session_id, *turn_ids):
+        with user_context(user), workspace_context(workspace):
+            for turn_id in turn_ids:
+                asyncio.run(sessions.delete_turn_by_message(session_id, messages[turn_id]))
+                assert sessions._get_turn_sync(turn_id) is None
+
+    return SimpleNamespace(session=delete_session, turns=delete_turns)
+
+
+def test_session_deletion_forgets_evidence_and_downgrades_remaining_support(
+    store, deletion_entries
+):
+    saved = store.create(
+        draft(observation(), observation("session-b", "support_worked")), now=40
+    )
+    assert saved["confidence"] == "confirmed"
+    deletion_entries.session("session-a")
+    updated = store.read(saved["id"])
+    assert updated["confidence"] == "weak"
+    assert [item["session_id"] for item in updated["evidence"]] == ["session-b"]
+    assert updated["evidence"][0] == saved["evidence"][1]
+    assert store.list_removals() == []
+    deletion_entries.session("session-a")
+    assert store.read(saved["id"]) == updated
+
+
+@pytest.mark.parametrize("operation", ["session", "turns"])
+def test_source_deletion_removes_trait_without_support_instead_of_blacklisting(
+    store, database, deletion_entries, operation
+):
+    saved = store.create(draft(observation()), now=40)
+    store.submit_counterexample(saved["id"], [counterexample()], now=50)
+    if operation == "session":
+        deletion_entries.session("session-a")
+    else:
+        deletion_entries.turns("session-a", "turn-a", "turn-b")
+    assert store.read(saved["id"]) is None
+    assert store.list_removals() == []
+    with database.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM learning_trait_evidence").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM learning_trait_evidence_turns").fetchone()[0] == 0
+
+
+def test_turn_deletion_clears_quote_but_keeps_other_turns_and_other_sessions(
+    store, deletion_entries
+):
+    saved = store.create(
+        draft(observation(), observation("session-b", "support_worked")), now=40
+    )
+    deletion_entries.turns("session-a", "turn-a")
+    updated = store.read(saved["id"])
+    assert updated["confidence"] == "confirmed"
+    remaining = updated["evidence"][0]
+    assert remaining["turn_ids"] == ["turn-b"]
+    assert remaining["learner_quote"] is None
+    assert remaining["quote_turn_id"] is None
+    assert updated["evidence"][1] == saved["evidence"][1]
+    deletion_entries.turns("session-a", "turn-b")
+    updated = store.read(saved["id"])
+    assert updated["evidence"] == [saved["evidence"][1]]
+    assert updated["confidence"] == "weak"
+    deletion_entries.turns("session-a", "turn-b")
+    assert store.read(saved["id"]) == updated
+
+
+def test_deleting_nonquote_turn_preserves_quote_and_blacklist(store, deletion_entries):
+    removed = store.create(draft(observation()), now=40)
+    store.delete_by_student(removed["id"], now=50)
+    blacklist = store.list_removals()
+    saved = store.create(draft(observation(), observation("session-new")), now=60)
+    deletion_entries.turns("session-a", "turn-b")
+    updated = store.read(saved["id"])
+    assert updated["evidence"][0]["turn_ids"] == ["turn-a"]
+    assert updated["evidence"][0]["learner_quote"] == saved["evidence"][0]["learner_quote"]
+    assert updated["evidence"][0]["quote_turn_id"] == "turn-a"
+    assert store.list_removals() == blacklist
+    deletion_entries.turns("session-a")
+    assert store.read(saved["id"]) == updated
+
+
+def test_session_deletion_prunes_blacklist_references_and_removes_supportless_shells(
+    store, deletion_entries
+):
+    sole = store.create(draft(observation()), now=40)
+    store.submit_counterexample(
+        sole["id"], [counterexample("counter-a"), counterexample("counter-b")], now=50
+    )
+    paired = store.create(
+        draft(observation(), observation("session-b", "support_worked")), now=60
+    )
+    store.delete_by_student(paired["id"], now=70)
+    before = store.list_removals()
+    deletion_entries.session("counter-a")
+    updated = store.list_removals()
+    assert updated[0]["sessions"] == [
+        {"session_id": "counter-b", "role": "counterexample"},
+        {"session_id": "session-a", "role": "support"},
+    ]
+    assert updated[1] == before[1]
+    deletion_entries.session("session-a")
+    remaining = store.list_removals()
+    assert [item["trait_id"] for item in remaining] == [paired["id"]]
+    assert remaining[0]["sessions"] == [{"session_id": "session-b", "role": "support"}]
+    deletion_entries.session("session-b")
+    assert store.list_removals() == []
+
+
+@pytest.mark.parametrize("operation", ["session", "turns"])
+def test_source_deletion_is_user_scoped_not_workspace_scoped(
+    store, database, deletion_entries, operation
+):
+    foreign = TraitStore(database, scope=SessionScope("student-b", "workspace-a"))
+    other_workspace = TraitStore(database, scope=SessionScope("student-a", "workspace-b"))
+    foreign_trait = foreign.create(draft(observation()), now=40)
+    foreign_removed = foreign.create(draft(observation()), now=40)
+    foreign.delete_by_student(foreign_removed["id"], now=50)
+    foreign_blacklist = foreign.list_removals()
+    own = other_workspace.create(draft(observation()), now=40)
+    own_removed = store.create(draft(observation()), now=40)
+    store.delete_by_student(own_removed["id"], now=50)
+    own_blacklist = store.list_removals()
+    if operation == "session":
+        deletion_entries.session("session-a")
+        assert store.list_removals() == []
+    else:
+        deletion_entries.turns("session-a", "turn-a", "turn-b")
+        assert store.list_removals() == own_blacklist
+    assert other_workspace.read(own["id"]) is None
+    assert foreign.read(foreign_trait["id"]) == foreign_trait
+    assert foreign.list_removals() == foreign_blacklist

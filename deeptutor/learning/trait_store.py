@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import json
 import sqlite3
 from typing import Annotated, Any, Literal, Self
@@ -177,15 +178,19 @@ class TraitStore:
         Missing traits are weak. Unexcluded counterexamples prevent confirmation;
         excluded support does not contribute to confirmation.
         """
+        return self._confidence_in(conn, trait_id, user_id=self._user_id)
+
+    @staticmethod
+    def _confidence_in(conn: sqlite3.Connection, trait_id: str, *, user_id: str) -> str:
         trait = conn.execute(
             """SELECT counterexample_searched FROM learning_traits
                WHERE id=? AND user_id=?""",
-            (trait_id, self._user_id),
+            (trait_id, user_id),
         ).fetchone()
         evidence = conn.execute(
             """SELECT role,session_id FROM learning_trait_evidence
                WHERE trait_id=? AND user_id=? AND excluded=0""",
-            (trait_id, self._user_id),
+            (trait_id, user_id),
         ).fetchall()
         stuck_sessions = {
             row["session_id"] for row in evidence if row["role"] == "support_stuck"
@@ -201,6 +206,110 @@ class TraitStore:
             and not any(row["role"] == "counterexample" for row in evidence)
             else "weak"
         )
+
+    @classmethod
+    def delete_turns_in(
+        cls,
+        conn: sqlite3.Connection,
+        *,
+        user_id: str,
+        session_id: str,
+        turn_ids: Iterable[str],
+    ) -> None:
+        """Forget source turns and dangling quotes in the caller's transaction."""
+        ids = tuple(dict.fromkeys(turn_ids))
+        if not ids:
+            return
+        marks = ",".join("?" for _ in ids)
+        params = (user_id, session_id, *ids)
+        affected = conn.execute(
+            f"""SELECT DISTINCT e.trait_id FROM learning_trait_evidence e
+                JOIN learning_trait_evidence_turns t ON t.evidence_id=e.id
+                WHERE e.user_id=? AND e.session_id=? AND t.turn_id IN ({marks})""",
+            params,
+        ).fetchall()
+        conn.execute(
+            f"""DELETE FROM learning_trait_evidence_turns
+                WHERE evidence_id IN (
+                    SELECT id FROM learning_trait_evidence WHERE user_id=? AND session_id=?
+                ) AND turn_id IN ({marks})""",
+            params,
+        )
+        conn.execute(
+            f"""UPDATE learning_trait_evidence SET learner_quote=NULL,quote_turn_id=NULL
+                WHERE user_id=? AND session_id=? AND quote_turn_id IN ({marks})""",
+            params,
+        )
+        conn.execute(
+            """DELETE FROM learning_trait_evidence
+               WHERE user_id=? AND session_id=? AND NOT EXISTS (
+                   SELECT 1 FROM learning_trait_evidence_turns
+                   WHERE evidence_id=learning_trait_evidence.id
+               )""",
+            (user_id, session_id),
+        )
+        cls._refresh_after_deletion_in(conn, affected, user_id=user_id)
+
+    @classmethod
+    def delete_session_in(
+        cls, conn: sqlite3.Connection, *, user_id: str, session_id: str
+    ) -> None:
+        """Forget session evidence and blacklist references in the caller's transaction."""
+        affected = conn.execute(
+            """SELECT DISTINCT trait_id FROM learning_trait_evidence
+               WHERE user_id=? AND session_id=?""",
+            (user_id, session_id),
+        ).fetchall()
+        conn.execute(
+            "DELETE FROM learning_trait_evidence WHERE user_id=? AND session_id=?",
+            (user_id, session_id),
+        )
+        cls._refresh_after_deletion_in(conn, affected, user_id=user_id)
+        removals = conn.execute(
+            """SELECT r.id FROM learning_trait_removals r
+               JOIN learning_trait_removal_sessions s ON s.removal_id=r.id
+               WHERE r.user_id=? AND s.session_id=?""",
+            (user_id, session_id),
+        ).fetchall()
+        conn.execute(
+            """DELETE FROM learning_trait_removal_sessions
+               WHERE session_id=? AND removal_id IN (
+                   SELECT id FROM learning_trait_removals WHERE user_id=?
+               )""",
+            (session_id, user_id),
+        )
+        for removal in removals:
+            conn.execute(
+                """DELETE FROM learning_trait_removals WHERE id=? AND user_id=?
+                   AND NOT EXISTS (
+                       SELECT 1 FROM learning_trait_removal_sessions
+                       WHERE removal_id=learning_trait_removals.id AND role='support'
+                   )""",
+                (removal["id"], user_id),
+            )
+
+    @classmethod
+    def _refresh_after_deletion_in(
+        cls, conn: sqlite3.Connection, affected: Iterable[sqlite3.Row], *, user_id: str
+    ) -> None:
+        for row in affected:
+            trait_id = row["trait_id"]
+            support = conn.execute(
+                """SELECT 1 FROM learning_trait_evidence
+                   WHERE trait_id=? AND user_id=? AND role IN ('support_stuck','support_worked')
+                   LIMIT 1""",
+                (trait_id, user_id),
+            ).fetchone()
+            if support is None:
+                conn.execute(
+                    "DELETE FROM learning_traits WHERE id=? AND user_id=?", (trait_id, user_id)
+                )
+            else:
+                confidence = cls._confidence_in(conn, trait_id, user_id=user_id)
+                conn.execute(
+                    "UPDATE learning_traits SET confidence=? WHERE id=? AND user_id=?",
+                    (confidence, trait_id, user_id),
+                )
 
     def list_traits(self) -> list[dict[str, Any]]:
         """Read all own traits with evidence, turn IDs and latest support timestamp."""
