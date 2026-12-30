@@ -196,7 +196,9 @@ def search_world(tmp_path, monkeypatch):
                         '{"state":"parsed","passage_count":1}',
                     ),
                 )
-        world.sent[key] = passage(key, f"Spectral leakage in the sent {key}.", 0.8)
+        world.sent[key] = passage(
+            key, f"Spectral leakage in the sent {key}.", 0.8, attachment_id=key
+        )
 
     world.ask, world.send = ask, sent
     world.own_rows = [
