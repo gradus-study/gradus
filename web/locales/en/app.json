@@ -4590,6 +4590,8 @@
   "Writes the checkable conditions for a knowledge point the first time it is taught.": "Writes the checkable conditions for a knowledge point the first time it is taught.",
   "Condition review": "Condition review",
   "Looks for conditions two different answers could both meet, and sends them back to be rewritten.": "Looks for conditions two different answers could both meet, and sends them back to be rewritten.",
+  "Mastery judgement": "Mastery judgement",
+  "Reads what you said in a learning turn and records which conditions of each point you met.": "Reads what you said in a learning turn and records which conditions of each point you met.",
   "Retrieval queries": "Retrieval queries",
   "Writes the search queries used to find course material.": "Writes the search queries used to find course material.",
   "Default authorization": "Default authorization",

@@ -27,7 +27,7 @@ async def test_delete_removes_conversation_descendants_and_messages(tmp_path, mo
     for sid in ("root", "child", "grandchild", "other"):
         learning.save(LearningProgress(book_id=sid))
     monkeypatch.setattr(
-        "deeptutor.services.storage.attachment_store.get_attachment_store", lambda: attachments
+        "deeptutor.services.rag.attachment_store.get_attachment_store", lambda: attachments
     )
     monkeypatch.setattr(
         "deeptutor.learning.service.session_deletion_consumer",

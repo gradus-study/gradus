@@ -15,14 +15,15 @@ from deeptutor.services.rag import (
     attachment_page_texts,
     attachment_parse,
     check_photo,
+    library_copy_state,
     on_picture_thread,
     pdf_page_jpeg,
     pdf_page_visuals,
     photo_jpeg,
+    resolve_attachment_original,
 )
 from deeptutor.services.session.attachments import (
     attachment_is_image,
-    resolve_attachment_original,
 )
 from deeptutor.services.session.ports import session_reader
 from deeptutor.utils.file_types import FileTypeRouter
@@ -52,6 +53,13 @@ class AttachmentSourceReader:
         # Unknown, foreign and off-branch attachments share one answer, as does a session that is
         # not the turn's own.
         if found is None or found["session_id"] != self._material.session_id:
+            return self._respond("refused", "not_readable")
+        if (
+            await asyncio.to_thread(
+                library_copy_state, self._material.session_id, self._material.attachment_id
+            )
+            == "deleted"
+        ):
             return self._respond("refused", "not_readable")
         filename, mime_type = found["filename"], found["mime_type"]
         original = await asyncio.to_thread(

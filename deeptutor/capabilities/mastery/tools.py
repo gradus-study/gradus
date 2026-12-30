@@ -605,41 +605,6 @@ class MasteryGradeTool(BaseTool):
             ],
         )
 
-    async def _grade_routed_book_exercise(
-        self, service, scheduler, kwargs, path_id, interaction, answer
-    ):
-        """Grade a routed book exercise with its own grader, or leave it ungraded."""
-        from deeptutor.learning.turn_adapter import _book_exercise_outcome
-
-        computed = await _book_exercise_outcome(
-            path_id=path_id,
-            question_id=interaction.interaction_id,
-            text=answer,
-            answers=None,
-            turn_id=_resolve_turn_id(kwargs),
-        )
-        if computed is None:
-            return ToolResult(
-                content=(
-                    "This book-exercise answer could not be graded by its route, "
-                    "so it stays ungraded and nothing was counted. Give the "
-                    "learner feedback without a verdict."
-                ),
-                success=False,
-            )
-        return await asyncio.to_thread(
-            service.grade_book_exercise_interaction,
-            path_id,
-            question_id=interaction.interaction_id,
-            answer=answer,
-            outcome=computed,
-            scheduler=scheduler,
-            assessment_state=str(computed.get("_assessment_state") or ""),
-            objective_state=str(computed.get("_assessment_objective") or ""),
-            session_id=_resolve_session_id(kwargs),
-            turn_id=_resolve_turn_id(kwargs),
-        )
-
     async def execute(self, **kwargs: Any) -> ToolResult:
         refusal = _wrong_mode_result("mastery_grade", kwargs)
         if refusal is not None:
@@ -688,11 +653,7 @@ class MasteryGradeTool(BaseTool):
                 pending, _resolve_turn_id(kwargs)
             )
             answer_for_grading = resolve_choice_submission(answer, choice_options)
-            if (
-                not isinstance(kwargs.get("_grade_outcome"), dict)
-                and choice_options
-                and not resolve_answer(expected_answer, choice_options)
-            ):
+            if choice_options and not resolve_answer(expected_answer, choice_options):
                 # A legacy key that names an option body the card never
                 # persisted cannot be compared with a label. Refuse to turn
                 # that mismatch into a wrong answer.
@@ -710,67 +671,20 @@ class MasteryGradeTool(BaseTool):
                 # No options were persisted at all: the raw reply is the only
                 # thing there is to compare.
                 answer_for_grading = answer
-        from deeptutor.learning.grader import Grader
         from deeptutor.learning.service import MasteryInteractionError
 
-        grade_outcome = kwargs.get("_grade_outcome")
-        book_exercise = bool(pending is not None and Grader.is_routed_book_exercise(pending))
         try:
-            if book_exercise and isinstance(grade_outcome, dict) and interaction is not None:
-                # The book-exercise route already decided this answer.
-                # Commit that decision through the normal interaction fence
-                # instead of asking the semantic judge a second time.
-                # ``grade_book_exercise_interaction`` wants the stored
-                # interaction id, never the leaf contract's own question_id.
-                book_question_id = submitted_question_id or interaction.interaction_id
-                if not book_question_id:
-                    return ToolResult(
-                        content=(
-                            "The book-exercise answer could not be graded because "
-                            "no stored interaction matched it. Refresh mastery_status "
-                            "and ask the learner to answer again."
-                        ),
-                        success=False,
-                    )
-                progress, interaction, replayed = await asyncio.to_thread(
-                    service.grade_book_exercise_interaction,
-                    path_id,
-                    question_id=book_question_id,
-                    answer=answer,
-                    outcome=grade_outcome,
-                    scheduler=scheduler,
-                    assessment_state=str(grade_outcome.get("_assessment_state") or ""),
-                    objective_state=str(grade_outcome.get("_assessment_objective") or ""),
-                    session_id=_resolve_session_id(kwargs),
-                    turn_id=_resolve_turn_id(kwargs),
-                )
-            elif (
-                book_exercise
-                and interaction is not None
-                and not pending.questions
-                and interaction.status != InteractionStatus.GRADED
-            ):
-                # A routed book exercise never reaches the semantic judge:
-                # compute the route's own outcome (chat-typed answers and a
-                # later grade call on a non-final card included).
-                routed = await self._grade_routed_book_exercise(
-                    service, scheduler, kwargs, path_id, interaction, answer
-                )
-                if isinstance(routed, ToolResult):
-                    return routed
-                progress, interaction, replayed = routed
-            else:
-                progress, interaction, replayed = await service.grade_interaction_semantic(
-                    path_id,
-                    answer=answer,
-                    question_id=submitted_question_id,
-                    answer_for_grading=answer_for_grading,
-                    expected_answer=expected_answer if pending is not None else None,
-                    resolved_choice_options=choice_options or None,
-                    scheduler=scheduler,
-                    session_id=_resolve_session_id(kwargs),
-                    turn_id=_resolve_turn_id(kwargs),
-                )
+            progress, interaction, replayed = await service.grade_interaction_semantic(
+                path_id,
+                answer=answer,
+                question_id=submitted_question_id,
+                answer_for_grading=answer_for_grading,
+                expected_answer=expected_answer if pending is not None else None,
+                resolved_choice_options=choice_options or None,
+                scheduler=scheduler,
+                session_id=_resolve_session_id(kwargs),
+                turn_id=_resolve_turn_id(kwargs),
+            )
         except MasteryInteractionError as exc:
             # The common way to land here now is grading something the runtime
             # already ruled on: an answer sent from a card is graded before the

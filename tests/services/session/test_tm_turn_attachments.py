@@ -31,12 +31,12 @@ from deeptutor.services.rag import (
     attachment_source,
     search_attachment_chunks,
 )
+from deeptutor.services.rag.attachment_store import LocalDiskAttachmentStore
 from deeptutor.services.session import attachments as session_attachments
 from deeptutor.services.session.context_builder import ContextBuilder
 from deeptutor.services.session.ports import adapt_session_store
 from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.storage.attachment_store import LocalDiskAttachmentStore
 from tests.acceptance.course_identity.harness import build_env, configure_tm_env
 from tests.acceptance.learning_data.harness import bound_turn
 from tests.adapters.test_tm_retrieval_grant import (
@@ -46,7 +46,7 @@ from tests.adapters.test_tm_retrieval_grant import (
 from tests.adapters.tm_service_stub import TmServiceStub
 from tests.uploads import as_sent, name_of, upload_id
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("library_search")]
 
 _PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -116,7 +116,9 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     )
     files = LocalDiskAttachmentStore(tmp_path / "attachments")
     monkeypatch.setattr(session_attachments, "get_attachment_store", lambda: files)
-    monkeypatch.setattr("deeptutor.services.storage.get_attachment_store", lambda: files)
+    monkeypatch.setattr(
+        "deeptutor.services.rag.attachment_store.get_attachment_store", lambda: files
+    )
     monkeypatch.setattr(attachment_source, "get_attachment_store", lambda: files)
     paths = PathService(workspace_root=tmp_path / "data")
     monkeypatch.setattr("deeptutor.services.rag.attachments.get_path_service", lambda: paths)
@@ -339,7 +341,7 @@ async def test_a_file_lost_while_it_was_sent_is_still_listed(
 async def test_a_full_disk_refuses_the_message_and_keeps_its_files(
     lesson: Lesson, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from deeptutor.services.session import unsent_uploads
+    from deeptutor.services.rag import unsent_uploads
 
     def disk_full(*_args: Any) -> None:
         raise OSError(errno.ENOSPC, "No space left on device")

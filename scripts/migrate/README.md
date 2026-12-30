@@ -1,5 +1,29 @@
 # One-off migrations
 
+## Remove the obsolete point-learning migration registry
+
+Back up first, rehearse on a staging copy of the data, and obtain the project
+owner's confirmation before running in production. Stop backend writers for
+the cleanup. Use the backend Python environment and the deployment's
+`DEEPTUTOR_HOME` to select its runtime home:
+
+```bash
+python scripts/migrate/drop_point_learning_legacy_migrations.py
+python scripts/migrate/drop_point_learning_legacy_migrations.py --dry-run
+python scripts/migrate/drop_point_learning_legacy_migrations.py --apply
+```
+
+The default preview opens learning databases read-only. Discovery uses existing
+account directories and workspace catalogs, including archived workspaces;
+it does not scan the data tree recursively or initialize missing stores.
+Each physical database is processed once. Output contains only anonymous
+database numbers, table presence, row counts and totals. `--apply` drops only
+`point_learning_legacy_migrations`, in one transaction per database; all other
+tables and their rows are left untouched. Repeating after removal reports zero
+rows. Restore the backup if rollback is needed.
+
+## Import library vectors
+
 Run the format-2 dense vector import with the service Python environment:
 
 ```bash

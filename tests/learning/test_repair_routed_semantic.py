@@ -214,13 +214,10 @@ async def test_routed_void_rolls_back_counted_mastery_and_review_state(judge):
     pending = question(route="numeric", expected="5 km", qid="q-void")
     original_theta = theta(service)
 
-    _, interaction, _ = service.register_question("path", pending)
-    outcome = await Grader().grade(pending, "5000 m")
-    service.grade_book_exercise_interaction(
-        "path",
-        question_id=interaction.interaction_id,
-        answer="5000 m",
-        outcome=outcome.to_dict(),
+    await first_grade(
+        service,
+        pending,
+        "5000 m",
         scheduler=scheduler_for_path(service.store, "path"),
     )
     graded = service.store.load("path")

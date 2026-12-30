@@ -233,7 +233,7 @@ async def remove(payload: RemoveDocumentRequest, request: Request) -> RemoveDocu
 
 
 @app.post(
-    "/internal/lib/libraries/delete",
+    "/internal/lib/delete_library",
     response_model=DeleteLibraryResponse,
     dependencies=[Depends(require_bearer)],
 )

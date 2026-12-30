@@ -493,6 +493,15 @@ def session_reader() -> SessionReadPort:
     return adapt_session_store(get_session_store()).reader
 
 
+def session_is_open(session_id: str) -> bool:
+    """Return whether the current account may still open this conversation."""
+    if session_id.startswith("question-notebook-"):
+        return True
+    from .sqlite_store import get_sqlite_session_store
+
+    return get_sqlite_session_store().has_open_session(session_id)
+
+
 def session_commands() -> SessionCommandPort:
     """Resolve owner commands in the current authorized scope."""
     from .port_adapters import current_ports

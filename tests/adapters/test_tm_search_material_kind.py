@@ -37,47 +37,6 @@ OFF_TOPIC = "光合作用是怎么进行的"
 _MODEL_SERVER = None
 
 
-class _ImmediateTimeout:
-    async def __aenter__(self):
-        self.task = asyncio.current_task()
-        asyncio.get_running_loop().call_soon(self.task.cancel)
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        if exc_type is asyncio.CancelledError:
-            self.task.uncancel()
-            raise TimeoutError from exc
-        return False
-
-
-class _AsyncioWithSelectedImmediateTimeouts:
-    """Keep asyncio intact while firing selected reranker request deadlines on demand."""
-
-    def __init__(self, immediate_calls: set[int], *, exhaust_budget: bool = False) -> None:
-        self._immediate_calls = immediate_calls
-        self._calls = 0
-        self._exhaust_budget = exhaust_budget
-        self._now = 1000.0
-
-    def __getattr__(self, name):
-        return getattr(asyncio, name)
-
-    def get_running_loop(self):
-        if self._exhaust_budget:
-            return SimpleNamespace(time=lambda: self._now)
-        return asyncio.get_running_loop()
-
-    def timeout_at(self, deadline):
-        self._calls += 1
-        if self._calls in self._immediate_calls:
-            if self._exhaust_budget:
-                self._now += student_content_search.RANKING_SECONDS
-            return _ImmediateTimeout()
-        if self._exhaust_budget:
-            deadline = asyncio.get_running_loop().time() + deadline - self._now
-        return asyncio.timeout_at(deadline)
-
-
 async def send(session_id, *names, turn_id=None, parent=None):
     """One message with these files, and its finished turn."""
     store = get_session_store()
@@ -202,7 +161,7 @@ def test_a_match_is_returned_without_any_other_search(nothing_else, monkeypatch)
     response = ask(nothing_else)
     assert outcome(response) == ("results", "retrieved")
     first = response["sources"][0]
-    assert (first["page"], first["score"], first["file_name"]) == (1, 0.8, "attachment:a1")
+    assert (first["page"], first["score"], first["file_name"]) == (1, 0.8, "lecture.pdf")
     assert {row["source_identity"] for row in response["sources"]} == {"from_student"}
     assert (response["query"], response["requested_top_k"]) == (QUESTION, 10)
     assert response["returned_count"] == len(response["sources"]) == 10
@@ -230,8 +189,9 @@ def test_the_configured_threshold_separates_a_match_from_a_weak_one(nothing_else
 
 def test_no_matching_passage_is_a_miss(nothing_else, monkeypatch):
     reranker = Reranker(monkeypatch)
-    with attachments._database() as db:
-        db.execute("DELETE FROM attachment_chunks WHERE page_index >= 15")
+    from tests.services.rag.long_attachment import PAGES
+
+    replace_file(PAGES[:15])
     response = ask(nothing_else, query=OFF_TOPIC)
     assert outcome(response) == ("weak", "no_sources")
     assert response["notes"] == ["Student files searched: no matching passage."]
@@ -240,7 +200,7 @@ def test_no_matching_passage_is_a_miss(nothing_else, monkeypatch):
 
 def test_a_conversation_without_long_files_is_a_miss_that_says_so(nothing_else, monkeypatch):
     with attachments._database() as db:
-        db.execute("DELETE FROM attachment_chunks")
+        db.execute("UPDATE attachment_jobs SET snapshot=json_set(snapshot, '$.passage_count', 0)")
     response = ask(nothing_else)
     assert outcome(response) == ("weak", "no_sources")
     assert response["notes"] == [
@@ -289,9 +249,10 @@ def lose_file_records():
 
 
 def damage_one_passage():
-    """The files are still counted; only reading their text fails."""
-    with attachments._database() as db:
-        db.execute("UPDATE attachment_chunks SET text=x'ff00' WHERE page_index=3")
+    """The files are still counted; the service cannot be reached."""
+    import os
+
+    os.environ["LIBRARY_SEARCH_TOKEN"] = "synthetic-rejected-token"
 
 
 @pytest.mark.parametrize("damage", [damage_conversations, lose_file_records, damage_one_passage])
@@ -359,7 +320,7 @@ def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeyp
     Reranker(monkeypatch)
 
     response = ask(nothing_else, **in_turn(turn))
-    assert [row["file_name"] for row in response["sources"]] == ["attachment:new"]
+    assert [row["file_name"] for row in response["sources"]] == ["new.pdf"]
     assert response["notes"] == []
     given = [response["sources"][0]["chunk_id"]]
     again = ask(nothing_else, **in_turn(turn), exclude_chunk_ids=given)
@@ -368,21 +329,22 @@ def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeyp
     assert outcome(ask(nothing_else, **in_turn(gone))) == ("unavailable", "search_failed")
 
 
-@pytest.mark.parametrize("problem,code", [("error", "search_failed"), ("slow", "search_timeout")])
-def test_without_the_reranker_the_passages_are_unmeasured(nothing_else, monkeypatch, problem, code):
-    reranker = Reranker(monkeypatch, status=400)
+@pytest.mark.parametrize("problem", ["error", "slow"])
+def test_without_the_reranker_the_passages_are_unmeasured(nothing_else, monkeypatch, problem):
+    reranker = Reranker(monkeypatch, status=400 if problem == "error" else 200)
+    release = threading.Event()
     if problem == "slow":
+        score = reranker.models.score
 
-        async def slow(*_args):
-            await asyncio.Event().wait()
+        def slow(query, text):
+            release.wait(HANG_GUARD_S)
+            return score(query, text)
 
-        monkeypatch.setattr(reranker.client, "rerank", slow)
-        monkeypatch.setattr(
-            hybrid,
-            "asyncio",
-            _AsyncioWithSelectedImmediateTimeouts({1}),
-        )
-    response = ask(nothing_else)
+        monkeypatch.setattr(reranker.models, "score", slow)
+    try:
+        response = ask(nothing_else)
+    finally:
+        release.set()
     assert outcome(response) == ("weak", "match_unmeasured")
     assert response["sources"][0]["page"] == 1
     assert response["sources"][0].get("score") is None
@@ -403,7 +365,7 @@ def test_held_passages_are_excluded_and_further_matches_counted(nothing_else, mo
 
 def replace_file(pages, **status):
     with attachments._database() as db:
-        for table in ("attachment_chunks", "attachment_jobs", "attachment_parses"):
+        for table in ("attachment_jobs", "attachment_parses"):
             db.execute(f"DELETE FROM {table}")
     store_attachment(pages, **status)
 
@@ -422,11 +384,10 @@ def test_the_match_is_judged_on_what_the_tutor_does_not_hold(nothing_else, monke
 def test_when_all_that_matches_was_given_there_is_no_more(nothing_else, monkeypatch, copy):
     """The file holds the passage twice; the copy does not come back under its own id."""
     replace_file(["频谱泄漏来自截断。", copy, "光合作用在叶绿体中进行。"])
-    reranker = Reranker(monkeypatch)
+    Reranker(monkeypatch)
     response = ask(nothing_else, exclude_chunk_ids=["attachment:a1:0:0"])
     assert outcome(response) == ("weak", "no_more_sources")
     assert (response["sources"], response["notes"]) == ([], [])
-    assert reranker.requests == []
     # What was given for another question does not make a miss look like the end of the file.
     missed = ask(nothing_else, query="量子计算", exclude_chunk_ids=["attachment:a1:0:0"])
     assert outcome(missed) == ("weak", "no_sources")
@@ -523,14 +484,14 @@ def test_a_failed_request_costs_only_its_own_passages(
 
 
 def test_a_file_that_no_request_could_rank_is_not_passed_off_as_searched(nothing_else, monkeypatch):
-    """Its first pages come back unmeasured; the note is all that says the rest was not compared."""
+    """Without keywords or measured cross-language candidates, the search is unavailable."""
     manual(120, target=70)
     Reranker(monkeypatch, status=400)
     response = ask(nothing_else, query=CROSS)
-    assert outcome(response) == ("weak", "match_unmeasured")
-    assert all(row.get("score") is None for row in response["sources"])
+    assert outcome(response) == ("unavailable", "search_failed")
+    assert response["sources"] == []
     assert response["notes"] == [
-        "Returned candidates have no eligible measured match or Q-GATE is unavailable."
+        "Text search unavailable: search_failed; no automatic web supplement attempted."
     ]
 
 

@@ -12,10 +12,10 @@ import pytest
 from deeptutor.access.account import account_context
 from deeptutor.app.service import TurnApplicationService
 from deeptutor.services.rag import attachment_parse_status
+from deeptutor.services.rag.unsent_uploads import UnsentUploads
 from deeptutor.services.session import message_files
 from deeptutor.services.session.message_files import AttachmentsTooLarge, AttachmentUnavailable
 from deeptutor.services.session.protocol import ActiveTurnConflict
-from deeptutor.services.session.unsent_uploads import UnsentUploads
 from tests.services.session.test_tm_turn_attachments import (  # noqa: F401 - fixtures
     Lesson,
     ages,

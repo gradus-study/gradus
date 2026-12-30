@@ -4590,6 +4590,8 @@
   "Writes the checkable conditions for a knowledge point the first time it is taught.": "知識項目を初めて教えるときに、客観的に判定できる条件を書きます。",
   "Condition review": "条件チェック",
   "Looks for conditions two different answers could both meet, and sends them back to be rewritten.": "異なる二つの回答がどちらも満たせる条件を見つけ、書き直しに戻します。",
+  "Mastery judgement": "習熟度の判定",
+  "Reads what you said in a learning turn and records which conditions of each point you met.": "学習ターンでのあなたの発言を読み、各知識項目のどの条件を満たしたかを記録します。",
   "Retrieval queries": "検索クエリ",
   "Writes the search queries used to find course material.": "教材を探すための検索クエリを作成します。",
   "Default authorization": "デフォルト認可",

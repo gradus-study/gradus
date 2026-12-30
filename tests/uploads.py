@@ -12,8 +12,8 @@ import hashlib
 from typing import Any
 
 from deeptutor.services.file_io import atomic_write_json
-from deeptutor.services.session import unsent_uploads
-from deeptutor.services.session.unsent_uploads import UnsentUpload, UnsentUploads
+from deeptutor.services.rag import unsent_uploads
+from deeptutor.services.rag.unsent_uploads import UnsentUpload, UnsentUploads
 
 
 def upload_id(name: str) -> str:

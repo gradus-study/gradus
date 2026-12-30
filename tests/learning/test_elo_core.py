@@ -101,34 +101,12 @@ class TestTier:
 
 
 class TestMasteryPace:
-    def test_all_correct_at_target_level_masters_in_about_twenty_five_attempts(self, elo):
+    def test_all_correct_at_fixed_level_masters_in_thirteen_attempts(self, elo):
         theta, attempts = 1000.0, 0
         while theta < 1400.0 and attempts < 100:
-            theta += elo.delta(theta, elo.target_level(theta), 1.0, attempts, ai_graded=False)
+            theta += elo.delta(theta, 3, 1.0, attempts, ai_graded=False)
             attempts += 1
-        assert abs(attempts - 25) <= 2
-
-
-class TestTargetLevel:
-    @pytest.mark.parametrize(
-        ("theta", "level"),
-        [
-            (100.0, 1),
-            (1050.0, 1),  # θ-150 = 900: tie -> lower level
-            (1050.5, 2),
-            (1000.0, 1),
-            (1250.0, 2),  # tie at 1100 -> lower level
-            (1250.5, 3),
-            (1450.5, 4),
-            (2000.0, 5),
-        ],
-    )
-    def test_level_nearest_theta(self, elo, theta, level):
-        assert elo.target_level(theta) == level
-
-    def test_target_level_is_within_the_five_levels(self, elo):
-        assert 1 <= elo.target_level(-10_000.0) <= 5
-        assert 1 <= elo.target_level(10_000.0) <= 5
+        assert attempts == 13
 
 
 class TestLegacyMapping:

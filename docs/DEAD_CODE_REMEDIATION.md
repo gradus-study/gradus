@@ -500,7 +500,7 @@
 - **运维命令和镜像构建调用（4 项）：** `deeptutor/adapters/tm_service/session_source_v2_contract.py` 的 `build_draft_schema_documents`（文件已在入口清单，调用方 `scripts/export_contracts.py`）；`deeptutor/api/router_loader.py` 的 `unindexed_modules`、`render_index`（`scripts/build_router_index.py`，见[本机开发](development.md)，CI 用 `--check` 跑）；`deeptutor/services/setup/data_volume.py` 的 `check_container_data_volume`（`Dockerfile` 里调用）。后两处还没登记进[入口清单](../scripts/checks/entrypoints.toml)，有人改到这几行时死代码检查会报，应补登记。
 - **deptry 报的依赖：** `python-multipart`（FastAPI 解析表单时按需导入）；`uvloop`、`httptools`、`websockets`（uvicorn 运行时按需加载）；`tzdata`（`zoneinfo` 的时区数据）；`pywin32`（只在 Windows 上装）；`pdfplumber`、`reportlab`（沙盒镜像 `Dockerfile.runner` 给学生代码用）。`deepseek_harness`（导入了没声明）在 `deeptutor/services/subagent/`，随 `RET-01`。“只靠别的包间接装上”的一类不是死代码，不列。
 
-#### F.3 已归入已有条目或资料库检索服务任务单的项（48 项）
+#### F.3 已归入已有条目或资料库检索服务任务单的项（47 项）
 
 这些不另列行，由括号里的条目或[资料库检索服务清单](tasks/library-search-service.md)的对应行一起处理：
 
@@ -510,7 +510,6 @@
 - 随 `LSS-04`、`LSS-19`（1 项）：`deeptutor/services/rag/pipelines/library_search/fulltext_index/bm25_cache.py` 的 `_postings`
 - 随 `LSS-06`、`LSS-19`（1 项）：`deeptutor/services/rag/hybrid/index.py` 的 `build_index`
 - 随 `LSS-07`（3 项）：`deeptutor/services/rag/pipelines/library_search/book_catalog.py` 的 `_catalog_is_trustworthy`、`deeptutor/services/rag/pipelines/library_search/book_catalog.py` 的 `_resource_doc_weights`、`deeptutor/services/rag/pipelines/library_search/position.py` 的 `is_start`
-- 随 `LSS-20`（1 项）：`deeptutor/services/storage/attachment_store.py` 的 `reset_attachment_store`
 - 随 `PY-06`（2 项）：`deeptutor/services/session/attachment_parsing.py` 的 `parse_chat_pdf_attachments`、`deeptutor/services/session/conversation_cleanup.py` 的 `ConversationCleanup`
 - 随 `RET-02`（3 项）：`deeptutor/services/storage/file_library.py` 的 `_run_migrations`、`deeptutor/services/storage/file_library.py` 的 `hard_delete_file`、`deeptutor/services/workspace/service.py` 的 `list_entries`
 - 随 `RET-03`（4 项）：`deeptutor/capabilities/marginnote4/store.py` 的 `get_cursor`、`deeptutor/capabilities/marginnote4/tools.py` 的 `_clear_store_cache`、`deeptutor/services/rag/pipelines/ima/notes.py` 的 `list_notebooks`、`deeptutor/services/rag/pipelines/kiwix/client.py` 的 `read_article`
