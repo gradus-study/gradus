@@ -9,7 +9,7 @@ import asyncio
 from datetime import datetime
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 if TYPE_CHECKING:
@@ -310,65 +310,6 @@ class KnowledgeBaseInitializer:
         logger.info("Indexed documents: %s", status["document_count"] if status else 0)
         logger.info(f"Provider used: {self.rag_provider}")
         logger.info("=" * 50)
-
-
-async def initialize_knowledge_base(
-    kb_name: str,
-    source_files: list[str],
-    base_dir: str = "./data/knowledge_bases",
-    api_key: Optional[str] = None,
-    base_url: Optional[str] = None,
-    rag_provider: Optional[str] = None,
-) -> bool:
-    """Convenience initializer used by CLI wrappers."""
-    from deeptutor.knowledge.manager import KnowledgeBaseManager
-
-    manager = KnowledgeBaseManager(base_dir=base_dir)
-    initializer = KnowledgeBaseInitializer(
-        kb_name=kb_name,
-        base_dir=base_dir,
-        api_key=api_key,
-        base_url=base_url,
-        rag_provider=rag_provider,
-    )
-    try:
-        initializer.create_directory_structure()
-        copied_files = initializer.copy_documents(source_files)
-        await initializer.process_documents()
-        manager.update_kb_status(
-            name=kb_name,
-            status="ready",
-            progress={
-                "stage": "completed",
-                "message": "Knowledge base initialization complete!",
-                "percent": 100,
-                "current": 1,
-                "total": 1,
-                "file_name": "",
-                "error": None,
-                "timestamp": datetime.now().isoformat(),
-                "indexed_count": len(copied_files),
-                "index_changed": True,
-                "index_action": "create",
-            },
-        )
-        return True
-    except Exception as exc:
-        manager.update_kb_status(
-            name=kb_name,
-            status="error",
-            progress={
-                "stage": "error",
-                "message": "Knowledge base initialization failed",
-                "percent": 0,
-                "current": 0,
-                "total": 1,
-                "file_name": "",
-                "error": str(exc),
-                "timestamp": datetime.now().isoformat(),
-            },
-        )
-        raise
 
 
 async def main() -> None:
