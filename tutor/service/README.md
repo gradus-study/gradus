@@ -38,6 +38,9 @@ curl -N -H "Authorization: Bearer $TM_SERVICE_TOKEN" -H 'Content-Type: applicati
 
 - 正常结束只有一个 `done`，在最后一行。失败时，`error` 紧接在 `done` 之前。
 - 对方断开连接，这一轮就取消，不再调用模型。
+- 接收边界只丢弃校验失败的 `metadata.deeptutor.learner_record`，不记录其内容，
+  这一轮照常讲；契约模型仍严格校验。其他请求错误仍拒收，
+  损坏的 `mastery_snapshot` 仍中止这一轮，即使摘要也同时损坏。
 
 ## 换模型
 
