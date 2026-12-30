@@ -62,11 +62,12 @@ def test_turn_schema_contains_the_complete_v4_lifecycle() -> None:
                 "consult_partner_id",
                 "partner_discussion_group_id",
                 "partner_group_references",
+                "answer_by",
+                "subagent_consult_budget",
                 "_".join(("reply", "language", "override")),
             }
             & schema["properties"].keys()
         )
-        assert schema["properties"]["answer_by"]["anyOf"][0]["pattern"] == r"^subagent:\S.*$"
     assert "/api/sessions/{session_id}/reply-language" not in openapi["paths"]
 
 

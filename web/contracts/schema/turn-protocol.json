@@ -784,19 +784,6 @@
     "StartTurnCommand": {
       "additionalProperties": false,
       "properties": {
-        "answer_by": {
-          "anyOf": [
-            {
-              "pattern": "^subagent:\\S.*$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Answer By"
-        },
         "attachments": {
           "items": {
             "discriminator": {
@@ -1130,19 +1117,6 @@
           },
           "title": "Skills",
           "type": "array"
-        },
-        "subagent_consult_budget": {
-          "anyOf": [
-            {
-              "minimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Subagent Consult Budget"
         },
         "superseded_turn_id": {
           "anyOf": [
