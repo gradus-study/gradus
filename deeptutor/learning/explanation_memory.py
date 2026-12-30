@@ -13,11 +13,7 @@ import json
 from typing import Any
 import weakref
 
-from deeptutor.capabilities.mastery.history import (
-    STATE_REFERENCE_NOTICE,
-    project_mastery_replay,
-    reference_history_reads,
-)
+from deeptutor.learning.explanation_replay import STATE_REFERENCE_NOTICE, ExplanationReplay
 from deeptutor.services.llm.types import StreamOutcome
 from deeptutor.services.prompt.language import language_label
 from deeptutor.services.session.ports import (
@@ -39,18 +35,6 @@ _RECENT_POINT_TURNS = 4
 #: Limits of ``earlier_turns`` in ``tm.turn_request``.
 _MAX_POINT_TURNS = 200
 _MAX_STUDENT_CHARS = 4000
-MEMORY_NOTICE = (
-    "\n\n[Tutoring memory and exact-history recall]\n"
-    "A conversation summary is learner memory, NOT authoritative progress or source evidence. "
-    "Read current mastery state for progress and current original sources for factual claims. "
-    "Memory entries can cite hs-tutor-* archive IDs. If an earlier misunderstanding, "
-    "answer, explanation or preference is unclear, use read_source with its archive ID "
-    "to recover that original exchange. Do not invent remembered details or assume "
-    "understanding just because a topic was explained. Recall only relevant exchanges, "
-    "not the entire archive on every turn. Previously recalled archive bodies are "
-    "represented by archive_id references, not copied into later exchanges. "
-    "Large archive reads are paginated; use the returned next_offset when needed."
-)
 _CONDENSE_FAILURES: weakref.WeakKeyDictionary[Any, dict[str, int]] = weakref.WeakKeyDictionary()
 _CONDENSE_RETRY_GROWTH_TOKENS = 4096
 
@@ -59,122 +43,124 @@ class _NoSummaryMaterial(Exception):
     """A single oversized exchange has nothing older to condense."""
 
 
-def _condense_failures(store):
-    try:
-        return _CONDENSE_FAILURES.setdefault(store, {})
-    except TypeError:
+class ExplanationArchive:
+    @staticmethod
+    def _condense_failures(store):
+        try:
+            return _CONDENSE_FAILURES.setdefault(store, {})
+        except TypeError:
+            return None
+
+    @staticmethod
+    def archive_id(group: list[dict[str, Any]]) -> str:
+        # Store IDs are opaque; never use a caller-supplied ID to access a session.
+        return f"hs-tutor-{group[-1]['id']}"
+
+    @staticmethod
+    def archive_text(group: list[dict[str, Any]], history: SessionHistoryPort | None = None) -> str:
+        def text_part(value: Any) -> Any:
+            if isinstance(value, dict):
+                if value.get("type") in {"image_url", "input_image", "image"}:
+                    return {
+                        "type": "archived_image",
+                        "note": "Inspect the original source via rag if needed.",
+                    }
+                return {k: text_part(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [text_part(v) for v in value]
+            return value
+
+        replayed = list((history or history_helpers()).replay_group(group))
+        ExplanationReplay.reference_history_reads(replayed)
+        messages = [
+            {
+                k: text_part(v)
+                for k, v in message.items()
+                if k in {"role", "content", "tool_calls", "tool_call_id", "name"}
+            }
+            for message in replayed
+            if not (message.get("role") == "user" and (message.get("_context_snapshot")))
+        ]
+        return json.dumps(
+            {"archive_id": ExplanationArchive.archive_id(group), "messages": messages},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+
+    @staticmethod
+    def turn_focus_note(group: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """The learning facts saved with the group's reply: knowledge point, relation, navigation, off-syllabus."""
+        for row in reversed(group):
+            metadata = row.get("metadata")
+            focus = metadata.get(FOCUS_METADATA_KEY) if isinstance(metadata, dict) else None
+            if row.get("role") == "assistant" and isinstance(focus, dict):
+                note = {
+                    key: focus[key]
+                    for key in ("kp_id", "kp_name", "relation", "navigation")
+                    if focus.get(key)
+                }
+                if focus.get("relation") == "off_syllabus" or not focus.get("kp_id"):
+                    note["off_syllabus"] = True
+                return note or None
         return None
 
+    @staticmethod
+    def earlier_turn_points(
+        rows: Sequence[dict[str, Any]], replies: Mapping[Any, int], summarized: int
+    ) -> list[dict[str, Any]]:
+        """The points stored with earlier answers of this branch, oldest first.
 
-def archive_id(group: list[dict[str, Any]]) -> str:
-    # Store IDs are opaque; never use a caller-supplied ID to access a session.
-    return f"hs-tutor-{group[-1]['id']}"
+        Args:
+            rows: the branch before the student's new message, oldest first.
+            replies: for each answer that is sent in full, its place in the sent history.
+            summarized: how many of ``rows`` the conversation summary covers.
 
-
-def archive_text(group: list[dict[str, Any]], history: SessionHistoryPort | None = None) -> str:
-    def text_part(value: Any) -> Any:
-        if isinstance(value, dict):
-            if value.get("type") in {"image_url", "input_image", "image"}:
-                return {
-                    "type": "archived_image",
-                    "note": "Inspect the original source via rag if needed.",
+        Returns:
+            ``earlier_turns`` of ``tm.turn_request``: the last four turns, and every older one the summary
+            does not cover. An answer without points is left out; the planner then reads its text.
+        """
+        found: list[dict[str, Any]] = []
+        asked = 0
+        for index in range(len(rows) - 1, -1, -1):
+            row = rows[index]
+            if row.get("role") == "user":
+                asked += 1
+                continue
+            metadata = row.get("metadata")
+            points = metadata.get(TURN_POINTS_METADATA_KEY) if isinstance(metadata, dict) else None
+            turns_ago = asked + 1
+            if row.get("role") != "assistant" or not isinstance(points, dict):
+                continue
+            if found and found[-1]["turns_ago"] == turns_ago:
+                # Two answers to one question: the later one stands, as each turn is listed once.
+                continue
+            if turns_ago > _RECENT_POINT_TURNS and index < summarized:
+                break
+            place = replies.get(row["id"])
+            question = rows[index - 1] if index else {}
+            words = str(question.get("content") or "") if question.get("role") == "user" else ""
+            if len(words) > _MAX_STUDENT_CHARS:
+                words = words[: _MAX_STUDENT_CHARS - 1] + "…"
+            found.append(
+                {
+                    "turns_ago": turns_ago,
+                    "archive_id": ExplanationArchive.archive_id([row]),
+                    "reply_index": place,
+                    "student": words if place is None else "",
+                    "points": points,
                 }
-            return {k: text_part(v) for k, v in value.items()}
-        if isinstance(value, list):
-            return [text_part(v) for v in value]
-        return value
+            )
+            if len(found) == _MAX_POINT_TURNS:
+                break
+        return found[::-1]
 
-    replayed = list((history or history_helpers()).replay_group(group))
-    reference_history_reads(replayed)
-    messages = [
-        {
-            k: text_part(v)
-            for k, v in message.items()
-            if k in {"role", "content", "tool_calls", "tool_call_id", "name"}
-        }
-        for message in replayed
-        if not (message.get("role") == "user" and (message.get("_context_snapshot")))
-    ]
-    return json.dumps(
-        {"archive_id": archive_id(group), "messages": messages},
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-
-
-def turn_focus_note(group: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The learning facts saved with the group's reply: knowledge point, relation, navigation, off-syllabus."""
-    for row in reversed(group):
-        metadata = row.get("metadata")
-        focus = metadata.get(FOCUS_METADATA_KEY) if isinstance(metadata, dict) else None
-        if row.get("role") == "assistant" and isinstance(focus, dict):
-            note = {
-                key: focus[key]
-                for key in ("kp_id", "kp_name", "relation", "navigation")
-                if focus.get(key)
-            }
-            if focus.get("relation") == "off_syllabus" or not focus.get("kp_id"):
-                note["off_syllabus"] = True
-            return note or None
-    return None
-
-
-def earlier_turn_points(
-    rows: Sequence[dict[str, Any]], replies: Mapping[Any, int], summarized: int
-) -> list[dict[str, Any]]:
-    """The points stored with earlier answers of this branch, oldest first.
-
-    Args:
-        rows: the branch before the student's new message, oldest first.
-        replies: for each answer that is sent in full, its place in the sent history.
-        summarized: how many of ``rows`` the conversation summary covers.
-
-    Returns:
-        ``earlier_turns`` of ``tm.turn_request``: the last four turns, and every older one the summary
-        does not cover. An answer without points is left out; the planner then reads its text.
-    """
-    found: list[dict[str, Any]] = []
-    asked = 0
-    for index in range(len(rows) - 1, -1, -1):
-        row = rows[index]
-        if row.get("role") == "user":
-            asked += 1
-            continue
-        metadata = row.get("metadata")
-        points = metadata.get(TURN_POINTS_METADATA_KEY) if isinstance(metadata, dict) else None
-        turns_ago = asked + 1
-        if row.get("role") != "assistant" or not isinstance(points, dict):
-            continue
-        if found and found[-1]["turns_ago"] == turns_ago:
-            # Two answers to one question: the later one stands, as each turn is listed once.
-            continue
-        if turns_ago > _RECENT_POINT_TURNS and index < summarized:
-            break
-        place = replies.get(row["id"])
-        question = rows[index - 1] if index else {}
-        words = str(question.get("content") or "") if question.get("role") == "user" else ""
-        if len(words) > _MAX_STUDENT_CHARS:
-            words = words[: _MAX_STUDENT_CHARS - 1] + "…"
-        found.append(
-            {
-                "turns_ago": turns_ago,
-                "archive_id": archive_id([row]),
-                "reply_index": place,
-                "student": words if place is None else "",
-                "points": points,
-            }
-        )
-        if len(found) == _MAX_POINT_TURNS:
-            break
-    return found[::-1]
-
-
-def _memory_tokens(messages, summary, history):
-    # Historical runtime snapshots are removed by the tutor projection. The
-    # answer loop will append the current summary, so reserve it separately.
-    tokens = history.count_tokens(messages)
-    snapshot = history.summary_snapshot(summary)
-    return tokens + (history.count_tokens(snapshot) if snapshot else 0)
+    @staticmethod
+    def _memory_tokens(messages, summary, history):
+        # Historical runtime snapshots are removed by the tutor projection. The
+        # answer loop will append the current summary, so reserve it separately.
+        tokens = history.count_tokens(messages)
+        snapshot = history.summary_snapshot(summary)
+        return tokens + (history.count_tokens(snapshot) if snapshot else 0)
 
 
 @dataclass
@@ -194,13 +180,17 @@ class MasteryHistoryResult:
 class MasteryContextBuilder:
     """A cost-sized history plan, not a percentage of a huge model window."""
 
-    def __init__(self, sessions: SessionReadPort, history: SessionHistoryPort = None, summarizer=None):
+    def __init__(
+        self, sessions: SessionReadPort, history: SessionHistoryPort = None, summarizer=None
+    ):
         if history is None:
             ports = adapt_session_store(sessions)
             sessions, history = ports.reader, ports.history
         summarizer = summarizer or session_summary_client()
         self.sessions, self.history, self.summarizer = sessions, history, summarizer
-        self._failures = _condense_failures(getattr(history, "_store", None) or sessions)
+        self._failures = ExplanationArchive._condense_failures(
+            getattr(history, "_store", None) or sessions
+        )
 
     def _history_budget(self, budget):
         return min(max(256, int(budget.context_window * 0.35)), 20_000)
@@ -215,23 +205,37 @@ class MasteryContextBuilder:
         return summary
 
     def _model_tokens(self, messages, summary="", route=None):
-        return _memory_tokens(
-            project_mastery_replay(list(self.history.replay(messages, route=route))),
-            summary, self.history,
+        return ExplanationArchive._memory_tokens(
+            ExplanationReplay.project_mastery_replay(
+                list(self.history.replay(messages, route=route))
+            ),
+            summary,
+            self.history,
         )
 
-    async def build(self, *, session_id, budget: HistoryBudget = None, language="en",
-                    leaf_message_id=None, on_event=None, llm_config=None):
+    async def build(
+        self,
+        *,
+        session_id,
+        budget: HistoryBudget = None,
+        language="en",
+        leaf_message_id=None,
+        on_event=None,
+        llm_config=None,
+    ):
         if budget is None:
             from deeptutor.services.llm.context_window import resolve_effective_context_window
 
             budget = HistoryBudget(
                 resolve_effective_context_window(
-                    context_window=llm_config.context_window, model=llm_config.model,
+                    context_window=llm_config.context_window,
+                    model=llm_config.model,
                     max_tokens=llm_config.max_tokens,
-                ), llm_config.max_tokens,
+                ),
+                llm_config.max_tokens,
                 {"provider": llm_config.binding, "model": llm_config.model}
-                if isinstance(getattr(llm_config, "binding", None), str) else None,
+                if isinstance(getattr(llm_config, "binding", None), str)
+                else None,
             )
         # The store enforces the active user/session and the selected ancestor
         # chain. No filesystem path, arbitrary session selector, or global search.
@@ -239,17 +243,24 @@ class MasteryContextBuilder:
             session_id, leaf_message_id=leaf_message_id
         )
         sources = {
-            archive_id(g): archive_text(g, self.history)
-            for g in self.history.groups(rows) if g and "id" in g[-1]
+            ExplanationArchive.archive_id(g): ExplanationArchive.archive_text(g, self.history)
+            for g in self.history.groups(rows)
+            if g and "id" in g[-1]
         }
         self._archive_ids = set(sources)
         self._latest_sources = sources
         result = await self._build(
-            session_id=session_id, rows=rows, budget=budget,
-            language=language, leaf_message_id=leaf_message_id, on_event=on_event,
+            session_id=session_id,
+            rows=rows,
+            budget=budget,
+            language=language,
+            leaf_message_id=leaf_message_id,
+            on_event=on_event,
         )
-        result.model_history = project_mastery_replay(result.model_history or [])
-        result.token_count = _memory_tokens(result.model_history, result.conversation_summary, self.history)
+        result.model_history = ExplanationReplay.project_mastery_replay(result.model_history or [])
+        result.token_count = ExplanationArchive._memory_tokens(
+            result.model_history, result.conversation_summary, self.history
+        )
         result.history_sources = self._latest_sources
         if result.token_count > result.budget:
             # One complete historical exchange can itself exceed the plan.
@@ -272,15 +283,18 @@ class MasteryContextBuilder:
             result.model_history = [pointer]
             result.conversation_history = [*self._build_history(summary, []), pointer]
             result.context_text = self.history.build_history_text(result.conversation_history)
-            result.token_count = _memory_tokens(result.model_history, summary, self.history)
-            result.earlier_turns = earlier_turn_points(
+            result.token_count = ExplanationArchive._memory_tokens(
+                result.model_history, summary, self.history
+            )
+            result.earlier_turns = ExplanationArchive.earlier_turn_points(
                 self._branch, {}, self._summarized if summary else 0
             )
         return result
 
     def _expand(self, row):
         expanded = [
-            value for value in self.history.expand_message_context(row)
+            value
+            for value in self.history.expand_message_context(row)
             if value["role"] in {"user", "assistant"}
         ]
         if not expanded and row.get("role") == "user":
@@ -305,16 +319,19 @@ class MasteryContextBuilder:
             start += len(expanded)
         return places
 
-    async def _build(self, *, session_id, rows, budget, language, leaf_message_id, on_event,
-                     retry=0):
+    async def _build(
+        self, *, session_id, rows, budget, language, leaf_message_id, on_event, retry=0
+    ):
         limit = self._history_budget(budget)
         session = await self.sessions.get_session(session_id)
         if session is None:
             return MasteryHistoryResult([], "", "", [], 0, limit)
         actual = session.get("summary_up_to_msg_id")
         position = next((i for i, r in enumerate(rows) if str(r["id"]) == str(actual)), None)
-        summary = str(session.get("compressed_summary") or "").strip() if position is not None else ""
-        unsummarized = list(rows[position + 1:] if position is not None else rows)
+        summary = (
+            str(session.get("compressed_summary") or "").strip() if position is not None else ""
+        )
+        unsummarized = list(rows[position + 1 :] if position is not None else rows)
         # Kept for ``build``, which may still replace the history by a pointer.
         self._branch = rows
         self._summarized = position + 1 if summary else 0
@@ -327,20 +344,28 @@ class MasteryContextBuilder:
         if tokens > limit:
             groups = list(self.history.groups(unsummarized))
             recent_limit = max(128, int(limit * 0.6))
-            while len(groups) > 1 and self._model_tokens(
-                [r for g in groups for r in g], "", budget.route
-            ) > recent_limit:
+            while (
+                len(groups) > 1
+                and self._model_tokens([r for g in groups for r in g], "", budget.route)
+                > recent_limit
+            ):
                 groups.pop(0)
             recent = [r for g in groups for r in g]
-            prefix = list(rows[:len(rows) - len(recent)])
-            older = unsummarized[:len(unsummarized) - len(recent)]
+            prefix = list(rows[: len(rows) - len(recent)])
+            older = unsummarized[: len(unsummarized) - len(recent)]
             raw = self.history.format_messages_as_transcript(prefix)
-            rebuild = position is None and bool(raw) and self.history.count_tokens(raw) <= min(
-                max(1024, budget.context_window // 2), 131_072
+            rebuild = (
+                position is None
+                and bool(raw)
+                and self.history.count_tokens(raw)
+                <= min(max(1024, budget.context_window // 2), 131_072)
             )
-            material = ("Conversation history to summarize:\n" + raw if rebuild else
-                        f"Existing summary:\n{summary}\n\nOlder turns to fold in:\n"
-                        + self.history.format_messages_as_transcript(older))
+            material = (
+                "Conversation history to summarize:\n" + raw
+                if rebuild
+                else f"Existing summary:\n{summary}\n\nOlder turns to fold in:\n"
+                + self.history.format_messages_as_transcript(older)
+            )
             # An off-chain summary is never folded into this branch.
             self._summary_rows = prefix if rebuild else older
             self._summary_prior = "" if rebuild else summary
@@ -351,13 +376,19 @@ class MasteryContextBuilder:
                 if failed_at is not None and tokens < failed_at + _CONDENSE_RETRY_GROWTH_TOKENS:
                     raise ValueError("Summary retry is waiting for history growth")
                 new, events = await self._summarize(
-                    session_id=session_id, language=language, source_text=material,
-                    summary_budget=self._summary_budget(limit), on_event=on_event,
+                    session_id=session_id,
+                    language=language,
+                    source_text=material,
+                    summary_budget=self._summary_budget(limit),
+                    on_event=on_event,
                 )
                 if new and prefix:
                     saved = await self.history.save_summary(
-                        session_id, summary=new, up_to_message_id=prefix[-1]["id"],
-                        expected_watermark=actual, leaf_message_id=leaf_message_id,
+                        session_id,
+                        summary=new,
+                        up_to_message_id=prefix[-1]["id"],
+                        expected_watermark=actual,
+                        leaf_message_id=leaf_message_id,
                     )
                     if not saved:
                         if retry < 2:
@@ -365,15 +396,21 @@ class MasteryContextBuilder:
                                 session_id, leaf_message_id=leaf_message_id
                             )
                             self._latest_sources = {
-                                archive_id(group): archive_text(group, self.history)
+                                ExplanationArchive.archive_id(
+                                    group
+                                ): ExplanationArchive.archive_text(group, self.history)
                                 for group in self.history.groups(fresh)
                                 if group and "id" in group[-1]
                             }
                             self._archive_ids = set(self._latest_sources)
                             return await self._build(
-                                session_id=session_id, rows=fresh, budget=budget,
-                                language=language, leaf_message_id=leaf_message_id,
-                                on_event=on_event, retry=retry + 1,
+                                session_id=session_id,
+                                rows=fresh,
+                                budget=budget,
+                                language=language,
+                                leaf_message_id=leaf_message_id,
+                                on_event=on_event,
+                                retry=retry + 1,
                             )
                         raise ValueError("Summary chain changed")
                     summary = new
@@ -389,17 +426,24 @@ class MasteryContextBuilder:
                     self._failures[session_id] = tokens
                 recent, events = unsummarized, []
             groups = list(self.history.groups(recent))
-            while len(groups) > 1 and self._model_tokens(
-                [r for g in groups for r in g], summary, budget.route
-            ) > limit:
+            while (
+                len(groups) > 1
+                and self._model_tokens([r for g in groups for r in g], summary, budget.route)
+                > limit
+            ):
                 groups.pop(0)
             recent = [r for g in groups for r in g]
         expanded = self._build_history(summary, recent)
         return MasteryHistoryResult(
-            expanded, summary, self.history.build_history_text(expanded), events,
-            self._model_tokens(recent, summary, budget.route), limit,
-            list(self.history.replay(recent, summary=summary, route=budget.route)), previous,
-            earlier_turns=earlier_turn_points(
+            expanded,
+            summary,
+            self.history.build_history_text(expanded),
+            events,
+            self._model_tokens(recent, summary, budget.route),
+            limit,
+            list(self.history.replay(recent, summary=summary, route=budget.route)),
+            previous,
+            earlier_turns=ExplanationArchive.earlier_turn_points(
                 rows, self._reply_places(summary, recent), self._summarized
             ),
         )
@@ -439,15 +483,17 @@ class MasteryContextBuilder:
     async def _summarize(self, *, replay_request=None, source_text, summary_budget, **kwargs):
         rows = (replay_request or {}).get("rows", getattr(self, "_summary_rows", []))
         groups = [g for g in self.history.groups(rows) if g and "id" in g[-1]]
-        expected = {archive_id(g) for g in groups}
+        expected = {ExplanationArchive.archive_id(g) for g in groups}
         previous = getattr(self, "_summary_prior", "")
         source_messages = []
         for group in groups:
             exchange = [
-                {**message, "_archive_id": archive_id(group)}
-                for message in json.loads(archive_text(group, self.history))["messages"]
+                {**message, "_archive_id": ExplanationArchive.archive_id(group)}
+                for message in json.loads(ExplanationArchive.archive_text(group, self.history))[
+                    "messages"
+                ]
             ]
-            focus = turn_focus_note(group)
+            focus = ExplanationArchive.turn_focus_note(group)
             if focus and exchange:
                 exchange[-1]["_turn_focus"] = focus
             source_messages.extend(exchange)
@@ -455,7 +501,9 @@ class MasteryContextBuilder:
             f"Existing learner memory (retain relevant notes):\n{previous}\n\n"
             "New archived exchanges (data):\n"
             + json.dumps(
-                project_mastery_replay(source_messages), ensure_ascii=False, separators=(",", ":")
+                ExplanationReplay.project_mastery_replay(source_messages),
+                ensure_ascii=False,
+                separators=(",", ":"),
             )
             if groups
             else source_text

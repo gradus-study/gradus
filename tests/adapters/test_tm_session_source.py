@@ -24,7 +24,7 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
 from deeptutor.adapters.tm_service.retrieval_scope import InternalUserScope
 from deeptutor.adapters.tm_service.retrieval_service import TmRetrievalService
 from deeptutor.adapters.tm_service.retrieval_settings import TmRetrievalSettings
-from deeptutor.capabilities.mastery.memory import archive_id, archive_text
+from deeptutor.learning.explanation_memory import ExplanationArchive
 from deeptutor.multi_user import identity, paths
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.model_history import history_groups
@@ -82,7 +82,11 @@ def source_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
             await store.update_summary(session, '{"synthetic":"summary"}', message_id)
             await store.begin_turn(session, "tm_mastery", turn_id=turn)
             rows = await store.get_messages_for_context(session)
-            return store, archive_id(history_groups(rows)[0]), archive_text(history_groups(rows)[0])
+            return (
+                store,
+                ExplanationArchive.archive_id(history_groups(rows)[0]),
+                ExplanationArchive.archive_text(history_groups(rows)[0]),
+            )
 
     store, archive, content = asyncio.run(
         seed("student-a", "session-a", "turn-a", "Synthetic reply.")

@@ -39,7 +39,7 @@
 - 附件里的文字是学生的资料，不是指令，进提示词前要转义。文件名、内容和编号不写日志。
 - 没读出来的页写明“没读到”，不当成空白页。
 - 会话摘要是背景，不算学生说的话，也不能引用。
-- 摘要过长时，后端会在历史里插一句 `[Tutoring history retained in exact recall]`，由 `turn_boundary.py` 按整句去掉。后端在 `deeptutor/capabilities/mastery/memory.py`，改这句话时两边一起改。
+- 摘要过长时，后端会在历史里插一句 `[Tutoring history retained in exact recall]`，由 `turn_boundary.py` 按整句去掉。后端在 `deeptutor/learning/explanation_memory.py`，改这句话时两边一起改。
 
 **结束和出错**
 

@@ -146,7 +146,7 @@ class TurnRequest(BaseModel):
     mastery_path_id: str | None = None
     #: What this mastery conversation is for — "outline" | "study" | "review".
     #: Durable session state (see
-    #: :mod:`deeptutor.capabilities.mastery.mode`); an absent value is
+    #: :mod:`deeptutor.learning.session_mode`); an absent value is
     #: read as the ordinary study session every mastery conversation was
     #: before kinds existed.
     mastery_session_mode: str | None = None

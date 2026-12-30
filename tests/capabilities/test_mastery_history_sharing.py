@@ -1,7 +1,8 @@
+# Modified by the Gradus project, 2026.
 from copy import deepcopy
 import json
 
-from deeptutor.capabilities.mastery.history import share_mastery_history
+from deeptutor.learning.explanation_replay import ExplanationReplay
 from deeptutor.services.session.model_history import _MASTERY_SNAPSHOT_NOTICE, normalize_model_turn
 
 
@@ -86,7 +87,7 @@ def test_exact_reconstruction_preserves_unique_old_state_and_all_dialogue():
     ]
     before = deepcopy(messages)
     expected = expand_shared(before)
-    share_mastery_history(messages, len(messages))
+    ExplanationReplay.share_mastery_history(messages, len(messages))
     assert expand_shared(messages) == expected
     assert len(json.dumps(messages)) < len(json.dumps(before)) * 0.65
     assert [m for m in messages if m["role"] != "tool"] == [
@@ -103,7 +104,7 @@ def test_appending_repeated_state_preserves_the_projected_request_prefix() -> No
     for index in range(5):
         messages.extend(exchange(f"status{index}", "mastery_status", {"map": large_state()}))
         projected = deepcopy(messages)
-        share_mastery_history(projected, len(projected))
+        ExplanationReplay.share_mastery_history(projected, len(projected))
         assert json.dumps(projected[: len(previous)], ensure_ascii=False) == json.dumps(
             previous, ensure_ascii=False
         )
@@ -116,14 +117,14 @@ def test_adding_a_current_snapshot_preserves_the_projected_history_prefix() -> N
     payload = {"path_id": "p", "map": large_state()}
     history = exchange("old", "mastery_status", payload)
     previous = deepcopy(history)
-    share_mastery_history(previous, len(previous))
+    ExplanationReplay.share_mastery_history(previous, len(previous))
     snapshot = {
         "role": "user",
         "content": _MASTERY_SNAPSHOT_NOTICE + json.dumps(payload),
         "_context_snapshot": "mastery_status_snapshot",
     }
     projected = deepcopy([*history, snapshot])
-    share_mastery_history(projected, len(history))
+    ExplanationReplay.share_mastery_history(projected, len(history))
     assert projected[: len(history)] == previous
     assert projected[-1] == snapshot
     assert expand_shared(projected) == expand_shared([*history, snapshot])
@@ -145,7 +146,7 @@ def test_current_snapshot_and_current_tool_results_are_full_anchors_only():
         *exchange("current", "mastery_status", payload),
     ]
     original = deepcopy(messages)
-    share_mastery_history(messages, boundary)
+    ExplanationReplay.share_mastery_history(messages, boundary)
     assert messages[boundary:] == original[boundary:]
     assert expand_shared(messages) == expand_shared(original)
     assert messages[1] == original[1]
@@ -162,7 +163,7 @@ def test_sources_grades_answers_unknown_fields_and_tools_are_not_projected():
         *exchange("state2", "mastery_status", evidence),
     ]
     original = deepcopy(messages)
-    share_mastery_history(messages, len(messages))
+    ExplanationReplay.share_mastery_history(messages, len(messages))
     assert messages[:6] == original[:6]
     assert json.loads(messages[7]["content"])["source_quotes"] == evidence["source_quotes"]
 
@@ -175,7 +176,7 @@ def test_ambiguous_call_ids_and_malformed_state_are_left_untouched():
     ]
     messages[-1]["content"] = '{"map": malformed}'
     original = deepcopy(messages)
-    share_mastery_history(messages, len(messages))
+    ExplanationReplay.share_mastery_history(messages, len(messages))
     assert messages == original
 
 
@@ -183,11 +184,11 @@ def test_no_reference_chains_and_json_pointer_special_keys():
     payload = {"map": {"a/b~c": large_state()}}
     messages = [m for i in range(4) for m in exchange(f"s{i}", "mastery_status", payload)]
     original = deepcopy(messages)
-    share_mastery_history(messages, len(messages))
+    ExplanationReplay.share_mastery_history(messages, len(messages))
     assert expand_shared(messages) == expand_shared(original)
     assert messages[1] == original[1]
     once = deepcopy(messages)
-    share_mastery_history(messages, len(messages))
+    ExplanationReplay.share_mastery_history(messages, len(messages))
     assert messages == once
 
 
@@ -197,7 +198,7 @@ def test_similar_but_different_values_are_not_merged():
         *exchange("b", "mastery_profile", {"learner_profile": {"difficulty": "B" * 900}}),
     ]
     original = deepcopy(messages)
-    share_mastery_history(messages, len(messages))
+    ExplanationReplay.share_mastery_history(messages, len(messages))
     assert messages == original
 
 
@@ -209,7 +210,7 @@ def test_json_pointer_escaping_resolves_partial_sharing():
         "second", "mastery_status", second
     )
     original = deepcopy(messages)
-    share_mastery_history(messages, len(messages))
+    ExplanationReplay.share_mastery_history(messages, len(messages))
     assert "/map/a~1b~0c" in messages[3]["content"]
     assert expand_shared(messages) == expand_shared(original)
 

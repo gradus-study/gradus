@@ -677,7 +677,7 @@ class CourseBindingService:
         binding and moves path membership. The session preference makes the new row open in study
         mode, so the chat page restores it as a learning conversation rather than an ordinary one.
         """
-        from deeptutor.capabilities.mastery.mode import REVIEW, STUDY
+        from deeptutor.learning.session_mode import REVIEW, STUDY
 
         requested = str(mode or STUDY).strip().lower()
         if requested not in (STUDY, REVIEW):

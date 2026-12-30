@@ -20,13 +20,13 @@ from deeptutor.agents._shared.tool_composition import (
     compose_enabled_tools,
 )
 from deeptutor.capabilities.mastery.loop import MasteryLoopCapability
-from deeptutor.capabilities.mastery.mode import OUTLINE, REVIEW, STUDY, tool_is_allowed
 from deeptutor.core.errors import AccessError
 from deeptutor.knowledge.toc import (
     BOOK_TOC_MAX_ROWS,
     BOOK_TOC_MAX_TITLE_CHARS,
     BookTocRenderer,
 )
+from deeptutor.learning.session_mode import OUTLINE, REVIEW, STUDY, SessionMode
 from deeptutor.multi_user import knowledge_access
 from deeptutor.multi_user.knowledge_access import KbDocumentToc
 from deeptutor.tools.builtin import (
@@ -133,9 +133,9 @@ class TestRegistrationAndMounting:
 
 class TestModeGate:
     def test_only_outline_owns_it(self) -> None:
-        assert tool_is_allowed("book_toc", OUTLINE)
-        assert not tool_is_allowed("book_toc", STUDY)
-        assert not tool_is_allowed("book_toc", REVIEW)
+        assert SessionMode.tool_is_allowed("book_toc", OUTLINE)
+        assert not SessionMode.tool_is_allowed("book_toc", STUDY)
+        assert not SessionMode.tool_is_allowed("book_toc", REVIEW)
 
     @pytest.mark.asyncio
     async def test_study_mode_is_refused_before_any_read(

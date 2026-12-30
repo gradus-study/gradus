@@ -23,7 +23,7 @@ import pytest
 from deeptutor.adapters.tm_service.capability import TmMasteryCapability
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
 from deeptutor.adapters.tm_service.turn_attachments import collect_turn_attachments
-from deeptutor.capabilities.mastery.memory import MasteryContextBuilder
+from deeptutor.learning.explanation_memory import MasteryContextBuilder
 from deeptutor.runtime.orchestrator import ChatOrchestrator
 from deeptutor.services.path_service import PathService
 from deeptutor.services.rag import (
