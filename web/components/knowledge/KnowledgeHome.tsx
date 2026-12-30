@@ -113,8 +113,10 @@ export default function KnowledgeHome({
 
   const kbCountByProvider = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const kb of kbs)
-      counts[kbProvider(kb)] = (counts[kbProvider(kb)] ?? 0) + 1;
+    for (const kb of kbs) {
+      const provider = kbProvider(kb);
+      if (provider) counts[provider] = (counts[provider] ?? 0) + 1;
+    }
     return counts;
   }, [kbs]);
 
@@ -361,6 +363,7 @@ export default function KnowledgeHome({
               <div className={pageGridClass(2)}>
                 {filteredKbs.map((kb) => {
                   const docs = kbDocCount(kb);
+                  const provider = kbProvider(kb);
                   // React identity follows the qualified id, never a display
                   // name that a translation or rename can repeat.
                   return (
@@ -373,7 +376,7 @@ export default function KnowledgeHome({
                       <div className="flex items-start gap-3">
                         <KnowledgeEngineIcon
                           engine={knowledgeSourceIconId({
-                            provider: kbProvider(kb),
+                            provider,
                             type: kb.metadata?.type,
                           })}
                           size={32}
@@ -393,9 +396,18 @@ export default function KnowledgeHome({
                           </div>
                           {kb.assigned && kb.provenance_label && <p className="mt-1 truncate text-xs text-[var(--muted-foreground)]">{kb.provenance_label}</p>}
                           <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
-                            <span className="rounded-full border border-[var(--border)] px-1.5 py-0.5">
-                              {providerName(kbProvider(kb))}
-                            </span>
+                            {provider ? (
+                              <span className="rounded-full border border-[var(--border)] px-1.5 py-0.5">
+                                {providerName(provider)}
+                              </span>
+                            ) : (
+                              <span
+                                role="alert"
+                                className="rounded-full border border-destructive/40 bg-destructive-surface px-1.5 py-0.5 text-destructive-surface-foreground"
+                              >
+                                {t("Missing retrieval engine")}
+                              </span>
+                            )}
                             {docs !== null && (
                               <span>
                                 {docs} {t("docs")}

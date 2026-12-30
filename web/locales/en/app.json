@@ -780,6 +780,7 @@
   "Create your first knowledge base": "Create your first knowledge base",
   "Read-only metadata. Use the actions below to manage this KB.": "Read-only metadata. Use the actions below to manage this KB.",
   "RAG provider": "RAG provider",
+  "Missing retrieval engine": "Missing retrieval engine",
   "On-disk path": "On-disk path",
   "Default knowledge base": "Default knowledge base",
   "Currently default": "Currently default",

@@ -102,7 +102,19 @@ test("kbCanReindex supports recovery and changing a healthy KB's model", () => {
     kbCanReindex(kb({ statistics: { raw_documents: 1, active_match: true } })),
     false,
   );
-  assert.equal(kbProvider(kb({})), "library_search");
+  assert.equal(kbProvider(kb({})), null);
+  assert.equal(
+    kbProvider(kb({ statistics: { rag_provider: "   " } })),
+    null,
+  );
+  assert.equal(
+    kbProvider(kb({ statistics: { rag_provider: "library_search" } })),
+    "library_search",
+  );
+  assert.equal(
+    kbProvider(kb({ metadata: { rag_provider: "ima" } })),
+    "ima",
+  );
 });
 
 test("resolveKnowledgeIndexFailure keeps the backend code, message and retry flag", () => {

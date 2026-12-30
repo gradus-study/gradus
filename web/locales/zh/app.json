@@ -884,6 +884,7 @@
   "Create your first knowledge base": "创建你的第一个知识库",
   "Read-only metadata. Use the actions below to manage this KB.": "只读元数据。使用下方操作来管理此知识库。",
   "RAG provider": "RAG 提供方",
+  "Missing retrieval engine": "缺少检索引擎信息",
   "On-disk path": "磁盘路径",
   "Default knowledge base": "默认知识库",
   "Currently default": "当前默认",

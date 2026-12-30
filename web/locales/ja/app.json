@@ -719,6 +719,7 @@
   "Create your first knowledge base": "最初のナレッジベースを作成",
   "Read-only metadata. Use the actions below to manage this KB.": "読み取り専用のメタデータです。このナレッジベースの管理には、以下の操作を使用してください。",
   "RAG provider": "RAG プロバイダー",
+  "Missing retrieval engine": "検索エンジン情報がありません",
   "On-disk path": "ディスク上のパス",
   "Default knowledge base": "デフォルトのナレッジベース",
   "Currently default": "現在のデフォルト",

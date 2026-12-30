@@ -17,6 +17,7 @@ import {
   formatKnowledgeTimestamp,
   kbCanReindex,
   kbNeedsReindex,
+  kbProvider,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
   type IndexVersion,
@@ -38,7 +39,8 @@ export default function KbIndexVersionsSection({
 }: KbIndexVersionsSectionProps) {
   const { t } = useTranslation();
   const [submitting, setSubmitting] = useState(false);
-  const provider = kb.statistics?.rag_provider || "library_search";
+  const provider = kbProvider(kb);
+  const missingProvider = provider === null;
   const modelIndependentProvider = !providerUsesEmbeddingMetadata(provider);
   const versions = kb.statistics?.index_versions ?? [];
   const activeSig = modelIndependentProvider
@@ -61,7 +63,7 @@ export default function KbIndexVersionsSection({
     }
   };
 
-  const showReindexCta = kbCanReindex(kb);
+  const showReindexCta = !missingProvider && kbCanReindex(kb);
 
   return (
     <div className="space-y-4">
@@ -124,6 +126,14 @@ export default function KbIndexVersionsSection({
         )}
       </div>
 
+      {missingProvider && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive-surface px-3 py-2 text-[12px] text-destructive-surface-foreground"
+        >
+          {t("Missing retrieval engine")}
+        </div>
+      )}
       {isError && <KbIndexFailureBanner kb={kb} />}
       {kb.metadata?.embedding_status === "missing" && (
         <p

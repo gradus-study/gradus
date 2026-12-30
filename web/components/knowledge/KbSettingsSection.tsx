@@ -21,6 +21,7 @@ import {
   formatKnowledgeTimestamp,
   isDefaultShareableKb,
   isMarginNoteKb,
+  kbProvider,
   providerUsesEmbeddingMetadata,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
@@ -126,11 +127,10 @@ export default function KbSettingsSection({
   // a name rather than a folder that exists — reporting the ordinary fields
   // described a pipeline and a directory it never has.
   const isMarginNote = isMarginNoteKb(kb);
-  const provider = isMarginNote
-    ? t("MarginNote 4")
-    : kb.statistics?.rag_provider || "library_search";
+  const resolvedProvider = kbProvider(kb);
+  const providerLabel = isMarginNote ? t("MarginNote 4") : resolvedProvider;
   const modelIndependentProvider =
-    isMarginNote || !providerUsesEmbeddingMetadata(provider);
+    isMarginNote || !providerUsesEmbeddingMetadata(resolvedProvider);
   const embeddingLabel = meta.embedding_model
     ? typeof meta.embedding_dim === "number"
       ? `${meta.embedding_model} · ${meta.embedding_dim}${t("d")}`
@@ -153,7 +153,16 @@ export default function KbSettingsSection({
         </div>
 
         <dl className="grid gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 sm:grid-cols-2">
-          <Field label={t("RAG provider")}>{provider}</Field>
+          <Field label={t("RAG provider")}>
+            {providerLabel ?? (
+              <span
+                role="alert"
+                className="text-destructive-surface-foreground"
+              >
+                {t("Missing retrieval engine")}
+              </span>
+            )}
+          </Field>
           {!modelIndependentProvider && (
             <Field label={t("Embedding")}>{embeddingLabel}</Field>
           )}

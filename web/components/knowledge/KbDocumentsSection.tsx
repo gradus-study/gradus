@@ -9,6 +9,7 @@ import { type KnowledgeUploadPolicy } from "@/features/knowledge/model/types";
 import {
   kbCanUploadDocuments,
   kbNeedsReindex,
+  kbProvider,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
   uploadPolicyForProvider,
@@ -79,8 +80,8 @@ export default function KbDocumentsSection({
   const needsReindex = kbNeedsReindex(kb);
   const status = resolveKbStatus(kb);
   const isError = status === "error";
-  const provider =
-    kb.statistics?.rag_provider || kb.metadata?.rag_provider || "library_search";
+  const provider = kbProvider(kb);
+  const missingProvider = provider === null;
   const policyForProvider = uploadPolicyForProvider(uploadPolicy, provider);
   const isUploadingHere =
     (task?.kind === "upload" || task?.kind === "sync") && task.executing;
@@ -92,9 +93,9 @@ export default function KbDocumentsSection({
   // (Files tab) and upload replacements here, instead of being forced to
   // delete and rebuild the whole base. Uploads stay open unless a rebuild is
   // actively running; legacy/transition states remain genuinely blocked.
-  const canUpload = kbCanUploadDocuments(kb, isIndexingHere);
+  const canUpload = !missingProvider && kbCanUploadDocuments(kb, isIndexingHere);
 
-  const blockedReason = canUpload
+  const blockedReason = missingProvider || canUpload
     ? null
     : needsReindex
       ? t(
@@ -159,6 +160,15 @@ export default function KbDocumentsSection({
           )}
         </p>
       </div>
+
+      {missingProvider && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive-surface px-3 py-2 text-[12px] text-destructive-surface-foreground"
+        >
+          {t("Missing retrieval engine")}
+        </div>
+      )}
 
       {blockedReason && (
         <div className="rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-[12px] text-warning-foreground">

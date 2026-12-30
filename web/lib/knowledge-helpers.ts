@@ -18,7 +18,7 @@ export const DEFAULT_UPLOAD_POLICY: KnowledgeUploadPolicy = {
 
 export function uploadPolicyForProvider(
   policy: KnowledgeUploadPolicy,
-  provider?: string,
+  provider?: string | null,
 ): KnowledgeUploadPolicy {
   return policy;
 }
@@ -140,8 +140,9 @@ export interface KnowledgeBase {
 export type ProviderConnectionStatus =
   "ready" | "needs_key" | "needs_setup" | "unavailable";
 
-export const providerUsesEmbeddingMetadata = (provider?: string): boolean =>
-  Boolean(provider);
+export const providerUsesEmbeddingMetadata = (
+  provider?: string | null,
+): boolean => Boolean(provider);
 
 export const providerConnectionStatus = (provider: {
   id: string;
@@ -312,16 +313,15 @@ export const kbDetailSections = (kb: KnowledgeBase): KbDetailSection[] =>
 export const kbSupportsLinkedFolders = (kb: KnowledgeBase): boolean =>
   !isMarginNoteKb(kb) && !kb.metadata?.type;
 
-/** The retrieval engine a KB is bound to. Connected vaults badge by source. */
-export const kbProvider = (kb: KnowledgeBase): string => {
+/** The retrieval engine a KB is bound to, or null when missing. Connected vaults badge by source. */
+export const kbProvider = (kb: KnowledgeBase): string | null => {
   if (kb.metadata?.type === "obsidian") return "obsidian";
   if (isMarginNoteKb(kb)) return MARGINNOTE4_KB_TYPE;
   if (kb.metadata?.type === "kiwix") return "kiwix";
-  return (
-    (kb.statistics?.rag_provider as string | undefined) ||
-    (kb.metadata?.rag_provider as string | undefined) ||
-    "library_search"
-  );
+  const provider =
+    kb.statistics?.rag_provider?.trim() ||
+    kb.metadata?.rag_provider?.trim();
+  return provider || null;
 };
 
 /** Source-document count for a KB, or null when unknown. */
