@@ -4585,6 +4585,8 @@
   "Exercise extraction rules": "Exercise extraction rules",
   "Works out how a registered question book prints its exercises, once per book.": "Works out how a registered question book prints its exercises, once per book.",
   "Learning objective conditions": "Learning objective conditions",
+  "Off-course knowledge points": "Off-course knowledge points",
+  "Identifies the knowledge point learned outside the course outline.": "Identifies the knowledge point learned outside the course outline.",
   "Writes the checkable conditions for a knowledge point the first time it is taught.": "Writes the checkable conditions for a knowledge point the first time it is taught.",
   "Condition review": "Condition review",
   "Looks for conditions two different answers could both meet, and sends them back to be rewritten.": "Looks for conditions two different answers could both meet, and sends them back to be rewritten.",
