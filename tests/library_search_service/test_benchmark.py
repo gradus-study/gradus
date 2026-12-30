@@ -204,6 +204,42 @@ def test_cli_concurrency_check_rejects_disabled_vectors(
         )
 
 
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (["--repeats", "0"], "--repeats must be positive"),
+        (
+            ["--concurrency-check", "--concurrency", "1"],
+            "--concurrency-check requires --concurrency >= 2",
+        ),
+        (
+            ["--concurrency-check", "--thread-sweep", "2:1"],
+            "--concurrency-check uses the fixed --thread-sweep 4:1",
+        ),
+        (
+            ["--concurrency-check", "--thread-sweep", "4:1", "--check-rounds", "0"],
+            "--check-rounds must be positive",
+        ),
+        (
+            [
+                "--concurrency-check",
+                "--thread-sweep",
+                "4:1",
+                "--concurrency-threshold-ms",
+                "0",
+            ],
+            "--concurrency-threshold-ms must be positive",
+        ),
+        (["--inline-faiss"], "--inline-faiss requires --concurrency-check"),
+    ],
+)
+def test_cli_rejects_invalid_concurrency_check_parameters(
+    options: list[str], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        benchmark.main(["--passages", "16", *options])
+
+
 def test_timing_runner_applies_strip_stopwords_during_warmup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
