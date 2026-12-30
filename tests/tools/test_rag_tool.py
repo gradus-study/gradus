@@ -10,6 +10,7 @@ from deeptutor.services.rag.factory import (
     get_pipeline,
     list_pipelines,
     normalize_provider_name,
+    resolve_provider_name,
 )
 from deeptutor.tools.rag_tool import (
     RAGService,
@@ -19,7 +20,7 @@ from deeptutor.tools.rag_tool import (
 
 
 class TestNormalizeProviderName:
-    """Unknown or empty names resolve to the default."""
+    """Persisted-config helper falls back to default for empty or unknown names."""
 
     @pytest.mark.parametrize(
         "value",
@@ -29,13 +30,34 @@ class TestNormalizeProviderName:
             "  ",
             "library_search",
             "LibrarySearch",
-            "raganything",
-            "raganything_docling",
+            "no_such_engine",
             "totally_unknown_xyz",
         ],
     )
     def test_collapses_to_default(self, value) -> None:
         assert normalize_provider_name(value) == DEFAULT_PROVIDER
+
+
+class TestResolveProviderName:
+    """Strict input resolver normalizes case/whitespace and rejects unknown names."""
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("library_search", "library_search"),
+            ("  LIBRARY_SEARCH  ", "library_search"),
+            ("LightRAG-Server", "lightrag-server"),
+            ("WeKnora", "weknora"),
+        ],
+    )
+    def test_normalizes_known_provider(self, raw: str, expected: str) -> None:
+        assert resolve_provider_name(raw) == expected
+
+    @pytest.mark.parametrize("raw", [None, "", "   ", "LibrarySearch", "no_such_engine"])
+    def test_rejects_unknown_or_empty_provider(self, raw) -> None:
+        with pytest.raises(ValueError, match="Unknown RAG provider") as exc_info:
+            resolve_provider_name(raw)
+        assert "library_search" in str(exc_info.value)
 
 
 class TestPipelineFactory:
@@ -57,15 +79,11 @@ class TestPipelineFactory:
             pytest.skip(f"LibrarySearch optional dependency missing: {exc}")
         assert first is second
 
-    def test_get_pipeline_collapses_unknown_to_default_singleton(self) -> None:
-        """Unknown / legacy provider names resolve to the default pipeline."""
-        try:
-            a = get_pipeline("library_search")
-            b = get_pipeline("raganything")  # legacy string → default
-            c = get_pipeline("nonexistent_xyz")
-        except (ValueError, ImportError) as exc:
-            pytest.skip(f"LibrarySearch optional dependency missing: {exc}")
-        assert a is b is c
+    def test_get_pipeline_rejects_unknown_provider(self) -> None:
+        """Unknown provider names raise ValueError listing available engines."""
+        with pytest.raises(ValueError, match="Unknown RAG provider") as exc_info:
+            get_pipeline("no_such_engine")
+        assert "library_search" in str(exc_info.value)
 
     def test_get_pipeline_dispatches_known_provider(self) -> None:
         """A real provider name builds its own pipeline (not the default)."""
@@ -83,10 +101,20 @@ class TestRAGServiceClassHelpers:
             "weknora",
         }
 
-    def test_get_current_provider_collapses_unknown_env(
+    def test_get_current_provider_rejects_unknown_env(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("RAG_PROVIDER", "raganything")  # unknown → default
+        monkeypatch.setenv("RAG_PROVIDER", "no_such_engine")
+        with pytest.raises(ValueError, match="Unknown RAG provider") as exc_info:
+            get_current_provider()
+        assert "library_search" in str(exc_info.value)
+
+    def test_get_current_provider_normalizes_env_and_defaults_when_unset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("RAG_PROVIDER", "  LightRAG-Server  ")
+        assert get_current_provider() == "lightrag-server"
+        monkeypatch.setenv("RAG_PROVIDER", "   ")
         assert get_current_provider() == DEFAULT_PROVIDER
         monkeypatch.delenv("RAG_PROVIDER", raising=False)
         assert get_current_provider() == DEFAULT_PROVIDER
