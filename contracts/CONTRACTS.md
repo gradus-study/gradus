@@ -417,6 +417,8 @@
 
 `tm.learning_event.v5`。讲解只报告这轮发生了什么，记不记、怎么算进度由学务决定；这些事件不改变掌握程度。
 
+没挂课程的对话，课外的一轮也报，`course_id` 为 `null`。
+
 信封里的 `session_id`、`turn_id` 和 `course_id` 由学务核对，对不上就整批不收。每轮最多 64 个。单个事件不对就丢掉那个，多余的字段去掉，都计数。
 
 **现在实际发出的只有 `turn_focus`。** `move_executed`、`validator_result`、`hint_given` 和 `notation_introduced` 的格式还在，后端也照收，但讲解不再发。
