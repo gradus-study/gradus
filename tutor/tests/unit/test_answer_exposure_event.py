@@ -14,7 +14,7 @@ def _relay() -> LearningEventRelay:
     turn = TurnRequest.model_validate({
         "schema_version": "tm.turn_request.v9", "handoff_allowed": False, "attachments": [], "earlier_turns": [], "style_card": {"description": "", "example": ""},
         "session_id": "s", "turn_id": "t", "user": {"id": "u"}, "messages": [{"role": "user", "content": "x"}],
-        "metadata": {"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v4"}, "course_id": "c"}}})
+        "metadata": {"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v5"}, "course_id": "c"}}})
     return LearningEventRelay(turn)
 
 

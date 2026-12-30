@@ -1310,9 +1310,11 @@ class _TeachingOperations:
         from deeptutor.learning.condition_store import ConditionRecordStore
         from deeptutor.learning.learning_data import apply_turn_focus
         from deeptutor.learning.objective_conditions import ObjectiveConditions
+        from deeptutor.learning.trait_store import TraitPendingTurns
 
         taught_points: dict[str, str | None] = {}
         off_course_path = ""
+        trait_pending = False
         with self._write() as conn:
             if (request.user_id, request.workspace_id) != (
                 self.scope.user_id,
@@ -1479,7 +1481,7 @@ class _TeachingOperations:
                     payload = json.loads(row["payload_json"] or "{}")
                     if (
                         ObjectiveConditions.enabled()
-                        and row["schema"] == "tm.learning_event.v4"
+                        and row["schema"] == "tm.learning_event.v5"
                         and row["kp_id"] is None
                         and payload["points"] == []
                         and payload["navigation"] == "none"
@@ -1499,6 +1501,16 @@ class _TeachingOperations:
                             source_path_id=keys.path_id,
                             path_id=hidden_path,
                             now=now,
+                        )
+                        trait_pending |= TraitPendingTurns(
+                            self._database, user_id=request.user_id
+                        ).enqueue_in(
+                            conn,
+                            session_id=keys.session_id,
+                            turn_id=request.turn_id,
+                            turn_at=request.occurred_at
+                            if request.occurred_at is not None
+                            else float(message_row["created_at"]),
                         )
                     outline = self.outline_kp_ids(conn, keys.path_id) or frozenset()
                     changed = False
@@ -1579,6 +1591,14 @@ class _TeachingOperations:
                     turn_at=occurred,
                     points=taught_points,
                 )
+                trait_pending |= TraitPendingTurns(
+                    self._database, user_id=request.user_id
+                ).enqueue_in(
+                    conn,
+                    session_id=keys.session_id,
+                    turn_id=request.turn_id,
+                    turn_at=occurred,
+                )
             result = IngestResult(
                 status=status, events_count=written, rejected_count=rejected, error=error
             )
@@ -1596,6 +1616,19 @@ class _TeachingOperations:
                 )
         except Exception:
             logger.warning("Could not schedule learning objective conditions", exc_info=True)
+        try:
+            from deeptutor.learning.trait_summary_jobs import TraitSummaryJobs
+
+            if trait_pending and ObjectiveConditions.enabled():
+                ConditionJobs.shared().submit(
+                    self._root,
+                    f"trait:{request.user_id}",
+                    lambda: TraitSummaryJobs(self._database).drain(
+                        request.user_id, keys.session_id
+                    ),
+                )
+        except Exception:
+            logger.warning("Could not schedule learning trait summary", exc_info=True)
         return result
 
     async def _drain_learning_jobs(self, path_id: str, off_course_path: str) -> None:
@@ -2067,6 +2100,7 @@ class _TeachingOperations:
                 (cls.DELETED_BY, target, session_id)
             )
         from deeptutor.learning.condition_store import ConditionRecordStore
+        from deeptutor.learning.trait_store import TraitStore
 
         ConditionRecordStore.delete_turns_in(
             conn,
@@ -2074,6 +2108,9 @@ class _TeachingOperations:
             workspace_id=workspace_id,
             session_id=session_id,
             turn_ids=targets,
+        )
+        TraitStore.delete_turns_in(
+            conn, user_id=user_id, session_id=session_id, turn_ids=targets
         )
         cls.supersede_turns(
             conn, session_id=session_id, turn_ids=targets, by_turn_id=cls.DELETED_BY
@@ -2902,6 +2939,7 @@ class _PathOperations:
                     user_id, workspace_id, session_id
                 )
                 from deeptutor.learning.condition_store import ConditionRecordStore
+                from deeptutor.learning.trait_store import TraitStore
 
                 ConditionRecordStore.delete_session_in(
                     conn,
@@ -2909,6 +2947,7 @@ class _PathOperations:
                     workspace_id=workspace_id,
                     session_id=session_id,
                 )
+                TraitStore.delete_session_in(conn, user_id=user_id, session_id=session_id)
                 revoke_turn_focus(
                     conn,
                     session_id=session_id,

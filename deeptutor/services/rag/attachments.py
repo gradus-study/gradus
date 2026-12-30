@@ -1193,6 +1193,9 @@ def attachment_search_state(
 
 def _passage_documents(session_id: str, attachment_ids: Collection[str] | None) -> dict[str, str]:
     """Resolve conversation files to their current labels, including saved materials."""
+    from deeptutor.services.rag.attachment_catalog import conversation_documents
+    from deeptutor.services.rag.library_search_client import from_env
+
     with _database() as db:
         rows = db.execute(
             "SELECT attachment_id, json_extract(snapshot, '$.state')='parsed' "
@@ -1201,10 +1204,39 @@ def _passage_documents(session_id: str, attachment_ids: Collection[str] | None) 
             f"AND {_AMONG.format(column='attachment_id')} ORDER BY rowid DESC",
             (session_id, _json_ids(attachment_ids)),
         ).fetchall()
+    parsed_ids = {aid for aid, parsed in rows if parsed}
+    documents = [
+        document
+        for document in conversation_documents(session_id)
+        if attachment_ids is None or document["document_id"] in attachment_ids
+    ]
+
+    async def indexed_saved_ids() -> set[str]:
+        client = from_env()
+        candidates = [
+            document
+            for document in documents
+            if document["saved_reference"] and document["document_id"] not in parsed_ids
+        ]
+        indexed = await asyncio.gather(
+            *(
+                client.contains_document(document["library_id"], document["document_id"])
+                for document in candidates
+            )
+        )
+        return {
+            document["document_id"]
+            for document, present in zip(candidates, indexed, strict=True)
+            if present
+        }
+
+    saved_ids = (
+        _run_async(indexed_saved_ids) if any(d["saved_reference"] for d in documents) else set()
+    )
     return {
-        aid: document["library_id"]
-        for aid, parsed in rows
-        if (document := owned_document(session_id, aid)) and (parsed or document["saved_reference"])
+        document["document_id"]: document["library_id"]
+        for document in documents
+        if document["document_id"] in parsed_ids or document["document_id"] in saved_ids
     }
 
 
@@ -1297,7 +1329,7 @@ def search_attachment_chunks(
         lambda: from_env().search(
             {
                 "schema_version": "lib.search.v2",
-                "library_ids": list(dict.fromkeys([label, *documents.values()])),
+                "library_ids": list(dict.fromkeys(documents.values())),
                 "required_document_keys": sorted(documents),
                 "exclude_chunk_ids": list(exclude_chunk_ids),
                 "exclude_content_hashes": list(exclude_hashes),

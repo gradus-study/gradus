@@ -258,6 +258,29 @@ def saved_document(document_id: str) -> dict | None:
         return dict(row) if row else None
 
 
+def conversation_documents(session_id: str) -> list[dict]:
+    """List this conversation's owned documents, including ones moved to 我的资料 (own materials).
+
+    The evidence catalog, not message history, records membership. Saved documents whose
+    originals have since been deleted no longer belong to the searchable conversation.
+    """
+    with catalog() as db:
+        ids = db.execute(
+            "SELECT document_id FROM documents WHERE owner_id=? AND session_id=? "
+            "AND workspace_id=? ORDER BY rowid DESC",
+            (current_principal().user_id, session_id, current_workspace_id()),
+        ).fetchall()
+        return [
+            row
+            for (document_id,) in ids
+            if (row := owned_document(session_id, document_id))
+            and (
+                not row["saved_reference"]
+                or resolve_attachment_original(session_id, document_id, row["filename"]) is not None
+            )
+        ]
+
+
 def claim_uploads(
     uploads: UnsentUploads,
     session_id: str,

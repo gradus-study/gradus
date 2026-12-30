@@ -137,7 +137,7 @@ def test_unconfigured_adapter_payload_has_no_retrieval_fields(monkeypatch) -> No
                 "workspace_id": "",
                 "superseded_turn_id": "",
                 # The in-stream learning_event declaration.
-                "learning_ingest": {"schema": "tm.learning_event.v4"},
+                "learning_ingest": {"schema": "tm.learning_event.v5"},
                 "citation_sources": True,
             },
         },

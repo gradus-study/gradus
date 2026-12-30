@@ -1,4 +1,4 @@
-"""turn_focus over the service wire: who gets one, what identifies it, and which turns report none."""
+"""turn_focus over the service wire, with and without a bound course."""
 
 from __future__ import annotations
 
@@ -20,7 +20,9 @@ PIPE_FOCUS_EVENT = {
 }
 
 
-def _turn(rig: H.Rig, course=None, *, content: str = H.UNBOUND_TEXT, snapshot: bool = True, **ingest) -> list:
+def _turn(rig: H.Rig, course="bound", *, content: str = H.UNBOUND_TEXT, snapshot: bool = True, **ingest) -> list:
+    if course == "bound":
+        course = H.course_block("bound")
     return L.run(rig, content=content, tm_params=None, deeptutor=L.ingest_block(course, snapshot=snapshot, **ingest))
 
 
@@ -37,15 +39,21 @@ def test_delivered_turn_emits_one_turn_focus_last_before_done(make_rig) -> None:
     assert L.schema_errors(L.LEARNING_SCHEMA, "event", focus) == []
     assert L.schema_errors(L.STREAM_SCHEMA, "event", {"type": "learning_event", "data": focus}) == []
     assert isinstance(focus.pop("created_at"), (int, float))
-    assert focus == {"schema": "tm.learning_event.v4", "session_id": "p302-session", "turn_id": "turn-1",
+    assert focus == {"schema": "tm.learning_event.v5", "session_id": "p302-session", "turn_id": "turn-1",
                      "course_id": H.CID_LINEAR, "seq": 0, "move_vocab_version": MOVE_VOCAB_VERSION,
                      **PIPE_FOCUS_EVENT}
 
 
 @pytest.mark.parametrize("course", ["pending", None])
-def test_course_id_is_empty_without_a_bound_course(make_rig, course) -> None:
-    (focus,) = _lines(_turn(make_rig(), course and H.course_block(course)))
-    assert focus["course_id"] == ""
+def test_without_a_bound_course_reports_an_empty_focus_with_null_course_id(make_rig, course) -> None:
+    """A pending or absent course reports the delivered turn without claiming any course point."""
+    events = _turn(make_rig(), course and H.course_block(course), snapshot=False)
+    (focus,) = _lines(events)
+    assert H.content_text(events)
+    assert focus["course_id"] is None and focus["kp_id"] is None
+    assert focus["payload"] == {"points": [], "navigation": "none"}
+    assert L.schema_errors(L.LEARNING_SCHEMA, "event", focus) == []
+    assert L.schema_errors(L.STREAM_SCHEMA, "event", {"type": "learning_event", "data": focus}) == []
 
 
 def test_identical_requests_yield_identical_events_apart_from_the_timestamp(make_rig) -> None:
@@ -53,9 +61,17 @@ def test_identical_requests_yield_identical_events_apart_from_the_timestamp(make
     assert first == second and len(first) == 1
 
 
-def test_turn_without_snapshot_emits_no_turn_focus(make_rig) -> None:
-    events = _turn(make_rig(), snapshot=False)
-    assert L.learning_events(events) == [] and H.content_text(events)
+@pytest.mark.parametrize("course", ["bound", None])
+def test_turn_without_snapshot_emits_empty_focus_and_preserves_course_identity(make_rig, course) -> None:
+    """Missing course points produce an empty report, not a missing turn or a lost course binding."""
+    events = _turn(make_rig(), course, snapshot=False)
+    (focus,) = _lines(events)
+    assert H.content_text(events)
+    assert [e["type"] for e in events][-2:] == ["learning_event", "done"]
+    assert focus["course_id"] == (H.CID_LINEAR if course == "bound" else None)
+    assert focus["kp_id"] is None
+    assert focus["payload"] == {"points": [], "navigation": "none"}
+    assert L.schema_errors(L.LEARNING_SCHEMA, "event", focus) == []
 
 
 def test_only_a_declared_receiver_with_the_valve_on_gets_the_event(make_rig) -> None:
@@ -65,7 +81,8 @@ def test_only_a_declared_receiver_with_the_valve_on_gets_the_event(make_rig) -> 
     control = _turn(make_rig("control"))
     assert len(L.learning_events(control)) == 1 and H.content_text(control)
 
-    other = {**L.ingest_block(None, snapshot=True), "learning_ingest": {"schema": "tm.learning_event.v0"}}
+    other = {**L.ingest_block(H.course_block("bound"), snapshot=True),
+             "learning_ingest": {"schema": "tm.learning_event.v0"}}
     silent = {
         "undeclared": _turn(make_rig("undeclared"), declared=False),
         "other_schema": L.run(make_rig("other"), content=H.UNBOUND_TEXT, tm_params=None, deeptutor=other),
@@ -81,6 +98,7 @@ def test_off_syllabus_focus_keeps_the_null_kp_on_the_wire(make_rig, monkeypatch)
     """An explicit empty planner report reaches the receiver as kp_id null and points []."""
     monkeypatch.setattr(dialogue_tool_protocol, "FOCUS", {"points": [], "navigation": "stay"})
     (focus,) = _lines(_turn(make_rig()))
+    assert focus["course_id"] == H.CID_LINEAR
     assert focus["kp_id"] is None
     assert focus["payload"] == {"points": [], "navigation": "none"}
     assert L.schema_errors(L.LEARNING_SCHEMA, "event", focus) == []

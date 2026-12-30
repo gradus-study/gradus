@@ -264,7 +264,7 @@ async def test_cross_course_case_2_ending_a_point_moves_only_its_course(env: Cou
             candidate_kp_ids=frozenset({"a-kp1"}),
             events=[
                 {
-                    "schema": "tm.learning_event.v4",
+                    "schema": "tm.learning_event.v5",
                     "session_id": a.session_id,
                     "turn_id": end.turn_id,
                     "course_id": algebra["course_id"],
