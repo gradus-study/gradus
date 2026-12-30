@@ -186,6 +186,20 @@ class TestRuleExecution:
         assert [p.answer for p in second.problems] == ["SYNTH-A2-1", "SYNTH-A2-2"]
         assert (first.status, second.status, third.status) == ("ok", "ok", "no_exercises")
 
+    def test_answer_labels_are_removed_before_storing_answers(self):
+        runs = _run(
+            answers={
+                0: "# 第1章\n1. 参考答案：SYNTH-A1-1\n2. 解答：SYNTH-A1-2\n3. 答：SYNTH-A1-3",
+                1: "# 第2章\n1. 解析：SYNTH-A2-1\n2. SYNTH-A2-2",
+            }
+        )
+        assert [p.answer for p in runs[0].problems] == [
+            "SYNTH-A1-1",
+            "SYNTH-A1-2",
+            "SYNTH-A1-3",
+        ]
+        assert [p.answer for p in runs[1].problems] == ["SYNTH-A2-1", "SYNTH-A2-2"]
+
     def test_numbered_prose_outside_the_block_is_not_a_problem(self):
         assert not any("正文里的编号列表" in p.stem for p in _run()[0].problems)
 

@@ -165,22 +165,6 @@ exercise_index_author:
   hint_duplicates: |-
     出现了很多重复题号。如果书上的题号是「章-题」这类复合编号，problem_number 的捕获组要包含整个题号。
 
-exercise_index_difficulty:
-  note: |-
-    说明：下面是一章书后习题的列表。
-  chapter: |-
-    章节：{title}
-  problem: |-
-    第 {index} 项（题号 {number}）：{stem}
-  question: |-
-    列表中第 {index} 项习题在本章里有多难？只看解题需要几步、是否需要综合本章其他知识。
-  anchors:
-    - "1：只差一步，直接套用定义或公式即可得出。"
-    - "2：需要两三步推导，方法在课本例题中出现过。"
-    - "3：标准章末习题的难度。"
-    - "4：需要综合运用本章多个知识点。"
-    - "5：综合题或竞赛难度。"
-
 objective_conditions_write:
   system: |-
     You write the learning objective for one knowledge point in a course taught by Gradus, an AI tutor. The objective is a short list of conditions. Each condition must be decidable from what the student writes, calculates or decides. Nothing else measures the objective: the conditions are the objective. The tutor uses them to decide whether it has fully explained the point. Later, a separate judge checks the student's own words and work in the conversation against each condition and decides whether the student has met it. The conditions are written once and stored, so every student of this course will be held to what you write. If the wording is vague, the tutor and the judge both have to guess, and they will guess differently.

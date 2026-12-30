@@ -1821,7 +1821,12 @@ class RuleRunner:
                 entry = by_number.get(problem.number)
                 if entry is None:
                     continue
-                answer = " ".join(entry.text.split())[: self._config.MAX_ANSWER_CHARS].strip()
+                answer = re.sub(
+                    r"^\s*(?:(?:参考)?(?:答案|解答|解析)\s*[:：.．、]?|答\s*[:：.．、])\s*",
+                    "",
+                    str(entry.text or "").strip(),
+                    count=1,
+                )[: self._config.MAX_ANSWER_CHARS].strip()
                 if answer:
                     problem.answer = answer
                     problem.answer_page = entry.page_index
