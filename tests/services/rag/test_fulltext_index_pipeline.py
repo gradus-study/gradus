@@ -605,7 +605,10 @@ def test_knowledge_router_calls_fulltext_index_remove_document(
     )
     monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: Pipeline())
 
-    response = asyncio.run(knowledge_router.delete_kb_file("books", "notes.txt"))
+    from tests._support.document_registry import register_documents
+
+    doc_id = register_documents(kb_dir / "metadata.json", ["notes.txt"], raw_dir=raw)["notes.txt"]
+    response = asyncio.run(knowledge_router.delete_kb_file("books", doc_id))
     assert response["status"] == "ok"
     assert removed == [("books", "notes.txt")]
 
@@ -665,6 +668,11 @@ def test_knowledge_router_passes_nested_relative_key_to_fts_remove_document(
     )
     monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: Pipeline())
 
-    response = asyncio.run(knowledge_router.delete_kb_file("books", "nested/notes.txt"))
+    from tests._support.document_registry import register_documents
+
+    doc_id = register_documents(kb_dir / "metadata.json", ["nested/notes.txt"], raw_dir=raw)[
+        "nested/notes.txt"
+    ]
+    response = asyncio.run(knowledge_router.delete_kb_file("books", doc_id))
     assert response["status"] == "ok"
     assert removed == [("books", "nested/notes.txt")]

@@ -38,7 +38,7 @@ describe('reader original view fallbacks', () => {
 
     const image = await screen.findByAltText('Page 1 of 20')
     expect(image.getAttribute('src')).toBe(
-      apiUrl('/api/knowledge-bases/books/source-page?source_path=unit%2Fsource.epub&page=1')
+      apiUrl('/api/knowledge-bases/books/source-page?document_id=doc-source-1&page=1')
     )
     expect(pdf.documents).toHaveLength(0)
     await settleReaderPages()

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Staging sources into ``raw/`` must never drop a document the user asked for (#2041).
 
 Creating a KB flattened every source to its basename and copied straight onto
@@ -17,7 +18,7 @@ from deeptutor.knowledge.staging import stage_source
 
 def _initializer(tmp_path: Path) -> KnowledgeBaseInitializer:
     initializer = KnowledgeBaseInitializer(kb_name="kb", base_dir=str(tmp_path))
-    initializer.raw_dir.mkdir(parents=True, exist_ok=True)
+    initializer.create_directory_structure()
     return initializer
 
 

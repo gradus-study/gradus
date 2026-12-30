@@ -673,44 +673,6 @@ class DtLearningEvents:
             ]
         )
 
-    async def practice(
-        self,
-        *,
-        knowledge_point_id: str,
-        question_type: str,
-        difficulty: str,
-        practice_only: bool,
-        question_id: str = "",
-        unavailable_reason: str = "",
-    ) -> None:
-        """``practice_requested`` for every request, ``practice_unavailable`` when no card was posed."""
-        request_payload: dict[str, Any] = {
-            "knowledge_point_id": knowledge_point_id,
-            "question_type": question_type,
-            "difficulty": difficulty,
-            "practice_only": practice_only,
-        }
-        if question_id:
-            request_payload["question_id"] = question_id
-        events = [
-            DtEvent(
-                event_type="practice_requested",
-                key="request",
-                payload=request_payload,
-                kp_id=knowledge_point_id,
-            )
-        ]
-        if unavailable_reason:
-            events.append(
-                DtEvent(
-                    event_type="practice_unavailable",
-                    key=unavailable_reason,
-                    payload={"reason": unavailable_reason},
-                    kp_id=knowledge_point_id,
-                )
-            )
-        await self.events(events)
-
     async def attempt_graded(
         self, *, path_id: str, grade: Mapping[str, Any], interaction_id: str
     ) -> None:

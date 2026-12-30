@@ -15,7 +15,7 @@ for _p in (str(_ROOT), str(_ROOT / "plugin")):
 import snapshot_v3 as V3
 
 from tm.services.contract import ContractBuilder  # noqa: E402
-from tm.services.practice import MasterySnapshotView  # noqa: E402
+from tm.services.snapshot_view import MasterySnapshotView  # noqa: E402
 
 CURRENT = V3.current("kp15", "知识点15", state="in_progress", level=0.45, objective="合成学习目标。",
                      recent_turns=[V3.turn(1, learner_said="合成：问了一句。", taught="合成：讲了一句。")])

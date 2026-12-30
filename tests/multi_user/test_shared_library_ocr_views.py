@@ -249,7 +249,9 @@ async def test_write_routes_stay_admin_only(env) -> None:
         files=[("files", ("new.pdf", b"%PDF-1.4 new", "application/pdf"))],
     )
     retry = await request(env, env.alice, "POST", "/api/knowledge-bases/shared-x/retry")
-    delete = await request(env, env.alice, "DELETE", "/api/knowledge-bases/shared-x/files/book.pdf")
+    delete = await request(
+        env, env.alice, "DELETE", "/api/knowledge-bases/shared-x/documents/doc-book-1"
+    )
     review_act = await request(
         env,
         env.alice,

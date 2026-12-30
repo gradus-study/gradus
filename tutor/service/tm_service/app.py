@@ -22,7 +22,6 @@ from .config import REPO_ROOT, ServiceConfig
 from .contracts import HandoffData, StatusData
 from .host import ServiceHost
 from .learning import LearningEventRelay
-from .practice import PracticeEventRelay, PracticeRelayError
 from .schemas import StreamEvent, TurnRequest
 from .snapshot import SnapshotChecker
 from .turn_points import TurnPointsRelay, readable_earlier_turns
@@ -187,7 +186,6 @@ async def _iter_pipe_events(
     sent: list[str] = []
     failure: Optional[_TurnFailure] = None
     handoff: Optional[StreamEvent] = None
-    practice = PracticeEventRelay()
     learning = LearningEventRelay(turn)
     citations = CitationSourcesRelay(turn)
     points = TurnPointsRelay()
@@ -224,13 +222,6 @@ async def _iter_pipe_events(
             return
         mapped = _status_event(event, config)
         if mapped is None:
-            try:
-                mapped = practice.map(event)
-            except PracticeRelayError as exc:
-                failure = _TurnFailure("pipeline_error", f"practice_request rejected: {exc}")
-                return
-            if mapped is not None:
-                await queue.put(("event", mapped))
             return
         await queue.put(("event", mapped))
 

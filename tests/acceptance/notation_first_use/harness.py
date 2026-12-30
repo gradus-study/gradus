@@ -71,7 +71,7 @@ from typing import Any, Iterable, Mapping
 
 import pytest
 
-ENVELOPE_SCHEMA = "tm.learning_event.v3"
+ENVELOPE_SCHEMA = "tm.learning_event.v4"
 NOTATION_EVENT = "notation_introduced"
 MAX_SYMBOL_CHARS = 200
 MAX_MEANING_CHARS = 200
@@ -456,7 +456,7 @@ def notation_event(
     event_type: str = NOTATION_EVENT,
     **payload_extra: Any,
 ) -> dict[str, Any]:
-    """A ``tm.learning_event.v3`` envelope carrying a notation payload (section 2)."""
+    """A ``tm.learning_event.v4`` envelope carrying a notation payload (section 2)."""
     body: dict[str, Any] = dict(payload or {})
     body.update(payload_extra)
     return {

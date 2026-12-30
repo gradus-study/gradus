@@ -221,4 +221,6 @@ def test_a_broken_index_that_nobody_rebuilds_is_still_reported(library):
     entry = library.upload(text_pdf=PDF, more_md=b"# More")
     assert entry["status"] == "error"
     assert "Library search label is missing" in entry["progress"]["error"]
-    assert set(unfinished_files(library.folder)) == {"text.pdf", "more.md"}
+    assert unfinished_files(library.folder) == []
+    assert (library.folder / "raw" / "text.pdf").is_file()
+    assert (library.folder / "raw" / "more.md").is_file()

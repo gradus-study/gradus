@@ -51,6 +51,7 @@ export interface RawBookOverrides {
   kb_id?: string;
   kb_name?: string;
   kb_source?: "admin" | "user";
+  document_id?: string | null;
   document_key?: string | null;
   file_name?: string;
   sha256?: ContractBook["sha256"];

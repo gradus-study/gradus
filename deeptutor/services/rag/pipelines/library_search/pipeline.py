@@ -564,16 +564,20 @@ class LibrarySearchPipeline:
             stored_document_id = document_id_for_path(kb_dir / "metadata.json", document_key)
         except KeyError:
             return True
-        client = library_search_client()
-        library_id = ensure_library_label(kb_dir / "metadata.json")
-        if await client.contains_document(library_id, stored_document_id):
-            await client.remove_document(
+        from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+
+        try:
+            await library_search_client().remove_document(
                 {
                     "schema_version": "lib.remove_document.v1",
-                    "library_id": library_id,
+                    "library_id": ensure_library_label(kb_dir / "metadata.json"),
                     "document_key": stored_document_id,
                 }
             )
+        except LibrarySearchServiceError as error:
+            # A library whose first file failed parsing has never been added to the service.
+            if error.code != "library_not_found":
+                raise
         parse_dir = parse_artifacts_dir(kb_dir)
         from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
             write_parse_signatures,
@@ -582,9 +586,6 @@ class LibrarySearchPipeline:
         with parse_artifacts_lock(parse_dir):
             write_parse_signatures(parse_dir, {}, replaced={stored_document_id}, merge=True)
             remove_page_catalog_documents({stored_document_id}, parse_dir)
-        from deeptutor.knowledge.document_registry import remove_library_document
-
-        remove_library_document(kb_dir / "metadata.json", stored_document_id)
         return True
 
     # ---- search plumbing ----------------------------------------------

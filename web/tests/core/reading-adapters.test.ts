@@ -12,6 +12,7 @@ import { encodeReaderAttachmentId } from '../../core/reading/attachment-id'
 import { encodeReaderBookId } from '../../core/reading/book-id'
 import {
   catalogRecord,
+  ExistingApiReaderDataSource,
   isPdfDocumentKey,
   rawFileUrl,
   ReaderBookCatalogHttpError,
@@ -35,6 +36,7 @@ test('catalogue adapter helpers normalize labels, pages, identities, and encoded
       kb_id: 'account:u1:kb:Course',
       kb_name: 'Course',
       kb_source: 'admin',
+      document_id: 'doc-course-1',
       document_key: 'chapter one/课本.pdf',
       title: '标题',
       subtitle: '副标题',
@@ -46,6 +48,7 @@ test('catalogue adapter helpers normalize labels, pages, identities, and encoded
     {
       kbName: 'account:u1:kb:Course',
       documentKey: 'chapter one/课本.pdf',
+      documentId: 'doc-course-1',
       title: '标题: 副标题',
       authors: ['Ada', 'Lin'],
       language: 'zh',
@@ -57,12 +60,12 @@ test('catalogue adapter helpers normalize labels, pages, identities, and encoded
   assert.equal(isPdfDocumentKey('  UNIT.PDF '), true)
   assert.equal(isPdfDocumentKey('unit.docx'), false)
   assert.equal(
-    rawFileUrl('课程 库', '章 一/课本 ?.pdf', 'v 1'),
-    '/api/knowledge-bases/%E8%AF%BE%E7%A8%8B%20%E5%BA%93/files/%E7%AB%A0%20%E4%B8%80/%E8%AF%BE%E6%9C%AC%20%3F.pdf?opening_index=v+1&dt_workspace='
+    rawFileUrl('课程 库', 'doc 1/a', 'v 1'),
+    '/api/knowledge-bases/%E8%AF%BE%E7%A8%8B%20%E5%BA%93/documents/doc%201%2Fa/file?opening_index=v+1&dt_workspace='
   )
-  assert.match(sourcePageUrl('Course', 'unit/book.pdf', 4)!, /page=4/)
-  assert.equal(sourcePageUrl('', 'unit/book.pdf', 4), null)
-  assert.match(reflowPagesUrl('Course', 'unit/book.pdf', 3, 2), /first=3&count=2/)
+  assert.match(sourcePageUrl('Course', 'doc-1', 4)!, /document_id=doc-1&page=4/)
+  assert.equal(sourcePageUrl('', 'doc-1', 4), null)
+  assert.match(reflowPagesUrl('Course', 'doc-1', 3, 2), /document_id=doc-1&first=3&count=2/)
   const retryable = new ReaderBookCatalogHttpError(503, 1200)
   assert.equal(retryable.retryable, true)
   assert.equal(retryable.retryAfterMs, 1200)
@@ -146,6 +149,37 @@ test('sent attachments and library slides expose the correct file shape', async 
   const deleted = await source.getBook(deletedId)
   assert.equal(deleted.unavailable, 'deleted')
   assert.equal((await source.getToc(deletedId)).pages.length, 0)
+})
+
+test('a legacy library slide reference reports hidden when its document id is unavailable', async () => {
+  globalThis.fetch = (async (input) => {
+    if (String(input).includes('/api/kb-catalog/books?')) return new Response(null, { status: 404 })
+    return new Response(null, { status: 403 })
+  }) as typeof fetch
+  const source = new AttachmentReaderDataSource()
+  const book = await source.getBook(encodeReaderBookId('books', 'legacy/notes.pptx'))
+  assert.equal(book.unavailable, 'deletedOrHidden')
+})
+
+test('a legacy library slide reference surfaces catalogue lookup failures', async () => {
+  globalThis.fetch = (async () => new Response(null, { status: 500 })) as typeof fetch
+  const source = new AttachmentReaderDataSource()
+  await assert.rejects(
+    source.getBook(encodeReaderBookId('books', 'legacy/notes.pptx')),
+    /Catalog lookup failed \(500\)/,
+  )
+})
+
+test('an opaque id can open directly when the catalogue has no row', async () => {
+  globalThis.fetch = (async () =>
+    new Response(null, {
+      status: 206,
+      headers: { 'content-type': 'application/pdf', etag: '"synthetic-v1"' },
+    })) as typeof fetch
+  const source = new ExistingApiReaderDataSource(async () => null)
+  const book = await source.getBook(encodeReaderBookId('books', 'doc-opaque-1'))
+  assert.equal(book.title, 'doc-opaque-1')
+  assert.match(book.originalPdfUrl ?? '', /documents\/doc-opaque-1\/file/)
 })
 
 test('a missing sent attachment is reported as deleted after its file request returns 404', async () => {

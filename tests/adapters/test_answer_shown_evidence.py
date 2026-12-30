@@ -27,8 +27,8 @@ from deeptutor.learning.qbank.service import QuestionBankService, SelectQuery, s
 from deeptutor.learning.qbank.store import QuestionBankStore
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
+from tests._support.learning_progress import learning_progress as _progress
 from tests.acceptance.question_bank.harness import SRC_A, add_source, item, solution
-from tests.adapters.test_tm_practice_cards import _progress
 
 #: The current user's id: ingest (``LearningIngestBuffer.request``) and grading (``_apply_answer_shown``) both
 #: take the learner from the request context, so the synthetic events are recorded under it.
@@ -51,7 +51,7 @@ def _answer_shown(
 ) -> dict[str, Any]:
     """The envelope the tutor builds (``learning_moves.answer_shown_data``): no move, no knowledge point."""
     return {
-        "schema": "tm.learning_event.v3",
+        "schema": "tm.learning_event.v4",
         "session_id": "session-1",
         "turn_id": turn_id,
         "course_id": "",
@@ -398,7 +398,10 @@ def test_exposure_survives_void_and_supersede(store: LearningStore) -> None:
         from deeptutor.services.workspace.context import current_workspace_id
 
         LearningDataStore.void_failed_turn(
-            conn, turn_id="turn-a", status="cancelled", user_id=get_current_user().id,
+            conn,
+            turn_id="turn-a",
+            status="cancelled",
+            user_id=get_current_user().id,
             workspace_id=current_workspace_id(),
         )
         LearningDataStore.supersede_turns(
@@ -584,9 +587,7 @@ def test_chapter_payload_keys_are_bounded() -> None:
     assert payload_filter.apply(payload) == payload
     assert payload_filter.dropped == 0
     # document_key: looser than an id (non-ASCII, parentheses), at most 256 characters.
-    assert LearningPayloadFilter().apply({"document_key": "d" * 256}) == {
-        "document_key": "d" * 256
-    }
+    assert LearningPayloadFilter().apply({"document_key": "d" * 256}) == {"document_key": "d" * 256}
 
     payload_filter = LearningPayloadFilter()
     kept = payload_filter.apply(

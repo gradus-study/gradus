@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from deeptutor.knowledge.metadata import read_library_metadata
+from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 
 _LABEL_KEY = "library_search_label"
 _DOCUMENTS_KEY = "library_search_documents"
+logger = logging.getLogger(__name__)
 
 
 def _relative_path(value: str) -> str:
@@ -77,26 +79,42 @@ def document_registry(metadata_file: Path) -> dict[str, dict[str, Any]]:
     }
 
 
+def registered_document_ids(metadata_file: Path, relative_paths: list[str]) -> dict[str, str]:
+    """Read ids without repairing an unmigrated library.
+
+    Callers hold the metadata lock while scanning raw files and reading this map.
+    Missing entries raise the same error as unreadable library bookkeeping.
+    """
+    ids = {entry.get("path"): key for key, entry in document_registry(metadata_file).items()}
+    if any(not ids.get(path) for path in relative_paths):
+        message = (
+            "This library requires the document id migration; "
+            "run scripts/migrate/backfill_library_registry.py."
+        )
+        logger.error("%s Library metadata: %s", message, metadata_file)
+        raise MetadataReadError(message)
+    return {path: ids[path] for path in relative_paths}
+
+
+def document_path_for_id(metadata_file: Path, document_id: str) -> str:
+    """Resolve a stored ``document_id`` to its current relative POSIX path."""
+    if not metadata_file.exists():
+        raise KeyError("Document is missing from the library registry.")
+    entry = document_registry(metadata_file).get(document_id)
+    if entry is None:
+        raise KeyError("Document is missing from the library registry.")
+    raw_path = entry.get("path")
+    if not isinstance(raw_path, str) or not raw_path:
+        raise KeyError("Document is missing from the library registry.")
+    return _relative_path(raw_path)
+
+
 def document_id_for_path(metadata_file: Path, relative_path: str) -> str:
     path = _relative_path(relative_path)
     for document_id, entry in document_registry(metadata_file).items():
         if entry.get("path") == path:
             return document_id
     raise KeyError(f"Document is missing from the library registry: {path}")
-
-
-def remove_library_document(metadata_file: Path, document_id: str) -> None:
-    """Remove a document entry after its service record has been deleted."""
-    with shared_path_lock(metadata_file):
-        metadata = read_library_metadata(metadata_file)
-        documents = metadata.get(_DOCUMENTS_KEY, {})
-        if isinstance(documents, dict):
-            metadata[_DOCUMENTS_KEY] = {
-                path: entry
-                for path, entry in documents.items()
-                if not isinstance(entry, dict) or entry.get("document_id") != document_id
-            }
-            atomic_write_json(metadata_file, metadata)
 
 
 def move_library_document(metadata_file: Path, document_id: str, new_relative_path: str) -> None:

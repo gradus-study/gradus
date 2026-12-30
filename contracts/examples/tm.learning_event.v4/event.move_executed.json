@@ -9,7 +9,7 @@
     "source": "jev"
   },
   "phase": "performance",
-  "schema": "tm.learning_event.v3",
+  "schema": "tm.learning_event.v4",
   "seq": 1,
   "session_id": "session-1",
   "turn_id": "turn-1"

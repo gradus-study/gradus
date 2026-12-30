@@ -364,6 +364,77 @@ def _marker_count(db: Path, name: str = "tm_course_bookref_pin_v1") -> int:
         ).fetchone()[0]
 
 
+def test_course_version_schema_upgrade_adds_nullable_change_kind_without_rewriting_rows(
+    tmp_path: Path,
+) -> None:
+    from deeptutor.learning.db import CourseSchema
+
+    database = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(database) as conn:
+        conn.execute("CREATE TABLE mastery_paths (path_id TEXT PRIMARY KEY)")
+        conn.execute(
+            "CREATE TABLE mastery_schema_migrations (name TEXT PRIMARY KEY, applied_at REAL)"
+        )
+        conn.execute(
+            """
+            CREATE TABLE tm_course_draft_versions (
+                path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
+                version INTEGER NOT NULL,
+                author TEXT NOT NULL CHECK (author IN ('ai','user')),
+                summary TEXT NOT NULL DEFAULT '',
+                snapshot_json TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                PRIMARY KEY (path_id, version)
+            )
+            """
+        )
+        conn.execute("INSERT INTO mastery_paths VALUES ('path')")
+        conn.execute(
+            "INSERT INTO tm_course_draft_versions VALUES (?, ?, ?, ?, ?, ?)",
+            ("path", 1, "ai", "old one", '{"outline":[]}', 1.0),
+        )
+        conn.execute(
+            "INSERT INTO tm_course_draft_versions VALUES (?, ?, ?, ?, ?, ?)",
+            ("path", 2, "user", "old two", '{"outline":[1]}', 2.0),
+        )
+
+        CourseSchema.ensure(conn)
+
+        rows = conn.execute(
+            "SELECT path_id, version, author, summary, snapshot_json, created_at, change_kind "
+            "FROM tm_course_draft_versions ORDER BY version"
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [
+            ("path", 1, "ai", "old one", '{"outline":[]}', 1.0, None),
+            ("path", 2, "user", "old two", '{"outline":[1]}', 2.0, None),
+        ]
+        before = [tuple(row) for row in rows]
+
+        CourseSchema.ensure(conn)
+        after = conn.execute(
+            "SELECT path_id, version, author, summary, snapshot_json, created_at, change_kind "
+            "FROM tm_course_draft_versions ORDER BY version"
+        ).fetchall()
+        assert [tuple(row) for row in after] == before
+        ddl = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name='tm_course_draft_versions'"
+        ).fetchone()[0]
+        assert "CHECK (author IN ('ai','user'))" in ddl
+
+
+def test_new_course_version_schema_has_change_kind_column(tmp_path: Path) -> None:
+    from deeptutor.learning.db import CourseSchema
+
+    with sqlite3.connect(tmp_path / "new.sqlite3") as conn:
+        conn.execute("CREATE TABLE mastery_paths (path_id TEXT PRIMARY KEY)")
+        conn.execute(
+            "CREATE TABLE mastery_schema_migrations (name TEXT PRIMARY KEY, applied_at REAL)"
+        )
+        CourseSchema.ensure(conn)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tm_course_draft_versions)")}
+        assert "change_kind" in columns
+
+
 def test_upgrade_entry_makes_no_jev_call(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A legacy plan path entry yields pending + upgrade with no JEV request at all."""
     from deeptutor.learning.course_binding import CourseTurnCoordinator

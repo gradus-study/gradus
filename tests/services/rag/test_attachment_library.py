@@ -61,6 +61,7 @@ async def test_uploaded_document_is_searchable_and_router_delete_removes_it(
     from uuid import UUID
 
     from deeptutor.api.routers.knowledge import delete_kb_file
+    from tests._support.document_registry import register_documents
 
     manager, kb_dir = library
     source = tmp_path / "notes.txt"
@@ -72,7 +73,10 @@ async def test_uploaded_document_is_searchable_and_router_delete_removes_it(
     UUID(found[0]["document_key"])
     UUID(found[0]["passage"]["chunk_id"])
 
-    outcome = await delete_kb_file("personal", "notes.txt")
+    doc_id = register_documents(kb_dir / "metadata.json", ["notes.txt"], raw_dir=kb_dir / "raw")[
+        "notes.txt"
+    ]
+    outcome = await delete_kb_file("personal", doc_id)
     assert outcome["status"] == "ok"
     assert not (kb_dir / "raw" / "notes.txt").exists()
     assert await _service_search(library_search, "violet-orbit", kb_dir / "metadata.json") == []
@@ -549,6 +553,7 @@ def test_stale_index_metadata_cannot_overwrite_saves_or_adders(library, monkeypa
 @pytest.mark.asyncio
 async def test_rename_moves_save_identity_with_adder(library):
     from deeptutor.api.routers.knowledge import MoveFilePayload, move_kb_file
+    from tests._support.document_registry import register_documents
 
     _, kb_dir = library
     path = kb_dir / "metadata.json"
@@ -560,10 +565,13 @@ async def test_rename_moves_save_identity_with_adder(library):
     source = kb_dir / "raw" / "folder" / "notes.txt"
     source.parent.mkdir()
     source.write_text("Synthetic notes")
+    doc_id = register_documents(path, ["folder/notes.txt"], raw_dir=kb_dir / "raw")[
+        "folder/notes.txt"
+    ]
     result = await move_kb_file(
-        PERSONAL, MoveFilePayload(source="folder/notes.txt", dest_folder="renamed")
+        PERSONAL, MoveFilePayload(document_id=doc_id, dest_folder="renamed")
     )
-    assert result == {"status": "ok", "path": "renamed/notes.txt"}
+    assert result == {"status": "ok", "document_id": doc_id, "path": "renamed/notes.txt"}
     assert not source.exists()
     assert (kb_dir / "raw" / "renamed" / "notes.txt").read_text() == "Synthetic notes"
     metadata = json.loads(path.read_text())
@@ -759,40 +767,3 @@ async def test_a_saved_file_keeps_the_name_the_student_gave_it(library):
     )
     assert again != names[0]
     assert (saved_material(kb_dir, "a0"), saved_material(kb_dir, "a2")) == (None, again)
-
-
-@pytest.mark.parametrize("gone", ["moved", "deleted while another file is indexed"])
-@pytest.mark.asyncio
-async def test_a_used_name_is_not_given_to_another_file(library, gone, monkeypatch):
-    from deeptutor.knowledge import add_documents
-
-    manager, kb_dir = library
-    submit, _ = submission(manager)
-
-    async def save(attachment, data):
-        await original("guide.txt", data, attachment=attachment)
-        return await save_attachment_to_library(
-            "session",
-            attachment,
-            PERSONAL,
-            resolve_original=resolve_attachment_original,
-            submission=submit,
-        )
-
-    first = await save("a", b"first")
-    if gone == "moved":
-        # Indexed raw paths are stable document keys and cannot be renamed in place.
-        assert first == "conversation/guide.txt"
-    else:
-        adder = DocumentAdder("personal", str(manager.base_dir), rag_provider="library_search")
-
-        class DuringIndexUpdate:
-            @staticmethod
-            def now():
-                remove_raw_document(kb_dir, kb_dir / "raw" / first)
-                return datetime(2026, 1, 1)
-
-        monkeypatch.setattr(add_documents, "datetime", DuringIndexUpdate)
-        adder.update_metadata(1)
-    assert await save("b", b"second") != first
-    assert (kb_dir / "raw" / first).exists() == (gone == "moved")

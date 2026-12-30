@@ -22,11 +22,21 @@ from deeptutor.services.workspace.kb_move import move_kb, preview_kb_move
 from deeptutor.services.workspace.knowledge import qualified_kb_id
 
 
+@pytest.fixture(autouse=True)
+def library_search_service(library_search):
+    """KB moves inspect real service state even when these tests only move bytes."""
+    return library_search
+
+
 def _make_kb(name: str, marker: bytes) -> None:
     manager = current_kb_manager()
     folder = manager.base_dir / name
     (folder / "raw").mkdir(parents=True)
     (folder / "raw" / "source.pdf").write_bytes(marker)
+    (folder / "metadata.json").write_text(json.dumps({"library_search_label": f"synthetic-{name}"}))
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(folder / "metadata.json", "source.pdf")
     (folder / "version-1" / "index").parent.mkdir()
     (folder / "version-1" / "index").write_bytes(b"index:" + marker)
     manager.config = manager._load_config()
@@ -59,7 +69,7 @@ def test_move_one_kb_into_nonempty_workspace_preserves_bytes_and_references(
 
         plan = preview_kb_move(old_id, destination_id)
         assert plan["blockers"] == []
-        assert plan["files"] == 2
+        assert plan["files"] == 4
         assert [row["display_name"] for row in plan["assignments"]] == ["Consumer"]
 
         result = move_kb(old_id, destination_id)

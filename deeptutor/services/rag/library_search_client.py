@@ -15,6 +15,10 @@ from jsonschema import Draft202012Validator
 class LibrarySearchServiceError(RuntimeError):
     """The library search service could not return a valid contract response."""
 
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
 
 class LibrarySearchContractMismatchError(LibrarySearchServiceError):
     """The library search service reported incompatible or invalid contract metadata."""
@@ -122,7 +126,9 @@ class LibrarySearchClient:
                 suffix = f"_{detail}" if isinstance(detail, str) and detail else ""
                 if isinstance(message, str) and message:
                     suffix += f": {message}"
-                raise LibrarySearchServiceError(f"{operation}_http_{response.status_code}{suffix}")
+                raise LibrarySearchServiceError(
+                    f"{operation}_http_{response.status_code}{suffix}", code=detail
+                )
             body = response.json()
         except LibrarySearchServiceError:
             raise

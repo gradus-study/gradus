@@ -932,6 +932,17 @@
             ],
             "title": "Display Label"
           },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
           "document_key": {
             "anyOf": [
               {
@@ -4270,13 +4281,25 @@
             "title": "Dest Folder",
             "type": "string"
           },
-          "source": {
-            "title": "Source",
+          "document_id": {
+            "minLength": 1,
+            "title": "Document Id",
             "type": "string"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
           }
         },
         "required": [
-          "source"
+          "document_id"
         ],
         "title": "MoveFilePayload",
         "type": "object"
@@ -16632,10 +16655,10 @@
         ]
       }
     },
-    "/api/knowledge-bases/{kb_name}/file-preview-text/{filename}": {
-      "get": {
-        "description": "Serve extracted plain text for a raw KB document preview.",
-        "operationId": "serve_kb_raw_file_text_preview_api_knowledge_bases__kb_name__file_preview_text__filename__get",
+    "/api/knowledge-bases/{kb_name}/documents/{document_id}": {
+      "delete": {
+        "description": "Remove a single document from a knowledge base resolved by document id.\n\nUnlike deleting the whole KB, this works while the KB is in an *error*\nstate — that is the point: a file that failed to parse (e.g. one that\nexceeds the cloud parser's page limit) can be dropped without deleting and\nrebuilding everything. Connected (read-only) and legacy KBs are still\nrejected. Vectors are not pruned here; ``was_indexed`` tells the caller\nwhether a re-index is needed to purge the file from retrieval.",
+        "operationId": "delete_kb_file_api_knowledge_bases__kb_name__documents__document_id__delete",
         "parameters": [
           {
             "in": "path",
@@ -16648,10 +16671,193 @@
           },
           {
             "in": "path",
-            "name": "filename",
+            "name": "document_id",
             "required": true,
             "schema": {
-              "title": "Filename",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Kb File",
+        "tags": [
+          "knowledge-bases"
+        ]
+      }
+    },
+    "/api/knowledge-bases/{kb_name}/documents/{document_id}/file": {
+      "get": {
+        "description": "Serve a single document for inline preview / download resolved by document id.",
+        "operationId": "serve_kb_raw_file_api_knowledge_bases__kb_name__documents__document_id__file_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_name",
+            "required": true,
+            "schema": {
+              "title": "Kb Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "For the PDF reader only. `latest` asks which index makes the file quick to open; the header `X-Opening-Index` answers. With that value the file is followed by the index, as one file. Without this, or when the value is out of date, the file is sent as it is.",
+            "in": "query",
+            "name": "opening_index",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For the PDF reader only. `latest` asks which index makes the file quick to open; the header `X-Opening-Index` answers. With that value the file is followed by the index, as one file. Without this, or when the value is out of date, the file is sent as it is.",
+              "title": "Opening Index"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Serve Kb Raw File",
+        "tags": [
+          "knowledge-bases"
+        ]
+      }
+    },
+    "/api/knowledge-bases/{kb_name}/documents/{document_id}/preview-text": {
+      "get": {
+        "description": "Serve extracted plain text for a KB document preview resolved by document id.",
+        "operationId": "serve_kb_raw_file_text_preview_api_knowledge_bases__kb_name__documents__document_id__preview_text_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_name",
+            "required": true,
+            "schema": {
+              "title": "Kb Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
               "type": "string"
             }
           },
@@ -16789,7 +16995,7 @@
     },
     "/api/knowledge-bases/{kb_name}/files/move": {
       "post": {
-        "description": "Move raw files only when no retained document-key index can be invalidated.",
+        "description": "Move or rename a document by document id without changing its document id.",
         "operationId": "move_kb_file_api_knowledge_bases__kb_name__files_move_post",
         "parameters": [
           {
@@ -16865,187 +17071,6 @@
           }
         },
         "summary": "Move Kb File",
-        "tags": [
-          "knowledge-bases"
-        ]
-      }
-    },
-    "/api/knowledge-bases/{kb_name}/files/{filename}": {
-      "delete": {
-        "description": "Remove a single raw document from a knowledge base.\n\nUnlike deleting the whole KB, this works while the KB is in an *error*\nstate — that is the point: a file that failed to parse (e.g. one that\nexceeds the cloud parser's page limit) can be dropped without deleting and\nrebuilding everything. Connected (read-only) and legacy KBs are still\nrejected. Vectors are not pruned here; ``was_indexed`` tells the caller\nwhether a re-index is needed to purge the file from retrieval.",
-        "operationId": "delete_kb_file_api_knowledge_bases__kb_name__files__filename__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "kb_name",
-            "required": true,
-            "schema": {
-              "title": "Kb Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "filename",
-            "required": true,
-            "schema": {
-              "title": "Filename",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          },
-          {
-            "in": "cookie",
-            "name": "dt_token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Dt Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Kb File",
-        "tags": [
-          "knowledge-bases"
-        ]
-      },
-      "get": {
-        "description": "Serve a single raw document for inline preview / download.\n\nResolution is sandboxed to the KB's raw/ directory; any path that\nescapes via traversal yields 403.",
-        "operationId": "serve_kb_raw_file_api_knowledge_bases__kb_name__files__filename__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "kb_name",
-            "required": true,
-            "schema": {
-              "title": "Kb Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "filename",
-            "required": true,
-            "schema": {
-              "title": "Filename",
-              "type": "string"
-            }
-          },
-          {
-            "description": "For the PDF reader only. `latest` asks which index makes the file quick to open; the header `X-Opening-Index` answers. With that value the file is followed by the index, as one file. Without this, or when the value is out of date, the file is sent as it is.",
-            "in": "query",
-            "name": "opening_index",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 32,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "For the PDF reader only. `latest` asks which index makes the file quick to open; the header `X-Opening-Index` answers. With that value the file is followed by the index, as one file. Without this, or when the value is out of date, the file is sent as it is.",
-              "title": "Opening Index"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          },
-          {
-            "in": "cookie",
-            "name": "dt_token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Dt Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Serve Kb Raw File",
         "tags": [
           "knowledge-bases"
         ]
@@ -18492,7 +18517,7 @@
     },
     "/api/knowledge-bases/{kb_name}/reflow-pages": {
       "get": {
-        "description": "Return consecutive trusted, reflowed pages from the published ``tm_blocks`` cache.\n\nAccess and source-path resolution deliberately happen before any cache\nlookup, matching ``source-page``.  The page reader scans only the selected\npage objects and keeps a bounded ``(book, page)`` process cache; it never\nbuilds a whole-book catalog or ``TmBlocksDocument`` in this request.\n\nA page that cannot be read is left out so its neighbours still arrive. When\nnone can be read the answer is 422, as for an unreadable source.",
+        "description": "Return consecutive trusted, reflowed pages from the published ``tm_blocks`` cache.\n\nAccess and document-id resolution deliberately happen before any cache\nlookup, matching ``source-page``.  The page reader scans only the selected\npage objects and keeps a bounded ``(book, page)`` process cache; it never\nbuilds a whole-book catalog or ``TmBlocksDocument`` in this request.\n\nA page that cannot be read is left out so its neighbours still arrive. When\nnone can be read the answer is 422, as for an unreadable source.",
         "operationId": "kb_reflow_pages_api_knowledge_bases__kb_name__reflow_pages_get",
         "parameters": [
           {
@@ -18506,10 +18531,11 @@
           },
           {
             "in": "query",
-            "name": "source_path",
+            "name": "document_id",
             "required": true,
             "schema": {
-              "title": "Source Path",
+              "minLength": 1,
+              "title": "Document Id",
               "type": "string"
             }
           },
@@ -18775,10 +18801,11 @@
           },
           {
             "in": "query",
-            "name": "source_path",
+            "name": "document_id",
             "required": true,
             "schema": {
-              "title": "Source Path",
+              "minLength": 1,
+              "title": "Document Id",
               "type": "string"
             }
           },
@@ -19515,11 +19542,11 @@
           },
           {
             "in": "query",
-            "name": "source_path",
+            "name": "document_id",
             "required": false,
             "schema": {
               "default": "",
-              "title": "Source Path",
+              "title": "Document Id",
               "type": "string"
             }
           },

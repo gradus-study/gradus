@@ -179,6 +179,20 @@ class TmServiceStub:
             self._finish(handler)
             return
 
+        if mode == "practice_request":
+            self._write_chunk(
+                handler,
+                json.dumps(
+                    {
+                        "type": "practice_request",
+                        "data": {"question_type": "choice", "requirements": "synthetic"},
+                    }
+                ).encode("utf-8")
+                + b"\n",
+            )
+            self._finish(handler)
+            return
+
         if mode in {"unknown_type", "unknown_token_type"}:
             self._emit(
                 handler,
