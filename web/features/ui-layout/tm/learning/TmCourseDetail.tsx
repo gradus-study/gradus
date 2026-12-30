@@ -316,15 +316,13 @@ function CourseBooks({
         const unavailable = book.available === false || courseBook?.available === false;
         const reason = courseBookUnavailableLabel(courseBook?.unavailable_reason, t) ||
           (unavailable ? t("Unavailable") : "");
-        const removed = book.kind === "book";
-        const kb = !removed && libraryName ? libraryName : "";
+        const kb = libraryName ?? "";
         const content = (
           <>
             <BookOpen size={16} strokeWidth={1.6} aria-hidden />
             <span className={`tm-list-title${unavailable ? " line-through text-[var(--muted-foreground)]" : ""}`}>
               {book.label}
             </span>
-            {removed ? <span className="tm-list-meta">{t("Removed material")}</span> : null}
             {reason ? <span className="tm-list-meta">{reason}</span> : null}
             {kb ? <span className="tm-list-meta">{kb}</span> : null}
           </>
