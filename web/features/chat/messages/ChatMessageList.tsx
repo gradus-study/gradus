@@ -130,12 +130,8 @@ import { AssistantActivity, TraceFlow } from "@/features/chat/trace/TracePresent
 import { hasSettledFinalRound } from "@/features/chat/trace/selectors";
 import type { MessageTraceMetadata } from "@/core/turn/trace-memory";
 import { supportsSubmissionReplacement, type OrphanedFailedTurn } from "@/lib/session-api";
-import { agentGlyph } from "@/components/agents/agent-icons";
-import { useConnectedAgentKinds } from "@/hooks/useConnectedAgentKinds";
 import { randomUuid } from "@/core/random-uuid";
 import { createStore, type Store } from "@/core/store";
-import { AnswererMark } from "@/features/chat/trace/AnswererMark";
-import { answererOf, parseAnswerBy } from "@/core/turn/answerer";
 import {
   buildDeepResearchMerge,
   researchFollowupStatus,
@@ -972,9 +968,6 @@ export const AssistantMessage = memo(function AssistantMessage({
       : undefined;
   }, [headerProcess, t]);
 
-  // A turn handed to a partner or an agent is theirs: the header shows them.
-  const answerer = useMemo(() => answererOf(events), [events]);
-
   const researchInProgress =
     outlineStatus === "researching" ||
     outlineStatus === "done" ||
@@ -995,7 +988,6 @@ export const AssistantMessage = memo(function AssistantMessage({
           still working, collapsed once it settles into the final answer. */}
       <AssistantActivity
         events={events}
-        answerer={answerer}
         traceEvents={headerTraceEvents}
         isStreaming={isStreaming}
         content={msg.content}
@@ -1592,7 +1584,6 @@ export const UserMessage = memo(function UserMessage({
   availableKbNames,
   kbDisplayNames,
   showModeBadge,
-  onOpenConsultation,
 }: {
   msg: ChatMessageItem;
   index: number;
@@ -1617,7 +1608,6 @@ export const UserMessage = memo(function UserMessage({
   /** Label the bubble with its capability. A single-capability surface
    *  already names the mode in its own chrome. */
   showModeBadge?: boolean;
-  onOpenConsultation?: () => void;
 }) {
   const { t } = useTranslation();
   const readEdit = () => edits?.get()[row] ?? null;
@@ -1637,10 +1627,6 @@ export const UserMessage = memo(function UserMessage({
   const readerTab = useReaderTabOpener();
   const { isComposingRef, onCompositionStart, onCompositionEnd, onCompositionBlur } =
     useImeComposing();
-  // Connected subagents ride in knowledge_bases (same selection path) but are
-  // agents, not KBs — this maps a selected name to its backend kind so the
-  // reference chip can badge it with the agent's brand icon.
-  const agentKinds = useConnectedAgentKinds();
   // ``msg.id`` can be a negative client-side sentinel for optimistic
   // (just-sent, not yet reconciled with the server) rows. We still allow
   // the Edit button to surface — ``editMessage`` in the context handles
@@ -1705,7 +1691,6 @@ export const UserMessage = memo(function UserMessage({
   // snapshot's Space references — rendered as one collapsed tree under
   // the bubble (the sent-message mirror of the composer's tree).
   const snap = msg.requestSnapshot;
-  const handedTo = parseAnswerBy(snap?.config?.answer_by);
   const refTreeItems: ContextTreeItem[] = [
     ...(msg.attachments ?? []).filter((a) => !isQuoteAttachment(a)).map((a, ai): ContextTreeItem => {
       const filename = a.filename || t("Attachment");
@@ -1721,30 +1706,13 @@ export const UserMessage = memo(function UserMessage({
       };
     }),
     ...(snap?.knowledgeBases ?? [])
-      .filter(
-        (name) =>
-          !availableKbNames || availableKbNames.has(name) || agentKinds[name],
-      )
-      .map((name): ContextTreeItem => {
-        const agentKind = agentKinds[name];
-        if (agentKind) {
-          return {
-            key: `agent-${name}`,
-            // Brand SVG marks share the lucide call signature (size/strokeWidth/
-            // className); cast bridges the structural-variance gap.
-            icon: (agentGlyph(agentKind) ?? Bot) as unknown as LucideIcon,
-            kind: t("Ask subagent"),
-            label: name,
-            onClick: onOpenConsultation,
-          };
-        }
-        return {
-          key: `kb-${name}`,
-          icon: Database,
-          kind: t("Knowledge"),
-          label: kbDisplayNames?.[name] ?? libraryRefName(name),
-        };
-      }),
+      .filter((name) => !availableKbNames || availableKbNames.has(name))
+      .map((name): ContextTreeItem => ({
+        key: `kb-${name}`,
+        icon: Database,
+        kind: t("Knowledge"),
+        label: kbDisplayNames?.[name] ?? libraryRefName(name),
+      })),
     ...(snap?.bookReferences ?? []).map((ref): ContextTreeItem => {
       const firstPageId = ref.page_ids[0] ?? null;
       // A stored book reference carries the DeepTutor catalogue id (`bk_…`),
@@ -1829,9 +1797,7 @@ export const UserMessage = memo(function UserMessage({
           row wrappers) so a row skipped by ``content-visibility`` still has
           a measurable layout box. */}
       <div className="flex max-w-[75%] flex-col items-end gap-1.5">
-        {handedTo ? (
-          <HandedToBadge kind={handedTo.kind} id={handedTo.id} agentKind={agentKinds[handedTo.id]} />
-        ) : showModeBadge ? (
+        {showModeBadge ? (
           <div className="flex justify-end pr-1">
             <span className="text-[10px] tracking-wide text-[var(--muted-foreground)]">
               {t(getModeBadgeLabel(msg.capability))}
@@ -2007,7 +1973,6 @@ export const ChatMessageList = memo(function ChatMessageList({
   onRetryTurn,
   onConfirmOutline,
   onPreviewAttachment,
-  onOpenConsultation,
   onDeleteTurn,
   onDiscardFailedSubmission,
   onRetryFailedSubmission,
@@ -2061,7 +2026,6 @@ export const ChatMessageList = memo(function ChatMessageList({
     requestSnapshot?: MessageRequestSnapshot | null,
   ) => void;
   onPreviewAttachment?: (attachment: MessageAttachment) => void;
-  onOpenConsultation?: (events: StreamEvent[]) => void;
   onDeleteTurn?: (messageId: number) => void;
   onDiscardFailedSubmission?: (messageId: number) => boolean | Promise<boolean>;
   onRetryFailedSubmission?: (messageId: number) => boolean | Promise<boolean>;
@@ -2541,9 +2505,6 @@ export const ChatMessageList = memo(function ChatMessageList({
             reply?.role === "assistant" && reply.parentMessageId === msg.id
               ? null
               : msg.orphanedFailedTurn;
-          const consultationEvents = reply?.role === "assistant"
-            ? (reply.events ?? []).filter(event => event.metadata?.trace_kind === "subagent_event")
-            : [];
           const row = rowKey(msg.role, i);
           return (
             <div
@@ -2576,9 +2537,6 @@ export const ChatMessageList = memo(function ChatMessageList({
                 availableKbNames={availableKbNames}
                 kbDisplayNames={kbDisplayNames}
                 showModeBadge={showModeBadge}
-                onOpenConsultation={consultationEvents.length && onOpenConsultation
-                  ? () => onOpenConsultation(consultationEvents)
-                  : undefined}
               />
               {orphanedFailure ? (
                 <div
@@ -2858,23 +2816,3 @@ export const ChatMessageList = memo(function ChatMessageList({
 });
 
 ChatMessageList.displayName = "ChatMessageList";
-
-/** Above a message handed to someone: their mark and "Handed to <name>". */
-function HandedToBadge({
-  kind,
-  id,
-  agentKind,
-}: {
-  kind: "subagent";
-  id: string;
-  agentKind?: string;
-}) {
-  const { t } = useTranslation();
-  const name = id;
-  return (
-    <div className="flex items-center justify-end gap-1.5 pr-1 text-[11px] text-[var(--muted-foreground)]">
-      <AnswererMark answerer={{ kind, id, name, agent: agentKind }} size={14} />
-      <span>{t("trace.answerer.handedTo", { name })}</span>
-    </div>
-  );
-}

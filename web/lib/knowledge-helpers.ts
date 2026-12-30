@@ -18,7 +18,7 @@ export const DEFAULT_UPLOAD_POLICY: KnowledgeUploadPolicy = {
 
 export function uploadPolicyForProvider(
   policy: KnowledgeUploadPolicy,
-  provider?: string,
+  provider?: string | null,
 ): KnowledgeUploadPolicy {
   return policy;
 }
@@ -105,7 +105,7 @@ export interface KnowledgeBase {
     indexed_embedding_dim?: number;
     current_embedding_model?: string;
     current_embedding_dim?: number;
-    /** Connected-source kind (e.g. "obsidian", "subagent"); absent for ordinary indexed KBs. */
+    /** Connected-source kind (e.g. "obsidian"); absent for ordinary indexed KBs. */
     type?: string;
     /** Absolute path of a connected Obsidian vault (when type === "obsidian"). */
     vault_path?: string;
@@ -113,8 +113,6 @@ export interface KnowledgeBase {
     server_url?: string;
     zim_name?: string;
     zim_title?: string;
-    /** Backend of a connected subagent (when type === "subagent"): "claude_code" | "codex" | "antigravity" | "kimi" | "opencode" | "mimo" | "hermes" | "openclaw" | "deepseek_harness". */
-    agent_kind?: string;
   };
   progress?: ProgressInfo;
   statistics?: {
@@ -140,8 +138,9 @@ export interface KnowledgeBase {
 export type ProviderConnectionStatus =
   "ready" | "needs_key" | "needs_setup" | "unavailable";
 
-export const providerUsesEmbeddingMetadata = (provider?: string): boolean =>
-  Boolean(provider);
+export const providerUsesEmbeddingMetadata = (
+  provider?: string | null,
+): boolean => Boolean(provider);
 
 export const providerConnectionStatus = (provider: {
   id: string;
@@ -226,18 +225,6 @@ export const formatKnowledgeTimestamp = (value?: string): string | null => {
 export const MARGINNOTE4_KB_TYPE = "marginnote4";
 
 /**
- * A connected local or remote subagent, reachable live via
- * `consult_subagent`. It owns no documents and nothing to retrieve, so any
- * picker that feeds static context into a generation step (Mastery topic
- * sources, Book sources) must exclude it — unlike the chat composer's
- * "attach knowledge" picker, where surfacing it is the point.
- */
-export const SUBAGENT_KB_TYPE = "subagent";
-
-export const isSubagentKb = (kb: KnowledgeBase): boolean =>
-  kb.metadata?.type === SUBAGENT_KB_TYPE;
-
-/**
  * A connected MarginNote 4 library.
  *
  * It owns no documents and no index: the Add-on pushes objects into its own
@@ -255,7 +242,6 @@ export const isMarginNoteKb = (kb: KnowledgeBase): boolean =>
 const CONNECTED_KB_TYPES: ReadonlySet<string> = new Set([
   "obsidian",
   "linked",
-  SUBAGENT_KB_TYPE,
   "lightrag_server",
   "ima",
   "weknora",
@@ -265,7 +251,7 @@ const CONNECTED_KB_TYPES: ReadonlySet<string> = new Set([
 
 /**
  * Whether a library can be default-shared with students: an ordinary indexed
- * book library, not a connected/pointer or subagent kind. Mirrors
+ * book library, not a connected/pointer kind. Mirrors
  * `DefaultSharedLibraries`' exclusion rule so the student-visibility switch
  * only appears where it actually has an effect.
  */
@@ -312,15 +298,17 @@ export const kbDetailSections = (kb: KnowledgeBase): KbDetailSection[] =>
 export const kbSupportsLinkedFolders = (kb: KnowledgeBase): boolean =>
   !isMarginNoteKb(kb) && !kb.metadata?.type;
 
-/** The retrieval engine a KB is bound to. Connected vaults badge by source. */
-export const kbProvider = (kb: KnowledgeBase): string => {
+const normalizeProvider = (value: unknown): string | null =>
+  typeof value === "string" ? value.trim() || null : null;
+
+/** The retrieval engine a KB is bound to, or null when missing. Connected vaults badge by source. */
+export const kbProvider = (kb: KnowledgeBase): string | null => {
   if (kb.metadata?.type === "obsidian") return "obsidian";
   if (isMarginNoteKb(kb)) return MARGINNOTE4_KB_TYPE;
   if (kb.metadata?.type === "kiwix") return "kiwix";
   return (
-    (kb.statistics?.rag_provider as string | undefined) ||
-    (kb.metadata?.rag_provider as string | undefined) ||
-    "library_search"
+    normalizeProvider(kb.statistics?.rag_provider) ??
+    normalizeProvider(kb.metadata?.rag_provider)
   );
 };
 
@@ -335,6 +323,16 @@ export const kbDocCount = (kb: KnowledgeBase): number | null => {
 
 export const resolveKbStatus = (kb: KnowledgeBase): string =>
   kb.status ?? kb.statistics?.status ?? "unknown";
+
+/**
+ * A loaded KB that came back without its retrieval engine. Libraries the
+ * server could not open (unavailable, or failed to load) carry no statistics
+ * at all; their status already says what is wrong.
+ */
+export const kbProviderMissing = (kb: KnowledgeBase): boolean =>
+  kbProvider(kb) === null &&
+  kb.available !== false &&
+  !["unavailable", "error"].includes(resolveKbStatus(kb));
 
 export const resolveKnowledgeIndexFailure = (
   kb: KnowledgeBase,

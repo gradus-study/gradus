@@ -2,8 +2,7 @@
 
 One global database at ``<admin workspace>/question_bank/qb.sqlite3`` (not inside a knowledge-base version directory,
 not in a learner's ``mastery.sqlite3``). Writers are ``upsert_batch`` (deployer tooling), ``mark_stale`` and the
-exercise-index writer; the admin writes sources. Readers get items without answers from ``QuestionBankService`` and
-solutions only through ``get_solution``.
+exercise-index writer; the admin writes sources. Solutions are read only through ``get_solution``.
 
 Re-importing never silently resets curated state: ``add_source`` changes only the fields it is given, an item keeps
 its status and a solution keeps its verification status unless the row states one, and only knowledge-point labels

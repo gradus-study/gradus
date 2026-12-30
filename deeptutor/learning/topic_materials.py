@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 import logging
 from typing import Any, Iterable
 
+from deeptutor.learning.models import TopicSourceKind
+
 logger = logging.getLogger(__name__)
 
 # Per-material text limits bound the in-memory source index.
@@ -195,6 +197,7 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
     Synchronous storage I/O — call it off the event loop. One unloadable source
     degrades to an ``unavailable`` row and never takes the turn down with it:
     tutoring that silently loses a material is worse than tutoring that says so.
+    Unknown source kinds raise ValueError instead of degrading to unavailable.
     """
     result = TopicMaterials()
     budget = MAX_TOTAL_CHARS
@@ -202,6 +205,8 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
         kind = getattr(getattr(source, "kind", None), "value", None) or str(
             getattr(source, "kind", "")
         )
+        if kind not in TopicSourceKind:
+            raise ValueError(f"Unknown topic source kind: {kind!r}")
         label = _clean_name(str(getattr(source, "label", "") or "")) or "Untitled"
         source_id = str(getattr(source, "source_id", "") or "").strip()
         available = bool(getattr(source, "available", True))
@@ -211,23 +216,11 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
             continue
         if kind == "notebook":
             continue
-        if kind in ("book", "partner_group", "cowriter"):
-            # Retired sources remain unavailable even when their workspace no longer exists.
-            result.materials.append(
-                TopicMaterial(
-                    sid="",
-                    kind=kind,
-                    name=label,
-                    available=False,
-                    note="removed material",
-                )
-            )
-            continue
         if not available or not source_id:
             result.materials.append(
                 TopicMaterial(
                     sid="",
-                    kind=kind or "unknown",
+                    kind=kind,
                     name=label,
                     available=False,
                     note="marked unavailable when the topic was created",
@@ -271,18 +264,8 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
             with workspace_context(origin) if origin is not None else nullcontext():
                 if kind == "chat":
                     loaded = [_load_chat_material(source_id, label, budget)]
-                elif kind == "question_bank":
-                    loaded = [_load_question_bank_material(source_id, label, budget)]
                 else:
-                    loaded = [
-                        TopicMaterial(
-                            sid="",
-                            kind=kind or "unknown",
-                            name=label,
-                            available=False,
-                            note="this material type cannot be read during tutoring",
-                        )
-                    ]
+                    loaded = [_load_question_bank_material(source_id, label, budget)]
             if origin is not None:
                 import hashlib
 
@@ -301,7 +284,7 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
             loaded = [
                 TopicMaterial(
                     sid="",
-                    kind=kind or "unknown",
+                    kind=kind,
                     name=label,
                     available=False,
                     note="could not be loaded",

@@ -6,8 +6,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initI18n } from "@/i18n/init";
 import { invalidateAuthStatusCache } from "@/lib/auth";
 import { invalidateKnowledgeCaches } from "@/features/knowledge/api/client";
-import ConnectedAgents from "@/components/agents/ConnectedAgents";
-import SubagentTabBody from "@/components/chat/home/SubagentTabBody";
 import EngineDetail from "@/features/knowledge/components/engines/EngineDetail";
 import {
   jsonResponse,
@@ -18,19 +16,17 @@ import {
 initI18n("en");
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/agents",
+  usePathname: () => "/knowledge-bases",
   useRouter: () => ({ push: vi.fn() }),
 }));
 
 let isAdmin = false;
-let connections: { name: string; agent_kind: string; cwd: string }[] = [];
 let calls: RecordedFetch[] = [];
 
 beforeEach(() => {
   invalidateAuthStatusCache();
   invalidateKnowledgeCaches();
   isAdmin = false;
-  connections = [];
   ({ calls } = stubFetch((req) => {
     if (req.pathname === "/api/auth/status") {
       return jsonResponse({
@@ -39,22 +35,6 @@ beforeEach(() => {
         role: isAdmin ? "admin" : "user",
         username: isAdmin ? "admin" : "learner",
       });
-    }
-    if (req.pathname === "/api/subagents/detect") {
-      return jsonResponse({
-        backends: [
-          {
-            kind: "codex",
-            display_name: "Codex",
-            available: true,
-            version: "1.0",
-            detail: "",
-          },
-        ],
-      });
-    }
-    if (req.pathname === "/api/subagents/connections") {
-      return jsonResponse({ connections });
     }
     if (req.pathname === "/api/knowledge-bases/rag-pipelines/model-options") {
       return jsonResponse({});
@@ -76,49 +56,6 @@ beforeEach(() => {
   }));
 });
 afterEach(cleanup);
-
-it("offers agents to administrators", async () => {
-  isAdmin = true;
-  render(<ConnectedAgents />);
-  expect(await screen.findByText("Connect agent")).toBeTruthy();
-});
-
-it("shows an ordinary account nothing when it has no old connection", async () => {
-  const { container } = render(<ConnectedAgents />);
-  await waitFor(() =>
-    expect(
-      calls.some((c) => c.pathname === "/api/subagents/connections"),
-    ).toBe(true),
-  );
-  await waitFor(() => expect(container.textContent).toBe(""));
-  expect(calls.some((c) => c.pathname === "/api/subagents/detect")).toBe(false);
-});
-
-it("lets an ordinary account remove an old connection only", async () => {
-  connections = [{ name: "Old", agent_kind: "codex", cwd: "" }];
-  render(<ConnectedAgents />);
-  expect(await screen.findByText("Old")).toBeTruthy();
-  expect(screen.getByLabelText("Disconnect")).toBeTruthy();
-  expect(screen.queryByText("Connect agent")).toBeNull();
-  expect(calls.some((c) => c.pathname === "/api/subagents/detect")).toBe(false);
-});
-
-it.each([true, false])("agent tab input follows the role (admin: %s)", async (admin) => {
-  isAdmin = admin;
-  render(<SubagentTabBody tabEvents={[]} sessionId="s" />);
-  await waitFor(() =>
-    expect(calls.some((c) => c.pathname === "/api/auth/status")).toBe(true),
-  );
-  if (admin) {
-    expect(await screen.findByRole("textbox")).toBeTruthy();
-    expect(screen.getByLabelText("Send")).toBeTruthy();
-  } else {
-    await act(async () => {});
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByLabelText("Send")).toBeNull();
-  }
-  expect(screen.getByText("…")).toBeTruthy();
-});
 
 it.each([
   ["lightrag-server", "Connection defaults", true],

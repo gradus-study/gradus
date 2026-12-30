@@ -29,20 +29,6 @@ Package ``deeptutor/learning/qbank/``
           source_digest, ...), solutions in qb_solutions, kp labels in qb_item_kps (item_id, kp_label, ...).
       mark_stale(document_key, new_digest) -> None
         Active items of that document whose source_digest differs from new_digest become 'stale'. Nothing is deleted.
-  service.py
-    SelectQuery(kb_names, document_keys, chapter_keys, kp_labels, qtypes, difficulty, kinds, gradable_only,
-                exclude_item_ids, allow_repeat, limit, seed, order)
-      kinds defaults to ("exercise",); gradable_only defaults to False; limit has no default.
-    QuestionBankService(store).select(query) -> SelectResult
-    ItemView (dataclass): item_id, source_id, source_kind, source_name, kb_name, document_key, chapter_key,
-      chapter_label, number_label, ordinal, stem, options, qtype, is_proof, verifiability, difficulty,
-      answer_status, kp_labels. It has no answer field.
-    SelectResult (dataclass): items, total, reason
-    to_pending_question(item, solution=None) -> PendingQuestion        (module-level function)
-    seen_exercise_ids(mastery_store, path_id) -> set[str]               (module-level function)
-  Visibility: a source with kb_name is visible iff deeptutor.multi_user.knowledge_access.resolve_kb(kb_name)
-    returns without raising (looked up as a module attribute at call time; any exception means not visible).
-    A source without kb_name is visible when enabled.
 
 Question-bank data lives in ``<workspace>/question_bank/qb.sqlite3``. Unrelated to mastery.sqlite3.
 """

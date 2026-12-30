@@ -63,7 +63,7 @@ def system(tmp_path):
             [
                 TopicSource(
                     id="source",
-                    kind=TopicSourceKind.BOOK,
+                    kind=TopicSourceKind.FILE,
                     label="Synthetic source",
                 )
             ],

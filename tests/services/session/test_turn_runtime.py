@@ -665,26 +665,23 @@ async def _conversation(store: SQLiteSessionStore, *messages: tuple[str, str]) -
 
 
 @pytest.mark.asyncio
-@pytest.mark.filterwarnings("ignore:Runtime turn options in config:DeprecationWarning")
 @pytest.mark.parametrize(
-    ("config", "saved_roles"),
+    ("request_extra", "saved_roles"),
     [
         pytest.param({}, ["user", "assistant"], id="default"),
-        pytest.param(None, ["user", "assistant"], id="no config"),
-        pytest.param({"_persist_user_message": False}, ["assistant"], id="false"),
-        pytest.param({"_persist_user_message": "false"}, ["assistant"], id="'false'"),
-        pytest.param({"_persist_user_message": "0"}, ["assistant"], id="'0'"),
-        pytest.param({"_persist_user_message": "no"}, ["assistant"], id="'no'"),
-        pytest.param({"_persist_user_message": "true"}, ["user", "assistant"], id="'true'"),
+        pytest.param({"persist_user_message": False}, ["assistant"], id="false"),
+        pytest.param({"persist_user_message": "false"}, ["assistant"], id="'false'"),
+        pytest.param({"persist_user_message": "0"}, ["assistant"], id="'0'"),
+        pytest.param({"persist_user_message": "no"}, ["assistant"], id="'no'"),
+        pytest.param({"persist_user_message": "true"}, ["user", "assistant"], id="'true'"),
     ],
 )
 async def test_the_question_is_stored_unless_the_request_says_otherwise(
-    tmp_path, config: dict | None, saved_roles: list[str]
+    tmp_path, request_extra: dict, saved_roles: list[str]
 ) -> None:
     store = new_store(tmp_path / "persist.db")
-    request = {} if config is None else {"config": config}
 
-    context, session_id = await _context_given_to_tutor(store, **request)
+    context, session_id = await _context_given_to_tutor(store, **request_extra)
 
     assert [message["role"] for message in await store.get_messages(session_id)] == saved_roles
     assert context.user_message == "Why?"

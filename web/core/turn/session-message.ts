@@ -78,9 +78,6 @@ export interface SessionPreferences {
   create_target?: string;
   /** Session-level persona preference; "" / absent = Default (no persona). */
   persona?: string;
-  /** Who the conversation is handed to — `subagent:<name>`;
-   *  "" / absent when DeepTutor answers. Rewritten with every turn. */
-  answer_by?: string;
   /** What this conversation narrowed its skill / MCP reach to. Absent or empty
    *  means it inherits everything its workspace allows. */
   skills?: string[];

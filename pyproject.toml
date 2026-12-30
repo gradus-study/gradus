@@ -555,7 +555,7 @@ forbidden_modules = [
 public_modules = [
     "deeptutor.evidence.catalog", "deeptutor.services.rag",
     "deeptutor.services.kb_catalog.books",
-    "deeptutor.learning.qbank.service", "deeptutor.adapters.tm_service.retrieval_endpoint",
+    "deeptutor.adapters.tm_service.retrieval_endpoint",
 ]
 broken_contract_guidance = "上述文件越过证据边界；请改用证据包 §3 公开接口，缺少接口时上报。不要扩大基线；一次只改一块，接口先商量好，见 docs/rules/working-together.md。"
 ignore_imports = [
@@ -610,7 +610,6 @@ ignore_imports = [
     "deeptutor.learning.exercise_index -> deeptutor.learning.fill_blank_jev",
     "deeptutor.learning.exercise_index -> deeptutor.learning.prompts",
     "deeptutor.learning.lesson_evidence -> deeptutor.learning.policy",
-    "deeptutor.learning.qbank.service -> deeptutor.learning.models",
     "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_draft",
     "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_models",
     "deeptutor.services.ocr_incremental.discipline_label -> deeptutor.learning.course_draft",

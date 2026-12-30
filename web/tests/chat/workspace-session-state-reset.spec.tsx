@@ -61,9 +61,8 @@ describe("ChatWorkspace persistent session switching", () => {
   beforeEach(setupChatPage);
   afterEach(cleanupChatPage);
 
-  it("re-applies ?agent and launch intent (?capability) when navigating from /chat/<id> back to /chat while mounted", async () => {
+  it("re-applies launch intent (?capability) when navigating from /chat/<id> back to /chat while mounted", async () => {
     server.capabilities = ["chat", "deep_research"];
-    server.knowledgeList = () => jsonResponse([{ name: "agent-alpha", metadata: { type: "subagent" } }]);
     saveSession("session-a", [saved(1, "user", "First")]);
     await openChat(undefined, "?capability=deep_research");
     await waitFor(() => expect(chat.state.activeCapability).toBe("deep_research"));
@@ -72,13 +71,12 @@ describe("ChatWorkspace persistent session switching", () => {
     await waitFor(() => expect(chat.state.sessionId).toBe("session-a"));
     expect(chat.state.activeCapability).not.toBe("deep_research");
 
-    // The same launch query again, now with an agent, while the page stayed mounted.
+    // The same launch query again while the page stayed mounted.
     await act(async () =>
-      window.history.pushState(null, "", "/chat?capability=deep_research&agent=agent-alpha"));
+      window.history.pushState(null, "", "/chat?capability=deep_research"));
     await waitFor(() => {
       expect(chat.state.sessionId).toBeNull();
       expect(chat.state.activeCapability).toBe("deep_research");
-      expect(chat.state.knowledgeBases).toEqual(["agent-alpha"]);
     });
   });
 

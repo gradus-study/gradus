@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from pydantic import ValidationError
 import pytest
 
 from deeptutor.learning.models import TopicSource, TopicSourceKind
@@ -48,7 +49,7 @@ def test_knowledge_base_is_listed_as_searchable_but_never_readable() -> None:
 def test_unavailable_material_is_named_rather_than_dropped() -> None:
     """Silently dropping it is what let the tutor claim it had read the book."""
     materials = build_topic_materials(
-        [_source(TopicSourceKind.BOOK, "bk_gone", "Missing book", available=False)]
+        [_source(TopicSourceKind.FILE, "missing.pdf", "Missing book", available=False)]
     )
     manifest, index = render_topic_manifest(materials)
 
@@ -70,14 +71,15 @@ def test_one_failing_material_never_takes_the_turn_down(monkeypatch: pytest.Monk
     materials = build_topic_materials(
         [
             _source(TopicSourceKind.CHAT, "chat_1", "Broken chat", position=0),
-            _source(TopicSourceKind.BOOK, "bk_1", "Agentic RAG", position=1),
+            _source(TopicSourceKind.FILE, "notes.pdf", "Synthetic notes", position=1),
         ]
     )
     manifest, index = render_topic_manifest(materials)
 
     assert materials.warnings == ["chat:chat_1"]
     assert index == {}
-    assert "removed material" in manifest
+    assert "Synthetic notes" in manifest
+    assert "search with rag" in manifest
     assert "could not be loaded" in manifest
 
 
@@ -176,13 +178,15 @@ def test_a_malformed_question_bank_reference_says_so_instead_of_raising():
     assert "valid entry id" in row.note
 
 
-@pytest.mark.parametrize("kind", ["book", "partner_group", "cowriter"])
+@pytest.mark.parametrize("kind", ["book", "partner_group", "cowriter", "unknown_material"])
 @pytest.mark.parametrize("deserialize", [False, True])
-def test_stored_retired_material_with_stale_workspace_is_unavailable(
+@pytest.mark.parametrize("available,source_id", [(True, "old_1:sess_9"), (False, "")])
+def test_unknown_source_kind_raises_before_workspace_lookup(
     kind: str,
     deserialize: bool,
+    available: bool,
+    source_id: str,
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from unittest.mock import Mock
 
@@ -193,24 +197,18 @@ def test_stored_retired_material_with_stale_workspace_is_unavailable(
     stored_source = {
         "id": "source_retired",
         "kind": kind,
-        "source_id": "retired_1:sess_9",
+        "source_id": source_id,
         "label": "Old material",
-        "available": True,
+        "available": available,
         "excerpt": "Stale cached content",
         "metadata": {"content_workspace_id": "deleted-workspace"},
     }
-    source = TopicSource.model_validate(stored_source)
-    assert source.available is False
-    assert source.excerpt == ""
-
-    materials = build_topic_materials([source if deserialize else SimpleNamespace(**stored_source)])
-    row = materials.materials[0]
-    assert row.kind == kind
-    assert row.name == "Old material"
-    assert row.available is False
-    assert row.readable is False
-    assert row.note == "removed material"
-    assert materials.source_index() == {}
-    assert materials.warnings == []
-    assert not caplog.records
+    if deserialize:
+        with pytest.raises(ValidationError, match="kind") as error:
+            TopicSource.model_validate(stored_source)
+        assert error.value.errors()[0]["type"] == "enum"
+        assert error.value.errors()[0]["input"] == kind
+    else:
+        with pytest.raises(ValueError, match=f"Unknown topic source kind: '{kind}'"):
+            build_topic_materials([SimpleNamespace(**stored_source)])
     workspace_context.assert_not_called()

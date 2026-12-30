@@ -568,8 +568,6 @@ async def bind_question(store, progress, question, config=None):
 async def bind_questions(store, progress, questions, config=None):
     """One bounded source check for up to four exact contracts, with shared images."""
     from deeptutor.learning.lesson_evidence import (
-        LessonUnavailable,
-        objective_fingerprint,
         validate_evidence,
     )
 
@@ -580,16 +578,6 @@ async def bind_questions(store, progress, questions, config=None):
     items, located = [], []
     prior_correct = None
     for question in questions:
-        if (question.provenance or {}).get("source_type") == "book_exercise":
-            # A book exercise is its own source. The stem came verbatim from the book and its answer from
-            # registered answer material, both verified before this card existed. A lesson packet cannot support
-            # an exercise that is not in the lesson, so requiring one would reject every book course.
-            try:
-                objective_fingerprint(progress, question.knowledge_point_id)
-            except LessonUnavailable as exc:
-                raise AssessmentUnavailable(str(exc)) from None
-            question.source_evidence = {}
-            continue
         evidence = json.loads(
             json.dumps(progress.lesson_evidence.get(question.knowledge_point_id, {}))
         )
@@ -702,15 +690,6 @@ def _attach_support(question, sources, data):
 def validate_question(store, progress, question):
     from deeptutor.learning.lesson_evidence import LessonUnavailable, validate_evidence
 
-    if (question.provenance or {}).get("source_type") == "book_exercise":
-        # Same rule on the answer path: the exercise itself is the source, so there is no lesson packet to
-        # validate. The objective must still exist, and the stable exercise identity must still be present.
-        from deeptutor.learning.lesson_evidence import objective_fingerprint
-
-        objective_fingerprint(progress, question.knowledge_point_id)
-        if not str(question.provenance.get("exercise_id") or ""):
-            raise LessonUnavailable("A book exercise is missing its stable exercise identity.")
-        return
     evidence = question.source_evidence
     binding = evidence.get("assessment_contract", {})
     if binding:
