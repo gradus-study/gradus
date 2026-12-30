@@ -10,6 +10,7 @@ export type {
   ImaKnowledgeBasePage,
   ImaProbe,
   KnowledgeBaseFile,
+  KnowledgeBaseDocument,
   KnowledgeBaseSummary,
   KnowledgeTaskResponse,
   KnowledgeUploadPolicy,

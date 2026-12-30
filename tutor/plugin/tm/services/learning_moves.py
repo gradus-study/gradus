@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import logging
 from typing import Any, Dict, List, Optional
 
-from .move_engine import PRODUCTION_MOVES
 from .moves import MOVES
-from .practice import MasteryDifficulty, MasterySnapshotView
 
 log = logging.getLogger("teaching_manifold")
 
@@ -18,11 +15,8 @@ class LearningMoveEmitter:
 
     def __init__(self, owner: Any) -> None:
         self._p = owner
-        self._metadata: Any = None                        # request metadata; its mastery snapshot labels the difficulty
-
     def begin_turn(self, metadata: Any) -> None:
-        """Keep this turn's request metadata for the production-move difficulty label."""
-        self._metadata = metadata
+        """Retain the turn hook for callers; learning events need no snapshot-derived label."""
 
     # ---- events ------------------------------------------------------------------------------------------
 
@@ -34,48 +28,7 @@ class LearningMoveEmitter:
         data: Dict[str, Any] = {"move": move, "phase": MOVES[move]}
         data["event_type"] = "move_executed"
         data["payload"] = {"kind": move, "source": source}
-        if data["move"] in PRODUCTION_MOVES:
-            difficulty = self._production_difficulty()
-            if difficulty:
-                data["payload"]["difficulty"] = difficulty
         return data
-
-    def _target_view(self) -> Optional[MasterySnapshotView]:
-        """The active snapshot view of the turn, or ``None``."""
-        practice = getattr(self._p, "_practice", None)
-        view = getattr(practice, "view", None)
-        if view is None or not getattr(view, "active", False):
-            view = MasterySnapshotView.from_metadata(self._metadata)
-        return view if getattr(view, "active", False) else None
-
-    def _target_point(self, view: Optional[MasterySnapshotView] = None) -> Optional[Mapping[str, Any]]:
-        """The turn's focus knowledge point: the practice request's id, else the JEV focus.
-
-        No name matching and no lowest-mastery fallback: without a JEV-chosen point the production
-        move carries no difficulty label."""
-        view = view or self._target_view()
-        if view is None:
-            return None
-        practice = getattr(self._p, "_practice", None)
-        request = getattr(practice, "request", None)
-        kp_id = request.get("knowledge_point_id") if isinstance(request, Mapping) else None
-        point = view.point_by_id(kp_id) if kp_id else None
-        if point is not None:
-            return point
-        focus = getattr(self._p, "_turn_focus", None)
-        return focus.point() if focus is not None else None
-
-    def _production_difficulty(self) -> str:
-        view = self._target_view()
-        if view is None:
-            return ""
-        point = self._target_point(view)
-        if point is None:
-            return ""
-        try:
-            return MasteryDifficulty.target_level(point)
-        except Exception:  # noqa: BLE001 - a bad snapshot must never break the event
-            return ""
 
     async def emit(self, emitter: Any, move: object, source: str) -> None:
         """Emit the turn's events unless the valve is off; never raises (a failed event must not affect the turn)."""

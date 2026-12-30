@@ -22,13 +22,13 @@ from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
 from deeptutor.adapters.tm_service.retrieval_service import TmRetrievalService
 from deeptutor.adapters.tm_service.snapshot import MasterySnapshotBuilder
 from deeptutor.learning.course_models import CourseWireBlock
+from tests._support.learning_progress import learning_progress as _progress
 from tests.adapters.test_tm_figures_endpoint import (  # noqa: F401 - autouse fixture
     StubFigureSearcher,
 )
 from tests.adapters.test_tm_figures_endpoint import (
     _body as figures_body,
 )
-from tests.adapters.test_tm_practice_cards import _progress
 from tests.adapters.test_tm_retrieval_endpoint import (  # noqa: F401 - autouse fixture
     NOW,
     SECRET,

@@ -3,7 +3,7 @@ is a valid learning_event produced under d45.v2.
 
 Annotation shape (the coder must publish exactly this; it mirrors x-move-vocab, keyed by validator version):
     "x-validator-codes": {"d45.v2": {"codes": [V1, V2, V4 .. V7 in order]}}
-It sits on the LearningEvent definition in contracts/tm.learning_event.v3.json and in the pydantic model's
+It sits on the LearningEvent definition in contracts/tm.learning_event.v4.json and in the pydantic model's
 json_schema_extra (service/tm_service/contracts.py).
 """
 
@@ -16,7 +16,7 @@ import learning_harness as L
 
 from tm.services import moves as E
 
-EXAMPLE = CONTRACTS / "examples" / "tm.learning_event.v3" / "event.validator_result.json"
+EXAMPLE = CONTRACTS / "examples" / "tm.learning_event.v4" / "event.validator_result.json"
 
 
 def _expected() -> dict:
@@ -24,9 +24,9 @@ def _expected() -> dict:
 
 
 def test_schema_file_annotation_equals_the_engine_codes() -> None:
-    """contracts/tm.learning_event.v3.json annotates LearningEvent with x-validator-codes equal to the constants."""
+    """contracts/tm.learning_event.v4.json annotates LearningEvent with x-validator-codes equal to the constants."""
     definition = load_schema(L.LEARNING_SCHEMA)["$defs"]["LearningEvent"]
-    assert "x-validator-codes" in definition, "tm.learning_event.v3 must annotate x-validator-codes"
+    assert "x-validator-codes" in definition, "tm.learning_event.v4 must annotate x-validator-codes"
     assert definition["x-validator-codes"] == _expected()
 
 
@@ -42,7 +42,7 @@ def test_shipped_validator_result_example_is_a_valid_event() -> None:
     assert EXAMPLE.exists(), EXAMPLE
     example = json.loads(EXAMPLE.read_text(encoding="utf-8"))
     assert example["event_type"] == "validator_result", example
-    assert example["schema"] == "tm.learning_event.v3", example
+    assert example["schema"] == "tm.learning_event.v4", example
     assert L.schema_errors(L.LEARNING_SCHEMA, "event", example) == []
     payload = example["payload"]
     assert payload["validator"] == "d45.v2", payload

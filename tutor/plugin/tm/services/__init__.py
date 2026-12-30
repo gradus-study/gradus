@@ -5,7 +5,7 @@
 | `DisciplineResolver` | 学科判定与解析（`_select_discipline` / `_kev_discipline` / `_course_discipline` / `_split_disc`） |
 | `ContractBuilder` | 契约构建（`_build_contract`） |
 | `ServiceCourseSource` / `DeepTutorCourse` | 服务模式课程身份：课程与学科来自 `metadata.deeptutor.course`，不读 lesson.db |
-| `PracticeCardPlanner` | 服务模式题卡练习请求+ `MasterySnapshotView`（DeepTutor 掌握度只读快照） |
+| `MasterySnapshotView` | DeepTutor 掌握度只读快照 |
 
 约定（与 `tm.infra` 同款）：方法名去掉前导下划线；构造签名 `__init__(self, owner)`，
 `self._p` = 构造传入的 facade（`Pipe`）。**类内互调一律走 `self._p.<原名>`** ——
@@ -40,16 +40,16 @@ from .notation import (
     NotationTable,
     NotationVariant,
 )
-from .practice import MasterySnapshotView, PracticeCardPlanner
 from .required_prompts import RequiredPrompts, RequiredPromptsMissing
 from .retrieval_types import IntentSpec
+from .snapshot_view import MasterySnapshotView
 from .turn_focus import TurnFocus
 
 __all__ = ["DisciplineResolver", "DisciplineVerdict",
            "ContractBuilder",
            "BridgeOutcome", "BridgeRetrievalFlow", "BridgeSource",
            "BridgeSourceFormatter", "TopKPolicy", "IntentSpec",
-           "MasterySnapshotView", "PracticeCardPlanner",
+           "MasterySnapshotView",
 
            "DeepTutorCourse", "ServiceCourseSource",
            "NotationConvention", "NotationEntry", "NotationSelector", "NotationTable", "NotationVariant",

@@ -3,7 +3,7 @@
 
 They are stored with the answer for the planner of later turns and never shown to the student, so nothing here
 goes into the turn's own event stream. Only the tutor understands them: this side checks the format name and the
-size. Contract: ``contracts/CONTRACTS.md``, schema ``tm.stream_event.v7``.
+size. Contract: ``contracts/CONTRACTS.md``, schema ``tm.stream_event.v8``.
 """
 
 from __future__ import annotations

@@ -920,6 +920,7 @@ class CourseSchema:
       summary TEXT NOT NULL DEFAULT '',
       snapshot_json TEXT NOT NULL,
       created_at REAL NOT NULL,
+      change_kind TEXT,
       PRIMARY KEY (path_id, version)
     );
     """
@@ -932,6 +933,12 @@ class CourseSchema:
         cls.record(conn, cls.IDENTITY_MIGRATION, now)
         # Gates g13 and g16 expect this marker right after initialization.
         cls.record(conn, cls.BOOKREF_PIN_MIGRATION, now)
+        columns = {
+            str(row[1])
+            for row in conn.execute("PRAGMA table_info(tm_course_draft_versions)").fetchall()
+        }
+        if "change_kind" not in columns:
+            conn.execute("ALTER TABLE tm_course_draft_versions ADD COLUMN change_kind TEXT")
 
     @classmethod
     def record(cls, conn: sqlite3.Connection, marker: str, now: float | None = None) -> None:

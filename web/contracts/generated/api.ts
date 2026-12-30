@@ -1338,7 +1338,54 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
-  readonly "/api/knowledge-bases/{kb_name}/file-preview-text/{filename}": {
+  readonly "/api/knowledge-bases/{kb_name}/documents/{document_id}": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    readonly put?: never;
+    readonly post?: never;
+    /**
+     * Delete Kb File
+     * @description Remove a single document from a knowledge base resolved by document id.
+     *
+     *     Unlike deleting the whole KB, this works while the KB is in an *error*
+     *     state — that is the point: a file that failed to parse (e.g. one that
+     *     exceeds the cloud parser's page limit) can be dropped without deleting and
+     *     rebuilding everything. Connected (read-only) and legacy KBs are still
+     *     rejected. Vectors are not pruned here; ``was_indexed`` tells the caller
+     *     whether a re-index is needed to purge the file from retrieval.
+     */
+    readonly delete: operations["delete_kb_file_api_knowledge_bases__kb_name__documents__document_id__delete"];
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/knowledge-bases/{kb_name}/documents/{document_id}/file": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /**
+     * Serve Kb Raw File
+     * @description Serve a single document for inline preview / download resolved by document id.
+     */
+    readonly get: operations["serve_kb_raw_file_api_knowledge_bases__kb_name__documents__document_id__file_get"];
+    readonly put?: never;
+    readonly post?: never;
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/knowledge-bases/{kb_name}/documents/{document_id}/preview-text": {
     readonly parameters: {
       readonly query?: never;
       readonly header?: never;
@@ -1347,9 +1394,9 @@ export interface paths {
     };
     /**
      * Serve Kb Raw File Text Preview
-     * @description Serve extracted plain text for a raw KB document preview.
+     * @description Serve extracted plain text for a KB document preview resolved by document id.
      */
-    readonly get: operations["serve_kb_raw_file_text_preview_api_knowledge_bases__kb_name__file_preview_text__filename__get"];
+    readonly get: operations["serve_kb_raw_file_text_preview_api_knowledge_bases__kb_name__documents__document_id__preview_text_get"];
     readonly put?: never;
     readonly post?: never;
     readonly delete?: never;
@@ -1384,40 +1431,6 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
-  readonly "/api/knowledge-bases/{kb_name}/files/{filename}": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * Serve Kb Raw File
-     * @description Serve a single raw document for inline preview / download.
-     *
-     *     Resolution is sandboxed to the KB's raw/ directory; any path that
-     *     escapes via traversal yields 403.
-     */
-    readonly get: operations["serve_kb_raw_file_api_knowledge_bases__kb_name__files__filename__get"];
-    readonly put?: never;
-    readonly post?: never;
-    /**
-     * Delete Kb File
-     * @description Remove a single raw document from a knowledge base.
-     *
-     *     Unlike deleting the whole KB, this works while the KB is in an *error*
-     *     state — that is the point: a file that failed to parse (e.g. one that
-     *     exceeds the cloud parser's page limit) can be dropped without deleting and
-     *     rebuilding everything. Connected (read-only) and legacy KBs are still
-     *     rejected. Vectors are not pruned here; ``was_indexed`` tells the caller
-     *     whether a re-index is needed to purge the file from retrieval.
-     */
-    readonly delete: operations["delete_kb_file_api_knowledge_bases__kb_name__files__filename__delete"];
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
   readonly "/api/knowledge-bases/{kb_name}/files/move": {
     readonly parameters: {
       readonly query?: never;
@@ -1429,7 +1442,7 @@ export interface paths {
     readonly put?: never;
     /**
      * Move Kb File
-     * @description Move raw files only when no retained document-key index can be invalidated.
+     * @description Move or rename a document by document id without changing its document id.
      */
     readonly post: operations["move_kb_file_api_knowledge_bases__kb_name__files_move_post"];
     readonly delete?: never;
@@ -1777,7 +1790,7 @@ export interface paths {
      * Kb Reflow Pages
      * @description Return consecutive trusted, reflowed pages from the published ``tm_blocks`` cache.
      *
-     *     Access and source-path resolution deliberately happen before any cache
+     *     Access and document-id resolution deliberately happen before any cache
      *     lookup, matching ``source-page``.  The page reader scans only the selected
      *     page objects and keeps a bounded ``(book, page)`` process cache; it never
      *     builds a whole-book catalog or ``TmBlocksDocument`` in this request.
@@ -6737,6 +6750,8 @@ export interface components {
       readonly discipline: string;
       /** Display Label */
       readonly display_label?: string | null;
+      /** Document Id */
+      readonly document_id?: string | null;
       /** Document Key */
       readonly document_key: string | null;
       /** Edition */
@@ -8299,8 +8314,10 @@ export interface components {
        * @default
        */
       readonly dest_folder: string;
-      /** Source */
-      readonly source: string;
+      /** Document Id */
+      readonly document_id: string;
+      /** Filename */
+      readonly filename?: string | null;
     };
     /** NetworkSettingsUpdate */
     readonly NetworkSettingsUpdate: {
@@ -13352,14 +13369,89 @@ export interface operations {
       };
     };
   };
-  readonly serve_kb_raw_file_text_preview_api_knowledge_bases__kb_name__file_preview_text__filename__get: {
+  readonly delete_kb_file_api_knowledge_bases__kb_name__documents__document_id__delete: {
     readonly parameters: {
       readonly query?: never;
       readonly header?: {
         readonly Authorization?: string | null;
       };
       readonly path: {
-        readonly filename: string;
+        readonly document_id: string;
+        readonly kb_name: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly serve_kb_raw_file_api_knowledge_bases__kb_name__documents__document_id__file_get: {
+    readonly parameters: {
+      readonly query?: {
+        /** @description For the PDF reader only. `latest` asks which index makes the file quick to open; the header `X-Opening-Index` answers. With that value the file is followed by the index, as one file. Without this, or when the value is out of date, the file is sent as it is. */
+        readonly opening_index?: string | null;
+      };
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly document_id: string;
+        readonly kb_name: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly serve_kb_raw_file_text_preview_api_knowledge_bases__kb_name__documents__document_id__preview_text_get: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly document_id: string;
         readonly kb_name: string;
       };
       readonly cookie?: {
@@ -13395,81 +13487,6 @@ export interface operations {
         readonly Authorization?: string | null;
       };
       readonly path: {
-        readonly kb_name: string;
-      };
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly serve_kb_raw_file_api_knowledge_bases__kb_name__files__filename__get: {
-    readonly parameters: {
-      readonly query?: {
-        /** @description For the PDF reader only. `latest` asks which index makes the file quick to open; the header `X-Opening-Index` answers. With that value the file is followed by the index, as one file. Without this, or when the value is out of date, the file is sent as it is. */
-        readonly opening_index?: string | null;
-      };
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path: {
-        readonly filename: string;
-        readonly kb_name: string;
-      };
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly delete_kb_file_api_knowledge_bases__kb_name__files__filename__delete: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path: {
-        readonly filename: string;
         readonly kb_name: string;
       };
       readonly cookie?: {
@@ -14199,8 +14216,8 @@ export interface operations {
     readonly parameters: {
       readonly query: {
         readonly count?: number;
+        readonly document_id: string;
         readonly first: number;
-        readonly source_path: string;
       };
       readonly header?: {
         readonly Authorization?: string | null;
@@ -14315,10 +14332,10 @@ export interface operations {
   readonly kb_source_page_api_knowledge_bases__kb_name__source_page_get: {
     readonly parameters: {
       readonly query: {
+        readonly document_id: string;
         readonly page: number;
         readonly region?: string;
         readonly source_hash?: string;
-        readonly source_path: string;
       };
       readonly header?: {
         readonly Authorization?: string | null;
@@ -14645,9 +14662,9 @@ export interface operations {
   readonly kb_visual_coverage_api_knowledge_bases__kb_name__visual_coverage_get: {
     readonly parameters: {
       readonly query?: {
+        readonly document_id?: string;
         readonly limit?: number;
         readonly offset?: number;
-        readonly source_path?: string;
       };
       readonly header?: {
         readonly Authorization?: string | null;

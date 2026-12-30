@@ -1,7 +1,7 @@
 """Answers never leave the server through select(): no answer-bearing key and no solution text in any result.
 
-ANSWER_KEYS is the set the tm practice protocol already refuses (PracticeRequest.ANSWER_KEYS), plus any key that
-starts with "correct_". The sentinel solution text below must never appear in any result payload.
+Answer-bearing fields and any key starting with "correct_" must never appear in result payloads. The sentinel
+solution text below must never appear in any result payload.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
 
@@ -12,20 +12,25 @@ import json
 from pathlib import Path
 from typing import Any
 
-from tests.acceptance.question_bank.harness import SRC_A, add_source, item, new_store, qbank_module, select, solution
+from tests.acceptance.question_bank.harness import (
+    SRC_A,
+    add_source,
+    item,
+    new_store,
+    qbank_module,
+    select,
+    solution,
+)
 
 SENTINEL = "SYNTH-ANSWER-SENTINEL-7731"
-
-
-def _answer_keys() -> frozenset[str]:
-    from deeptutor.adapters.tm_service.practice import PracticeRequest
-
-    return PracticeRequest.ANSWER_KEYS
+ANSWER_KEYS = frozenset(
+    {"expected_answer", "answer", "answers", "accepted_answers", "explanation", "correct"}
+)
 
 
 def _is_answer_key(name: str) -> bool:
     lowered = str(name).strip().lower()
-    return lowered in _answer_keys() or lowered.startswith("correct_")
+    return lowered in ANSWER_KEYS or lowered.startswith("correct_")
 
 
 def _walk_keys(value: Any) -> list[str]:

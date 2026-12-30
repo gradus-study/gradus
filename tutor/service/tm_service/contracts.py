@@ -1,6 +1,6 @@
 """HTTP schema export and compatibility names for plugin-owned academic models.
 
-The ``practice_request`` and ``learning_event`` models live in ``plugin/tm/services/academic_contracts.py``.
+The learning-event model lives in ``plugin/tm/services/academic_contracts.py``.
 The edge loads that dependency-free module by path, as it already does for moves
 and blueprint, without importing the Pipe package.
 """
@@ -31,7 +31,6 @@ LEARNING_EVENT_SCHEMA = _models.LEARNING_EVENT_SCHEMA
 MAX_EVENTS_PER_TURN = _models.MAX_EVENTS_PER_TURN
 MOVE_VOCAB_VERSION = _models.MOVE_VOCAB_VERSION
 LearningEvent = _models.LearningEvent
-PracticeRequestData = _models.PracticeRequestData
 _BLUEPRINT = PluginModules.blueprint()
 
 
@@ -81,7 +80,6 @@ _DATA_MODEL_FOR_TYPE = {
     "content": "ContentData",
     "error": "ErrorData",
     "done": "DoneData",
-    "practice_request": "PracticeRequestData",
     "learning_event": "LearningEvent",
     "sources": "SourcesEventData",
     "turn_points": "TurnPointsData",
@@ -165,8 +163,8 @@ def _schema_document(
     # Annotations that schema keywords cannot express; status lives in CONTRACTS.md.
     comments = {
         "tm.turn_request.v9": "Saved learner information is not in this request: the tutor reads it through dt.about_me.v1. Uniqueness and order of attachments and earlier_turns, and what reply_index names, require producer/receiver validation.",
-        "tm.learning_event.v3": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
-        "tm.stream_event.v7": "Embeds tm.learning_event.v3 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
+        "tm.learning_event.v4": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
+        "tm.stream_event.v8": "Embeds tm.learning_event.v4 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
     }
     if name in comments:
         document["$comment"] = comments[name]
@@ -182,17 +180,14 @@ def build_schema_documents() -> Dict[str, Dict[str, Any]]:
         "tm.blueprint.v2.json": _schema_document(
             "tm.blueprint.v2", "Single-turn planner blueprint", {"blueprint": _BLUEPRINT.Blueprint}
         ),
-        "tm.stream_event.v7.json": _schema_document(
-            "tm.stream_event.v7",
+        "tm.stream_event.v8.json": _schema_document(
+            "tm.stream_event.v8",
             "Stream event envelope",
             {"event": StreamEventEnvelope, "turn": TurnEvents},
-            [StatusData, ContentData, ErrorData, DoneData, PracticeRequestData, LearningEvent, SourcesEventData,
+            [StatusData, ContentData, ErrorData, DoneData, LearningEvent, SourcesEventData,
              TurnPointsData, HandoffData],
         ),
-        "tm.practice_request.v1.json": _schema_document(
-            "tm.practice_request.v1", "practice_request data", {"data": PracticeRequestData}
-        ),
-        "tm.learning_event.v3.json": _schema_document(
+        "tm.learning_event.v4.json": _schema_document(
             LEARNING_EVENT_SCHEMA, "learning_event data", {"event": LearningEvent}
         ),
     }

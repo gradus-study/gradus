@@ -1,7 +1,7 @@
 """Ingest of the tutor's move validation: validator columns, vocabulary rejection, schema-file fallback, replay.
 
 Offline checks (no model calls) of what ingest stores and rejects for tutor move events. The move vocabulary is
-read from the published ``tm.learning_event.v3`` schema (``x-move-vocab``); DeepTutor never keeps a copy of the list.
+read from the published ``tm.learning_event.v4`` schema (``x-move-vocab``); DeepTutor never keeps a copy of the list.
 
 Interface assumptions:
   V1  ``deeptutor.learning.move_vocab.MoveVocabulary`` owns the published-schema lookup. ``SCHEMA_PATH`` is the path it
@@ -201,7 +201,7 @@ async def test_subtype_of_another_move_is_dropped_and_the_event_is_kept(course_e
 async def test_missing_schema_file_accepts_events_and_logs_one_error(course_env: CourseEnv, monkeypatch, tmp_path, caplog):
     vocabulary = _isolated_move_vocabulary(monkeypatch)
     monkeypatch.setattr(
-        vocabulary, "SCHEMA_PATH", tmp_path / "absent" / "tm.learning_event.v3.json"
+        vocabulary, "SCHEMA_PATH", tmp_path / "absent" / "tm.learning_event.v4.json"
     )
     env = course_env
 
@@ -304,7 +304,7 @@ _BAD_VOCABS = {
 async def test_malformed_vocabulary_degrades_to_no_check_and_logs_once(shape, monkeypatch, tmp_path, caplog):
     vocabulary = _isolated_move_vocabulary(monkeypatch)
     schema = {"$defs": {"LearningEvent": {"x-move-vocab": {VOCAB: _BAD_VOCABS[shape]}}}}
-    path = tmp_path / "tm.learning_event.v3.json"
+    path = tmp_path / "tm.learning_event.v4.json"
     path.write_text(json.dumps(schema), encoding="utf-8")
     monkeypatch.setattr(vocabulary, "SCHEMA_PATH", path)
     with caplog.at_level(logging.ERROR):

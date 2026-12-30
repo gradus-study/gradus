@@ -14,23 +14,23 @@ interface Coverage {
   limit: number;
 }
 
-export default function KbVisualCoverage({ kbName, sourcePath, revision }: { kbName: string; sourcePath: string; revision: number }) {
+export default function KbVisualCoverage({ kbName, documentId, revision }: { kbName: string; documentId: string; revision: number }) {
   const { t } = useTranslation();
   const [offset, setOffset] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const key = `${kbName}\0${sourcePath}\0${revision}\0${offset}`;
+  const key = `${kbName}\0${documentId}\0${revision}\0${offset}`;
   const [result, setResult] = useState<{ key: string; data?: Coverage; error?: boolean }>();
   const current = result?.key === key ? result : undefined;
   useEffect(() => {
     if (!expanded) return;
     const controller = new AbortController();
-    const query = new URLSearchParams({ source_path: sourcePath, offset: String(offset), limit: "20" });
+    const query = new URLSearchParams({ document_id: documentId, offset: String(offset), limit: "20" });
     void apiFetch(`/api/knowledge-bases/${encodeURIComponent(kbName)}/visual-coverage?${query}`, { cache: "no-store", signal: controller.signal })
       .then(async (response) => { if (!response.ok) throw new Error(String(response.status)); return response.json() as Promise<Coverage>; })
       .then((data) => { if (!controller.signal.aborted) setResult({ key, data }); })
       .catch(() => { if (!controller.signal.aborted) setResult({ key, error: true }); });
     return () => controller.abort();
-  }, [kbName, sourcePath, offset, key, expanded]);
+  }, [kbName, documentId, offset, key, expanded]);
   const data = current?.data;
   const report = data?.documents[0];
   return <details open={expanded} className="shrink-0 border-b border-[var(--border)] p-3 text-sm">
@@ -41,10 +41,10 @@ export default function KbVisualCoverage({ kbName, sourcePath, revision }: { kbN
         : !data ? <p role="status">{t("Loading...")}</p>
         : !report ? <p role="alert">{t("Source document is unavailable. Refresh the file list.")}</p> : <>
           <p>{t("Retained source figures")}: {report.retained_count}</p>
-          <a className="underline" href={apiUrl(knowledgeBaseFilePath(kbName, sourcePath))} target="_blank" rel="noreferrer">{t("Open original document")}</a>
+          <a className="underline" href={apiUrl(knowledgeBaseFilePath(kbName, documentId))} target="_blank" rel="noreferrer">{t("Open original document")}</a>
           {report.page_fallback && <p>{t("PDF pages and higher-detail regions are available through source inspection in chat.")}</p>}
           {!!report.issues.length && <ul className="space-y-1">{report.issues.map((issue, i) => <li key={i} className="break-words">
-            {issue.page && <a className="underline" href={`${apiUrl(knowledgeBaseFilePath(kbName, sourcePath))}#page=${issue.page}`} target="_blank" rel="noreferrer">{t("Page")} {issue.page}: </a>}
+            {issue.page && <a className="underline" href={`${apiUrl(knowledgeBaseFilePath(kbName, documentId))}#page=${issue.page}`} target="_blank" rel="noreferrer">{t("Page")} {issue.page}: </a>}
             {issue.asset && `${issue.asset}: `}{t(`visualCoverage.${issue.reason}`, { defaultValue: issue.reason })}
           </li>)}</ul>}
           <ul className="space-y-1">{data?.assets.map((asset) => <li key={asset.asset_id}>

@@ -25,14 +25,14 @@ from .infra.registry import ModelRegistry
 from .pipeline.context import TeachingContext
 from .services.contract import ContractBuilder
 from .services.discipline import DisciplineResolver
-from .services.practice import MasterySnapshotView, PracticeCardPlanner
 from .services.required_prompts import RequiredPrompts, RequiredPromptsMissing
+from .services.snapshot_view import MasterySnapshotView
 
 VERSION = "1.13.0"
 
 __all__ = ["Journal", "JevClient", "ModelRegistry", "ModelGateway",
            "DisciplineResolver",
            "ContractBuilder",
-           "MasterySnapshotView", "PracticeCardPlanner",
+           "MasterySnapshotView",
  "TeachingContext",
            "RequiredPrompts", "RequiredPromptsMissing", "VERSION"]

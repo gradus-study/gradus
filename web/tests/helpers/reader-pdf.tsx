@@ -30,6 +30,7 @@ export const PAGE_COUNT = 20;
 export const PDF_RECORD: CatalogBookRecord = {
   kbName: "books",
   documentKey: "unit/source.pdf",
+  documentId: "doc-source-1",
   title: "合成 PDF",
   authors: [],
   language: null,
@@ -98,7 +99,7 @@ export function createPdfReaderHelpers(pdf: PdfTestState) {
           quality: "missing" as const,
           blocks: [],
           imageUrl: apiUrl(
-            `/api/knowledge-bases/books/source-page?source_path=unit%2Fsource.pdf&page=${ref.id}`,
+            `/api/knowledge-bases/books/source-page?document_id=doc-source-1&page=${ref.id}`,
           ),
         };
       },

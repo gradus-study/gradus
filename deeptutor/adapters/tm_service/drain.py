@@ -15,9 +15,8 @@ POST_DONE_DRAIN_SECONDS = 1.0
 class PostDoneDrain:
     """Count and discard post-done events without changing turn success.
 
-    Event types listed in ``rejected_types`` are counted separately: a
-    ``practice_request`` after ``done`` breaks the turn contract,
-    so the caller turns that count into a protocol error.
+    Event types listed in ``rejected_types`` are counted separately when
+    the caller needs to enforce a stricter terminal-event rule.
     """
 
     def __init__(self, rejected_types: frozenset[str] = frozenset()) -> None:

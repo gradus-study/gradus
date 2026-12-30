@@ -44,7 +44,6 @@ def _bare_pipe(port: Any = None, *, course_src: Any = None, disc: Any = None) ->
     pipe._journal = None
     pipe._tm = tm
     pipe._host = SimpleNamespace(retrieval=SimpleNamespace(bridge=port)) if port is not None else None
-    pipe._practice = None
     pipe._course_src = course_src
     pipe._disc = disc
     pipe._log = lambda *a, **k: None

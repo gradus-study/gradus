@@ -3,7 +3,7 @@
 Everything here is offline: a scripted JEV client, a scripted task-model name suggester, a temporary
 LearningStore and session DB, and the in-process FastAPI app. Sockets to non-loopback hosts are refused.
 
-Interface assumptions (A1-A12). The implementation must satisfy these. Where an assumption is wrong the test
+Interface assumptions (A1-A11). The implementation must satisfy these. Where an assumption is wrong the test
 fails and the message says which assumption broke.
 
   A1  Routes. deeptutor/modules/manifests/mastery.json gains a route entry with options.prefix "/api/courses".
@@ -36,15 +36,12 @@ fails and the message says which assumption broke.
   A8  Wire. deeptutor.adapters.tm_service.capability.build_turn_request(context, attachments) is pure given a current
       user. TmMasteryCapability().run(context, stream) posts to the localhost tm-service stub, so the request
       body is observed through tests.adapters.tm_service_stub.TmServiceStub.
-  A9  Practice. deeptutor.adapters.tm_service.practice.PracticeCardPoser(...).pose(request) publishes an
-      unavailable notice whose event metadata "reason" is "practice_unavailable_unbound" when the turn has no
-      path.
-  A10 Store helpers. LearningStore exposes exists(), load(), list_all(), get_path_lease(), acquire_path_lease(),
+  A9  Store helpers. LearningStore exposes exists(), load(), list_all(), get_path_lease(), acquire_path_lease(),
       bind_session(), count_learning_evidence(), list_learning_evidence(). They already exist and are used as
       they are today.
-  A11 Identity. deeptutor.learning.identity.resolve_mastery_path_binding(configured_path_id=..., session_id=...)
+  A10 Identity. deeptutor.learning.identity.resolve_mastery_path_binding(configured_path_id=..., session_id=...)
       uses the configured path, else the session id; no book maps to a path id.
-  A12 Errors. Error bodies are {"detail": {"code": "<snake_case>", "message": "...", ...extra}}.
+  A11 Errors. Error bodies are {"detail": {"code": "<snake_case>", "message": "...", ...extra}}.
       Where no exact status is fixed (for example "rejected"), the test accepts any 4xx.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
@@ -68,8 +65,8 @@ from fastapi import FastAPI
 import httpx
 import pytest
 
-from tests.uploads import as_sent
 from tests.services.session.runtime_test_helpers import turn_application_service
+from tests.uploads import as_sent
 
 # Each send is a new submission, as a browser would make; an edit or a repeat of the same
 # text must not reuse an earlier id, and the field is capped at 100 characters.

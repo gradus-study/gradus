@@ -211,7 +211,7 @@ def _turn_events(service_files, *, status: int, payload: dict) -> list[dict]:
 def _turn_body_with_ingest() -> dict:
     body = _turn_body()
     # Declare learning ingest so the "no learning_event" assertion is not vacuous.
-    body["metadata"]["deeptutor"] = {"learning_ingest": {"schema": "tm.learning_event.v3"}}
+    body["metadata"]["deeptutor"] = {"learning_ingest": {"schema": "tm.learning_event.v4"}}
     return body
 
 

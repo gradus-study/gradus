@@ -2784,6 +2784,7 @@ class LearningService:
             original = tx.progress
             tx.progress = original.model_copy(deep=True)
             try:
+                self._refuse_mastered_point_changes(original, modules)
                 effects = self._replace_module_set(tx, modules, dry_run=True)
                 proposed = tx.progress.model_copy(deep=True)
             finally:
@@ -2828,14 +2829,19 @@ class LearningService:
         session_id: str,
         turn_id: str = "",
         request_id: str = "",
+        record_agent_version: bool = False,
     ) -> tuple[LearningProgress, dict[str, Any]]:
         """Apply only the persisted draft; stale state rolls back instead of overwriting."""
+        import json
+
+        from deeptutor.learning.course_repository import CourseRepository
         from deeptutor.learning.outline_revision import state_digest
         from deeptutor.learning.storage import LearningConflictError
 
         with self._store.transaction(book_id) as tx:
             draft = tx.module_preview(preview_id, session_id=session_id)
             replayed = draft["committed_revision"] is not None
+            version = 0
             if not replayed:
                 if draft.get("request_id") and (
                     not request_id or request_id == draft["request_id"]
@@ -2850,15 +2856,43 @@ class LearningService:
                     raise ValueError(
                         "The outline state changed. Create and review a fresh preview."
                     )
+                proposed_modules = [LearningModule.model_validate(m) for m in draft["modules"]]
+                self._refuse_mastered_point_changes(tx.progress, proposed_modules)
+                if record_agent_version:
+                    from deeptutor.learning.course_draft import CourseDraft
+
+                    current_snapshot = CourseDraft._snapshot_tx(tx)
+                    latest = (
+                        CourseRepository(tx._conn)
+                        .select_latest_version_snapshot((book_id,))
+                        .fetchone()
+                    )
+                    latest_snapshot = (
+                        json.loads(latest["snapshot_json"]) if latest is not None else None
+                    )
+                    if latest_snapshot != current_snapshot:
+                        CourseDraft.record_version_in_tx(
+                            tx, "ai", "Outline before a small academic edit"
+                        )
                 self._replace_module_set(
                     tx,
-                    [LearningModule.model_validate(m) for m in draft["modules"]],
+                    proposed_modules,
                     session_id=session_id,
                     turn_id=turn_id,
                 )
                 if state_digest(tx.progress) != draft["after_digest"]:
                     raise ValueError(
                         "The preview no longer matches the engine result. Nothing was saved."
+                    )
+                if record_agent_version:
+                    from deeptutor.learning.course_draft import CourseDraft
+
+                    version = CourseDraft.record_version_in_tx(
+                        tx,
+                        "ai",
+                        "Small academic outline edit",
+                        skip_unchanged=True,
+                        change_kind="agent_minor",
                     )
                 tx.emit(
                     "path.modules_revision_committed",
@@ -2873,8 +2907,52 @@ class LearningService:
                 if replayed
                 else tx.base_revision + 1,
                 "applied_module_order": [module["id"] for module in draft["modules"]],
+                **({"outline_version": version} if record_agent_version else {}),
             }
         return tx.progress, receipt
+
+    def restore_latest_agent_revision(
+        self, course_id: str, *, expected_revision: int
+    ) -> dict[str, Any]:
+        """Undo the latest small academic edit, including on a confirmed course.
+
+        The course-page restore entry point remains restricted to unconfirmed drafts.
+        """
+        from deeptutor.learning.course_store import CourseStore
+
+        course = CourseStore(self._store).get_course(course_id)
+        if course is None:
+            raise ValueError("There is no such course.")
+        progress = self._store.load(course.path_id)
+        if progress is None or progress.version != expected_revision:
+            from deeptutor.learning.storage import LearningConflictError
+
+            raise LearningConflictError(
+                course.path_id,
+                expected_revision,
+                progress.version if progress is not None else -1,
+            )
+        return self._store._application.restore_latest_agent_revision(
+            course.path_id, expected_revision=expected_revision
+        )
+
+    @staticmethod
+    def _refuse_mastered_point_changes(
+        progress: LearningProgress, proposed: list[LearningModule]
+    ) -> None:
+        """Keep a mastered point unchanged across a targeted outline revision."""
+        from deeptutor.learning.policy import is_mastered
+
+        proposed_points = {
+            point.id: point for module in proposed for point in module.knowledge_points
+        }
+        for module in progress.modules:
+            for point in module.knowledge_points:
+                replacement = proposed_points.get(point.id)
+                if is_mastered(progress, point) and (replacement is None or replacement != point):
+                    raise ValueError(
+                        f"{point.name!r} is already mastered, so it cannot be changed or removed."
+                    )
 
     def create_topic(
         self,

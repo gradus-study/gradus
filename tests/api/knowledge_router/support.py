@@ -103,6 +103,15 @@ def _ready_kb_manager(tmp_path: Path, name: str = "kb"):
         },
     )
     (manager.base_dir / name / "raw").mkdir(parents=True, exist_ok=True)
+    (manager.base_dir / name / "metadata.json").write_text(
+        json.dumps(
+            {
+                "library_search_label": "00000000-0000-4000-8000-000000000027",
+                "library_search_documents": {},
+            }
+        ),
+        encoding="utf-8",
+    )
     return manager
 
 
@@ -123,7 +132,9 @@ def _config_library(monkeypatch, tmp_path: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     catalog = root / "kb_config.json"
     catalog.write_text(
-        json.dumps({"knowledge_bases": {"demo": {"path": "demo", "rag_provider": "library_search"}}}),
+        json.dumps(
+            {"knowledge_bases": {"demo": {"path": "demo", "rag_provider": "library_search"}}}
+        ),
         encoding="utf-8",
     )
     (root / "demo").mkdir()

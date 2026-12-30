@@ -7,7 +7,7 @@ to code-only keys (``kind``, ``source`` and, for a production move, ``difficulty
 buffers them so the caller can flush them once, right before ``done``, and only after a successful turn.
 
 Events are produced only when the request declared the receiver
-(``metadata.deeptutor.learning_ingest == {"schema": "tm.learning_event.v3"}``). A bad event is logged and dropped;
+(``metadata.deeptutor.learning_ingest == {"schema": "tm.learning_event.v4"}``). A bad event is logged and dropped;
 it never fails the turn. The turn's ``turn_focus`` is the last buffered event, flushed right before
 ``done`` on a normally delivered turn only.
 """

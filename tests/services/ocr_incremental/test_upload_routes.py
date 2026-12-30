@@ -47,7 +47,14 @@ def env(monkeypatch, tmp_path, explicit_account):
     }
     manager._save_config()
     (kb_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": "library_search", "needs_reindex": False}), encoding="utf-8"
+        json.dumps(
+            {
+                "rag_provider": "library_search",
+                "needs_reindex": False,
+                "library_search_label": "synthetic-upload-routes",
+            }
+        ),
+        encoding="utf-8",
     )
     queue = IncrementalQueue(tmp_path / "state", clock=SimClock(0), runner=Runner())
     store = ReviewStore(tmp_path / "review.json", clock=SimClock(0))
@@ -171,6 +178,9 @@ def test_failed_commit_removes_the_files_this_request_added(env, monkeypatch):
     assert not (env.kb_dir / "raw" / "new.txt").exists()
     assert (env.kb_dir / "raw" / "old.txt").exists()  # it existed before this request
     assert env.calls == [] and env.queue.list_files("kb") == []
+    from deeptutor.knowledge.document_registry import document_registry
+
+    assert document_registry(env.kb_dir / "metadata.json") == {}
 
 
 def test_replacement_upload_is_queued_with_the_link(env):

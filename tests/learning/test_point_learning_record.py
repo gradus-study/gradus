@@ -107,7 +107,7 @@ def request(
         delivery_ref={"seq": 1},
         events=[
             {
-                "schema": "tm.learning_event.v3",
+                "schema": "tm.learning_event.v4",
                 "session_id": session,
                 "turn_id": turn,
                 "course_id": course.course_id,
@@ -734,7 +734,7 @@ def test_schema_constraints_and_query_plan(world):
 def test_v3_move_vocabulary_controls_real_ingest(world):
     from deeptutor.learning.move_vocab import MoveVocabulary
 
-    assert MoveVocabulary.SCHEMA_PATH.name == "tm.learning_event.v3.json"
+    assert MoveVocabulary.SCHEMA_PATH.name == "tm.learning_event.v4.json"
     vocab = MoveVocabulary.vocabulary()
     assert vocab
     version, entry = next(iter(vocab.items()))

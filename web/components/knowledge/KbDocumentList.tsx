@@ -20,7 +20,10 @@ import {
 } from "lucide-react";
 import { invalidateClientCache } from "@/core/client-cache";
 import { createKbFolder, deleteKbFile, listKnowledgeBaseFiles, moveKbFile } from "@/features/knowledge/api/client";
-import { type KnowledgeBaseFile } from "@/features/knowledge/model/types";
+import {
+  type KnowledgeBaseDocument,
+  type KnowledgeBaseFile,
+} from "@/features/knowledge/model/types";
 import { OcrQueueClient } from "@/features/knowledge/api/ocrQueue";
 import { docIconFor } from "@/components/common/doc-icon";
 import { formatBytes } from "@/lib/doc-attachments";
@@ -30,7 +33,7 @@ interface KbDocumentListProps {
   /** Refresh trigger: bumping this prop forces a re-fetch (e.g. after upload). */
   refreshKey?: number;
   selectedFile: string | null;
-  onSelect: (file: KnowledgeBaseFile | null) => void;
+  onSelect: (file: KnowledgeBaseDocument | null) => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   /** Hides creating folders, moving and deleting. */
@@ -63,13 +66,22 @@ async function recognitionStates(kbName: string): Promise<Map<string, string>> {
   }
 }
 
-interface TreeNode {
+interface FolderTreeNode {
   name: string; // segment label
   path: string; // full POSIX path relative to raw/
-  type: "file" | "folder";
-  file?: KnowledgeBaseFile;
+  type: "folder";
   children: TreeNode[];
 }
+
+interface FileTreeNode {
+  name: string;
+  path: string;
+  type: "file";
+  file: KnowledgeBaseDocument;
+  children: [];
+}
+
+type TreeNode = FolderTreeNode | FileTreeNode;
 
 function parentOf(path: string): string {
   const idx = path.lastIndexOf("/");
@@ -80,14 +92,14 @@ function buildTree(entries: KnowledgeBaseFile[]): {
   root: TreeNode[];
   folderPaths: string[];
 } {
-  const folders = new Map<string, TreeNode>();
+  const folders = new Map<string, FolderTreeNode>();
   const root: TreeNode[] = [];
   const folderPaths: string[] = [];
 
-  const ensureFolder = (path: string): TreeNode => {
+  const ensureFolder = (path: string): FolderTreeNode => {
     const existing = folders.get(path);
     if (existing) return existing;
-    const node: TreeNode = {
+    const node: FolderTreeNode = {
       name: path.slice(path.lastIndexOf("/") + 1),
       path,
       type: "folder",
@@ -107,7 +119,7 @@ function buildTree(entries: KnowledgeBaseFile[]): {
   }
   for (const entry of entries) {
     if (entry.type === "folder") continue;
-    const node: TreeNode = {
+    const node: FileTreeNode = {
       name: entry.name.slice(entry.name.lastIndexOf("/") + 1),
       path: entry.name,
       type: "file",
@@ -195,7 +207,7 @@ export default function KbDocumentList({
 
   const { root, folderPaths } = useMemo(() => buildTree(files), [files]);
   const fileEntries = useMemo(
-    () => files.filter((e) => e.type !== "folder"),
+    () => files.filter((entry): entry is KnowledgeBaseDocument => entry.type === "file"),
     [files],
   );
 
@@ -223,23 +235,24 @@ export default function KbDocumentList({
     }
   };
 
-  const handleMove = async (source: string, destFolder: string) => {
+  const handleMove = async (
+    file: KnowledgeBaseDocument,
+    destFolder: string,
+  ) => {
     setMoveMenuFor(null);
     setDropTarget(null);
     setDragPath(null);
-    if (parentOf(source) === destFolder) return; // already there
+    if (parentOf(file.name) === destFolder) return; // already there
     setBusy(true);
     try {
-      await moveKbFile(kbName, source, destFolder);
-      const basename = source.slice(source.lastIndexOf("/") + 1);
-      const newPath = destFolder ? `${destFolder}/${basename}` : basename;
+      const moved = await moveKbFile(kbName, file.document_id, destFolder);
       await load(true);
-      // Keep the preview pointed at the moved file if it was selected.
-      if (selectedFile === source) {
-        const moved = files.find((f) => f.name === source);
+      // Keep the preview pointed at the moved document if it was selected.
+      if (selectedFile === file.document_id) {
         onSelect({
-          ...(moved ?? { name: newPath }),
-          name: newPath,
+          ...file,
+          document_id: moved.document_id,
+          name: moved.path,
           type: "file",
         });
       }
@@ -250,13 +263,17 @@ export default function KbDocumentList({
     }
   };
 
-  const handleDelete = async (path: string) => {
+  const handleDelete = async (
+    file: KnowledgeBaseDocument,
+  ) => {
     setConfirmDeleteFor(null);
     setBusy(true);
     try {
-      await deleteKbFile(kbName, path);
+      await deleteKbFile(kbName, file.document_id);
       // Drop the preview if the deleted file was the one being shown.
-      if (selectedFile === path) onSelect(null);
+      if (selectedFile === file.document_id) {
+        onSelect(null);
+      }
       await load(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -283,10 +300,11 @@ export default function KbDocumentList({
           {fileEntries.map((file) => {
             const spec = docIconFor(file.name);
             const Icon = spec.Icon;
-            const active = selectedFile === file.name;
+            const fileKey = file.document_id;
+            const active = selectedFile === fileKey;
             return (
               <button
-                key={file.name}
+                key={fileKey}
                 type="button"
                 onClick={() => onSelect(file)}
 
@@ -331,8 +349,9 @@ export default function KbDocumentList({
               if (readOnly) return;
               e.preventDefault();
               e.stopPropagation();
-              const src = e.dataTransfer.getData("text/plain");
-              if (src) void handleMove(src, node.path);
+              const docId = e.dataTransfer.getData("text/plain");
+              const entry = fileEntries.find((f) => f.document_id === docId);
+              if (entry) void handleMove(entry, node.path);
             }}
             style={indent}
             className={`flex cursor-pointer items-center gap-1 rounded-md py-1.5 pr-2 text-left transition-colors ${
@@ -362,19 +381,20 @@ export default function KbDocumentList({
 
     const spec = docIconFor(node.name);
     const Icon = spec.Icon;
-    const active = selectedFile === node.path;
-    const file = node.file!;
+    const file = node.file;
+    const fileKey = file.document_id;
+    const active = selectedFile === fileKey;
     const state = [node.path, node.name]
       .map((name) => recognition?.get(name.normalize("NFC")))
       .find(Boolean);
     return (
-      <li key={`f:${node.path}`} className="group/row relative">
+      <li key={`f:${fileKey}`} className="group/row relative">
         <div
           draggable={!readOnly}
           onDragStart={(e) => {
-            e.dataTransfer.setData("text/plain", node.path);
+            e.dataTransfer.setData("text/plain", fileKey);
             e.dataTransfer.effectAllowed = "move";
-            setDragPath(node.path);
+            setDragPath(fileKey);
           }}
           onDragEnd={() => setDragPath(null)}
           style={indent}
@@ -382,7 +402,7 @@ export default function KbDocumentList({
             active
               ? "bg-[var(--primary)]/10 text-[var(--foreground)]"
               : "hover:bg-[var(--muted)]/50"
-          } ${dragPath === node.path ? "opacity-50" : ""}`}
+          } ${dragPath === fileKey ? "opacity-50" : ""}`}
         >
           <button
             type="button"
@@ -410,7 +430,7 @@ export default function KbDocumentList({
               )}
             </div>
           </button>
-          {confirmDeleteFor === node.path ? (
+          {confirmDeleteFor === fileKey ? (
             <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
               <span className="px-0.5 text-[10px] font-medium text-destructive-surface-foreground">
                 {t("Delete?")}
@@ -418,7 +438,7 @@ export default function KbDocumentList({
               <Tooltip label={t("Confirm delete")} side="top">
                 <button
                   type="button"
-                  onClick={() => void handleDelete(node.path)}
+                  onClick={() => void handleDelete(file)}
                   disabled={busy}
                   aria-label={t("Confirm delete")}
                   className="rounded p-1 text-destructive-surface-foreground transition-colors hover:bg-destructive/10 disabled:opacity-40"
@@ -444,9 +464,7 @@ export default function KbDocumentList({
                   type="button"
                   onClick={() => {
                     setConfirmDeleteFor(null);
-                    setMoveMenuFor((cur) =>
-                      cur === node.path ? null : node.path,
-                    );
+                    setMoveMenuFor((cur) => (cur === fileKey ? null : fileKey));
                   }}
                   aria-label={t("Move to…")}
                   className="rounded p-1 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
@@ -459,7 +477,7 @@ export default function KbDocumentList({
                   type="button"
                   onClick={() => {
                     setMoveMenuFor(null);
-                    setConfirmDeleteFor(node.path);
+                    setConfirmDeleteFor(fileKey);
                   }}
                   aria-label={t("Delete file")}
                   className="rounded p-1 text-[var(--muted-foreground)] transition-colors hover:bg-destructive/10 hover:text-destructive"
@@ -471,7 +489,7 @@ export default function KbDocumentList({
           )}
         </div>
 
-        {moveMenuFor === node.path && (
+        {moveMenuFor === fileKey && (
           <>
             <div
               className="fixed inset-0 z-10"
@@ -484,7 +502,7 @@ export default function KbDocumentList({
               {parentOf(node.path) !== "" && (
                 <button
                   type="button"
-                  onClick={() => void handleMove(node.path, "")}
+                  onClick={() => void handleMove(file, "")}
                   className="block w-full truncate px-2.5 py-1.5 text-left text-[12px] text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]/60"
                 >
                   / {t("Root")}
@@ -496,7 +514,7 @@ export default function KbDocumentList({
                   <button
                     key={p}
                     type="button"
-                    onClick={() => void handleMove(node.path, p)}
+                    onClick={() => void handleMove(file, p)}
                     className="block w-full truncate px-2.5 py-1.5 text-left text-[12px] text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]/60"
                   >
                     {p}
@@ -603,8 +621,9 @@ export default function KbDocumentList({
         onDrop={(e) => {
           if (readOnly) return;
           e.preventDefault();
-          const src = e.dataTransfer.getData("text/plain");
-          if (src) void handleMove(src, "");
+          const docId = e.dataTransfer.getData("text/plain");
+          const entry = fileEntries.find((f) => f.document_id === docId);
+          if (entry) void handleMove(entry, "");
         }}
       >
         {error ? (

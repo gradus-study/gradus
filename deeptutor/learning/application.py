@@ -3185,7 +3185,12 @@ class _DraftOperations:
 
     @staticmethod
     def draft_record_version_in_tx(
-        tx: Any, author: str, summary: str = "", *, skip_unchanged: bool = False
+        tx: Any,
+        author: str,
+        summary: str = "",
+        *,
+        skip_unchanged: bool = False,
+        change_kind: str | None = None,
     ) -> int:
         """Append a version on an open transaction, so it commits (or rolls back) with the map and
         materials it describes. Returns the new version number, or 0 when ``skip_unchanged`` finds
@@ -3212,6 +3217,7 @@ class _DraftOperations:
                 CourseDraft.clean_summary(summary),
                 json.dumps(snapshot, ensure_ascii=False),
                 time.time(),
+                change_kind,
             )
         )
         return version
@@ -3242,6 +3248,7 @@ class _DraftOperations:
                         CourseDraft.clean_summary(summary),
                         json.dumps(payload, ensure_ascii=False),
                         now,
+                        None,
                     )
                 )
         return {
@@ -3271,7 +3278,7 @@ class _DraftOperations:
             row = CourseRepository(conn).select_latest_version((path_id,)).fetchone()
         if row is None:
             return None
-        return CourseDraft._public_version(row, current=True)
+        return CourseDraft._public_version(row, current=True, include_change_kind=True)
 
     def draft_get_version(self, path_id: str, version: Any) -> dict[str, Any]:
         """One version with its snapshot, for the read-only view and for restore."""
@@ -3311,6 +3318,38 @@ class _DraftOperations:
                 self.confirm_path(course_id)
 
     def restore_version(self, path_id: str, version: Any) -> dict[str, Any]:
+        return self._restore_version(path_id, version, identity_mode="learner")
+
+    def restore_latest_agent_revision(
+        self, path_id: str, *, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        """Undo only the latest agent outline edit and append the restored state."""
+        latest = self.draft_latest_version(path_id)
+        if (
+            latest is None
+            or latest.get("change_kind") != "agent_minor"
+            or int(latest["version"]) < 2
+        ):
+            raise DraftError("There is no latest agent outline edit to undo", status_code=409)
+        return self._restore_version(
+            path_id,
+            int(latest["version"]) - 1,
+            allow_confirmed=True,
+            latest_agent_version=int(latest["version"]),
+            expected_revision=expected_revision,
+            identity_mode="explicit",
+        )
+
+    def _restore_version(
+        self,
+        path_id: str,
+        version: Any,
+        *,
+        allow_confirmed: bool = False,
+        latest_agent_version: int | None = None,
+        expected_revision: int | None = None,
+        identity_mode: str = "learner",
+    ) -> dict[str, Any]:
         """Restore an old outline, its materials and its name, and append the restore as a new
         version — all in one transaction, so a failure never leaves the outline moved without its
         materials or its history row. A confirmed course is refused."""
@@ -3325,7 +3364,7 @@ class _DraftOperations:
         if type(version) is not int or version < 1:
             raise DraftError("version must be a positive integer")
         course = CourseStore(store).course_for_path(path_id)
-        if course is not None and course.path_status == "final":
+        if course is not None and course.path_status == "final" and not allow_confirmed:
             raise DraftError("A confirmed course cannot be restored", status_code=409)
         with self._read() as conn:
             row = CourseRepository(conn).select_restore_version((path_id, version)).fetchone()
@@ -3335,6 +3374,8 @@ class _DraftOperations:
         progress = store.load(path_id)
         if progress is None:
             raise DraftError("Mastery topic not found", status_code=404)
+        if expected_revision is None:
+            expected_revision = progress.version
         inputs = [
             {
                 "id": str(module.get("id") or ""),
@@ -3358,14 +3399,29 @@ class _DraftOperations:
             for index, module in enumerate(saved.get("outline") or [])
         ]
         try:
+            saved_module_ids = set()
+            saved_point_ids = set()
+            if identity_mode == "explicit":
+                saved_module_ids = {
+                    str(module.get("id") or "")
+                    for module in saved.get("outline") or []
+                    if str(module.get("id") or "")
+                }
+                saved_point_ids = {
+                    str(point.get("id") or "")
+                    for module in saved.get("outline") or []
+                    for point in module.get("knowledge_points") or []
+                    if str(point.get("id") or "")
+                }
             modules = materialize_modules(
                 path_id,
                 inputs,
                 strict=True,
-                existing_module_ids={module.id for module in progress.modules},
+                existing_module_ids={module.id for module in progress.modules} | saved_module_ids,
                 existing_objective_ids={
                     point.id for module in progress.modules for point in module.knowledge_points
-                },
+                }
+                | saved_point_ids,
                 existing_objective_counts={
                     module.id: len(module.knowledge_points) for module in progress.modules
                 },
@@ -3374,14 +3430,34 @@ class _DraftOperations:
             )
         except TopicGenerationError as exc:
             raise DraftError(str(exc)) from exc
+        if identity_mode == "explicit":
+            for module, saved_module in zip(modules, saved.get("outline") or []):
+                module.order = int(saved_module.get("order", module.order))
         from deeptutor.learning.service import LearningService
 
         service = LearningService(store)
 
         def _apply(tx: Any) -> int:
+            if tx.base_revision != expected_revision:
+                from deeptutor.learning.storage import LearningConflictError
+
+                raise LearningConflictError(path_id, expected_revision, tx.base_revision)
+            if latest_agent_version is not None:
+                latest_row = CourseRepository(tx._conn).select_latest_version((path_id,)).fetchone()
+                if (
+                    latest_row is None
+                    or int(latest_row["version"]) != latest_agent_version
+                    or latest_row["change_kind"] != "agent_minor"
+                    or CourseDraft._snapshot_tx(tx)
+                    != json.loads(latest_row["snapshot_json"] or "{}")
+                ):
+                    raise DraftError(
+                        "The outline changed after the agent edit; nothing was undone.",
+                        status_code=409,
+                    )
             # The snapshot carries the ids it had; keep them.
             service._replace_module_set(
-                tx, modules, event_type="topic.map_edited", identity_mode="learner"
+                tx, modules, event_type="topic.map_edited", identity_mode=identity_mode
             )
             CourseDraft._restore_sources_tx(tx, path_id, saved.get("sources") or [])
             CourseDraft._restore_name_tx(tx, store, path_id, str(saved.get("name") or ""))

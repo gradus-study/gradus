@@ -192,7 +192,7 @@ async def learning_turn(configured, explicit_account, monkeypatch, tmp_path):
         yield {
             "type": "learning_event",
             "data": {
-                "schema": "tm.learning_event.v3",
+                "schema": "tm.learning_event.v4",
                 "session_id": sid,
                 "turn_id": tid,
                 "course_id": course.course_id,

@@ -26,6 +26,7 @@ from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline imp
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
     write_parse_signatures,
 )
+import deeptutor.services.rag.pipelines.library_search.pipeline as library_search_pipeline
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.source_pages import (
     page_catalog,
@@ -104,22 +105,28 @@ def test_new_library_parse_artifacts_feed_catalog_and_page_lookup_then_remove(
     resource = SimpleNamespace(name="new-library", base_dir=base)
     catalog = TreeCatalogBuilder.build(resource)[0]
     assert [section.title for section in catalog[0].sections] == ["第一章 合成章节"]
-    assert TreeCatalogBuilder.document_page_count(
-        resource,
-        document_id,
-        signatures["documents"][document_id]["source_digest"],
-    ) == 2
+    assert (
+        TreeCatalogBuilder.document_page_count(
+            resource,
+            document_id,
+            signatures["documents"][document_id]["source_digest"],
+        )
+        == 2
+    )
     moved = raw / "renamed.pdf"
     move_library_document(metadata, document_id, "renamed.pdf")
     source.rename(moved)
     assert document_id_for_path(metadata, "renamed.pdf") == document_id
     moved_catalog = TreeCatalogBuilder.build(resource)[0]
     assert moved_catalog[0].document_key == document_id
-    assert TreeCatalogBuilder.document_page_count(
-        resource,
-        document_id,
-        signatures["documents"][document_id]["source_digest"],
-    ) == 2
+    assert (
+        TreeCatalogBuilder.document_page_count(
+            resource,
+            document_id,
+            signatures["documents"][document_id]["source_digest"],
+        )
+        == 2
+    )
 
     assert asyncio.run(pipeline.remove_document("new-library", "renamed.pdf"))
     signatures = json.loads((artifacts / "parse_signatures.json").read_text(encoding="utf-8"))
@@ -128,9 +135,7 @@ def test_new_library_parse_artifacts_feed_catalog_and_page_lookup_then_remove(
     assert not any(page["document_key"] == document_id for page in pages["pages"])
 
 
-def test_concurrent_adds_keep_both_parse_artifact_documents(
-    tmp_path: Path, library_search
-) -> None:
+def test_concurrent_adds_keep_both_parse_artifact_documents(tmp_path: Path, library_search) -> None:
     base = tmp_path / "knowledge_bases"
     library_dir = base / "concurrent-library"
     raw = library_dir / "raw"
@@ -169,6 +174,7 @@ def test_concurrent_adds_keep_both_parse_artifact_documents(
         [{"page_index": 0, "blocks": [{"kind": "text", "text": "第二份合成正文。"}]}],
         pdf=second,
     )
+
     def add(path: Path) -> None:
         pipeline = LibrarySearchPipeline(
             str(base),
@@ -182,10 +188,7 @@ def test_concurrent_adds_keep_both_parse_artifact_documents(
     artifacts = parse_artifacts_dir(library_dir)
     signatures = json.loads((artifacts / "parse_signatures.json").read_text(encoding="utf-8"))
     pages = page_catalog(artifacts)
-    ids = {
-        document_id_for_path(metadata, name)
-        for name in ("first.pdf", "second.pdf")
-    }
+    ids = {document_id_for_path(metadata, name) for name in ("first.pdf", "second.pdf")}
     assert set(signatures["documents"]) == ids
     assert {page["document_key"] for page in pages} == ids
 
@@ -219,9 +222,7 @@ def test_failed_parse_does_not_register_document_or_parse_artifacts(
     assert not (artifacts / "source_pages.json").exists()
 
 
-def test_removing_never_indexed_file_is_a_noop(
-    tmp_path: Path, library_search
-) -> None:
+def test_removing_never_indexed_file_is_a_noop(tmp_path: Path, library_search) -> None:
     library_dir = tmp_path / "never-indexed"
     seed_library(
         library_dir,
@@ -234,6 +235,39 @@ def test_removing_never_indexed_file_is_a_noop(
     assert asyncio.run(pipeline.remove_document("never-indexed", "missing.txt"))
     assert before
     assert read_documents(library_dir) == before
+
+
+def test_removing_from_a_library_missing_at_the_service_keeps_local_cleanup(
+    tmp_path: Path, library_search, monkeypatch
+) -> None:
+    library_dir = tmp_path / "missing-service-library"
+    seed_library(
+        library_dir,
+        library_search.fresh_label(),
+        {"indexed.md": "Synthetic indexed content."},
+    )
+    parse_dir = parse_artifacts_dir(library_dir)
+    parse_dir.mkdir(parents=True, exist_ok=True)
+    document_id = document_id_for_path(library_dir / "metadata.json", "indexed.md")
+    write_parse_signatures(
+        parse_dir,
+        {document_id: {"source_digest": "synthetic"}},
+        replaced=set(),
+        merge=True,
+    )
+
+    from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+
+    class MissingService:
+        async def remove_document(self, _payload):
+            raise LibrarySearchServiceError("synthetic missing library", code="library_not_found")
+
+    monkeypatch.setattr(library_search_pipeline, "library_search_client", lambda: MissingService())
+    pipeline = LibrarySearchPipeline(str(tmp_path))
+
+    assert asyncio.run(pipeline.remove_document(library_dir.name, "indexed.md"))
+    signatures = json.loads((parse_dir / "parse_signatures.json").read_text(encoding="utf-8"))
+    assert signatures["documents"] == {}
 
 
 def test_textless_records_keep_raw_relative_paths(tmp_path: Path, library_search) -> None:
@@ -309,9 +343,7 @@ def test_parse_artifacts_follow_document_id_after_registry_move(
     move_library_document(metadata, document_id, "after.txt")
     source.rename(raw / "after.txt")
     assert document_id_for_path(metadata, "after.txt") == document_id
-    assert document_id in json.loads(
-        (artifacts / "parse_signatures.json").read_text()
-    )["documents"]
+    assert document_id in json.loads((artifacts / "parse_signatures.json").read_text())["documents"]
     import pytest
 
     with pytest.raises(KeyError):

@@ -23,6 +23,7 @@ type LibrarySlidesRef = {
   kind: "library";
   kbName: string;
   documentKey: string;
+  documentId?: string;
   filename: string;
 };
 
@@ -118,8 +119,13 @@ export class AttachmentReaderDataSource implements ReaderDataSource {
     if (ref.kind === "deleted") {
       return { id: bookId, title: ref.filename, unavailable: "deleted" };
     }
-    const path = AttachmentReaderDataSource.path(ref);
     const format = formatOf(ref.filename);
+    const path = await AttachmentReaderDataSource.resolvePath(ref, signal);
+    if (!path) {
+      const unavailable =
+        ref.kind === "library" ? await libraryFileMissing(ref, signal) : "deleted";
+      return { id: bookId, title: ref.filename, unavailable };
+    }
     const book: ReaderBook = {
       id: bookId,
       title: ref.filename,
@@ -170,13 +176,18 @@ export class AttachmentReaderDataSource implements ReaderDataSource {
       blocks: [],
       imageUrl: null,
     };
-    const path = AttachmentReaderDataSource.path(ref);
     const format = formatOf(ref.filename);
-    if (format === "image") return { ...page, imageUrl: apiUrl(path) };
+    if (format === "image") {
+      const path = await AttachmentReaderDataSource.resolvePath(ref);
+      if (!path) throw new Error("The attachment was deleted");
+      return { ...page, imageUrl: apiUrl(path) };
+    }
     if (format === "pdf" && ref.kind === "file") {
       return { ...page, imageUrl: AttachmentReaderDataSource.pageImageUrl(ref, pageId) };
     }
     if (format !== "text") return page;
+    const path = await AttachmentReaderDataSource.resolvePath(ref);
+    if (!path) throw new Error("The attachment was deleted");
     const response = await apiFetch(path, { cache: "no-store" });
     if (!response.ok) throw new Error(`Attachment request failed (${response.status})`);
     const text = decodeText(await response.arrayBuffer()).slice(0, MAX_TEXT_CHARS);
@@ -236,11 +247,39 @@ export class AttachmentReaderDataSource implements ReaderDataSource {
     return URL.createObjectURL(await response.blob());
   }
 
-  private static path(ref: StoredFileRef): string {
-    if (ref.kind === "library") return rawFileUrl(ref.kbName, ref.documentKey);
+  private static async resolvePath(
+    ref: StoredFileRef,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    if (ref.kind === "library") {
+      const documentId =
+        ref.documentId ||
+        (await AttachmentReaderDataSource.lookupDocumentId(ref.kbName, ref.documentKey, signal));
+      return documentId ? rawFileUrl(ref.kbName, documentId) : null;
+    }
     return `/files/attachments/${[ref.sessionId, ref.attachmentId, ref.filename]
       .map(encodeURIComponent)
       .join("/")}`;
+  }
+
+  private static async lookupDocumentId(
+    kbName: string,
+    documentKey: string,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    const query = new URLSearchParams({ kb_name: kbName, offset: "0", limit: "10000" });
+    const response = await apiFetch(`/api/kb-catalog/books?${query.toString()}`, { signal });
+    if (!response.ok) {
+      if (response.status === 403 || response.status === 404) return null;
+      throw new Error(`Catalog lookup failed (${response.status})`);
+    }
+    const body = (await response.json()) as {
+      items?: Array<{ document_key?: unknown; document_id?: unknown }>;
+    };
+    const match = body.items?.find((item) => item.document_key === documentKey);
+    return typeof match?.document_id === "string" && match.document_id.trim()
+      ? match.document_id.trim()
+      : null;
   }
 
   private static pageImageUrl(

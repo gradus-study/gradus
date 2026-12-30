@@ -64,10 +64,6 @@ python tests/support/prompt_golden_cases.py tests/fixtures/prompt_golden
 
 | 名字 | 位置 | 用途 | 占位符 |
 |---|---|---|---|
-| `practice/aim_recommend` | `plugin/runtime/prompts/practice.md#aim_recommend` | Responses 工具规划与写作衔接 | — |
-| `practice/kind_choice` | `plugin/runtime/prompts/practice.md#kind_choice` | Responses 工具规划与写作衔接 | — |
-| `practice/requirements` | `plugin/runtime/prompts/practice.md#requirements` | Responses 工具规划与写作衔接 | — |
-| `practice/writer_note` | `plugin/runtime/prompts/practice.md#writer_note` | Responses 工具规划与写作衔接 | — |
 
 ## student_information（1）
 

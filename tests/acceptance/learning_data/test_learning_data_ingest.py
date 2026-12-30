@@ -155,7 +155,7 @@ async def test_database_write_failure_does_not_fail_the_turn(course_env: CourseE
     assert turn["ingest_error"], "ingest_error must say what failed"
 
 
-async def test_unknown_major_schema_rejects_the_batch_without_failing_the_turn(
+async def test_backend_rejects_a_tutor_learning_event_v3_at_the_real_receive_entry(
     course_env: CourseEnv, monkeypatch
 ):
     env = course_env
@@ -168,12 +168,24 @@ async def test_unknown_major_schema_rejects_the_batch_without_failing_the_turn(
         _script(
             sid,
             tid,
-            learning_line(sid, tid, cid, 0, "move_executed", schema="tm.learning_event.v4"),
+            learning_line(
+                sid,
+                tid,
+                cid,
+                0,
+                "move_executed",
+                schema="tm.learning_event.v3",
+                difficulty="medium",
+            ),
         ),
     )
-    assert outcome.error is None, f"unknown schema major must not fail the turn: {outcome.error!r}"
-    assert _events(env, tid) == [], "unknown schema major rejects the whole batch"
-    assert _turn(env, tid)["ingest_status"] == "failed"
+    assert outcome.error is None, (
+        f"an invalid learning event does not fail the answer: {outcome.error!r}"
+    )
+    assert _events(env, tid) == [], "the old v3 event must not be persisted"
+    turn = _turn(env, tid)
+    assert turn["ingest_status"] == "failed", turn
+    assert "unknown_schema" in turn["ingest_error"], turn
 
 
 async def test_assistant_text_never_reaches_tm_tables_except_whitelist(

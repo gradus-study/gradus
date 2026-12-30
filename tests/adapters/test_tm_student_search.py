@@ -43,6 +43,10 @@ from tests.api.test_library_access import library_api as library_api  # noqa: F4
 from tests.api.test_library_sharing import shared as shared
 from tests.services.rag.long_attachment import store_attachment
 
+# Every test here runs the own-library search under its real two-second step limit,
+# which a loaded CI worker can miss; CI runs them one at a time.
+pytestmark = pytest.mark.wall_clock
+
 SENT = "Spectral leakage is on page two of the sheet you sent."
 SAVED = ("own_material", "lecture.md")
 
@@ -273,7 +277,6 @@ def reads_both_languages(text: str) -> float:
 
 # Reading the other-language passages of the 60 pages must finish within the 2-second step limit
 # of the own-library search; on a busy runner it may not, and the answer then has no sources.
-@pytest.mark.wall_clock
 @pytest.mark.parametrize("kind", ["from_student", "reference"])
 @pytest.mark.parametrize("written", ["", "交波形图 张数 t/ms"], ids=["nothing", "chinese"])
 def test_an_english_handout_is_found_without_an_english_query(chat, kind, written):

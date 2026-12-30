@@ -298,6 +298,42 @@ def test_dialogue_happy_path(service_files) -> None:  # noqa: F811
     assert all(e["data"].get("event") != "move_executed" for e in learning)
 
 
+def test_learning_turn_delivers_an_explanation_without_practice_cards(service_files) -> None:
+    snapshot = V3.snapshot(V3.current("kp-quadratic", "合成二次函数", level=0.25))
+    reply = "二次函数的二次项系数不为零；例如 $f(x)=x^2$。"
+    script = Script([plan(asks=None, turn_focus={
+        "points": [{
+            "label": "kp_0", "relation": "teach", "coverage": "partial",
+            "learner_said": "问二次函数并希望巩固。", "taught": "二次项系数不为零。",
+        }],
+        "navigation": "stay",
+    })], writer=[reply])
+    turn = _turn(
+        service_files, script, valves=_dialogue(),
+        messages=[{"role": "user", "content": "讲解二次函数，再帮我巩固一下。"}],
+        deeptutor={
+            "workspace_mode": "mastery_path",
+            "course_id": "synthetic-course",
+            "course": {
+                "schema": "deeptutor.course.v1", "status": "bound",
+                "course_id": "synthetic-course", "canonical_name": "合成代数",
+                "discipline": "math", "discipline_sub": "",
+            },
+            "mastery_snapshot": snapshot,
+            "learning_ingest": {"schema": "tm.learning_event.v4"},
+        },
+    )
+    TurnEvents.model_validate(turn.events)
+    assert script.kinds() == ["planner", "writer"]
+    assert turn.text == reply
+    assert turn.types[-1] == "done" and "error" not in turn.types
+    assert set(turn.types) <= {"status", "content", "sources", "learning_event", "turn_points", "done"}
+    (focus,) = [event["data"] for event in turn.events if event["type"] == "learning_event"]
+    assert focus["event_type"] == "turn_focus" and focus["kp_id"] == "kp-quadratic"
+    wire = json.dumps(turn.events, ensure_ascii=False)
+    assert "practice_card" not in wire and "题卡" not in wire
+
+
 def test_fixture_material_is_shared_by_planner_writer_and_citations(service_files, tmp_path) -> None:
     first_text = "Synthetic fixture fact: sampling uses a chosen subset."
     second_text = "Synthetic fixture fact: a larger sample can reduce random variation."

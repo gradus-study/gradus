@@ -1,6 +1,6 @@
-"""Buffer and validate v3 ``learning_event`` facts before atomic academic ingest.
+"""Buffer and validate v4 ``learning_event`` facts before atomic academic ingest.
 
-The tm-service capability declares ``tm.learning_event.v3`` and buffers events
+The tm-service capability declares ``tm.learning_event.v4`` and buffers events
 until stream completion. The receiver compares wire identities with the admitted
 turn and derives account, workspace, course and path from host-owned context.
 """
@@ -96,7 +96,7 @@ class ValidatedBatch:
 
 
 class LearningPayloadFilter:
-    """The payload whitelist copied from the published ``tm.learning_event.v3`` schema."""
+    """The payload whitelist copied from the published ``tm.learning_event.v4`` schema."""
 
     #: The payload schema. Every key has a fixed value kind; anything else is dropped and counted.
     #:   ``id``    code-like string, at most 128 characters (question/interaction/attempt ids)
@@ -114,7 +114,6 @@ class LearningPayloadFilter:
     KEY_KINDS: ClassVar[dict[str, str]] = {
         "question_id": "id",
         "reason": "code",
-        "difficulty": "code",
         "source": "code",
         "kind": "code",
         "norm_key": "notation_key",
@@ -144,7 +143,7 @@ class LearningPayloadFilter:
     ALLOWED_KEYS: ClassVar[frozenset[str]] = frozenset(KEY_KINDS)
     MAX_CODES = 16
     MAX_IDS = 32
-    #: Answer or assistant-text keys (PracticeRequest.ANSWER_KEYS and a few more): dropped wherever they occur.
+    #: Answer-bearing or assistant-text keys are dropped wherever they occur.
     DENIED_KEYS: ClassVar[frozenset[str]] = frozenset(
         {
             "content",
