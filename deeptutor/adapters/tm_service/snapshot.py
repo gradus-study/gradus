@@ -200,7 +200,11 @@ class MasterySnapshotBuilder:
         assessments: dict[tuple[str, str], Any] = {}
 
         def assessment_for(kp: Any) -> Any:
-            if records is None or not kp.objective_conditions_version:
+            if (
+                records is None
+                or kp.objective_conditions_status != "ok"
+                or not kp.objective_conditions_version
+            ):
                 return None
             key = (kp.id, kp.objective_conditions_version)
             if key not in assessments:
@@ -230,11 +234,12 @@ class MasterySnapshotBuilder:
                     self._turn(record) for record in turns.get(kp.id, [])[-self.MAX_RECENT_TURNS :]
                 ],
             }
-            prerequisites = [
-                self._point(located[ref][1], states, assessment_for)
-                for ref in OutlineGraph.requires(kp)
-                if ref in located and ref != kp.id
+            prerequisite_ids = [
+                ref for ref in OutlineGraph.requires(kp) if ref in located and ref != kp.id
             ][: self.MAX_PREREQUISITES]
+            prerequisites = [
+                self._point(located[ref][1], states, assessment_for) for ref in prerequisite_ids
+            ]
             previous = self._previous(turns, located, cursor, assessment_for)
         reviews = sorted(progress.review_queue, key=lambda task: task.due_at)
         return {

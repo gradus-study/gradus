@@ -202,6 +202,67 @@ def measured_store(tmp_path, monkeypatch):
 
 
 class TestMeasuredSnapshot:
+    @pytest.mark.parametrize("status", ["needs_rewrite", None])
+    @pytest.mark.parametrize("texts", [[""], ["An unchecked condition."]])
+    def test_unaccepted_persisted_conditions_do_not_block_next_turn(
+        self, measured_store, monkeypatch, status, texts
+    ):
+        store = measured_store
+        points = [
+            _conditioned("a").model_copy(
+                update={
+                    "objective_conditions_status": status,
+                    "objective_conditions": texts,
+                }
+            ),
+            _conditioned("c", "a").model_copy(
+                update={
+                    "objective_conditions_status": status,
+                    "objective_conditions": texts,
+                }
+            ),
+        ]
+        store.save(_progress(*points))
+        LearningService(store).condition_records.replace_turn(
+            [_evidence("a"), _evidence("a", "2")], conditions=("1", "2")
+        )
+        loaded = store.load("p1")
+        assert loaded.modules[0].knowledge_points[0].objective_conditions_version == "v1"
+        loaded._point_records = [_turn("a", 1, coverage="complete")]
+
+        def forbidden(*args, **kwargs):
+            pytest.fail("Unaccepted condition definitions must not read mastery")
+
+        monkeypatch.setattr(ConditionRecordStore, "read_mastery", forbidden)
+        snapshot = MasterySnapshotBuilder(store).from_progress(loaded)
+        _conforms(snapshot)
+        assert snapshot["current"]["conditions"] == []
+        for point in [snapshot["current"], *snapshot["prerequisites"], snapshot["previous"]]:
+            assert point["mastery"] == {"status": "unassessed"}
+        monkeypatch.setattr(MasterySnapshotBuilder, "_learning_store", lambda self: store)
+        handled, stream, payload = TestSnapshotGate._gate("en")
+        assert handled is False and stream.events == []
+        _conforms(payload["metadata"]["deeptutor"]["mastery_snapshot"])
+
+    def test_only_displayed_prerequisites_are_read(self, measured_store, monkeypatch):
+        store = measured_store
+        refs = [f"p{i}" for i in range(9)]
+        store.save(_progress(_conditioned("current", *refs), *map(_conditioned, refs)))
+        original = ConditionRecordStore.read_mastery
+        reads = []
+
+        def read(self, point_id, version, *, conditions=()):
+            reads.append(point_id)
+            if point_id == "p8":
+                raise sqlite3.OperationalError("undisplayed prerequisite is unreadable")
+            return original(self, point_id, version, conditions=conditions)
+
+        monkeypatch.setattr(ConditionRecordStore, "read_mastery", read)
+        snapshot = MasterySnapshotBuilder(store).build_strict("p1")
+        _conforms(snapshot)
+        assert [p["kp_id"] for p in snapshot["prerequisites"]] == refs[:8]
+        assert reads == ["current", *refs[:8]]
+
     def test_each_point_is_read_once_per_snapshot_and_next_snapshot_refreshes(
         self, measured_store, monkeypatch
     ):
