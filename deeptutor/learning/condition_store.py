@@ -223,14 +223,15 @@ class ConditionRecordStore:
             target_session, target_turn = str(session_id), str(turn_id)
         current_time = rows[0].assessed_at if rows and now is None else float(now or 0.0)
         with self._database.transaction() as conn:
-            conn.execute(
+            removed = conn.execute(
                 """
                 DELETE FROM condition_records
                 WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
                   AND conditions_version=? AND session_id=? AND turn_id=?
+                RETURNING condition_number
                 """,
                 (*self._identity(), point, version, target_session, target_turn),
-            )
+            ).fetchall()
             conn.executemany(
                 """
                 INSERT INTO condition_records (
@@ -271,6 +272,8 @@ class ConditionRecordStore:
                 target_turn,
                 current_time,
             )
+            if {row[0] for row in removed} - {row.condition_number for row in rows}:
+                self._prune_replaced_sources(conn, point, target_session, target_turn)
         return state
 
     def replace_condition(
@@ -297,7 +300,7 @@ class ConditionRecordStore:
             ):
                 raise ValueError("Condition replacement identity does not match its record")
         with self._database.transaction() as conn:
-            conn.execute(
+            removed = conn.execute(
                 """
                 DELETE FROM condition_records
                 WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
@@ -312,7 +315,7 @@ class ConditionRecordStore:
                     session_id,
                     turn_id,
                 ),
-            )
+            ).rowcount
             if record is not None:
                 conn.execute(
                     """
@@ -342,7 +345,7 @@ class ConditionRecordStore:
                         record.misconception,
                     ),
                 )
-            return self._synthesize(
+            state = self._synthesize(
                 conn,
                 knowledge_point_id,
                 conditions_version,
@@ -351,6 +354,32 @@ class ConditionRecordStore:
                 turn_id,
                 float(now),
             )
+            if record is None and removed:
+                self._prune_replaced_sources(conn, knowledge_point_id, session_id, turn_id)
+            return state
+
+    def _prune_replaced_sources(
+        self,
+        connection: sqlite3.Connection,
+        point_id: str,
+        session_id: str,
+        turn_id: str,
+    ) -> None:
+        """Prune only paths backed by the changed source, after all replacement writes."""
+        # Derived references use default-scope evidence, never a legacy workspace.
+        if self._scope.workspace_id:
+            return
+        from deeptutor.learning.record_cleanup import RecordCleanup
+
+        paths = connection.execute(
+            """SELECT DISTINCT path_id FROM point_learning_records
+               WHERE user_id=? AND workspace_id=? AND kp_id=?
+                 AND session_id=? AND turn_id=?""",
+            (*self._identity(), point_id, session_id, turn_id),
+        ).fetchall()
+        cleanup = RecordCleanup(connection)
+        for row in paths:
+            cleanup.prune_sources(user_id=self._scope.user_id, path_id=row["path_id"])
 
     def add_self_report(self, report: SelfReport) -> None:
         """Store a student's claim without using it as mastery evidence."""

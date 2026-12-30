@@ -617,6 +617,7 @@ class _CourseOperations:
             # The path goes with the course, atomically. Draft versions / choices / JEV rows
             # cascade from mastery_paths; the caller's store.delete then only touches files.
             PathRepository(conn).course_discard_draft_course_delete_paths((path_id,))
+            RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
         return path_id
 
     def is_legacy_plan_path(self, path_id: str) -> bool:
@@ -2308,6 +2309,18 @@ class _TeachingOperations:
     def void_failed_turn(
         cls, conn: sqlite3.Connection, *, turn_id: str, status: str, user_id: str, workspace_id: str
     ) -> int:
+        """Join an existing transaction, or own one for legacy autocommit callers."""
+        arguments = dict(turn_id=turn_id, status=status, user_id=user_id, workspace_id=workspace_id)
+        if conn.in_transaction:
+            return cls._void_failed_turn_in(conn, **arguments)
+        conn.execute("BEGIN IMMEDIATE")
+        with conn:
+            return cls._void_failed_turn_in(conn, **arguments)
+
+    @classmethod
+    def _void_failed_turn_in(
+        cls, conn: sqlite3.Connection, *, turn_id: str, status: str, user_id: str, workspace_id: str
+    ) -> int:
         session = TeachingRepository(conn).point_turn_session(turn_id)
         if session is not None:
             revoke_turn_focus(
@@ -2836,8 +2849,9 @@ class _PathOperations:
         path_id = self._validate_id(book_id)
         with self._read() as conn:
             with self._db.transaction(connection=conn):
-                PathRepository(conn).path_delete_delete_paths((path_id,))
-                RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
+                removed = PathRepository(conn).path_delete_delete_paths((path_id,)).rowcount
+                if removed:
+                    RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
         legacy = self._path(path_id)
         if legacy.exists():
             legacy.unlink()
