@@ -39,7 +39,7 @@ export function probeLibraryStorage(
     const promise = (async (): Promise<LibraryStorageOutcome> => {
       try {
         const response = await apiFetch(
-          apiUrl("/api/settings/workspace/data/discover"),
+          apiUrl("/api/settings/library-storage"),
         );
         if (!response.ok) {
           return {
@@ -47,13 +47,8 @@ export function probeLibraryStorage(
             bytes: 0,
           };
         }
-        const payload = (await response.json()) as {
-          features?: { feature: string; bytes: number }[];
-        };
-        const kb = (payload.features ?? []).find(
-          (feature) => feature.feature === "knowledge_bases",
-        );
-        return { kind: "ready", bytes: kb?.bytes ?? 0 };
+        const payload = (await response.json()) as { bytes?: number };
+        return { kind: "ready", bytes: payload.bytes ?? 0 };
       } catch {
         return { kind: "error", bytes: 0 };
       }

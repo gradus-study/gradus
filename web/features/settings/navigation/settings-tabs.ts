@@ -65,8 +65,6 @@ const ADMIN_ONLY = new Set([
   "tools",
   "capabilities",
   "attachments",
-  "workspace",
-  "data-migration",
   "usage",
   "network",
   "status",

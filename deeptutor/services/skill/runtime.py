@@ -16,11 +16,6 @@ from deeptutor.services.skill.service import (
 library_workspace: ContextVar[str] = ContextVar("skill_library_workspace", default="")
 
 
-def workspace_skill_service(workspace_id: str) -> SkillService:
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    binding = get_content_workspace_service().validate_chat_binding(workspace_id, existing=True)
-    return SkillService(root=binding.root / "skills", builtin_root=None)
 
 
 def skill_metadata_sources(

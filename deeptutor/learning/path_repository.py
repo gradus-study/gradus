@@ -1448,33 +1448,3 @@ class PathRepository:
             (path_id, event_type),
         ).fetchall()
         return dict(row) if row is not None else None, [dict(row) for row in events]
-
-    URL_TABLES = {
-        "mastery_review_strategies",
-        "mastery_interactions",
-        "mastery_path_leases",
-        "mastery_topic_meta",
-        "mastery_learning_evidence",
-        "mastery_path_sessions",
-        "mastery_paths",
-        "mastery_events",
-        "mastery_topic_sources",
-    }
-
-    def rebind_workspace_urls(self, table, name, target_id):
-        from deeptutor.services.workspace.references import rebind_local_urls
-
-        if table not in self.URL_TABLES:
-            raise ValueError(table)
-        quoted = '"' + table.replace('"', '""') + '"'
-        column = '"' + name.replace('"', '""') + '"'
-        values = self._connection.execute(
-            f"SELECT DISTINCT {column} FROM {quoted} WHERE {column} LIKE '%/files/%'"
-        ).fetchall()
-        for (value,) in values:
-            updated = rebind_local_urls(value, target_id)
-            if updated != value:
-                self._connection.execute(
-                    f"UPDATE {quoted} SET {column}=? WHERE {column}=?",
-                    (updated, value),
-                )

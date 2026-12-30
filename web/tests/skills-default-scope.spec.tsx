@@ -64,8 +64,6 @@ it.each([false, true])(
           skills: deleted ? [] : [{ name: 'review', description: 'Review a solution', tags: [] }],
         })
       if (request.pathname === '/api/skills/tags/list') return jsonResponse({ tags: [] })
-      if (request.pathname === '/api/settings/workspace/resource-usage')
-        return jsonResponse({ workspaces: [] })
       if (request.pathname === '/api/skills/review' && request.method === 'DELETE') {
         deleted = true
         return jsonResponse({ deleted: true })
@@ -95,11 +93,6 @@ it.each([false, true])(
             },
           ]
     )
-    const usage = calls.find(call => call.pathname.endsWith('/resource-usage'))!
-    expect(Object.fromEntries(usage.searchParams)).toEqual({
-      kind: 'skills',
-      resource_id: 'review',
-    })
     for (const call of calls) {
       expect(call.searchParams.has('dt_workspace')).toBe(false)
       expect(call.headers.has('X-DeepTutor-Workspace')).toBe(false)

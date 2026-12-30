@@ -157,15 +157,35 @@ def stored_path_allowed(kb_base_dir: str | Path, stored_path: str | Path) -> boo
 
 
 def reaches_other_account(folder: Path, kb_base_dir: Path | None = None) -> bool:
-    """Whether a resolved folder overlaps a workspace folder of another account.
+    """Refuse other accounts' default data, including alternate filesystem aliases.
 
-    ``kb_base_dir`` names the store of an already recorded link; without it the
-    current account is making a new one.
+    Existing links are checked as their storage owner, not the administrator
+    who may currently be inspecting or syncing the library.
     """
-    from deeptutor.services.workspace.ownership import link_reaches_foreign
+    from deeptutor.access.account import get_current_user_or_none
+    from deeptutor.multi_user import paths
 
-    return link_reaches_foreign(
-        folder, opened=tuple(allowed_link_roots()), library_store=kb_base_dir
+    user = get_current_user_or_none()
+    own = user.scope.root.resolve() if user is not None else None
+    users = paths.USERS_ROOT.resolve()
+    if kb_base_dir is not None:
+        store = Path(kb_base_dir).resolve()
+        if store != users and store.is_relative_to(users):
+            own = users / store.relative_to(users).parts[0]
+
+    def within(path: Path, root: Path) -> bool:
+        if path.is_relative_to(root):
+            return True
+        if not root.exists():
+            return False
+        return any(parent.exists() and parent.samefile(root) for parent in (path, *path.parents))
+
+    protected = [paths.SYSTEM_ROOT.resolve(), paths.ADMIN_WORKSPACE_ROOT.resolve() / "user"]
+    if users.is_dir():
+        protected.extend(entry.resolve() for entry in users.iterdir() if entry.is_dir())
+    return any(
+        root != own and (within(folder, root) or within(root, folder))
+        for root in protected
     )
 
 

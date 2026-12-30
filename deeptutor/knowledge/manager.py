@@ -58,23 +58,6 @@ from deeptutor.utils.file_types import FileTypeRouter
 logger = logging.getLogger(__name__)
 
 
-def _assert_move_id_available(base_dir: Path, name: str) -> None:
-    """Prevent a new registration from shadowing a saved moved-KB redirect."""
-    from deeptutor.services.workspace.knowledge import (
-        canonical_kb_id,
-        qualified_kb_id,
-        workspace_id_for_kb_base_dir,
-    )
-
-    workspace_id = workspace_id_for_kb_base_dir(base_dir)
-    if workspace_id is None:
-        # A manager targeting a partner's separate directory has no catalog ID.
-        return
-    resource_id = qualified_kb_id(name, workspace_id)
-    if canonical_kb_id(resource_id) != resource_id:
-        raise ValueError("This knowledge base ID is reserved by an earlier move.")
-
-
 # How long an entry can be missing its KB directory before ``list_knowledge_bases``
 # treats it as a stale orphan. The KB create flow writes the "initializing"
 # config entry before the on-disk folder is created, so a too-short grace would
@@ -708,7 +691,6 @@ class KnowledgeBaseManager:
         live. Raises ``ValueError`` on a missing/invalid path or a name clash.
         """
         name = validate_knowledge_base_name(name)
-        _assert_move_id_available(self.base_dir, name)
         vault = Path(vault_path).expanduser()
         if not vault.is_dir():
             raise ValueError(f"Vault path is not a directory: {vault_path}")
@@ -752,7 +734,6 @@ class KnowledgeBaseManager:
         Raises ``ValueError`` on a missing/invalid path or a name clash.
         """
         name = validate_knowledge_base_name(name)
-        _assert_move_id_available(self.base_dir, name)
         provider = normalize_provider_name(provider)
         folder = Path(external_path).expanduser()
         if not folder.is_dir():
@@ -805,7 +786,6 @@ class KnowledgeBaseManager:
         name clash.
         """
         name = validate_knowledge_base_name(name)
-        _assert_move_id_available(self.base_dir, name)
         server_url = (server_url or "").strip().rstrip("/")
         if not server_url:
             raise ValueError("LightRAG server URL is required.")
@@ -850,7 +830,6 @@ class KnowledgeBaseManager:
         claimed by another library.
         """
         name = validate_knowledge_base_name(name)
-        _assert_move_id_available(self.base_dir, name)
 
         self.config = self._load_config()
         knowledge_bases = self.config.setdefault("knowledge_bases", {})
@@ -923,7 +902,6 @@ class KnowledgeBaseManager:
         or a name clash.
         """
         name = validate_knowledge_base_name(name)
-        _assert_move_id_available(self.base_dir, name)
         client_id = (client_id or "").strip()
         api_key = (api_key or "").strip()
         knowledge_base_id = (knowledge_base_id or "").strip()
@@ -967,7 +945,6 @@ class KnowledgeBaseManager:
     ) -> dict:
         """Register a self-hosted WeKnora knowledge base as a pointer KB."""
         name = validate_knowledge_base_name(name)
-        _assert_move_id_available(self.base_dir, name)
         server_url = (server_url or "").strip().rstrip("/")
         api_key = (api_key or "").strip()
         knowledge_base_id = (knowledge_base_id or "").strip()

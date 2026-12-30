@@ -1152,32 +1152,3 @@ class CourseRepository:
                 "WHERE c.status = 'active' ORDER BY c.course_id, a.alias_key"
             ).fetchall()
         ]
-
-    URL_TABLES = {
-        "tm_deleted_sessions",
-        "tm_course_proposals",
-        "tm_course_draft_jev",
-        "tm_course_aliases",
-        "tm_course_draft_choices",
-        "tm_course_draft_versions",
-        "tm_courses",
-        "tm_session_courses",
-    }
-
-    def rebind_workspace_urls(self, table, name, target_id):
-        from deeptutor.services.workspace.references import rebind_local_urls
-
-        if table not in self.URL_TABLES:
-            raise ValueError(table)
-        quoted = '"' + table.replace('"', '""') + '"'
-        column = '"' + name.replace('"', '""') + '"'
-        values = self._connection.execute(
-            f"SELECT DISTINCT {column} FROM {quoted} WHERE {column} LIKE '%/files/%'"
-        ).fetchall()
-        for (value,) in values:
-            updated = rebind_local_urls(value, target_id)
-            if updated != value:
-                self._connection.execute(
-                    f"UPDATE {quoted} SET {column}=? WHERE {column}=?",
-                    (updated, value),
-                )

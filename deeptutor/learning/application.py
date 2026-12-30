@@ -4641,18 +4641,3 @@ class LearningApplication(
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         with self._read() as conn:
             return PathRepository(conn).imported_path_state(path_id, event_type)
-
-    def rebind_workspace_urls(self, target_id: str) -> None:
-        with self._database.maintenance_transaction() as conn:
-            owners = (
-                PathRepository(conn),
-                CourseRepository(conn),
-                TeachingRepository(conn),
-            )
-            for table, column in self._database.text_columns(conn):
-                for repository in owners:
-                    if table in repository.URL_TABLES:
-                        repository.rebind_workspace_urls(table, column, target_id)
-                        break
-                else:
-                    self._database.rebind_auxiliary_urls(conn, table, column, target_id)

@@ -1253,7 +1253,6 @@
 "Working..."
 "Workspace data is busy. Wait for active requests and tasks before retrying."
 "Workspace default"
-"Workspaces default to root / workspace ID. Changing the root migrates the folders that follow it; custom locations stay in place. Remote deployments use server folders."
 "Write"
 "Write together"
 "Writes the openings offered under an empty composer."

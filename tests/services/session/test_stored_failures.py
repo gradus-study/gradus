@@ -19,7 +19,6 @@ from deeptutor.services.session.ports import adapt_session_store
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from tests.services.session.runtime_test_helpers import turn_application_service
-from deeptutor.services.session.workspace_io import prune_snapshot
 from tests.app.test_turn_application_service import _service
 from tests.services.session.runtime_test_helpers import _configure_runtime
 
@@ -112,20 +111,6 @@ def test_a_reconnected_client_gets_the_replaced_events(seeded, shared_stream) ->
     events = asyncio.run(replay())
     _check(events)
     assert [event["seq"] for event in events] == [1, 2, 3, 4]
-
-
-def test_an_exported_workspace_is_replaced(seeded, tmp_path) -> None:
-    store, session_id, turn_id, _message = seeded
-    copy = tmp_path / "copy.db"
-    with sqlite3.connect(tmp_path / "chat.db") as source, sqlite3.connect(copy) as target:
-        source.backup(target)
-    prune_snapshot(copy, {session_id})
-    exported = SQLiteSessionStore(copy)
-    _check(asyncio.run(exported.get_events(turn_id)))
-    with sqlite3.connect(copy) as conn:
-        assert conn.execute("SELECT error FROM turns").fetchall() == [(_TURN,)]
-        _check(json.loads(conn.execute("SELECT events_json FROM messages").fetchone()[0]))
-    assert asyncio.run(store.get_turn(turn_id))["error"] == _RAW
 
 
 @pytest.mark.asyncio

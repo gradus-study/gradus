@@ -39,9 +39,7 @@ const render = (ui: ReactElement) =>
 
 const ok = () =>
   jsonResponse({
-    features: [
-      { feature: "knowledge_bases", bytes: 1073741824, files: 3, error: "" },
-    ],
+    bytes: 1073741824,
   });
 
 const refused = (status: number) => async () => new Response("", { status });
@@ -77,7 +75,7 @@ describe("library storage row (student)", () => {
   it("caches the probe per account and re-probes when the account changes", async () => {
     const discoverCalls = () =>
       api.fetch.mock.calls.filter((call) =>
-        String(call[0]).includes("/data/discover"),
+        String(call[0]).includes("/library-storage"),
       ).length;
 
     account.userId = "account-a";
@@ -96,11 +94,7 @@ describe("library storage row (student)", () => {
     account.userId = "account-b";
     invalidateAuthStatusCache();
     api.fetch.mockImplementation(async () =>
-      jsonResponse({
-        features: [
-          { feature: "knowledge_bases", bytes: 2147483648, files: 5 },
-        ],
-      }),
+      jsonResponse({ bytes: 2147483648 }),
     );
     render(<KnowledgeSettingsSection />);
     expect(await screen.findByText("Used 2.0 GB")).toBeTruthy();
