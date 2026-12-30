@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 import sqlite3
 from types import SimpleNamespace
 
@@ -550,7 +551,7 @@ async def test_disabled_does_not_construct_readers_or_learning_store(harness, mo
         pytest.fail("disabled detail must not read")
 
     monkeypatch.setattr(LearningService, "for_point_learning_reads", fail)
-    monkeypatch.setattr("deeptutor.learning.learner_record_detail.session_reader", fail)
+    monkeypatch.setattr("deeptutor.learning.learner_record_detail.session_source_reader", fail)
     assert await request(harness) == NOT_FOUND
     with InternalUserScope("student-a", ""):
         assert (
@@ -616,6 +617,58 @@ async def test_batch_summary_failure_refuses_all_details(harness, monkeypatch, s
 
 
 @pytest.mark.asyncio
+async def test_missing_session_file_refuses_details_without_recreating_database(harness):
+    with InternalUserScope("student-a", ""):
+        path = Path(get_session_store().db_path)
+    saved = path.with_suffix(".temporarily-offline")
+    path.rename(saved)
+    try:
+        for ref in ("m1", "t1", "c1"):
+            assert await request(harness, ref) == NOT_FOUND
+        assert not path.exists()
+    finally:
+        saved.rename(path)
+    for ref in ("m1", "t1", "c1"):
+        assert (await request(harness, ref))["outcome"] == "ok"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "source_id"),
+    [
+        ("get_messages_for_context", "old"),
+        ("get_messages", "old"),
+        ("get_turn", "old-1"),
+        ("get_turn", "current-turn"),
+    ],
+)
+@pytest.mark.parametrize("ref", ["m1", "t1", "c1"])
+async def test_session_file_disappears_after_summary_refuses_detail(
+    harness, monkeypatch, method, source_id, ref
+):
+    with InternalUserScope("student-a", ""):
+        path = Path(get_session_store().db_path)
+    saved = path.with_suffix(".temporarily-offline")
+    original = getattr(SQLiteSessionReader, method)
+    state = {"moved": False}
+
+    def read(reader, identity, **kwargs):
+        if identity == source_id and not state["moved"]:
+            path.rename(saved)
+            state["moved"] = True
+        return original(reader, identity, **kwargs)
+
+    monkeypatch.setattr(SQLiteSessionReader, method, read)
+    try:
+        assert await request(harness, ref) == NOT_FOUND
+        assert state["moved"] and not path.exists()
+    finally:
+        if state["moved"]:
+            saved.rename(path)
+    assert (await request(harness, ref))["outcome"] == "ok"
+
+
+@pytest.mark.asyncio
 async def test_recycled_source_with_stale_academic_rows_never_uses_fallback(harness, monkeypatch):
     with InternalUserScope("student-a", ""):
         with get_session_store()._connect() as conn:
@@ -672,7 +725,7 @@ async def test_domain_rejects_invalid_pages_without_reading(harness, monkeypatch
     def fail():
         pytest.fail("invalid page must not read")
 
-    monkeypatch.setattr("deeptutor.learning.learner_record_detail.session_reader", fail)
+    monkeypatch.setattr("deeptutor.learning.learner_record_detail.session_source_reader", fail)
     assert (
         await LearningService(harness.store).read_learner_record_detail(
             session_id="current",
@@ -715,14 +768,84 @@ async def test_condition_pointer_selects_only_one_condition(harness):
     register(
         harness.store,
         [
-            harness.entries[0].model_copy(update={"condition_id": "2"}),
+            harness.entries[0].model_copy(update={"condition_id": "1"}),
             harness.entries[2],
         ],
     )
     conditions = (await request(harness))["detail"]["conditions"]
-    assert [row["condition_id"] for row in conditions] == ["2"]
+    assert [row["condition_id"] for row in conditions] == ["1"]
     register(harness.store, [harness.entries[0].model_copy(update={"condition_id": "99"})])
     assert await request(harness) == NOT_FOUND
+
+
+@pytest.mark.parametrize("change", ["recycle", "edited_quote", "revoked", "never_had_evidence"])
+@pytest.mark.asyncio
+async def test_related_condition_without_live_evidence_is_not_found_but_mastery_survives(
+    harness, change
+):
+    related = harness.entries[0].model_copy(update={"condition_id": "1", "ref": "m2"})
+    register(harness.store, [*harness.entries, related])
+    assert (await request(harness, "m2"))["detail"]["conditions"][0][
+        "attainment"
+    ] == "met_independently"
+    if change == "never_had_evidence":
+        related = related.model_copy(update={"condition_id": "2"})
+        register(harness.store, [*harness.entries, related])
+    elif change == "revoked":
+        with harness.store._db.transaction() as conn:
+            TeachingRepository(conn).revoke_points(
+                user_id="student-a",
+                workspace_id="",
+                session_id="old",
+                turn_ids=["old-1"],
+                now=NOW,
+            )
+    else:
+        with InternalUserScope("student-a", ""):
+            with get_session_store()._connect() as conn:
+                if change == "recycle":
+                    conn.execute("UPDATE sessions SET deleted_at=? WHERE id='old'", (NOW,))
+                else:
+                    conn.execute(
+                        "UPDATE messages SET content='Changed synthetic quote' WHERE content=?",
+                        (QUOTE,),
+                    )
+    assert await request(harness, "m2") == NOT_FOUND
+    detail = (await request(harness, "m1"))["detail"]
+    assert [row["condition_id"] for row in detail["conditions"]] == ["1", "2"]
+    target = detail["conditions"][1 if change == "never_had_evidence" else 0]
+    assert target["attainment"] == "no_evidence" and target["evidence"] == []
+
+
+@pytest.mark.asyncio
+async def test_related_condition_survives_until_last_source_without_a_conversation_ref(harness):
+    related = harness.entries[0].model_copy(update={"condition_id": "1", "ref": "m2"})
+    register(harness.store, [harness.entries[0], related])
+    LearningService(harness.store).condition_records.replace_turn(
+        [
+            replace(
+                record("1", session="old", turn="old-2", date="2026-01-02", assessed_at=NOW),
+                learner_quote="Synthetic question 2",
+            )
+        ],
+        conditions=("1", "2"),
+    )
+    for turn, expected in (("old-1", "met_independently"), ("old-2", "no_evidence")):
+        with harness.store._db.transaction() as conn:
+            TeachingRepository(conn).revoke_points(
+                user_id="student-a",
+                workspace_id="",
+                session_id="old",
+                turn_ids=[turn],
+                now=NOW,
+            )
+        ordinary = (await request(harness, "m1"))["detail"]["conditions"][0]
+        assert ordinary["attainment"] == expected and ordinary["evidence"] == []
+        if turn == "old-1":
+            condition = (await request(harness, "m2"))["detail"]["conditions"][0]
+            assert condition["attainment"] == "met_independently" and condition["evidence"] == []
+        else:
+            assert await request(harness, "m2") == NOT_FOUND
 
 
 @pytest.mark.asyncio

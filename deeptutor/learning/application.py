@@ -4543,7 +4543,10 @@ class LearningApplication(
     def record_detail_live_turns(
         self, session_id: str, messages_by_turn: dict[str, list[str]]
     ) -> set[str]:
-        """Exclude revoked turns/messages even while source cleanup is pending."""
+        """Exclude revoked turns/messages even while source cleanup is pending.
+
+        An empty turn ID identifies legacy groups: each message receipt still applies.
+        """
         with self._point_read() as conn:
             repository = TeachingRepository(conn)
             return {

@@ -8,15 +8,12 @@ import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from deeptutor.learning.condition_store import ConditionRecordStore
+from deeptutor.learning.learner_record_sources import LearnerRecordSources, RecordSourceUnavailable
 from deeptutor.learning.objective_conditions import ObjectiveConditions
-from deeptutor.services.session.ports import session_reader
+from deeptutor.services.session.ports import session_source_reader
 
 if TYPE_CHECKING:
     from deeptutor.learning.service import LearningService
-
-
-class _SessionReadUnavailable(Exception):
-    """A source's live state or timestamp is unavailable; do not emit any detail."""
 
 
 class LearnerRecordDetailReader:
@@ -24,7 +21,6 @@ class LearnerRecordDetailReader:
 
     def __init__(self, learning: LearningService) -> None:
         self.learning = learning
-        self.sources: dict[str, tuple[dict, list[dict]] | None] = {}
 
     @staticmethod
     def _date(timestamp: float) -> str:
@@ -37,18 +33,8 @@ class LearnerRecordDetailReader:
             return await self._read(
                 session_id=session_id, turn_id=turn_id, ref=ref, page=page, now=now
             )
-        except _SessionReadUnavailable:
+        except (RecordSourceUnavailable, OSError, sqlite3.Error):
             return None
-
-    async def _live_session(self, session_id: str):
-        try:
-            summaries = await self.reader.get_session_summaries([session_id])
-        except Exception:
-            raise _SessionReadUnavailable from None
-        session = next((row for row in summaries if row["id"] == session_id), None)
-        if session is not None and "deleted_at" not in session:
-            raise _SessionReadUnavailable
-        return session if session is not None and session["deleted_at"] is None else None
 
     async def _read(
         self, *, session_id: str, turn_id: str, ref: str, page: int, now: float
@@ -57,8 +43,9 @@ class LearnerRecordDetailReader:
             return None
         if page < 1 or (page != 1 and not ref.startswith("c")):
             return None
-        self.reader = await asyncio.to_thread(session_reader)
-        session = await self._live_session(session_id)
+        self.reader = await asyncio.to_thread(session_source_reader)
+        self.sources = LearnerRecordSources(self.reader, self.learning.record_detail_live_turns)
+        session = await self.sources.live_session(session_id)
         turn = await self.reader.get_turn(turn_id)
         if (
             session is None
@@ -88,78 +75,8 @@ class LearnerRecordDetailReader:
             # An uninitialized/missing academic library has no accessible records.
             return None
 
-    async def _source(self, session_id: str):
-        if session_id in self.sources:
-            return self.sources[session_id]
-        session = await self._live_session(session_id)
-        if session is None or session.get("deleted_at") is not None:
-            self.sources[session_id] = None
-            return None
-        messages = await self.reader.get_messages_for_context(session_id)
-        owner_messages = {
-            str(message["id"]): message for message in await self.reader.get_messages(session_id)
-        }
-        rows = []
-        ordinal = 0
-        for message in messages:
-            if message["role"] == "user":
-                ordinal += 1
-                owner_message = owner_messages.get(str(message["id"]))
-                if owner_message is None or owner_message.get("created_at") is None:
-                    raise _SessionReadUnavailable
-                rows.append(
-                    {
-                        "turn": ordinal,
-                        "date": self._date(float(owner_message["created_at"])),
-                        "learner_quote": str(message.get("content") or ""),
-                        "turn_ids": set(),
-                        "has_turn_identity": False,
-                        "messages": [],
-                    }
-                )
-            if rows:
-                rows[-1]["messages"].append(message)
-        for row in rows:
-            group = row.pop("messages")
-            # A regenerated answer reuses the user message's old turn ID.
-            answers = [
-                message
-                for message in group
-                if message["role"] == "assistant" and (message.get("metadata") or {}).get("turn_id")
-            ]
-            identities = answers or group
-            messages_by_turn = {}
-            row["has_turn_identity"] = any(
-                (message.get("metadata") or {}).get("turn_id") for message in group
-            )
-            for message in identities:
-                tid = str((message.get("metadata") or {}).get("turn_id") or "")
-                if tid and not message.get("_metadata_error"):
-                    turn = await self.reader.get_turn(tid)
-                    if (
-                        turn is not None
-                        and turn.get("session_id") == session_id
-                        and turn.get("status") not in {"failed", "cancelled"}
-                    ):
-                        messages_by_turn.setdefault(tid, [str(group[0]["id"])]).append(
-                            str(message["id"])
-                        )
-            row["turn_ids"] = await asyncio.to_thread(
-                self.learning.record_detail_live_turns, session_id, messages_by_turn
-            )
-        result = (
-            session,
-            [
-                row
-                for row in rows
-                if (row["turn_ids"] or not row["has_turn_identity"]) and row["turn"] <= 10000
-            ],
-        )
-        self.sources[session_id] = result
-        return result
-
     async def _evidence(self, session_id: str, turn_id: str, quote: str):
-        source = await self._source(session_id)
+        source = await self.sources.session(session_id)
         if source is None:
             return None
         session, turns = source
@@ -211,7 +128,10 @@ class LearnerRecordDetailReader:
             for index, text in enumerate(point.objective_conditions, 1)
             if pointer.condition_id is None or pointer.condition_id == str(index)
         ]
-        if not conditions:
+        if not conditions or (
+            pointer.condition_id is not None
+            and not any(record.condition_number == pointer.condition_id for record in live)
+        ):
             return None
         return {"kind": "mastery", "ref": pointer.ref, "conditions": conditions[:30]}
 
@@ -225,7 +145,7 @@ class LearnerRecordDetailReader:
             if item.get("excluded"):
                 continue
             # All named support turns must survive, not just the quoted turn.
-            transcript = await self._source(item["session_id"])
+            transcript = await self.sources.session(item["session_id"])
             live_ids = (
                 set().union(*(row["turn_ids"] for row in transcript[1])) if transcript else set()
             )
@@ -256,7 +176,7 @@ class LearnerRecordDetailReader:
         }
 
     async def _conversation(self, pointer, page: int):
-        source = await self._source(pointer.source_session_id)
+        source = await self.sources.session(pointer.source_session_id)
         if source is None:
             return None
         summaries = await asyncio.to_thread(
