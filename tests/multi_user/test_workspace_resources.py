@@ -160,9 +160,20 @@ def test_knowledge_origins_selection_and_grants(as_user):
 
 
 def test_inherited_workspace_does_not_share_account_kbs(as_user):
+    import json
+
     with as_user("alice"):
         account_manager = current_kb_manager()
         account_manager.register_obsidian_vault("notes", str(account_manager.base_dir))
+        # Persist a retired account-level subagent entry directly to verify that
+        # inherited workspaces no longer surface it from account storage.
+        config_path = account_manager.base_dir / "kb_config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config.setdefault("knowledge_bases", {})["my-agent"] = {
+            "type": "subagent",
+            "agent_kind": "codex",
+        }
+        config_path.write_text(json.dumps(config), encoding="utf-8")
 
         workspace = ContentWorkspaceService().create_workspace("Research")
         with workspace_context(workspace["workspace_id"]):

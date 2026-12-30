@@ -168,10 +168,11 @@ async def test_what_is_cleared_for_a_resend_is_not_taken_from_the_saved_question
 
 
 @pytest.mark.parametrize("overrides", [{}, {"replay_snapshot": True}])
+@pytest.mark.parametrize("retired_answer_by", ["partner:retired", "subagent:Codex"])
 async def test_a_question_saved_with_retired_options_is_answered_without_them(
-    open_chat, overrides
+    open_chat, overrides, retired_answer_by
 ) -> None:
-    """Partners were removed. Their options in a saved question would be refused in a new one."""
+    """Retired partner and subagent options in a saved question must not be replayed."""
     tutor = RecordingTutor()
     chat = open_chat(tutor=tutor)
     snapshot = {
@@ -181,11 +182,12 @@ async def test_a_question_saved_with_retired_options_is_answered_without_them(
             "consult_partner_id": "old-partner",
             "partner_discussion_group_id": "old-group",
             "partner_group_references": [{"group_id": "old-group", "session_key": "s1"}],
-            "answer_by": "partner:retired",
+            "answer_by": retired_answer_by,
+            "subagent_consult_budget": 3,
         },
         "consultPartnerId": "old-partner",
         "partnerDiscussionGroupId": "old-group",
-        "answerBy": "partner:retired",
+        "answerBy": retired_answer_by,
         "notebookReferences": [{"notebook_id": "notebook-1", "record_ids": ["r1"]}],
         "partnerGroupReferences": [{"group_id": "group-1", "session_key": "s1"}],
         "courseId": "",
