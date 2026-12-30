@@ -200,3 +200,54 @@ it("KnowledgeHome shows an error badge instead of defaulting to library_search w
   expect(screen.queryByText(/library_search/i)).not.toBeInTheDocument();
   expect(screen.queryByText("Library search")).not.toBeInTheDocument();
 });
+
+it("KnowledgeHome handles a malformed non-string rag_provider alongside a healthy KB without crashing", () => {
+  const malformedKb: KnowledgeBase = {
+    id: "user:kb:malformed",
+    name: "malformed-kb",
+    status: "ready",
+    statistics: {
+      raw_documents: 1,
+      rag_provider: 42 as unknown as string,
+    },
+    metadata: {
+      rag_provider: {} as unknown as string,
+    },
+  };
+  const healthyKb: KnowledgeBase = {
+    id: "user:kb:healthy",
+    name: "healthy-kb",
+    status: "ready",
+    statistics: {
+      raw_documents: 3,
+      rag_provider: "library_search",
+    },
+  };
+
+  render(
+    <KnowledgeHome
+      kbs={[malformedKb, healthyKb]}
+      providers={[
+        {
+          id: "library_search",
+          name: "Library search",
+          description: "Local search",
+          configured: true,
+        },
+      ]}
+      onOpenKb={vi.fn()}
+      onOpenEngine={vi.fn()}
+      onOpenSource={vi.fn()}
+      onCreate={vi.fn()}
+      activeSection="knowledge-bases"
+      onSectionChange={vi.fn()}
+    />,
+  );
+
+  expect(screen.getByText("malformed-kb")).toBeInTheDocument();
+  expect(screen.getByText("healthy-kb")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Missing retrieval engine",
+  );
+  expect(screen.getByText("Library search")).toBeInTheDocument();
+});

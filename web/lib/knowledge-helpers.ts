@@ -313,15 +313,18 @@ export const kbDetailSections = (kb: KnowledgeBase): KbDetailSection[] =>
 export const kbSupportsLinkedFolders = (kb: KnowledgeBase): boolean =>
   !isMarginNoteKb(kb) && !kb.metadata?.type;
 
+const normalizeProvider = (value: unknown): string | null =>
+  typeof value === "string" ? value.trim() || null : null;
+
 /** The retrieval engine a KB is bound to, or null when missing. Connected vaults badge by source. */
 export const kbProvider = (kb: KnowledgeBase): string | null => {
   if (kb.metadata?.type === "obsidian") return "obsidian";
   if (isMarginNoteKb(kb)) return MARGINNOTE4_KB_TYPE;
   if (kb.metadata?.type === "kiwix") return "kiwix";
-  const provider =
-    kb.statistics?.rag_provider?.trim() ||
-    kb.metadata?.rag_provider?.trim();
-  return provider || null;
+  return (
+    normalizeProvider(kb.statistics?.rag_provider) ??
+    normalizeProvider(kb.metadata?.rag_provider)
+  );
 };
 
 /** Source-document count for a KB, or null when unknown. */

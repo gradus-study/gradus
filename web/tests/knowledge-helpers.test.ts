@@ -108,6 +108,24 @@ test("kbCanReindex supports recovery and changing a healthy KB's model", () => {
     null,
   );
   assert.equal(
+    kbProvider(
+      kb({
+        statistics: { rag_provider: 42 as unknown as string },
+        metadata: { rag_provider: {} as unknown as string },
+      }),
+    ),
+    null,
+  );
+  assert.equal(
+    kbProvider(
+      kb({
+        statistics: { rag_provider: 42 as unknown as string },
+        metadata: { rag_provider: "ima" },
+      }),
+    ),
+    "ima",
+  );
+  assert.equal(
     kbProvider(kb({ statistics: { rag_provider: "library_search" } })),
     "library_search",
   );

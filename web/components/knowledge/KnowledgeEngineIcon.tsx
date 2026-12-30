@@ -21,7 +21,7 @@ export function knowledgeSourceIconId(input: {
 }): string | null {
   if (input.type === "obsidian") return "obsidian";
   if (input.type === "marginnote4") return "marginnote4";
-  return input.provider?.trim() || null;
+  return typeof input.provider === "string" ? input.provider.trim() || null : null;
 }
 
 export default function KnowledgeEngineIcon({
