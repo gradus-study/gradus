@@ -50,7 +50,19 @@ function readerId(title: string): string {
 }
 
 function citedBookId(kbName: string): string {
-  const source = { type: "rag", n: 1, kb_name: kbName, document_key: KEY, page: 2 };
+  const title =
+    kbName === GRANTED || kbName === "admin:kb:Notes"
+      ? kbName === GRANTED ? "Granted" : "Public notes"
+      : kbName === "admin:kb:Textbooks" || kbName === "Textbooks"
+        ? "Public"
+        : "Mine";
+  const source = {
+    type: "rag",
+    n: 1,
+    kb_name: kbName,
+    document_id: `doc-${title.toLowerCase().replace(/\s+/g, "-")}`,
+    page: 2,
+  };
   const targets = CitationResolver.fromEvents([
     { type: "sources", metadata: { sources: [source] } },
   ] as never).bookTargets();
@@ -75,7 +87,11 @@ describe("a granted library beside an own library of the same name", () => {
 
   it("opens the granted book by its library id", async () => {
     const id = readerId("Granted");
-    expect(decodeReaderBookId(id)).toEqual({ kbName: GRANTED, documentKey: KEY });
+    expect(decodeReaderBookId(id)).toEqual({
+      kbName: GRANTED,
+      documentKey: KEY,
+      documentId: "doc-granted",
+    });
     const { title, image } = await opened(id);
     expect(title).toBe("Granted");
     expect(image).toContain(`/${encodeURIComponent(GRANTED)}/source-page?`);
@@ -86,7 +102,8 @@ describe("a granted library beside an own library of the same name", () => {
     ["Public", "Textbooks"],
   ])("keeps the bare name of the library that holds %s", async (title, name) => {
     const id = readerId(title);
-    expect(id).toBe(encodeReaderBookId(name, KEY));
+    const documentId = `doc-${title.toLowerCase().replace(/\s+/g, "-")}`;
+    expect(id).toBe(encodeReaderBookId(name, KEY, documentId));
     const book = await opened(id);
     expect(book.title).toBe(title);
     expect(book.image).toContain(`/${name}/source-page?`);
@@ -104,8 +121,12 @@ describe("a granted library beside an own library of the same name", () => {
     expect((await opened(citedBookId(kbName))).title).toBe(title);
   });
 
-  it("opens one tab for an own book from a citation and from the library page", () => {
-    expect(citedBookId("account:kb:Notes")).toBe(readerId("Mine"));
+  it("opens the cited own document by its stable document id", () => {
+    expect(decodeReaderBookId(citedBookId("account:kb:Notes"))).toEqual({
+      kbName: "Notes",
+      documentKey: "doc-mine",
+      documentId: "doc-mine",
+    });
   });
 
   it("asks the server for the cited library", async () => {

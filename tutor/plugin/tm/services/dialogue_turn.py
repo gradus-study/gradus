@@ -211,7 +211,7 @@ class DialogueHandoff:
     request: str
 
 
-#: The longest ``request`` of ``tm.stream_event.v9``.
+#: The longest ``request`` of ``tm.stream_event.v10``.
 MAX_HANDOFF_REQUEST_CHARS = 800
 
 

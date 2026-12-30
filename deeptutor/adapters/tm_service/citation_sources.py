@@ -5,7 +5,7 @@ tm numbers the answer's ``[n]`` and its 参考与引用 list itself; each row of
 ``n`` plus the knowledge base, book (``document_id``) and 1-based page. The web resolver
 (``web/core/answer/citation-targets.ts``) opens the reader for a row ``{type: "rag", kb_name, document_id, page}``
 and a browser tab for ``{type: "web", url}``, keyed by ``n``. Contract:
-``contracts/CONTRACTS.md`` "引用出处的事件", schema ``tm.stream_event.v9``.
+``contracts/CONTRACTS.md`` "引用出处的事件", schema ``tm.stream_event.v10``.
 
 The event is optional: a turn without it keeps its markers as reference-list links. A malformed event or row
 is dropped with a warning and never fails the turn; the answer is already out when it arrives.

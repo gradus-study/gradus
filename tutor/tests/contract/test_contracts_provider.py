@@ -27,7 +27,7 @@ from service.tm_service.schemas import StreamEvent  # noqa: E402
 from tm.host.ports import BridgeRetrievalPort  # noqa: E402
 
 OWNED = sorted(contracts.build_schema_documents())
-STREAM = CONTRACTS / "tm.stream_event.v9.json"
+STREAM = CONTRACTS / "tm.stream_event.v10.json"
 TURN = CONTRACTS / "tm.turn_request.v10.json"
 LEARNING = CONTRACTS / "tm.learning_event.v5.json"
 AUTH = {"Authorization": f"Bearer {svc.TOKEN}"}
@@ -71,7 +71,7 @@ class SchemaFileTests(unittest.TestCase):
         )
         done = {"type": "done", "data": {"session_id": "s", "turn_id": "t"}}
         self.assertEqual(errors(STREAM, "event", done), [])
-        schema = contracts.build_schema_documents()["tm.stream_event.v9.json"]
+        schema = contracts.build_schema_documents()["tm.stream_event.v10.json"]
         self.assertNotIn("presentation", schema["$defs"]["DoneData"]["properties"])
         self.assertIn("content event text follows tm.presentation.v2", schema["$comment"])
 
@@ -229,7 +229,7 @@ class HandoffTests(unittest.TestCase):
     @staticmethod
     def example(name: str) -> object:
         return json.loads(
-            (CONTRACTS / "examples/tm.stream_event.v9" / name).read_text(encoding="utf-8")
+            (CONTRACTS / "examples/tm.stream_event.v10" / name).read_text(encoding="utf-8")
         )
 
     def test_the_line_carries_a_bounded_request_and_nothing_else(self) -> None:

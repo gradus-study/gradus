@@ -569,7 +569,7 @@
           "default": null,
           "title": "Chapter Key"
         },
-        "document_id": {
+        "document_key": {
           "anyOf": [
             {
               "maxLength": 256,
@@ -1038,7 +1038,7 @@
           "title": "Chunk Ids",
           "type": "array"
         },
-          "document_id": {
+        "document_id": {
           "anyOf": [
             {
               "maxLength": 512,
@@ -1050,7 +1050,7 @@
             }
           ],
           "default": null,
-          "title": "Document Key"
+          "title": "Document Id"
         },
         "kb_name": {
           "anyOf": [
@@ -1588,7 +1588,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:gradus:contract:tm.stream_event.v9",
+  "$id": "urn:gradus:contract:tm.stream_event.v10",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Stream event envelope",
   "x-roles": {

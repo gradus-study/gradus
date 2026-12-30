@@ -267,6 +267,7 @@ def test_skeleton_doc_meta_entry_is_tolerated_by_its_consumers(tmp_path):
     from deeptutor.services.rag.pipelines.library_search.discipline_filter import (
         load_discipline_index,
     )
+    from deeptutor.services.rag.upload_refs import UploadRefs
 
     a = make_pdf(tmp_path / "a.pdf", 1, "a")
     kb = stock_kb(tmp_path / "kbs", "kb1", [("a.pdf", a)])
@@ -287,8 +288,7 @@ def test_skeleton_doc_meta_entry_is_tolerated_by_its_consumers(tmp_path):
     assert BookMetaIndex(tmp_path / "kbs")._bibs("kb1") == {}
     assert doc_multipliers(kb) == {}
     entry = meta[document_id]
-    assert book_meta_publish._file_ids(entry) == {"fid-1"}
-    assert book_meta_publish._filenames(entry) == {"dup.pdf"}
+    assert UploadRefs.read(entry) == [ref]
     job = ingest.IngestJob(
         kb_id="kb1",
         kb_base=tmp_path / "kbs",

@@ -30,7 +30,6 @@ from deeptutor.services.kb_catalog.books import (
     LibraryRow,
 )
 from deeptutor.services.rag.book_meta_index import BookMetaIndex
-from deeptutor.services.rag.doc_meta_page_count import IndexPageCounts
 from deeptutor.services.rag.doc_weights import doc_multipliers
 from tests.account_fixtures import auth_headers
 from tests.api.knowledge_router.support import _build_app, _ready_kb_manager
@@ -146,9 +145,7 @@ def test_catalog_identity_and_reading_position_survive_http_move(tmp_path):
     config["knowledge_bases"]["kb"]["tag_weights"] = {"priority": 2.5}
     config_path.write_text(json.dumps(config), encoding="utf-8")
     weights_before = doc_multipliers(kb_dir, kb_base_dir=manager.base_dir, kb_name="kb")
-    page_counts = IndexPageCounts.of(kb_dir)
     bibliography = BookMetaIndex(manager.base_dir)
-    assert page_counts.for_document(document_id, "a" * 64) == 17
     assert bibliography.get("kb", document_id)["title"] == "Synthetic catalog title"
 
     app = _build_app()
@@ -196,8 +193,6 @@ def test_catalog_identity_and_reading_position_survive_http_move(tmp_path):
         assert after["path"] == "renamed/new-name.pdf"
         assert after["page_count"] == 17
         assert doc_multipliers(kb_dir, kb_base_dir=manager.base_dir, kb_name="kb") == weights_before
-        assert IndexPageCounts.of(kb_dir).for_document(document_id, "a" * 64) == 17
-        assert page_counts.for_document(document_id, "a" * 64) == 17
         assert bibliography.get("kb", document_id)["title"] == "Synthetic catalog title"
 
         presence = client.get(

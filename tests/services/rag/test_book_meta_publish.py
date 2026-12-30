@@ -6,16 +6,12 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-import subprocess
-import sys
 
 import pytest
 
 from deeptutor.adapters.tm_service import retrieval_service as rs
 from deeptutor.services.rag import book_meta_publish as bp
 from deeptutor.services.rag.book_meta_index import BookMetaIndex
-
-ROOT = Path(__file__).resolve().parents[3]
 
 
 def _cell(v=None, s=None, c=None):
@@ -173,62 +169,6 @@ def test_response_adds_book_title_and_bib_to_kb_sources_only(tmp_path):
     )
     assert web.outcome == "results"
     assert "book_title" not in web.sources[0].model_dump(exclude_unset=True)
-
-
-def test_cli_prints_reason_counts_and_dry_run_counts(tmp_path):
-    root = tmp_path / "kbs"
-    (root / "k1").mkdir(parents=True)
-    (root / "k1" / "metadata.json").write_text(
-        json.dumps(
-            {"library_search_documents": {"s/a.pdf": {"document_id": "dk", "path": "s/a.pdf"}}}
-        ),
-        encoding="utf-8",
-    )
-    (root / "k1" / "doc_meta.json").write_text(json.dumps({"dk": _entry("f1")}), encoding="utf-8")
-    bm = tmp_path / "bm.json"
-    bm.write_text(json.dumps({"documents": [_doc(), _doc("s/zz.pdf", "z" * 64)]}))
-    plan = tmp_path / "plan.json"
-    plan.write_text(
-        json.dumps(
-            {
-                "kbs": {
-                    "k1": {
-                        "documents": [
-                            {
-                                "source_path": "s/a.pdf",
-                                "sha256": "a" * 64,
-                                "upload_refs": [{"file_id": "f1"}],
-                            }
-                        ]
-                    }
-                }
-            }
-        )
-    )
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts" / "book_meta_publish.py"),
-            "--book-meta",
-            str(bm),
-            "--plan",
-            str(plan),
-            "--kb-root",
-            str(root),
-            "--dry-run",
-        ],
-        capture_output=True,
-        text=True,
-        env={"PYTHONPATH": str(ROOT), "PATH": "/usr/bin"},
-        timeout=120,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert (
-        "matched 1" in proc.stdout
-        and "unmatched 1" in proc.stdout
-        and '"no_plan_entry": 1' in proc.stdout
-    )
-    assert "would_write 1" in proc.stdout
 
 
 # ---------------------------------------------------------------- wire projection and atomic publishing

@@ -28,7 +28,6 @@ import json
 import os
 from pathlib import Path
 import socket
-import subprocess
 import sys
 
 import httpx
@@ -354,129 +353,6 @@ def test_publish_is_atomic_and_never_creates_entries(tmp_path):
     assert names == sorted(["doc_meta.json", BAK_NAME]), f"temp residue or extra files: {names}"
     data = json.loads((kb_root / "kb_textbooks" / "doc_meta.json").read_text(encoding="utf-8"))
     assert "dk-missing" not in data, "publish must not create entries that doc_meta.json lacks"
-
-
-# ---------------------------------------------------------------- CLI
-
-
-def _plan_entry(kb, *, sha=None, source_path=None, file_ids=(), filename="x.pdf"):
-    entry = {
-        "kb": kb,
-        "source_path": source_path or "syn/other.pdf",
-        "raw_name": filename,
-        "kind": "pdf",
-        "upload_refs": [{"kb": kb, "file_id": fid, "filename": filename} for fid in file_ids],
-        "tags": [],
-        "discipline": "math",
-        "source_kind": "book",
-        "name_source": "filename",
-    }
-    if sha is not None:
-        entry["sha256"] = sha
-    return entry
-
-
-def _cli_inputs(tmp_path: Path, *, with_unmatched: bool):
-    book_meta = {
-        "schema": "book_meta",
-        "version": 1,
-        "stage": "C",
-        "generated_at": "2026-11-11T00:00:00",
-        "documents": [_book_doc()],
-    }
-    if with_unmatched:
-        extra = _book_doc(source_path="syn/lost.pdf", sha256="9" * 64)
-        book_meta["documents"].append(extra)
-    plan = {
-        "schema": "kb_plan",
-        "version": 1,
-        "excluded": [],
-        "unresolved": [],
-        "merge_conflicts": [],
-        "translations_without_original": [],
-        "kbs": {
-            "kb_textbooks": {
-                "display_name": "syn",
-                "purpose": "",
-                "tag_weights": {},
-                "documents": [
-                    _plan_entry(
-                        "kb_textbooks",
-                        sha="a" * 64,
-                        source_path="syn/linear-algebra.pdf",
-                        file_ids=["f-1"],
-                        filename="linear-algebra.pdf",
-                    )
-                ],
-            }
-        },
-    }
-    bm = tmp_path / "book_meta.json"
-    pl = tmp_path / "kb_plan.json"
-    _write_json(bm, book_meta)
-    _write_json(pl, plan)
-    kb_root = _kb_fixture(tmp_path)
-    _write_json(
-        kb_root / "kb_textbooks" / "metadata.json",
-        {
-            "library_search_documents": {
-                "syn/linear-algebra.pdf": {"document_id": "dk1", "path": "syn/linear-algebra.pdf"}
-            }
-        },
-    )
-    return bm, pl, kb_root
-
-
-def _run_cli(args):
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(ROOT)
-    return subprocess.run(
-        [sys.executable, str(PUBLISH_SCRIPT), *args],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=120,
-    )
-
-
-def test_cli_exit_zero_prints_counts_and_writes(tmp_path):
-    bm, pl, kb_root = _cli_inputs(tmp_path, with_unmatched=True)
-    before = (kb_root / "kb_textbooks" / "doc_meta.json").read_bytes()
-    proc = _run_cli(["--book-meta", str(bm), "--plan", str(pl), "--kb-root", str(kb_root)])
-    assert proc.returncode == 0, proc.stderr
-    out = proc.stdout
-    for label in ("matched", "unmatched", "written"):
-        assert label in out, f"missing count label {label!r}: {out!r}"
-    import re
-
-    assert re.search(r"(?<!un)matched\D{0,4}1\b", out), out
-    assert re.search(r"(?<!\w)unmatched\D{0,4}1\b", out), out
-    assert re.search(r"written\D{0,4}1\b", out), out
-    assert (kb_root / "kb_textbooks" / "doc_meta.json").read_bytes() != before
-
-
-def test_cli_dry_run_writes_nothing(tmp_path):
-    bm, pl, kb_root = _cli_inputs(tmp_path, with_unmatched=False)
-    before = (kb_root / "kb_textbooks" / "doc_meta.json").read_bytes()
-    proc = _run_cli(
-        ["--book-meta", str(bm), "--plan", str(pl), "--kb-root", str(kb_root), "--dry-run"]
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert (kb_root / "kb_textbooks" / "doc_meta.json").read_bytes() == before
-    assert not (kb_root / "kb_textbooks" / BAK_NAME).exists()
-
-
-def test_cli_unreadable_inputs_exit_2(tmp_path):
-    # Python also exits 2 when the script itself is missing; require the script so this cannot pass vacuously.
-    assert PUBLISH_SCRIPT.is_file(), "scripts/book_meta_publish.py is missing"
-    _, pl, kb_root = _cli_inputs(tmp_path, with_unmatched=False)
-    missing = tmp_path / "no_such_book_meta.json"
-    proc = _run_cli(["--book-meta", str(missing), "--plan", str(pl), "--kb-root", str(kb_root)])
-    assert proc.returncode == 2
-    broken = tmp_path / "broken.json"
-    broken.write_text("{not json", encoding="utf-8")
-    proc = _run_cli(["--book-meta", str(broken), "--plan", str(pl), "--kb-root", str(kb_root)])
-    assert proc.returncode == 2
 
 
 # ---------------------------------------------------------------- BookMetaIndex

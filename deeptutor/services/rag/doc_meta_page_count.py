@@ -126,12 +126,7 @@ class IndexPageCounts:
     pages hold no searchable chunk.
     """
 
-    def __init__(
-        self,
-        by_key_digest: Mapping[tuple[str, str], int] | None = None,
-        by_key: Mapping[str, int] | None = None,
-    ) -> None:
-        self._by_key_digest = dict(by_key_digest or {})
+    def __init__(self, by_key: Mapping[str, int] | None = None) -> None:
         self._by_key = dict(by_key or {})
 
     @classmethod
@@ -148,7 +143,6 @@ class IndexPageCounts:
         pages = payload.get("pages") if isinstance(payload, dict) else None
         if not isinstance(pages, list):
             return cls()
-        by_key_digest: dict[tuple[str, str], int] = {}
         by_key: dict[str, int] = {}
         for page in pages:
             if not isinstance(page, dict):
@@ -160,30 +154,12 @@ class IndexPageCounts:
             if type(count) is not int or count <= 0:
                 continue
             by_key[key] = max(by_key.get(key, 0), count)
-            digest = page.get("source_digest")
-            if isinstance(digest, str) and digest:
-                pair = (key, digest)
-                by_key_digest[pair] = max(by_key_digest.get(pair, 0), count)
-        return cls(by_key_digest, by_key)
-
-    def for_document(self, document_id: str, source_digest: str = "") -> int | None:
-        """The recorded count, matching the digest when one is known.
-
-        Only a digest-matching entry proves a count for the current file. A
-        digest mismatch means the recorded entry belongs to a different
-        version; a missing current digest means no recorded entry can be tied
-        to this version either. Both yield ``None`` so the caller falls
-        through to the next source instead of letting the ``by_key`` maximum
-        of every version win.
-        """
-        if source_digest:
-            return self._by_key_digest.get((document_id, source_digest))
-        return None
+        return cls(by_key)
 
     @property
     def has_source_pages(self) -> bool:
         """Whether the parse artefact catalog contains any recorded lengths."""
-        return bool(self._by_key_digest or self._by_key)
+        return bool(self._by_key)
 
     def as_dict(self) -> dict[str, int]:
         return dict(self._by_key)
