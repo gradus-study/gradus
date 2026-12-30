@@ -124,7 +124,7 @@ class MasteryJudge:
         started = time.monotonic()
         if not ObjectiveConditions.enabled():
             return JudgementOutcome((), 0, False, 0, time.monotonic() - started, 0, "disabled")
-        current = await EarlierTurnReader.read(session_id, turn_id)
+        current = await EarlierTurnReader.read_for_judgement(session_id, turn_id)
         if current is None:
             raise JudgementFormatError("Current turn is unavailable")
         progress = self._learning._store.load(path_id)
@@ -511,7 +511,7 @@ class MasteryJudge:
             else:
                 if (session_id, turn_id) not in allowed:
                     raise ValueError("turn is not listed in the learning record")
-                turn = await EarlierTurnReader.read(session_id, turn_id)
+                turn = await EarlierTurnReader.read_for_judgement(session_id, turn_id)
             if turn is None:
                 raise ValueError("turn is unavailable")
             read_turns[(session_id, turn_id)] = turn

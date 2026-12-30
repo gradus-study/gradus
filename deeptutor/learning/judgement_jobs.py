@@ -92,5 +92,6 @@ class JudgementJobs:
     async def _live(self, item: dict) -> bool:
         return (
             self._records.judgement_is_live(item)
-            and (await EarlierTurnReader.read(item["session_id"], item["turn_id"])) is not None
+            and (await EarlierTurnReader.read_for_judgement(item["session_id"], item["turn_id"]))
+            is not None
         )

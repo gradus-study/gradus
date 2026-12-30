@@ -262,7 +262,7 @@ async def test_read_turn_returns_real_student_text_and_previous_tutor_reply(
                 {"session_id": earlier["session_id"], "turn_id": earlier["id"]}
             ),
         },
-        await EarlierTurnReader.read(current["session_id"], current["id"]),
+        await EarlierTurnReader.read_for_judgement(current["session_id"], current["id"]),
         {(earlier["session_id"], earlier["id"])},
         {},
     )
@@ -445,7 +445,7 @@ async def test_earlier_quote_is_rejected_until_that_turn_was_read(judgement_worl
     assert first.points[0].rejected_entries == 1
     assert world.learning.condition_records.records("list-maximum", "v1")[0].result == "met"
 
-    read = await EarlierTurnReader.read(earlier["session_id"], earlier["id"])
+    read = await EarlierTurnReader.read_for_judgement(earlier["session_id"], earlier["id"])
     await use_answer(monkeypatch, output, read_turns={(earlier["session_id"], earlier["id"]): read})
     second = await MasteryJudge(world.learning).judge_turn(
         path_id=world.course.path_id,
@@ -603,7 +603,7 @@ async def test_task_model_override_or_default_is_used_for_agentic_call(
     await MasteryJudge(world.learning)._call_model(
         "system",
         "user",
-        await EarlierTurnReader.read(turn["session_id"], turn["id"]),
+        await EarlierTurnReader.read_for_judgement(turn["session_id"], turn["id"]),
         [],
         world.learning.condition_records,
         world.course.path_id,
@@ -770,7 +770,7 @@ async def test_no_evidence_revision_requires_a_read_turn_and_removes_only_that_c
         monkeypatch,
         text,
         read_turns={
-            (earlier["session_id"], earlier["id"]): await EarlierTurnReader.read(
+            (earlier["session_id"], earlier["id"]): await EarlierTurnReader.read_for_judgement(
                 earlier["session_id"], earlier["id"]
             )
         },
@@ -803,7 +803,7 @@ async def test_bad_tool_requests_return_an_error_without_leaking_text(
     turn = await world.add_turn("我逐个比较。")
     reply = await MasteryJudge(world.learning)._read_call(
         {"id": "invented", "name": name, "arguments": arguments},
-        await EarlierTurnReader.read(turn["session_id"], turn["id"]),
+        await EarlierTurnReader.read_for_judgement(turn["session_id"], turn["id"]),
         set(),
         {},
     )
