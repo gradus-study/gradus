@@ -1,0 +1,67 @@
+{
+  "$defs": {
+    "DeleteLibraryRequest": {
+      "additionalProperties": false,
+      "description": "Delete one library label and all storage owned by it.",
+      "properties": {
+        "library_id": {
+          "description": "Opaque library identifier; never a filesystem path.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "lib.delete_library.v1",
+          "description": "Identifies the exact delete-library contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "library_id"
+      ],
+      "title": "DeleteLibraryRequest",
+      "type": "object"
+    },
+    "DeleteLibraryResponse": {
+      "additionalProperties": false,
+      "description": "Report whether a library and its passages were removed.",
+      "properties": {
+        "passage_count": {
+          "description": "Number of passages removed with the library.",
+          "minimum": 0,
+          "title": "Passage Count",
+          "type": "integer"
+        },
+        "removed": {
+          "description": "Whether a physical library existed and was deleted.",
+          "title": "Removed",
+          "type": "boolean"
+        },
+        "schema_version": {
+          "const": "lib.delete_library.v1",
+          "default": "lib.delete_library.v1",
+          "description": "Identifies the exact delete-library contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "removed",
+        "passage_count"
+      ],
+      "title": "DeleteLibraryResponse",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.delete_library.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.delete_library.v1",
+  "x-roles": {
+    "request": "DeleteLibraryRequest",
+    "response": "DeleteLibraryResponse"
+  }
+}

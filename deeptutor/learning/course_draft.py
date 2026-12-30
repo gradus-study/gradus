@@ -52,6 +52,7 @@ from typing import Any, ClassVar
 from deeptutor.access.entry import Busy
 from deeptutor.core.errors import AccessError
 from deeptutor.evidence import catalog
+from deeptutor.learning.objective_conditions import ObjectiveConditions
 from deeptutor.learning.prompts import LearningPrompts, PromptValue
 from deeptutor.services.jev_thresholds import JevThresholds
 
@@ -1543,7 +1544,7 @@ class CourseDraft:
                         # their stored shape.
                         **(
                             {"learning_objective": point.learning_objective}
-                            if point.learning_objective
+                            if point.learning_objective and not ObjectiveConditions.enabled()
                             else {}
                         ),
                     }

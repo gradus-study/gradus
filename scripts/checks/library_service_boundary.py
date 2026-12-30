@@ -44,7 +44,7 @@ FULLTEXT_SQLITE_EXEMPT = frozenset(
     }
 )
 FULLTEXT_SQLITE_GUIDANCE = (
-    "请改用 library_search_service 的 HTTP 接口（lib.read.v1 / lib.search.v2 / lib.status.v1），"
+    "请改用 library_search_service 的 HTTP 接口（lib.read.v1 / lib.search.v2 / lib.status.v2），"
     "不要直接打开 fulltext_index SQLite。"
 )
 

@@ -13,40 +13,6 @@ from deeptutor.services.session.events import SessionScope
 MASTERY_LEVELS = ("unassessed", "not_mastered", "partially_mastered", "mastered")
 
 
-def delete_condition_turns(
-    connection: sqlite3.Connection,
-    *,
-    user_id: str,
-    workspace_id: str,
-    session_id: str,
-    turn_ids: Iterable[str],
-) -> None:
-    """Delete condition evidence and self-reports inside an existing transaction."""
-    ids = tuple(str(turn_id) for turn_id in turn_ids)
-    if not ids:
-        return
-    marks = ",".join("?" for _ in ids)
-    params = (user_id, workspace_id, session_id, *ids)
-    for table in ("condition_records", "student_condition_self_reports"):
-        connection.execute(
-            f"DELETE FROM {table} WHERE user_id=? AND workspace_id=? "
-            f"AND session_id=? AND turn_id IN ({marks})",
-            params,
-        )
-
-
-def delete_condition_session(
-    connection: sqlite3.Connection, *, user_id: str, workspace_id: str, session_id: str
-) -> None:
-    """Delete condition evidence and self-reports inside an existing transaction."""
-    params = (user_id, workspace_id, session_id)
-    for table in ("condition_records", "student_condition_self_reports"):
-        connection.execute(
-            f"DELETE FROM {table} WHERE user_id=? AND workspace_id=? AND session_id=?",
-            params,
-        )
-
-
 @dataclass(frozen=True)
 class ConditionRecord:
     knowledge_point_id: str
@@ -246,12 +212,46 @@ class ConditionRecordStore:
                 item["dates"].append(row["turn_date"])
         return summary
 
+    @staticmethod
+    def delete_turns_in(
+        connection: sqlite3.Connection,
+        *,
+        user_id: str,
+        workspace_id: str,
+        session_id: str,
+        turn_ids: Iterable[str],
+    ) -> None:
+        """Delete condition evidence and self-reports inside an existing transaction."""
+        ids = tuple(str(turn_id) for turn_id in turn_ids)
+        if not ids:
+            return
+        marks = ",".join("?" for _ in ids)
+        params = (user_id, workspace_id, session_id, *ids)
+        for table in ("condition_records", "student_condition_self_reports"):
+            connection.execute(
+                f"DELETE FROM {table} WHERE user_id=? AND workspace_id=? "
+                f"AND session_id=? AND turn_id IN ({marks})",
+                params,
+            )
+
+    @staticmethod
+    def delete_session_in(
+        connection: sqlite3.Connection, *, user_id: str, workspace_id: str, session_id: str
+    ) -> None:
+        """Delete condition evidence and self-reports inside an existing transaction."""
+        params = (user_id, workspace_id, session_id)
+        for table in ("condition_records", "student_condition_self_reports"):
+            connection.execute(
+                f"DELETE FROM {table} WHERE user_id=? AND workspace_id=? AND session_id=?",
+                params,
+            )
+
     def delete_turns(self, session_id: str, turn_ids: Iterable[str]) -> None:
         ids = tuple(str(turn_id) for turn_id in turn_ids)
         if not ids:
             return
         with self._database.transaction() as conn:
-            delete_condition_turns(
+            self.delete_turns_in(
                 conn,
                 user_id=self._scope.user_id,
                 workspace_id=self._scope.workspace_id,
@@ -261,7 +261,7 @@ class ConditionRecordStore:
 
     def delete_session(self, session_id: str) -> None:
         with self._database.transaction() as conn:
-            delete_condition_session(
+            self.delete_session_in(
                 conn,
                 user_id=self._scope.user_id,
                 workspace_id=self._scope.workspace_id,

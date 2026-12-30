@@ -16,6 +16,19 @@ The copy takes the database and any non-empty `-wal` or `-journal` beside it byt
 
 The import can be rerun safely. Once a label was imported, a document or passage id that is not in its old-to-new map is one the service gave a later upload; it keeps its id. Use the same service data directory when starting the service.
 
+Identical passages (same document key, locator kind, page index, section and content)
+are merged on the staged copy before the service opens it. The lowest `chunks.id` is kept;
+the other chunk rows and their associated indexes are removed. Each library's
+`duplicates_removed` reports only the removed count, and dry-run passage and vector counts
+use the same retained rows without writing anything. The full original snapshot is still
+checked against the dense export fingerprint before merging.
+
+If an older importer already published a store whose duplicates brought legacy ids back,
+both a dry run and a real rerun refuse it with an instruction to restore the service data
+directory from the backup and rerun. This also applies when the backend registry was
+already backfilled. The script does not attempt to distinguish migration debris from
+later service writes or repair the published store.
+
 A version without `bge_m3.numpy.manifest.json` imports keyword-only, as an empty export does.
 
 `--refresh-search-terms` also re-tokenizes every passage's full-text terms in the copy. Earlier releases stored each term once per passage, so BM25 ranked them without term frequency; only the rows whose terms change are rewritten, and repeating is a no-op. A dry run counts the rows it would change.

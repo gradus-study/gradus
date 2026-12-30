@@ -15,6 +15,7 @@ from deeptutor.knowledge.document_registry import (
 from deeptutor.services.rag.library_search_client import (
     LibrarySearchClient,
     LibrarySearchServiceError,
+    from_env,
     project_passage,
     rerank_rows,
 )
@@ -97,7 +98,7 @@ def test_library_search_source_uses_first_visual_in_layout_order() -> None:
 
 
 def example(name: str, stem: str) -> dict:
-    version = "v2" if name == "search" else "v1"
+    version = "v2" if name in {"search", "status"} else "v1"
     return json.loads(
         (ROOT / "contracts" / "examples" / f"lib.{name}.{version}" / f"{stem}.json").read_text()
     )
