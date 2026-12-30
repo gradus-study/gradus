@@ -35,6 +35,7 @@
 
 ## 4. 容易踩的坑
 
+- **课外提问目前只落待识别任务，** 只接挂课程对话的空焦点事件，并检查学生记录总开关。每个学生在每个工作区共用一条隐藏记录路径，状态字段为 `LearningProgress.off_course`，登记在 `mastery_off_course_paths`；`mastery_off_course_queue` 按来源轮次去重。课程读取、列表、进度和收编都排除隐藏路径；来源学习记录使用真实的来源课程编号、隐藏路径编号。删除照常清理，不看开关，最后一条来源消失时删除临时知识点及条件、档位。识别和自动建临时知识点还没接上，没挂课程的对话也还没接。
 - **逐条记录、档位、待判队列和逐轮判定记录在 `condition_store.py`；** 总开关打开时，待判与学习记录同事务写入，提交后由 `judgement_jobs.py` 按学生、工作区和路径串行补判积压，再判新轮。`mastery_judgement.py` 负责单轮判定和引文核对；失败留待下轮重试，不影响回复。判前核对原文和学习记录，删除时队列和逐轮记录跟随依据清理。逐轮记录保存 token 估算、用时、起点长度、查阅次数、改判、收拒条数及校准结果，不将估算当作实际金额。讲解看到的仍是由 `elo.py` 维护的连续分数。不要把分数或讲法建议交给讲解。目标规则见 [academic-mastery.md](../../docs/rules/academic-mastery.md)。
 - **学习目标的条件由 `objective_conditions.py` 写和检查，** 与判定共用 `condition_jobs.py` 的路径锁和后台任务，先写条件再判；没写成保留待判。保存前另开事务重读知识点并核对 `objective_conditions_version`，大纲重写或知识点删除后丢弃旧结果；同一学生同一知识点不并发写。`ObjectiveConditions.write(point, *, course_name, chapter, prerequisites, course_goal, book_excerpt="")` 是学务内部入口，开关读 `ObjectiveConditions.enabled()`，返回 `ok`、`needs_rewrite`（待改）、`not_written`（没写成）或 `disabled`，只更新传入的知识点。`system.json` 的 `student_model_enabled` 默认关，环境变量 `DEEPTUTOR_STUDENT_MODEL_ENABLED` 可覆盖；关着沿用一句学习目标，不写新字段、不调写条件的模型。写条件、独立检查和判定分别读任务模型配置 `objective_conditions_write`、`objective_conditions_check`、`mastery_judgement`，没设就用默认模型。检查输出不完整也退回重写，两步合计最多重写三次。现在没有按知识点取课本对应段落的现成入口，课本片段传空。
 - **只有第一次、独立完成的作答计分。** 模型判的分，把握不到门槛就不计，也不改掌握度。书后题里的解答题和证明题只给反馈，不计分。

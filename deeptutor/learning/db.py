@@ -444,6 +444,23 @@ class LearningDatabase:
             );
             CREATE INDEX IF NOT EXISTS idx_condition_mastery_point
                 ON condition_mastery_states(user_id,workspace_id,knowledge_point_id);
+            CREATE TABLE IF NOT EXISTS mastery_off_course_paths (
+                user_id TEXT NOT NULL,
+                workspace_id TEXT NOT NULL,
+                path_id TEXT NOT NULL UNIQUE REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
+                PRIMARY KEY(user_id,workspace_id)
+            );
+            CREATE TABLE IF NOT EXISTS mastery_off_course_queue (
+                user_id TEXT NOT NULL,
+                workspace_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                course_id TEXT NOT NULL CHECK(length(course_id)>0),
+                source_path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
+                path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
+                created_at REAL NOT NULL,
+                PRIMARY KEY(user_id,workspace_id,session_id,turn_id)
+            );
             CREATE TABLE IF NOT EXISTS point_learning_navigation_facts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,

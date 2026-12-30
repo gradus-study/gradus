@@ -493,6 +493,28 @@ class ConditionRecordStore:
             )
 
     @staticmethod
+    def delete_points_in(
+        connection: sqlite3.Connection,
+        *,
+        user_id: str,
+        workspace_id: str,
+        point_ids: Iterable[str],
+    ) -> None:
+        """Forget all condition versions when a temporary point loses its last source."""
+        for point_id in point_ids:
+            for table in (
+                "condition_records",
+                "student_condition_self_reports",
+                "condition_misconceptions",
+                "condition_mastery_states",
+            ):
+                connection.execute(
+                    f"DELETE FROM {table} WHERE user_id=? AND workspace_id=? "
+                    "AND knowledge_point_id=?",
+                    (user_id, workspace_id, point_id),
+                )
+
+    @staticmethod
     def delete_turns_in(
         connection: sqlite3.Connection,
         *,

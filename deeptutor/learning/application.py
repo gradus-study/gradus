@@ -334,6 +334,8 @@ class _CourseOperations:
         row = PathRepository(conn).course_adopt_path_select_paths((path_id,)).fetchone()
         if row is None:
             raise PathNotFoundError(f"no course {path_id!r}")
+        if json.loads(row["state_json"]).get("off_course", False):
+            raise PathNotFoundError(f"no course {path_id!r}")
         if CourseRepository(conn).course_adopt_path_select_courses((path_id,)).fetchone():
             raise PathAlreadyLinkedError("this path already belongs to a course")
         if row["owner_session_id"]:
@@ -1317,6 +1319,28 @@ class _TeachingOperations:
                     and focus_acceptance.get(row["seq"]) == "accepted"
                 ):
                     payload = json.loads(row["payload_json"] or "{}")
+                    if (
+                        ObjectiveConditions.enabled()
+                        and row["schema"] == "tm.learning_event.v4"
+                        and row["kp_id"] is None
+                        and payload["points"] == []
+                        and payload["navigation"] == "none"
+                    ):
+                        hidden_path = PathRepository(conn).ensure_off_course(
+                            user_id=request.user_id,
+                            workspace_id=request.workspace_id,
+                            now=now,
+                        )
+                        point_repo.enqueue_off_course(
+                            user_id=request.user_id,
+                            workspace_id=request.workspace_id,
+                            session_id=keys.session_id,
+                            turn_id=request.turn_id,
+                            course_id=keys.course_id,
+                            source_path_id=keys.path_id,
+                            path_id=hidden_path,
+                            now=now,
+                        )
                     outline = self.outline_kp_ids(conn, keys.path_id) or frozenset()
                     changed = False
                     occurred = (
@@ -3761,7 +3785,7 @@ class LearningApplication(
                     raise PointLearningUnavailable("Course unavailable")
                 path_id = str(course["path_id"])
                 progress = PathRepository(conn).load(path_id, project=False)
-                if progress is None:
+                if progress is None or progress.off_course:
                     raise PointLearningUnavailable("Course outline unavailable")
                 ids = {kp.id for m in progress.modules for kp in m.knowledge_points}
                 if not set(kp_ids) <= ids:
@@ -3811,7 +3835,7 @@ class LearningApplication(
                     raise PointLearningUnavailable("Course unavailable")
                 path_id = str(course["path_id"])
                 progress = PathRepository(conn).load(path_id, project=False)
-                if progress is None:
+                if progress is None or progress.off_course:
                     raise PointLearningUnavailable("Course outline unavailable")
                 ids = {kp.id for module in progress.modules for kp in module.knowledge_points}
                 if kp_id not in ids:

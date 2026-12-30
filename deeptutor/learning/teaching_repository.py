@@ -155,12 +155,34 @@ class TeachingRepository:
         return bool(cursor.rowcount)
 
     def project_points(self, progress: Any, *, user_id: str, workspace_id: str) -> None:
+        if progress.off_course:
+            return
         if not user_id or workspace_id is None:
             raise ValueError("Point projection requires an explicit user_id and workspace_id")
         progress._point_records = self.point_records(progress.book_id, user_id, workspace_id)
         from deeptutor.learning.turn_focus import TurnFocusProjection
 
         TurnFocusProjection.project_cursor(progress)
+
+    def enqueue_off_course(
+        self,
+        *,
+        user_id: str,
+        workspace_id: str,
+        session_id: str,
+        turn_id: str,
+        course_id: str,
+        source_path_id: str,
+        path_id: str,
+        now: float,
+    ) -> None:
+        """Persist recognition work in the accepted focus event's transaction."""
+        self._connection.execute(
+            "INSERT OR IGNORE INTO mastery_off_course_queue "
+            "(user_id,workspace_id,session_id,turn_id,course_id,source_path_id,path_id,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (user_id, workspace_id, session_id, turn_id, course_id, source_path_id, path_id, now),
+        )
 
     def point_turn_context(self, session_id: str, turn_id: str) -> sqlite3.Row | None:
         return self._connection.execute(
@@ -358,6 +380,12 @@ class TeachingRepository:
                     (*identity, kind, ref, now, change_event_id),
                 )
         affected = [r for r in rows if r["turn_id"] in turns or r["message_id"] in messages]
+        for turn_id in turns:
+            self._connection.execute(
+                "DELETE FROM mastery_off_course_queue WHERE user_id=? AND workspace_id=? "
+                "AND session_id=? AND turn_id=?",
+                (*identity, turn_id),
+            )
         for r in affected:
             self._connection.execute("DELETE FROM point_learning_records WHERE id=?", (r["id"],))
         affected_navigation = [r for r in navigation_rows if r["turn_id"] in turns]
