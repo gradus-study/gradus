@@ -255,15 +255,17 @@ class QuestionBankQuery:
 
     def normalized(self) -> "QuestionBankQuery":
         """Clamp untrusted inputs into the ranges the SQL below assumes."""
+        raw_source = self.source or ""
+        source = raw_source.strip()
+        if source and source not in ASSESSMENT_SOURCES:
+            raise ValueError(f"Unsupported assessment source: {raw_source}")
         return QuestionBankQuery(
             category_id=self.category_id,
             mistakes_only=self.mistakes_only,
             uncategorized=self.uncategorized and self.category_id is None,
             bookmarked=self.bookmarked,
             is_correct=self.is_correct,
-            source=(self.source or "").strip()
-            if (self.source or "").strip() in ASSESSMENT_SOURCES
-            else "",
+            source=source,
             material_id=(self.material_id or "").strip(),
             section_id=(self.section_id or "").strip(),
             assessment_type=(self.assessment_type or "").strip()
@@ -3722,7 +3724,7 @@ class SQLiteSessionStore:
             images_json = _json_dumps(images_value) if isinstance(images_value, list) else None
             source = str(item.get("source") or "deep_question")
             if source not in ASSESSMENT_SOURCES:
-                source = "deep_question"
+                raise ValueError(f"Unsupported assessment source: {source}")
             is_correct = 1 if item.get("is_correct") else 0
             existing = conn.execute(
                 """
