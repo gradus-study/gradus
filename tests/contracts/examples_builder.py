@@ -45,6 +45,7 @@ SEARCH_RESULT = {
         {
             "chunk_id": "chunk-0001",
             "text": "Synthetic passage about the mean value theorem.",
+            "document_id": "doc-synthetic-a",
             "document_key": "doc-synthetic-a",
             "title": "Synthetic Calculus",
             "page": 12,
@@ -56,6 +57,7 @@ SEARCH_RESULT = {
         {
             "chunk_id": "chunk-0002",
             "text": "Synthetic worked example.",
+            "document_id": "doc-synthetic-a",
             "document_key": "doc-synthetic-a",
             "title": "Synthetic Calculus",
             "page": 13,
@@ -66,6 +68,7 @@ SEARCH_RESULT = {
         {
             "chunk_id": "chunk-0003",
             "text": "Synthetic answer key entry.",
+            "document_id": "doc-synthetic-a",
             "document_key": "doc-synthetic-a",
             "title": "Synthetic Calculus",
             "page": 301,
@@ -75,6 +78,7 @@ SEARCH_RESULT = {
         {
             "chunk_id": "chunk-0004",
             "text": "Synthetic solutions manual entry.",
+            "document_id": "doc-synthetic-solutions",
             "document_key": "doc-synthetic-solutions",
             "title": "Synthetic Solutions",
             "page": 5,
@@ -318,7 +322,7 @@ def _build_examples() -> dict[str, Any]:
     from tests.adapters.test_tm_session_source import build_session_source_examples
     from tests.contracts.learner_record_examples import build_learner_record_examples
     from tests.contracts.learning_draft_examples import build_learning_draft_examples
-    from tests.contracts.retrieval_search_v5_examples import build_retrieval_search_v5_examples
+    from tests.contracts.retrieval_search_v6_examples import build_retrieval_search_v6_examples
     from tests.contracts.retrieval_v3_examples import (
         build_book_bibliography_examples,
         build_retrieval_v3_examples,
@@ -337,7 +341,7 @@ def _build_examples() -> dict[str, Any]:
         "kb_names": ["kb-a"],
     }
     search_request = {
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "material_kind": "reference",
         **common,
         "query": "mean value theorem",
@@ -361,8 +365,8 @@ def _build_examples() -> dict[str, Any]:
         **build_about_me_examples(),
         **build_book_bibliography_examples(),
         **build_learning_draft_examples(),
+        **build_retrieval_search_v6_examples(),
         **build_learner_record_examples(),
-        **build_retrieval_search_v5_examples(),
         **build_retrieval_v3_examples(),
         **build_session_source_v2_examples(),
         **build_source_text_examples(),

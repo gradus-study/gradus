@@ -56,8 +56,8 @@ def test_classification_to_actual_search_scope(probabilities, books, expected, m
             # Shared chunk, a colliding id in a different document, then enough
             # rows to prove that expanding the scope does not double the budget.
             rows = [
-                {"chunk_id": "shared", "document_key": "shared-book", "text": "shared", "title": "b"},
-                *[{"chunk_id": f"c{i}", "document_key": disc, "text": disc, "title": disc}
+                {"chunk_id": "shared", "document_id": "shared-book", "text": "shared", "title": "b"},
+                *[{"chunk_id": f"c{i}", "document_id": disc, "text": disc, "title": disc}
                   for i in range(10)],
             ]
             return {"sources": rows, "outcome": "results", "reason_code": "retrieved",
@@ -101,8 +101,8 @@ def test_cross_discipline_search_aggregates_partial_and_unavailable_results():
         async def search(self, *, discipline, **kwargs):
             if discipline.main == "math":
                 return {"sources": [
-                    {"chunk_id": "same", "document_key": "book-a", "text": "a"},
-                    {"chunk_id": "same", "document_key": "book-b", "text": "b"},
+                    {"chunk_id": "same", "document_id": "book-a", "text": "a"},
+                    {"chunk_id": "same", "document_id": "book-b", "text": "b"},
                 ], "outcome": "results", "reason_code": "retrieved", "notes": []}
             return {"sources": [], "outcome": "unavailable",
                     "reason_code": "search_timeout", "notes": []}
@@ -115,7 +115,7 @@ def test_cross_discipline_search_aggregates_partial_and_unavailable_results():
     )
     outcome = asyncio.run(flow._search(material_kind="reference", query="傅里叶", top_k=10))
     assert outcome["outcome"] == "results"
-    assert [row["document_key"] for row in outcome["sources"]] == ["book-a", "book-b"]
+    assert [row["document_id"] for row in outcome["sources"]] == ["book-a", "book-b"]
     assert "部分检索不可用:search_timeout" in outcome["notes"]
 
 
@@ -125,9 +125,9 @@ def test_cross_discipline_material_keeps_other_result_reason(status):
         async def search(self, *, discipline, **kwargs):
             if discipline.main == "math":
                 return {"sources": [
-                    {"chunk_id": "math-1", "document_key": "math-book", "text": "math"},
+                    {"chunk_id": "math-1", "document_id": "math-book", "text": "math"},
                 ], "outcome": "results", "reason_code": "retrieved", "notes": []}
-            rows = ([{"chunk_id": "signal-1", "document_key": "signal-book", "text": "signal"}]
+            rows = ([{"chunk_id": "signal-1", "document_id": "signal-book", "text": "signal"}]
                     if status == "weak" else [])
             return {"sources": rows, "outcome": status, "reason_code": "low_match", "notes": []}
 
@@ -179,7 +179,7 @@ def test_request_outcome_merge_deduplicates_by_document_and_chunk():
 
     def outcome(document_key):
         item = BridgeSource.from_row({
-            "chunk_id": "same", "document_key": document_key, "text": document_key,
+            "chunk_id": "same", "document_id": document_key, "text": document_key,
         })
         assert item is not None
         return BridgeOutcome(items=[item], sources=[BridgeSourceFormatter.format(item)],

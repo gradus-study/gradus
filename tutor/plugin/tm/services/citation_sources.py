@@ -7,7 +7,7 @@
 number -> the first source) on the pipe. ``rows`` turns those into one row per output number for the app's
 citation reader, so a click on ``[N]`` opens the page the reference list names.
 
-No passage text is copied into a row: it names the book (its library + ``document_key``), the 1-based page, the
+No passage text is copied into a row: it names the book (its library + stored document id), the 1-based page, the
 chunk ids and a display title. The pipe hands the rows to the service through its event emitter as one internal
 ``sources`` event; the service forwards it only when the request declared that it accepts it.
 """
@@ -73,7 +73,7 @@ def number_bundle(owner: Any, sources: List[str], items: Optional[List[Any]] = N
     """SOURCE_BUNDLE 条目编号：[S:N] 前缀供写作器 [c:N] 对号；记录元数据供渲染器生成文末列表。
 
     `items` 与 `sources` 对齐（`BridgeSource` 或 None）。给出时 `_bundle_meta[i]` 另含
-    `chunk_id`、`document_key`、`library_ref`、`page`、`window_of`（列表）、`title`、`source_identity`、`book_title` 与 `bib`；不给时保持 `{"src": ...}`。
+    `chunk_id`、`document_id`、`library_ref`、`page`、`window_of`（列表）、`title`、`source_identity`、`book_title` 与 `bib`；不给时保持 `{"src": ...}`。
     """
     owner._bundle_meta = {}
     out = []
@@ -98,7 +98,7 @@ def number_bundle(owner: Any, sources: List[str], items: Optional[List[Any]] = N
         if item is not None:
             owner._bundle_meta[i].update({
                 "chunk_id": str(getattr(item, "chunk_id", "") or ""),
-                "document_key": getattr(item, "document_key", None),
+                "document_id": getattr(item, "document_key", None),
                 "library_ref": getattr(item, "library_ref", None),
                 "page": getattr(item, "page", None),
                 "window_of": [str(m) for m in (getattr(item, "window_of", ()) or ())],
@@ -135,8 +135,8 @@ def render_citations(owner: Any, text: str, discipline: str) -> str:
     med = _d in ("medical", "medicine") or _d.startswith("medical:")
     bundle = getattr(owner, "_bundle_meta", {}) or {}
     english = answer_english(getattr(owner, "_turn_language", ""), text)
-    # 同书同页（library_ref + document_key + _int_page）与同 URL 的来源合并为一个输出编号；
-    # 无 document_key 的知识库条目从不合并。编号按组内任一成员首次出现的顺序。
+    # 同书同页（library_ref + document_id + _int_page）与同 URL 的来源合并为一个输出编号；
+    # 无 document_id 的知识库条目从不合并。编号按组内任一成员首次出现的顺序。
     key_out: Dict[Any, int] = {}
     out_of: Dict[int, int] = {}
     firsts: List[tuple] = []          # [(输出编号, 首个成员 n)]
@@ -150,7 +150,7 @@ def render_citations(owner: Any, text: str, discipline: str) -> str:
         src = str(meta.get("src") or "").strip()
         if src.startswith("web|"):
             return ("web", src[4:].strip())
-        dk = meta.get("document_key")
+        dk = meta.get("document_id")
         if dk:
             return ("kb", meta.get("library_ref"), dk, _int_page(meta.get("page")))
         return ("solo", n)
@@ -231,7 +231,7 @@ def render_citations(owner: Any, text: str, discipline: str) -> str:
         web = str(first_meta.get("src") or "").strip().startswith("web|")
         groups[o] = {"members": [_cid(n) for n in mem],
                      "pages": [_int_page((bundle.get(n) or {}).get("page")) for n in mem],
-                     "document_key": first_meta.get("document_key"),
+                     "document_id": first_meta.get("document_id"),
                      "kind": "web" if web else "kb"}
     owner._cite_groups = groups
     owner._cite_marker_map = marker_map
@@ -366,9 +366,9 @@ def rows(owner: Any) -> List[Dict[str, Any]]:
         library_ref = _text(meta.get("library_ref"), _ID_MAX)
         if library_ref:
             row["kb_name"] = library_ref
-        document_key = _text(meta.get("document_key"), _KEY_MAX)
-        if document_key:
-            row["document_key"] = document_key
+        document_id = _text(meta.get("document_id"), _KEY_MAX)
+        if document_id:
+            row["document_id"] = document_id
         page = _int_page(meta.get("page"))
         if page is not None and page >= 1:
             row["page"] = page

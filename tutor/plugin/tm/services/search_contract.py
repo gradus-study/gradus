@@ -13,12 +13,12 @@ from jsonschema import Draft202012Validator
 
 from ..host.ports import BridgeError, BridgeFatalError
 
-SEARCH_SCHEMA_VERSION = "dt.retrieval_search.v5"
+SEARCH_SCHEMA_VERSION = "dt.retrieval_search.v6"
 
 
 @lru_cache
 def _validator(role: str) -> Draft202012Validator:
-    path = Path(__file__).resolve().parents[4] / "contracts/dt.retrieval_search.v5.json"
+    path = Path(__file__).resolve().parents[4] / "contracts/dt.retrieval_search.v6.json"
     schema = json.loads(path.read_text(encoding="utf-8"))
     return Draft202012Validator({
         "$ref": f"#/$defs/{schema['x-roles'][role]}", "$defs": schema["$defs"],

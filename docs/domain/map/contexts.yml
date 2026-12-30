@@ -281,7 +281,7 @@ relations:
     up: PL（事件）
     down: 订阅
     what: 讲解告诉学务：这一轮讲了哪些知识点、讲完没有、学生想继续还是换地方。学生讲通一个要点时讲解写的那一句，还没有交到学务。怎么记由学务决定，旧题的判分和学习记录仍由学务保留。请求不归讲解时，讲解只说“转给学务”，由后端在同一轮里叫学务来答；这个开关默认关，选题请求还没有接到学务
-    contracts: [tm.learning_event.v5, tm.stream_event.v9]
+    contracts: [tm.learning_event.v5, tm.stream_event.v10]
     rules: product.md、academic.md
   - from: evidence
     to: explanation
@@ -289,7 +289,7 @@ relations:
     up: OHS/PL
     down: ACL
     what: 证据给讲解材料和出处，并说明是找到了、找到的不太好，还是查询出错。出错时不自动联网。讲解按资料编号取原文，后端用签发授权中的账号和对话编号核对可读库，不查会话存储；资料移动后编号不变，未发送的文件不能读。证据不看学生的情况，够不够用由讲解判断。找配图的接口已有，讲解还没调用
-    contracts: [dt.retrieval_search.v5, dt.source_text.v3, dt.retrieval_figures.v4]
+    contracts: [dt.retrieval_search.v6, dt.source_text.v3, dt.retrieval_figures.v4]
     rules: evidence.md
   - from: evidence
     to: academic
@@ -297,7 +297,7 @@ relations:
     up: OHS/PL
     down: 客户
     what: 证据给学务书目、题库里的题和查到的材料。学务经 search_in_process 找出题材料，带本轮签发的 grant，不指定库。判分用的参考解答只在后端读，不发给浏览器，现在只有学务读。学务不直接读证据的文件和数据库。计划中：学务要学生发的原文件，也向证据要；现在还从对话记录取
-    contracts: [dt.retrieval_search.v5]
+    contracts: [dt.retrieval_search.v6]
     rules: evidence.md
   - from: explanation
     to: ui
@@ -305,7 +305,7 @@ relations:
     up: 发布格式
     down: 遵奉者
     what: 讲解定回复怎么排版（公式、引用、配图、表格、代码、可视化放在哪），界面照着显示，只自动修小错。学习模式的每一轮都先到讲解
-    contracts: [tm.stream_event.v9]
+    contracts: [tm.stream_event.v10]
     rules: ui.md
   - from: agent
     to: ui

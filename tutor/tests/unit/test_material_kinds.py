@@ -25,12 +25,12 @@ def request(kind="reference", **criteria):
 
 
 def answer(rows=(), reason="retrieved", **extra):
-    return {"schema_version": "dt.retrieval_search.v5", "outcome": "results" if rows else "weak",
+    return {"schema_version": "dt.retrieval_search.v6", "outcome": "results" if rows else "weak",
             "reason_code": reason, "notes": [], "sources": list(rows), **extra}
 
 
 def row(chunk_id, identity="public_reference", **extra):
-    return {"chunk_id": chunk_id, "document_key": None if identity == "web" else "doc", "title": "scope.pdf",
+    return {"chunk_id": chunk_id, "document_id": None if identity == "web" else "doc", "title": "scope.pdf",
             "text": f"SYNTH {chunk_id}", "page": 10, "score": 0.9, "source_identity": identity,
             "material_role": "none", **extra}
 
@@ -76,7 +76,7 @@ def test_what_the_student_sent_is_asked_for_without_anything_about_references():
     (body,) = sent
     validate_search(body, "request")
     assert body["material_kind"] == "from_student"
-    assert not {"intent", "discipline", "scope", "prefer_document_keys", "learner_hint"} & set(body)
+    assert not {"intent", "discipline", "scope", "prefer_document_ids", "learner_hint"} & set(body)
     assert [item.source_identity for item in outcome.items] == ["from_student"]
 
 

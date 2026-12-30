@@ -8,6 +8,7 @@ from pathlib import Path
 
 from deeptutor.services.ocr_incremental import dedupe, ingest
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
+from tests._support.document_metadata import write_document_metadata
 
 REF1 = {"kb": "kb1", "file_id": "x1", "filename": "a.pdf"}
 REF2 = {"kb": "kb2", "file_id": "x2", "filename": "copy.pdf"}
@@ -52,10 +53,22 @@ def test_write_doc_meta_merges_legacy_refs_and_writes_only_the_new_key(tmp_path)
     raw = base / "kb1" / "raw"
     raw.mkdir(parents=True)
     (raw / "a.pdf").write_bytes(b"%PDF-1.4")
-    (base / "kb1" / "doc_meta.json").write_text(json.dumps({"a.pdf": {"tags": ["t"], "owui_refs": [REF1]}}))
-    job = ingest.IngestJob("kb1", base, "a.pdf", "1" * 64, raw / "a.pdf", tmp_path / "x.json", [], "", "upload", [REF2], owner="test-admin")
+    ids = write_document_metadata(base / "kb1", {"a.pdf": {"tags": ["t"], "owui_refs": [REF1]}})
+    job = ingest.IngestJob(
+        "kb1",
+        base,
+        "a.pdf",
+        "1" * 64,
+        raw / "a.pdf",
+        tmp_path / "x.json",
+        [],
+        "",
+        "upload",
+        [REF2],
+        owner="test-admin",
+    )
     ingest.write_doc_meta(job)
-    entry = json.loads((base / "kb1" / "doc_meta.json").read_text())["a.pdf"]
+    entry = json.loads((base / "kb1" / "doc_meta.json").read_text())[ids["a.pdf"]]
     assert [r["file_id"] for r in entry["upload_refs"]] == ["x1", "x2"]
     assert "owui_refs" not in entry and entry["tags"] == ["t"]
 
@@ -63,7 +76,14 @@ def test_write_doc_meta_merges_legacy_refs_and_writes_only_the_new_key(tmp_path)
 def test_bib_pending_entry_with_the_legacy_key_rebuilds_its_job():
     from deeptutor.services.ocr_incremental import bib
 
-    entry = {"raw_name": "a.pdf", "kb_base": "/w/kbs", "kb_id": "kb", "kb_key": "kb", "owui_refs": [REF1], "owner": "test-admin"}
+    entry = {
+        "raw_name": "a.pdf",
+        "kb_base": "/w/kbs",
+        "kb_id": "kb",
+        "kb_key": "kb",
+        "owui_refs": [REF1],
+        "owner": "test-admin",
+    }
     assert bib._job_from_entry(entry).upload_refs == [REF1]
     entry = {**entry, "upload_refs": [REF2]}  # both keys: merged
     assert [r["file_id"] for r in bib._job_from_entry(entry).upload_refs] == ["x2", "x1"]
@@ -78,11 +98,15 @@ def test_existing_documents_reads_filenames_from_legacy_doc_meta(tmp_path):
     (kb / "raw").mkdir(parents=True)
     pdf = _pdf(kb / "raw" / "a.pdf")
     sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
-    (kb / ".indexing-run.json").write_text(json.dumps({"documents": {"a.pdf": {"status": "completed", "source_hash": sha}}}))
-    (kb / "metadata.json").write_text(json.dumps({"name": "kb1"}))
-    (kb / "doc_meta.json").write_text(json.dumps({"a.pdf": {"tags": ["t"], "owui_refs": [REF1, REF2]}}))
+    (kb / ".indexing-run.json").write_text(
+        json.dumps({"documents": {"a.pdf": {"status": "completed", "source_hash": sha}}})
+    )
+    write_document_metadata(kb, {"a.pdf": {"tags": ["t"], "owui_refs": [REF1, REF2]}})
     (doc,) = existing_documents(kb)
-    assert doc["upload_refs"] == [{"filename": "a.pdf"}, {"filename": "copy.pdf"}] and "owui_refs" not in doc
+    assert (
+        doc["upload_refs"] == [{"filename": "a.pdf"}, {"filename": "copy.pdf"}]
+        and "owui_refs" not in doc
+    )
 
 
 def test_duplicate_refs_are_merged_into_a_legacy_doc_meta_entry(tmp_path):
@@ -93,10 +117,14 @@ def test_duplicate_refs_are_merged_into_a_legacy_doc_meta_entry(tmp_path):
     base = tmp_path / "kbs"
     kb = base / "kb1"
     kb.mkdir(parents=True)
-    (kb / "doc_meta.json").write_text(json.dumps({"a.pdf": {"tags": ["t"], "owui_refs": [REF1]}}))
-    IncrementalBatchRunner._merge_duplicate_refs(kb, base, "a.pdf", SimpleNamespace(upload_refs=[REF1, REF2]))
-    entry = json.loads((kb / "doc_meta.json").read_text())["a.pdf"]
-    assert entry["upload_refs"] == [REF1, REF2] and "owui_refs" not in entry and entry["tags"] == ["t"]
+    ids = write_document_metadata(kb, {"a.pdf": {"tags": ["t"], "owui_refs": [REF1]}})
+    IncrementalBatchRunner._merge_duplicate_refs(
+        kb, base, "a.pdf", SimpleNamespace(upload_refs=[REF1, REF2])
+    )
+    entry = json.loads((kb / "doc_meta.json").read_text())[ids["a.pdf"]]
+    assert (
+        entry["upload_refs"] == [REF1, REF2] and "owui_refs" not in entry and entry["tags"] == ["t"]
+    )
 
 
 def test_a_v2_queue_file_is_refused_by_a_reader_that_only_knows_v1(tmp_path):
@@ -107,7 +135,9 @@ def test_a_v2_queue_file_is_refused_by_a_reader_that_only_knows_v1(tmp_path):
     assert data["version"] == 2
     data["version"] = 1  # a v1 file is still read
     (state / "queue.json").write_text(json.dumps(data))
-    assert IncrementalQueue(state, clock=_Clock(), runner=_Runner()).list_files("kb1")[0].upload_refs == [REF1]
+    assert IncrementalQueue(state, clock=_Clock(), runner=_Runner()).list_files("kb1")[
+        0
+    ].upload_refs == [REF1]
     data["version"] = 3
     (state / "queue.json").write_text(json.dumps(data))
     import pytest

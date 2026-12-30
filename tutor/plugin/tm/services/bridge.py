@@ -148,9 +148,7 @@ class BridgeSource:
         )
         if chunk_type_text is None and chunk_types:
             chunk_type_text = chunk_types[0]
-        document_key = str(
-            row.get("document_key") or row.get("source") or ""
-        ).strip()
+        document_key = str(row.get("document_id") or "").strip()
         url = str(row.get("url") or "").strip() or None
         if row.get("source_identity") != "web":
             url = None
@@ -332,7 +330,7 @@ class BridgeFigure:
         return cls(asset_id=asset_id, library_ref=library_ref, label=text("figure_label", "label"),
                    caption=text("caption"),
                    page=page if isinstance(page, (int, str)) and not isinstance(page, bool) else None,
-                   document_key=text("document_key", "source_document_key") or None,
+                   document_key=text("document_id", "source_document_id") or None,
                    source_identity=text("source_identity") or None, book_title=text("book_title"),
                    bib=BridgeSource._clean_bib(row.get("bib")))
 
@@ -560,7 +558,7 @@ class BridgeRetrievalFlow:
 
     async def _search(self, **kwargs: Any) -> Mapping[str, Any]:
         scope = kwargs.get("scope") or {}
-        books = scope.get("document_keys") or scope.get("prefer_document_keys")
+        books = scope.get("document_ids") or scope.get("prefer_document_ids")
         # What the student sent is searched as it is, whatever subject it belongs to.
         candidates = (self.discipline_scope if kwargs.get("material_kind") == "reference"
                       and not books and self._port_takes("discipline") else ())
@@ -746,12 +744,12 @@ class BridgeRetrievalFlow:
         self, requests: Sequence[Any], *, given_ids: Sequence[str] = (),
         given_assets: Sequence[str] = ()
     ) -> BridgeOutcome:
-        """One ``dt.retrieval_search.v5`` search per formed request, in parallel, merged by ``chunk_id``.
+        """One ``dt.retrieval_search.v6`` search per formed request, in parallel, merged by ``chunk_id``.
 
         ``requests`` are ``RetrievalRequest``-shaped (``content`` and ``criteria``): ``content`` is the
         query, ``content_types`` become ``intent.required_types``, and the optional wire fields are
         mapped without a contract change: ``discipline`` -> ``discipline``; ``preferred_books`` ->
-        ``prefer_document_keys``; ``restricted_books`` -> also ``prefer_document_keys`` (never a hard scope yet; course ``books`` are
+        ``prefer_document_ids``; ``restricted_books`` -> also ``prefer_document_ids`` (never a hard scope yet; course ``books`` are
         document keys, the same id space the app filters on). A field the port does not accept is not sent.
         A request for what the student sent (``material_kind``) carries no criteria: they describe
         references only.
@@ -824,7 +822,7 @@ class BridgeRetrievalFlow:
             # Book preferences weight retrieval; they do not impose an answer filter.
             prefer = list(dict.fromkeys([*criteria.restricted_books, *criteria.preferred_books]))[:50]
             if prefer:
-                extras["scope"] = {"prefer_document_keys": prefer}
+                extras["scope"] = {"prefer_document_ids": prefer}
         return extras
 
     def _merge_outcomes(

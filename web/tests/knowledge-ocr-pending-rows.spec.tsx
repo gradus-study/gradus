@@ -89,7 +89,7 @@ describe("KnowledgeBookList incremental OCR state", () => {
   it("shows the same count in the tab and the list", () => {
     const excludedBook = rawBook({
       book_id: "book-excluded",
-      document_key: "books/extra.pdf",
+      path: "books/extra.pdf",
       file_name: "extra.pdf",
       title: "Extra Book",
       ocr: { state: "excluded" },

@@ -40,7 +40,7 @@ from typing import Any, ClassVar
 import unicodedata
 
 from deeptutor.core.errors import AccessError
-from deeptutor.knowledge.document_registry import document_registry
+from deeptutor.knowledge.document_registry import document_path_for_id, document_registry
 from deeptutor.knowledge.kb_types import is_connected_kb
 from deeptutor.knowledge.manifest import iter_kb_documents
 from deeptutor.knowledge.metadata import MetadataReadError
@@ -563,11 +563,11 @@ class BookCatalog:
         )
 
     @staticmethod
-    def book_id(kb_id: str, document_key: str) -> str:
+    def book_id(kb_id: str, document_id: str) -> str:
         """The stable id a catalogue row carries for one library document."""
-        return hashlib.sha256(f"{kb_id}\0{document_key}".encode("utf-8")).hexdigest()[:16]
+        return hashlib.sha256(f"{kb_id}\0{document_id}".encode("utf-8")).hexdigest()[:16]
 
-    def find(self, kb_id: str, document_key: str) -> tuple[bool, BookItem | None]:
+    def find(self, kb_id: str, document_id: str) -> tuple[bool, BookItem | None]:
         """Whether one exact document exists in a visible library, and its row.
 
         Unlike :meth:`build`, this answers for the whole library rather than a
@@ -584,13 +584,18 @@ class BookCatalog:
         library = self._visible_library(kb_id)
         if library is None:
             return False, None
-        return self.document(library, document_key, OcrQueue.for_scope(library.queue_key))
+        return self.document(library, document_id, OcrQueue.for_scope(library.queue_key))
 
     def document(
-        self, library: LibraryRow, document_key: str, rows: Sequence[Any]
+        self, library: LibraryRow, document_id: str, rows: Sequence[Any]
     ) -> tuple[bool, BookItem | None]:
         """:meth:`find` in a library already known to be visible; ``rows`` are its queue rows."""
-        key = self._document_key(document_key)
+        try:
+            key = document_path_for_id(
+                library.base_dir / library.name / "metadata.json", document_id
+            )
+        except (KeyError, ValueError):
+            return False, None
         if not library.available or key is None:
             return False, None
         if self._raw_document_exists(library, key):
@@ -906,9 +911,8 @@ class BookCatalog:
         """Fill missing lengths from page-located passages in the search service."""
 
         def unknown(item: BookItem) -> bool:
-            return item.page_count is None and bool(item.document_key and item.sha256)
+            return item.page_count is None and bool(item.document_id and item.sha256)
 
-        from deeptutor.knowledge.document_registry import document_id_for_path
         from deeptutor.services.rag.library_search_readers import read_document_page_count
 
         resolved: dict[tuple[str, str], int | None] = {}
@@ -919,12 +923,10 @@ class BookCatalog:
                 continue
             library = libraries[item.kb_id]
             directory = library.base_dir / library.name
-            identity = (item.kb_id, item.document_key)
+            identity = (item.kb_id, item.document_id)
             if identity not in resolved:
                 try:
-                    document_id = document_id_for_path(
-                        directory / "metadata.json", item.document_key
-                    )
+                    document_id = item.document_id
                     page_count = read_document_page_count(
                         directory, document_id, source_digest=item.sha256
                     )
@@ -1068,7 +1070,7 @@ class BookCatalog:
         used: set[str] = set()
         for path, info, key in candidates:
             document_id = ids_by_path[key]
-            entry = entries.get(key) or {}
+            entry = entries.get(document_id) or {}
             sha = hashes.get(key) or ""
             excluded = excluded_sha.get(sha) if sha else None
             if excluded is None:
@@ -1231,7 +1233,7 @@ class BookCatalog:
         isbn = self._text(bib.get("isbn"))
         state, gaps, updated_at, error, attempts = self._ocr(row, entry)
         indexed = self._indexed(row, sha, known)
-        identity = document_key if document_key is not None else f"upload:{upload_id}"
+        identity = document_id if document_id is not None else f"upload:{upload_id}"
         book_id = self.book_id(library.kb_id, identity)
         return BookItem(
             book_id=book_id,

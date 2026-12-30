@@ -1,6 +1,6 @@
 # 冻结门禁：检索接口（讲解一侧）
 
-保护讲解怎样用两个检索接口：I2 查资料（`dt.retrieval_search.v5`），I3 取图（`dt.retrieval_figures.v4`）。
+保护讲解怎样用两个检索接口：I2 查资料（`dt.retrieval_search.v6`），I3 取图（`dt.retrieval_figures.v4`）。
 提供接口的一侧在 [`tests/gates/retrieval_contract_hygiene/`](../../../tests/gates/retrieval_contract_hygiene/README.md)。
 
 冻结的意思是：不为了让测试通过而改这里的断言。规则本身变了，才在同一个 PR 里改断言、写明理由，并重算 `FROZEN.sha256`。

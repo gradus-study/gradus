@@ -368,7 +368,7 @@ describe("course draft reference textbooks", () => {
               book_id: "b1",
               kb_id: "admin:kb:synth-kb",
               kb_name: "synth-kb",
-              document_key: "doc.pdf",
+              path: "doc.pdf",
               title: "SYNTH Authored Book",
               edition: "2",
               authors: ["Alice Smith", "Bob Jones"],

@@ -88,7 +88,7 @@ export function TmKnowledgePage() {
     Array<{
       bookId: string;
       kbId: string;
-      documentKey: string | null;
+      documentId: string | null;
       /** The server said the book is gone; the next snapshot may drop this. */
       confirmed?: boolean;
     }>
@@ -220,14 +220,14 @@ export function TmKnowledgePage() {
   // same file was uploaded again, so the tombstone can go at once. A failed
   // lookup backs off per tombstone: a catalogue change or another
   // tombstone's confirmation must not stampede the retry. A queue-only
-  // tombstone has no document key to ask about, so it waits for a complete
+  // tombstone has no document id to ask about, so it waits for a complete
   // snapshot of its library.
   useEffect(() => {
     if (!catalog) return;
     const keyOf = (entry: { bookId: string; kbId: string }) =>
       `${entry.kbId}\u0000${entry.bookId}`;
     const pending = dismissedBooks.filter(
-      (entry) => entry.documentKey && !entry.confirmed,
+      (entry) => entry.documentId && !entry.confirmed,
     );
     const live = new Set(pending.map(keyOf));
     for (const key of presenceRetriesRef.current.keys()) {
@@ -276,15 +276,15 @@ export function TmKnowledgePage() {
     });
     void Promise.all(
       sent.map(async ({ entry, token }) => {
-        const documentKey = entry.documentKey;
-        if (!documentKey) return { entry, token, presence: null };
+        const documentId = entry.documentId;
+        if (!documentId) return { entry, token, presence: null };
         try {
           return {
             entry,
             token,
             presence: await KnowledgeCatalogClient.bookPresence(
               entry.kbId,
-              documentKey,
+              documentId,
               signal,
             ),
           };
@@ -618,7 +618,7 @@ export function TmKnowledgePage() {
               {
                 bookId: book.bookId,
                 kbId: book.kbId,
-                documentKey: book.documentKey,
+                documentId: book.documentId ?? null,
               },
             ],
       );

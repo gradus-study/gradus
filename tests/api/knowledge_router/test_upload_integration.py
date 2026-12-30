@@ -8,6 +8,7 @@ import pytest
 
 from deeptutor.access.account import account_context, get_current_user
 from deeptutor.access.knowledge import admin_kb_manager, current_kb_manager
+from deeptutor.knowledge.document_registry import document_id_for_path
 from deeptutor.services.kb_catalog.books import BookCatalog, CatalogRequest
 from tests._support.libraries import create_library
 from tests.account_fixtures import auth_headers
@@ -54,29 +55,33 @@ def test_created_id_opens_lists_books_and_accepts_upload(make_user, role):
         assert uploaded.json()["files"] == ["note.txt"]
         books = client.get("/api/kb-catalog/books", params={"kb": library_id})
         assert books.status_code == 200, books.text
-        assert [book["document_key"] for book in books.json()["items"]] == ["note.txt"]
+        assert [book["path"] for book in books.json()["items"]] == ["note.txt"]
         public_id = "admin:kb:created" if role == "admin" else f"account:{user.id}:kb:created"
-        expected_book_id = hashlib.sha256(f"{public_id}\0note.txt".encode()).hexdigest()[:16]
+        document_id = document_id_for_path(
+            current_kb_manager().base_dir / "created" / "metadata.json", "note.txt"
+        )
+        expected_book_id = hashlib.sha256(f"{public_id}\0{document_id}".encode()).hexdigest()[:16]
         book = books.json()["items"][0]
+        assert book["document_id"] == document_id
         assert book["kb_id"] == public_id
         assert book["book_id"] == expected_book_id
 
         opened = client.get(
             "/api/kb-catalog/book",
-            params={"kb": library_id, "document_key": "note.txt"},
+            params={"kb": library_id, "document_id": document_id},
         )
         assert opened.status_code == 200, opened.text
         assert opened.json()["book"]["book_id"] == expected_book_id
         saved = client.put(
             "/api/kb-catalog/book/position",
-            params={"kb": library_id, "document_key": "note.txt"},
+            params={"kb": library_id, "document_id": document_id},
             json={"page": 1, "read_at": 1000.0},
         )
         assert saved.status_code == 200, saved.text
         assert saved.json() == {"page": 1, "read_at": 1000.0}
         assert client.get(
             "/api/kb-catalog/book",
-            params={"kb": library_id, "document_key": "note.txt"},
+            params={"kb": library_id, "document_id": document_id},
         ).json()["position"] == {"page": 1, "read_at": 1000.0}
 
 

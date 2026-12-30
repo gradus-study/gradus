@@ -65,7 +65,7 @@ class CatalogBookModel(BaseModel):
     kb_name: str
     kb_source: Literal["admin", "user"]
     document_id: str | None = None
-    document_key: str | None
+    path: str | None
     file_name: str
     sha256: str | None = None
     title: str
@@ -96,7 +96,7 @@ class CatalogBookModel(BaseModel):
             kb_name=item.kb_name,
             kb_source=item.kb_source,  # type: ignore[arg-type]
             document_id=item.document_id,
-            document_key=item.document_key,
+            path=item.document_key,
             file_name=item.file_name,
             sha256=item.sha256 or None,
             title=item.title,
@@ -252,8 +252,7 @@ class BookPresenceModel(BaseModel):
     not present, and for a waiting upload that a newer one of the same file
     replaced.
 
-    ``book_id`` is computed from the request as it was written; to open the book
-    use ``book.book_id``, which can differ.
+    ``document_id`` identifies the exact registered document, independent of its path.
 
     ``position`` is where the caller stopped reading, null when nothing is recorded
     or it could not be looked up.
@@ -261,7 +260,7 @@ class BookPresenceModel(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    book_id: str
+    document_id: str
     present: bool
     book: CatalogBookModel | None
     position: ReadingPositionModel | None
@@ -331,7 +330,7 @@ class CatalogEndpoint:
             response_class=Response,
             summary="Take a book off the caller's recent reading",
             description=(
-                "Forgets the page as well. Takes `kb_id` and `document_key` as the list gives "
+                "Forgets the page as well. Takes `kb_id` and `document_id` as the list gives "
                 "them, and succeeds when nothing is recorded."
             ),
         )
@@ -362,9 +361,9 @@ class CatalogEndpoint:
     async def book_presence(
         self,
         kb: Annotated[str, Query(min_length=1)],
-        document_key: Annotated[str, Query(min_length=1)],
+        document_id: Annotated[str, Query(min_length=1)],
     ) -> BookPresenceModel:
-        return await asyncio.to_thread(self._presence, kb, document_key)
+        return await asyncio.to_thread(self._presence, kb, document_id)
 
     async def recent_books(
         self, limit: Annotated[int, Query(ge=1, le=50)] = 10
@@ -374,17 +373,17 @@ class CatalogEndpoint:
     async def save_position(
         self,
         kb: Annotated[str, Query(min_length=1)],
-        document_key: Annotated[str, Query(min_length=1)],
+        document_id: Annotated[str, Query(min_length=1)],
         position: ReadingPositionModel,
     ) -> ReadingPositionModel:
-        return await asyncio.to_thread(self._save_position, kb, document_key, position)
+        return await asyncio.to_thread(self._save_position, kb, document_id, position)
 
     async def clear_position(
         self,
         kb: Annotated[str, Query(min_length=1)],
-        document_key: Annotated[str, Query(min_length=1)],
+        document_id: Annotated[str, Query(min_length=1)],
     ) -> None:
-        await asyncio.to_thread(self._clear_position, kb, document_key)
+        await asyncio.to_thread(self._clear_position, kb, document_id)
 
     @staticmethod
     def _reader() -> ReadingPositions:
@@ -408,14 +407,14 @@ class CatalogEndpoint:
 
     @staticmethod
     def _save_position(
-        kb_id: str, document_key: str, position: ReadingPositionModel
+        kb_id: str, document_id: str, position: ReadingPositionModel
     ) -> ReadingPositionModel:
         reader = CatalogEndpoint._reader()
         catalog = BookCatalog(
             is_admin=reader.is_admin, user_id=reader.user_id, request=CatalogRequest()
         )
-        _, item = catalog.find(kb_id, document_key)
-        if item is None or not item.document_key:
+        _, item = catalog.find(kb_id, document_id)
+        if item is None or not item.document_id:
             raise HTTPException(status_code=404, detail="Book not found")
         if item.page_count and position.page > item.page_count:
             raise HTTPException(status_code=422, detail="The book has no such page")
@@ -423,8 +422,8 @@ class CatalogEndpoint:
         return ReadingPositionModel.of(saved)
 
     @staticmethod
-    def _clear_position(kb_id: str, document_key: str) -> None:
-        CatalogEndpoint._reader().clear(kb_id, document_key)
+    def _clear_position(kb_id: str, document_id: str) -> None:
+        CatalogEndpoint._reader().clear(kb_id, document_id)
 
     @staticmethod
     def _caller() -> tuple[str, bool] | None:
@@ -437,11 +436,11 @@ class CatalogEndpoint:
         return str(user.id), bool(user.is_admin)
 
     @staticmethod
-    def _presence(kb_id: str, document_key: str) -> BookPresenceModel:
+    def _presence(kb_id: str, document_id: str) -> BookPresenceModel:
         caller = CatalogEndpoint._caller()
         if caller is None:
             return BookPresenceModel(
-                book_id=BookCatalog.book_id(kb_id, document_key),
+                document_id=document_id,
                 present=False,
                 book=None,
                 position=None,
@@ -452,7 +451,7 @@ class CatalogEndpoint:
             user_id=user_id,
             request=CatalogRequest(),
         )
-        present, item = catalog.find(kb_id, document_key)
+        present, item = catalog.find(kb_id, document_id)
         position = None
         if item is not None and item.document_key:
             reader = ReadingPositions(user_id=user_id, is_admin=is_admin)
@@ -462,7 +461,7 @@ class CatalogEndpoint:
                 # The book can be read without its position.
                 logger.exception("Could not look up a reading position")
         return BookPresenceModel(
-            book_id=BookCatalog.book_id(kb_id, document_key),
+            document_id=document_id,
             present=present,
             book=CatalogBookModel.from_item(item, is_admin=is_admin) if item else None,
             position=ReadingPositionModel.of(position) if position else None,

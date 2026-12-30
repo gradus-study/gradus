@@ -470,7 +470,7 @@ describe("catalogue pending discovery", () => {
           rawBook({ ocr: { state: "running" } }),
           rawBook({
             book_id: "book-2",
-            document_key: "books/second.pdf",
+            path: "books/second.pdf",
             file_name: "second.pdf",
             title: "Second Book",
             ocr: { state: "done" },
@@ -512,7 +512,7 @@ describe("catalogue pending discovery", () => {
           rawBook({ book_id: "stale-failed", ocr: { state: "failed" } }),
           rawBook({
             book_id: "stale-running",
-            document_key: "books/second.pdf",
+            path: "books/second.pdf",
             file_name: "second.pdf",
             ocr: { state: "running" },
           }),

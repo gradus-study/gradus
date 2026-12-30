@@ -120,7 +120,13 @@ def existing_documents(kb_dir: Path) -> list[dict]:
         path = kb_dir / "raw" / raw_name
         if not path.is_file():
             continue
-        entry = meta.get(raw_name) if isinstance(meta.get(raw_name), dict) else {}
+        from deeptutor.knowledge.document_registry import document_id_for_path
+
+        try:
+            document_id = document_id_for_path(kb_dir / "metadata.json", raw_name)
+        except KeyError:
+            continue
+        entry = meta.get(document_id) if isinstance(meta.get(document_id), dict) else {}
         refs = [
             {"filename": str(ref["filename"])}
             for ref in UploadRefs.read(entry, where=f"doc_meta[{raw_name!r}]")

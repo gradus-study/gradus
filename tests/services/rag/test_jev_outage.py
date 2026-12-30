@@ -23,7 +23,7 @@ from deeptutor.services.rag.pipelines.library_search.web_fallback import (
     FallbackJevClient,
     FallbackWebSearch,
 )
-from tests.adapters.test_tm_retrieval_search_v5_runtime import harness  # noqa: F401
+from tests.adapters.test_tm_retrieval_search_v6_runtime import harness  # noqa: F401
 
 #: Limit of one attempt in these tests. The machine may be busy, so the assertions on elapsed time
 #: only tell "waited once" from "waited each time".

@@ -391,7 +391,8 @@ class OwnLibraries:
                         document_id: str(entry["path"])
                         for document_id, entry in entries[library.ref].items()
                     }
-                    row["document_key"] = paths_by_id[row["document_key"]]
+                    row["document_id"] = row["document_key"]
+                    row["document_key"] = paths_by_id[row["document_id"]]
                     if is_held(row):
                         result.held = True
                         continue

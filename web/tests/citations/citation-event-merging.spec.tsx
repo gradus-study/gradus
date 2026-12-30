@@ -15,7 +15,7 @@ describe("sources events", () => {
       type: "rag",
       kb_name: "math kb",
       file_name: "source.pdf",
-      document_key: "unit/source.pdf",
+      document_id: "doc-synthetic-source",
       title: "unit/source.pdf",
       content: `seeded passage on page ${page}`,
       source: "unit/source.pdf",
@@ -27,7 +27,7 @@ describe("sources events", () => {
       type: "rag",
       kb_name: "math kb",
       file_name: "source.pdf",
-      document_key: "unit/source.pdf",
+      document_id: "doc-synthetic-source",
       title: "unit/source.pdf",
       content: "a later rag call's passage",
       source: "unit/source.pdf",
@@ -136,7 +136,7 @@ describe("sources events", () => {
       n,
       type: "rag",
       kb_name: "math kb",
-      document_key: "unit/source.pdf",
+      document_id: "doc-synthetic-source",
       page,
       file_name: "source.pdf",
     });
@@ -181,7 +181,7 @@ describe("sources events", () => {
       {
         type: "rag",
         kb_name: "math kb",
-        document_key: "unit/source.pdf",
+        document_id: "doc-synthetic-source",
         page: 12,
         file_name: "source.pdf",
       },
@@ -189,7 +189,7 @@ describe("sources events", () => {
       {
         type: "rag",
         kb_name: "math kb",
-        document_key: "unit/source.pdf",
+        document_id: "doc-synthetic-source",
         page: 13,
         file_name: "source.pdf",
       },
@@ -226,7 +226,7 @@ describe("sources events", () => {
     const chunk = (blockId: string) => ({
       type: "rag",
       kb_name: "math kb",
-      document_key: "unit/source.pdf",
+      document_id: "doc-synthetic-source",
       page: 12,
       file_name: "source.pdf",
       block_ids: [blockId],
@@ -263,7 +263,7 @@ describe("sources events", () => {
         {
           type: "rag",
           kb_name: "math kb",
-          document_key: "unit/source.pdf",
+          document_id: "doc-synthetic-source",
           page: 12,
           file_name: "source.pdf",
         },

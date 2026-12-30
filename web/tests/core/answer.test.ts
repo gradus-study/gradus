@@ -26,7 +26,7 @@ test("an answer becomes a tree with its formula and its citation, without a brow
 
 test("a citation leads to a page of a book or to a web address", () => {
   const sources = [
-    { n: 1, type: "rag", kb_name: "Maths", document_key: "limits.pdf", page: 3 },
+    { n: 1, type: "rag", kb_name: "Maths", document_id: "doc-limits", file_name: "limits.pdf", page: 3 },
     { n: 2, type: "web", url: "https://example.org/limits" },
   ];
   const event = { type: "sources", content: "", source: "", stage: "", metadata: { sources } };
@@ -34,7 +34,7 @@ test("a citation leads to a page of a book or to a web address", () => {
 
   const book = resolver.resolve("1");
   assert.equal(book?.kind === "book" && book.target.pageId, "3");
-  assert.match(book!.href, /^\/learning\/reader\/kb1\.[\w-]+\.[\w-]+\?page=3$/);
+  assert.match(book!.href, /^\/learning\/reader\/kb1\.[\w-]+\.[\w-]+\.[\w-]+\?page=3$/);
   assert.deepEqual(resolver.resolve("2"), { kind: "web", href: "https://example.org/limits" });
   assert.equal(resolver.resolve("3"), null);
 });
@@ -44,7 +44,7 @@ const cited = (...sources: unknown[]) => [
 ] as unknown as StreamEvent[];
 
 test("a mark in the text names a page of a book, a file or a web address", () => {
-  const book = { type: "rag", kb_name: "account:kb:Maths", document_key: "limits.pdf", page: "3" };
+  const book = { type: "rag", kb_name: "account:kb:Maths", document_id: "doc-limits", file_name: "limits.pdf", page: "3" };
   const file = { filename: "notes.pdf", session_id: "s1", attachment_id: "a1" };
   const sources = sourcesOf(cited(
     { ...book, n: 1, file_name: "Limits", content: "A passage", score: 0.4 },
@@ -56,7 +56,7 @@ test("a mark in the text names a page of a book, a file or a web address", () =>
     { ...book, n: 9, kb_name: "account:kb:" },
   ));
   assert.deepEqual(sources["1"],
-    { kind: "book", library: "Maths", document: "limits.pdf", page: 3, title: "Limits" });
+    { kind: "book", library: "Maths", document: "Limits", documentId: "doc-limits", page: 3, title: "Limits" });
   assert.deepEqual(sources["2"], { kind: "web", url: "https://example.org/limits" });
   assert.deepEqual(sources["4"], {
     kind: "file", page: 2, title: "notes.pdf",

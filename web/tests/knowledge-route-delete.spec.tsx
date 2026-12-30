@@ -320,7 +320,7 @@ describe('the knowledge page route', () => {
     let caughtUp = false
     let reuploaded = false
     vi.mocked(KnowledgeCatalogClient.bookPresence).mockResolvedValue({
-      bookId: 'mine-book',
+      documentId: 'doc-mine-book',
       present: false,
     })
     vi.mocked(KnowledgeCatalogClient.list).mockImplementation(async query => {
@@ -362,7 +362,7 @@ describe('the knowledge page route', () => {
     await waitFor(() =>
       expect(KnowledgeCatalogClient.bookPresence).toHaveBeenCalledWith(
         MINE_KB,
-        'books/mine.pdf',
+        'doc-mine-book',
         expect.anything()
       )
     )

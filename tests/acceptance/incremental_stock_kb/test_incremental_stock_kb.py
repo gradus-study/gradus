@@ -195,11 +195,17 @@ def make_stock_kb(base: Path, kb_id: str, docs=()) -> Path:
         (kb / "version-1").mkdir(exist_ok=True)
         (kb / "version-1" / "parse_signatures.json").write_text(
             json.dumps({"version": 1, "documents": sigs}), encoding="utf-8")
-    payload: dict = {"kb_name": kb_id}
+    payload: dict = {"kb_name": kb_id, "library_search_label": f"synthetic-{kb_id}"}
     if hashes:
         payload["file_hashes"] = hashes
     (kb / "metadata.json").write_text(json.dumps(payload), encoding="utf-8")
-    (kb / "doc_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    ids = {name: register_library_document(kb / "metadata.json", name)[1] for name in meta}
+    (kb / "doc_meta.json").write_text(
+        json.dumps({ids[name]: entry for name, entry in meta.items()}, ensure_ascii=False),
+        encoding="utf-8",
+    )
     return kb
 
 
@@ -376,7 +382,10 @@ def test_stock_fixture_is_stock_shaped(tmp_path):
     sigs = json.loads((kb / "version-1" / "parse_signatures.json").read_text(encoding="utf-8"))
     assert sigs["documents"]["orig.pdf"]["source_digest"] == sha_of(src)
     doc_meta = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
-    assert "source_hash" not in doc_meta["orig.pdf"] and "sha256" not in doc_meta["orig.pdf"]
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    document_id = document_id_for_path(kb / "metadata.json", "orig.pdf")
+    assert "source_hash" not in doc_meta[document_id] and "sha256" not in doc_meta[document_id]
 
 
 def test_pinned_public_names_exist():
@@ -573,7 +582,10 @@ def test_kb_duplicate_in_a_stock_kb_costs_nothing_and_merges_refs(tmp_path):
     details = runner.pop_details()
     assert details["f1"]["duplicate_of"] == "orig.pdf"
     doc_meta = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
-    filenames = [r.get("filename") for r in doc_meta["orig.pdf"]["upload_refs"]]
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    document_id = document_id_for_path(kb / "metadata.json", "orig.pdf")
+    filenames = [r.get("filename") for r in doc_meta[document_id]["upload_refs"]]
     assert filenames == ["orig.pdf", "dup.pdf"]
 
 

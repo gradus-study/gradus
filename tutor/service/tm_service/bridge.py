@@ -157,10 +157,10 @@ class BridgeSettings:
 class DeepTutorBridgeClient(BridgeRetrievalPort):
     """One-turn client for the authenticated DeepTutor internal endpoint."""
 
-    #: ``learner_hint`` limits from ``dt.retrieval_search.v5``.
+    #: ``learner_hint`` limits from ``dt.retrieval_search.v6``.
     LEARNER_HINT_DISCIPLINE_CHARS = 64
     LEARNER_HINT_DISCIPLINES = 20
-    #: The most ids ``exclude_chunk_ids`` of ``dt.retrieval_search.v5`` may hold.
+    #: The most ids ``exclude_chunk_ids`` of ``dt.retrieval_search.v6`` may hold.
     MAX_EXCLUDED_IDS = 200
 
     #: Error codes that make the whole turn uncontinuable (contract/version incompatibility). Everything else
@@ -244,7 +244,7 @@ class DeepTutorBridgeClient(BridgeRetrievalPort):
     ) -> Mapping[str, Any]:
         """Retrieval search. ``material_kind`` says what is wanted, never where to look; everything that
         describes a reference is left out of a ``from_student`` request. ``scope`` (exercise turns only) is the hard filter
-        ``{"document_keys", "page_index_start", "page_index_end", "exclude_document_keys"}`` (page bounds only with
+        ``{"document_ids", "page_index_start", "page_index_end", "exclude_document_ids"}`` (page bounds only with
         exactly one document key and start <= end). A rejected scope must never be widened.
         """
         if not self.grant:
@@ -273,7 +273,7 @@ class DeepTutorBridgeClient(BridgeRetrievalPort):
             body["learner_hint"] = dict(self.learner_hint)
         prefer, wire_scope = self._wire_scope(scope)
         if prefer:
-            body["prefer_document_keys"] = prefer      # with scope: only reorders inside it
+            body["prefer_document_ids"] = prefer      # with scope: only reorders inside it
         if wire_scope is not None:
             body["scope"] = wire_scope
         return await self._search_post(body)
@@ -284,24 +284,24 @@ class DeepTutorBridgeClient(BridgeRetrievalPort):
         if not isinstance(scope, Mapping):
             return [], None
         out: dict[str, Any] = {}
-        for key in ("document_keys", "exclude_document_keys"):
+        for key in ("document_ids", "exclude_document_ids"):
             values = list(dict.fromkeys(str(v) for v in scope.get(key) or () if str(v).strip()))
             if values:
                 out[key] = values[:50]
         start, end = scope.get("page_index_start"), scope.get("page_index_end")
         bounds_ok = (
-            len(out.get("document_keys") or ()) == 1
+            len(out.get("document_ids") or ()) == 1
             and all(isinstance(v, int) and not isinstance(v, bool) for v in (start, end))
             and start <= end
         )
-        prefer = [str(v) for v in scope.get("prefer_document_keys") or () if str(v).strip()][:50]
-        prefer = prefer or list(out.get("document_keys") or ())
+        prefer = [str(v) for v in scope.get("prefer_document_ids") or () if str(v).strip()][:50]
+        prefer = prefer or list(out.get("document_ids") or ())
         if bounds_ok:
             out["page_index_start"], out["page_index_end"] = start, end
         elif start is not None or end is not None:
             # A one-sided or inverted span: never a document-only hard scope, only the exclusions (the
             # book stays a preference).
-            out.pop("document_keys", None)
+            out.pop("document_ids", None)
         return prefer, (out or None)
 
     async def _search_post(self, body: Mapping[str, Any]) -> Mapping[str, Any]:

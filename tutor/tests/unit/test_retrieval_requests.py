@@ -14,7 +14,7 @@ from tm.services.turn_model import RequestCriteria, RetrievalRequest
 
 def _row(i):
     return {"chunk_id": f"c{i}", "text": f"T{i}", "title": "b", "page": i, "chunk_type": "定义",
-            "document_key": "b.pdf"}
+            "document_id": "b.pdf"}
 
 
 def _flow(rows_by_query, fail=()):
@@ -80,8 +80,8 @@ def test_criteria_map_onto_the_existing_wire_fields_without_a_contract_change():
         _req("C"),
     ]))
     a, b, c = port.calls
-    assert a["scope"] == {"prefer_document_keys": ["book-1", "book-2"]} and a["discipline"] == course
-    assert b["scope"] == {"prefer_document_keys": ["book-2", "book-1"]}      # weighting only, never a hard scope
+    assert a["scope"] == {"prefer_document_ids": ["book-1", "book-2"]} and a["discipline"] == course
+    assert b["scope"] == {"prefer_document_ids": ["book-2", "book-1"]}      # weighting only, never a hard scope
     assert c["scope"] is None and c["discipline"] is None
     assert all("material_role" not in call for call in port.calls)
 
@@ -125,7 +125,7 @@ def test_real_client_sends_the_mapped_fields_in_the_body():
               discipline=DisciplineVerdict("medical", "course"))]))
     body, = sent
     assert body["query"] == "A" and body["intent"]["intent_id"] == "request_forming"
-    assert "scope" not in body and body["prefer_document_keys"] == ["book-2", "book-1"]
+    assert "scope" not in body and body["prefer_document_ids"] == ["book-2", "book-1"]
     assert body["discipline"]["main"] == "medical" and "material_role" not in body
 
 
@@ -147,7 +147,7 @@ def test_pipe_zero_requests_skip_the_bridge_and_clear_the_failure_code():
 
 def test_figures_of_several_searches_are_merged_and_given_ones_left_out():
     def figure(name, **row):
-        return {"asset_id": name, "library_ref": "kb", "figure_label": "图 1", "source_document_key": "b.pdf", **row}
+        return {"asset_id": name, "library_ref": "kb", "figure_label": "图 1", "source_document_id": "b.pdf", **row}
 
     answers = {"A": [figure("x"), figure("y", library_ref="")], "B": [figure("x"), figure("z")]}
     calls = []

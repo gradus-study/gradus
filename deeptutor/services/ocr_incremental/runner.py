@@ -116,7 +116,11 @@ def archive_files(archive: dict[str, dict]) -> dict[str, dict]:
 
 
 def find_parse_cache_entry(
-    cache_root: Path, sha256: str, signature: str, *, pages: int | None = None,
+    cache_root: Path,
+    sha256: str,
+    signature: str,
+    *,
+    pages: int | None = None,
 ) -> Path | None:
     """The ready parse-cache entry of ``sha256`` under ``signature`` that holds an
     ``ocr_pages.json`` (the import keys entries by ``sha256[:16]``; the full sha is tried as well).
@@ -137,12 +141,17 @@ def find_parse_cache_entry(
         except (OSError, ValueError):
             continue
         if not isinstance(manifest, dict) or manifest.get("source_sha256") != str(sha256):
-            logger.warning("ocr_incremental: parse-cache entry %s names other content; a miss", entry)
+            logger.warning(
+                "ocr_incremental: parse-cache entry %s names other content; a miss", entry
+            )
             continue
         recorded = manifest.get("page_count")
         if pages is not None and isinstance(recorded, int) and recorded != int(pages):
             logger.warning(
-                "ocr_incremental: parse-cache entry %s has %s pages, the PDF %s; a miss", entry, recorded, pages,
+                "ocr_incremental: parse-cache entry %s has %s pages, the PDF %s; a miss",
+                entry,
+                recorded,
+                pages,
             )
             continue
         try:
@@ -150,7 +159,10 @@ def find_parse_cache_entry(
         except (OSError, ValueError):
             continue
         if ChainResult.is_all_fallback(doc):
-            logger.info("ocr_incremental: parse-cache entry %s has only manual fallback pages; a miss", entry)
+            logger.info(
+                "ocr_incremental: parse-cache entry %s has only manual fallback pages; a miss",
+                entry,
+            )
             continue
         return Path(entry)
     return None
@@ -235,7 +247,10 @@ class IncrementalBatchRunner:
         return str(value) if value else None
 
     def parse_cache_entry(
-        self, sha256: str, signature: str | None = None, pages: int | None = None,
+        self,
+        sha256: str,
+        signature: str | None = None,
+        pages: int | None = None,
     ) -> Path | None:
         """Pass 0b(b): see :func:`find_parse_cache_entry` (``None`` when pass 0b(b) is off)."""
         if self.parse_cache_root is None:
@@ -374,7 +389,11 @@ class IncrementalBatchRunner:
             return error
 
     def _run_engines(
-        self, sha256: str, source: Path, pages: list[int], work: Path,
+        self,
+        sha256: str,
+        source: Path,
+        pages: list[int],
+        work: Path,
         precomputed: dict[int, EngineResult] | None = None,
     ) -> ChainResult:
         """The chain for these pages; the caller holds the lock of ``sha256``.
@@ -386,7 +405,11 @@ class IncrementalBatchRunner:
         engines = route_by_size(self.engines, len(pages), self.small_max_pages)
         return run_chain(
             [calls.recorded(engine) for engine in engines],
-            source, pages, work, precomputed=precomputed, stop=self._stop,
+            source,
+            pages,
+            work,
+            precomputed=precomputed,
+            stop=self._stop,
         )
 
     @property
@@ -423,7 +446,8 @@ class IncrementalBatchRunner:
             return {}
         try:
             sources = {
-                sha: source for sha, source in sources.items()
+                sha: source
+                for sha, source in sources.items()
                 if route_by_size(self.engines, page_count(source), self.small_max_pages)[0] is first
             }
         except Exception:
@@ -452,10 +476,14 @@ class IncrementalBatchRunner:
         except Exception as exc:
             if int(getattr(first, "spawned", 0) or 0) == spawned_before:
                 # failed before the first spawn (nothing ran, nothing paid): documents run one by one
-                logger.exception("shared %s invocation failed before it started", getattr(first, "name", "?"))
+                logger.exception(
+                    "shared %s invocation failed before it started", getattr(first, "name", "?")
+                )
                 return {}
             # a paid invocation ran: no second Modal run; the pages go down the chain instead
-            logger.exception("shared %s invocation failed after it started", getattr(first, "name", "?"))
+            logger.exception(
+                "shared %s invocation failed after it started", getattr(first, "name", "?")
+            )
             results = []
             error = f"{type(exc).__name__} after the shared invocation"
         else:
@@ -489,12 +517,18 @@ class IncrementalBatchRunner:
                 work = self.work_root / ".work" / f"{_sha16(sha256)}-{uuid.uuid4().hex[:8]}"
                 try:
                     # complete: the chain takes the precomputed result and calls no engine
-                    chain = run_chain(self.engines, source, page_map, work, precomputed={0: result}, stop=None)
+                    chain = run_chain(
+                        self.engines, source, page_map, work, precomputed={0: result}, stop=None
+                    )
                     error = self._store(sha256, len(page_map), chain)
                 finally:
                     shutil.rmtree(work, ignore_errors=True)
             if error is not None:
-                logger.warning("ocr_incremental: complete result of %s not published: %s", _sha16(sha256), error)
+                logger.warning(
+                    "ocr_incremental: complete result of %s not published: %s",
+                    _sha16(sha256),
+                    error,
+                )
                 return False
             self._ack_saved(getattr(result, "spend_refs", ()))
             logger.info("ocr_incremental: published %s (%d pages)", _sha16(sha256), len(page_map))
@@ -541,7 +575,10 @@ class IncrementalBatchRunner:
                 except Exception as exc:  # unknown: it may hold a paid book, so it is kept
                     logger.warning(
                         "ocr_incremental: keeping .work/%s: could not check it for complete paid books "
-                        "(%s: %s)", path.name, type(exc).__name__, exc,
+                        "(%s: %s)",
+                        path.name,
+                        type(exc).__name__,
+                        exc,
                     )
                     continue
             if unadopted:
@@ -550,7 +587,10 @@ class IncrementalBatchRunner:
                 logger.warning(
                     "ocr_incremental: removing .work/%s after %.1f days: it held %d complete paid "
                     "book(s) never adopted (%s)",
-                    path.name, age / 86400.0, len(unadopted), ", ".join(s[:16] for s in unadopted),
+                    path.name,
+                    age / 86400.0,
+                    len(unadopted),
+                    ", ".join(s[:16] for s in unadopted),
                 )
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path, ignore_errors=True)
@@ -563,9 +603,13 @@ class IncrementalBatchRunner:
 
     def _target(self, f: Any) -> tuple[str, Path]:
         """``(kb_id, kb_base)`` of a file: the one rule for the translation decision and the ingest job."""
-        return getattr(f, "kb_ref", None) or f.kb_name, Path(getattr(f, "base_dir", None) or self.kb_base)
+        return getattr(f, "kb_ref", None) or f.kb_name, Path(
+            getattr(f, "base_dir", None) or self.kb_base
+        )
 
-    def _decide(self, pending: Sequence[Any], results: dict[str, str | None] | None = None) -> dict[str, Decision]:
+    def _decide(
+        self, pending: Sequence[Any], results: dict[str, str | None] | None = None
+    ) -> dict[str, Decision]:
         """Translation decisions for a batch, decided BEFORE any OCR from the PDF text layer (the staged
         PDFs plus the KBs' existing documents).  One KB at a time; stop is checked before the pass
         and between KBs.  A failure keeps the files (fail open)."""
@@ -578,19 +622,27 @@ class IncrementalBatchRunner:
                 if getattr(f, "replaces", None):
                     replaces = safe_raw_name(getattr(f, "replaces_name", None) or "")
                 names = tuple(
-                    str(r["filename"]) for r in (getattr(f, "upload_refs", None) or [])
+                    str(r["filename"])
+                    for r in (getattr(f, "upload_refs", None) or [])
                     if isinstance(r, dict) and r.get("filename")
                 )
                 raw_name = safe_raw_name(f.name)
                 by_kb.setdefault((str(kb_base), kb_id), []).append(
                     Upload(
-                        file_id=f.file_id, kb_base=kb_base, kb_id=kb_id, raw_name=raw_name,
-                        sha256=str(f.sha256), source_pdf=Path(f.staged_path),
-                        filenames=names or (raw_name,), replaces=replaces,
+                        file_id=f.file_id,
+                        kb_base=kb_base,
+                        kb_id=kb_id,
+                        raw_name=raw_name,
+                        sha256=str(f.sha256),
+                        source_pdf=Path(f.staged_path),
+                        filenames=names or (raw_name,),
+                        replaces=replaces,
                     )
                 )
             except Exception:
-                logger.exception("could not build the translation record of %s", getattr(f, "file_id", "?"))
+                logger.exception(
+                    "could not build the translation record of %s", getattr(f, "file_id", "?")
+                )
         out: dict[str, Decision] = {}
         for index, group in enumerate(by_kb.values()):
             if index:
@@ -604,23 +656,35 @@ class IncrementalBatchRunner:
     def _note_excluded_replacement(self, f: Any, reason: str) -> None:
         """An excluded replacement leaves the old document in place: the review entry says why."""
         replaced = getattr(f, "replaces", None)
-        if not replaced or self.review is None or not hasattr(self.review, "note_replacement_excluded"):
+        if (
+            not replaced
+            or self.review is None
+            or not hasattr(self.review, "note_replacement_excluded")
+        ):
             return
         try:
-            self.review.note_replacement_excluded(f.kb_name, replaced, reason, replaced_by=f.file_id)
+            self.review.note_replacement_excluded(
+                f.kb_name, replaced, reason, replaced_by=f.file_id
+            )
         except Exception:
-            logger.exception("could not record the exclusion of replacement %s", getattr(f, "file_id", "?"))
+            logger.exception(
+                "could not record the exclusion of replacement %s", getattr(f, "file_id", "?")
+            )
 
     @staticmethod
     def _stored_label(kb_base: Path, kb_id: str, raw_name: str) -> tuple[str, str] | None:
         """The entry's existing ``(discipline, fine_discipline)``: a retry, re-index or replacement asks nothing."""
         try:
-            meta = json.loads(
-                (Path(kb_base) / kb_id / DOC_META_FILENAME).read_text(encoding="utf-8")
-            )
+            from deeptutor.knowledge.document_registry import document_id_for_path
+
+            kb_dir = Path(kb_base) / kb_id
+            document_id = document_id_for_path(kb_dir / "metadata.json", raw_name)
+            meta = json.loads((kb_dir / DOC_META_FILENAME).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        entry = meta.get(raw_name) if isinstance(meta, dict) else None
+        except KeyError:
+            return None
+        entry = meta.get(document_id) if isinstance(meta, dict) else None
         if not isinstance(entry, dict):
             return None
         main = str(entry.get("discipline") or "").strip()
@@ -655,7 +719,9 @@ class IncrementalBatchRunner:
             try:
                 doc_path = doc_path()
             except Exception:
-                logger.exception("discipline label path of %s failed; it stays unlabelled", raw_name)
+                logger.exception(
+                    "discipline label path of %s failed; it stays unlabelled", raw_name
+                )
                 return "", ""
             if doc_path is None:
                 return "", ""
@@ -742,8 +808,10 @@ class IncrementalBatchRunner:
             if doc_path is None and sha in pending_docs:
                 ready, holder = pending_docs[sha]
                 if not ready.is_set():
+
                     def document_when_ready(
-                        ready: threading.Event = ready, holder: list[Path | None] = holder,
+                        ready: threading.Event = ready,
+                        holder: list[Path | None] = holder,
                     ) -> Path | None:
                         ready.wait()
                         return holder[0]
@@ -782,8 +850,15 @@ class IncrementalBatchRunner:
         return futures
 
     def _job(
-        self, f: Any, sha256: str, doc_path: Path, gaps: Sequence[int], meta: dict, tags: Sequence[str] = (),
-        translation_tag: bool | None = None, label_future: concurrent.futures.Future | None = None,
+        self,
+        f: Any,
+        sha256: str,
+        doc_path: Path,
+        gaps: Sequence[int],
+        meta: dict,
+        tags: Sequence[str] = (),
+        translation_tag: bool | None = None,
+        label_future: concurrent.futures.Future | None = None,
     ) -> IngestJob:
         kb_id, kb_base = self._target(f)
         replaces_name = getattr(f, "replaces_name", None)
@@ -820,7 +895,11 @@ class IncrementalBatchRunner:
         )
 
     def _ingest(
-        self, f: Any, sha256: str, verdict: Decision | None = None, parse_entry: Path | None = None,
+        self,
+        f: Any,
+        sha256: str,
+        verdict: Decision | None = None,
+        parse_entry: Path | None = None,
         label_future: concurrent.futures.Future | None = None,
     ) -> str | None:
         if parse_entry is not None:
@@ -844,7 +923,13 @@ class IncrementalBatchRunner:
             kb_id, kb_base = self._target(f)
             decided = verdict is not None and is_literature_kb(kb_base, kb_id)
             job = self._job(
-                f, sha256, doc_path, gaps, self._meta(sha256), tags, bool(tags) if decided else None,
+                f,
+                sha256,
+                doc_path,
+                gaps,
+                self._meta(sha256),
+                tags,
+                bool(tags) if decided else None,
                 label_future=label_future,
             )
             if parse_entry is not None:
@@ -859,12 +944,18 @@ class IncrementalBatchRunner:
         except CacheEntryRejected as exc:
             if parse_entry is not None:
                 raise  # the caller fails the row without OCR (pass 0b(b))
-            logger.warning("ingest of %s failed: %s: %s", getattr(f, "file_id", "?"), type(exc).__name__, exc)
+            logger.warning(
+                "ingest of %s failed: %s: %s", getattr(f, "file_id", "?"), type(exc).__name__, exc
+            )
             return f"ingest failed: {type(exc).__name__}: {exc}"
         except Exception as exc:
-            logger.warning("ingest of %s failed: %s: %s", getattr(f, "file_id", "?"), type(exc).__name__, exc)
+            logger.warning(
+                "ingest of %s failed: %s: %s", getattr(f, "file_id", "?"), type(exc).__name__, exc
+            )
             return f"ingest failed: {type(exc).__name__}: {exc}"
-        if self._is_cancelled(f.file_id) or (self._cancelled is not None and not job.kb_dir.is_dir()):
+        if self._is_cancelled(f.file_id) or (
+            self._cancelled is not None and not job.kb_dir.is_dir()
+        ):
             return CANCELLED  # deleted mid-ingest: no gaps, the row is dropped as cancelled
         if job.foreign_cache:
             gaps = []  # the KB indexes the kept parse-cache entry, not this OCR result
@@ -874,7 +965,12 @@ class IncrementalBatchRunner:
                 if gaps:
                     source = job.raw_path if job.raw_path.is_file() else Path(f.staged_path)
                     self.review.add_gaps(
-                        f.kb_name, f.file_id, sha256, f.name, str(source), gaps,
+                        f.kb_name,
+                        f.file_id,
+                        sha256,
+                        f.name,
+                        str(source),
+                        gaps,
                         meta={
                             "kb_id": job.kb_id,
                             "kb_base": str(job.kb_base),
@@ -900,11 +996,14 @@ class IncrementalBatchRunner:
             try:
                 self.engines = list(self._engines_reload())
             except Exception:  # noqa: BLE001 - a bad new chain must not stop OCR
-                logger.exception("ocr_incremental: could not reload the engine chain; keeping the previous one")
+                logger.exception(
+                    "ocr_incremental: could not reload the engine chain; keeping the previous one"
+                )
         files = list(files)
         logger.info(
             "ocr_incremental: batch start: files=%d shas=%d kbs=%d",
-            len(files), len({str(f.sha256) for f in files}),
+            len(files),
+            len({str(f.sha256) for f in files}),
             len({str(getattr(f, "kb_ref", None) or getattr(f, "kb_name", "")) for f in files}),
         )
         try:
@@ -916,13 +1015,21 @@ class IncrementalBatchRunner:
         logger.info(
             "ocr_incremental: batch end: ingested=%d (duplicates=%d) excluded=%d deferred=%d "
             "cancelled=%d failed=%d",
-            sum(1 for v in results.values() if v is None), duplicates,
-            sum(1 for v in results.values() if v is not None and str(v).startswith(EXCLUDED_PREFIX)),
-            sum(1 for v in results.values() if v is not None and str(v).startswith(DEFERRED_PREFIX)),
+            sum(1 for v in results.values() if v is None),
+            duplicates,
+            sum(
+                1 for v in results.values() if v is not None and str(v).startswith(EXCLUDED_PREFIX)
+            ),
+            sum(
+                1 for v in results.values() if v is not None and str(v).startswith(DEFERRED_PREFIX)
+            ),
             sum(1 for v in results.values() if v == CANCELLED),
             sum(
-                1 for v in results.values()
-                if v is not None and v != CANCELLED and not str(v).startswith((EXCLUDED_PREFIX, DEFERRED_PREFIX))
+                1
+                for v in results.values()
+                if v is not None
+                and v != CANCELLED
+                and not str(v).startswith((EXCLUDED_PREFIX, DEFERRED_PREFIX))
             ),
         )
         if all(
@@ -942,7 +1049,9 @@ class IncrementalBatchRunner:
         # Pass 0 (before any OCR): decide from the PDF text layer.  Excluded against a KB
         # document: terminal now.  Excluded against a same-batch upload: deferred (not OCR'd here).
         verdicts: dict[str, Decision] = {}
-        deferred: dict[str, tuple[Any, str, str]] = {}  # file_id -> (file, original raw name, reason)
+        deferred: dict[
+            str, tuple[Any, str, str]
+        ] = {}  # file_id -> (file, original raw name, reason)
         live = [f for f in files if not self._is_cancelled(f.file_id)]
         for f in live:
             if (reason := self._not_in_library(f)) is not None:
@@ -982,8 +1091,12 @@ class IncrementalBatchRunner:
                 continue
             if not cached:
                 source = next(
-                    (Path(f.staged_path) for f in members
-                     if f.file_id not in results and Path(f.staged_path).is_file()), None,
+                    (
+                        Path(f.staged_path)
+                        for f in members
+                        if f.file_id not in results and Path(f.staged_path).is_file()
+                    ),
+                    None,
                 )
                 if source is None:
                     for f in members:
@@ -995,7 +1108,9 @@ class IncrementalBatchRunner:
                     try:
                         entry = self.parse_cache_entry(sha, signature, pages=page_count(source))
                     except Exception:
-                        logger.exception("ocr_incremental: parse-cache lookup of %s failed", _sha16(sha))
+                        logger.exception(
+                            "ocr_incremental: parse-cache lookup of %s failed", _sha16(sha)
+                        )
                 if entry is not None:
                     parse_hits[sha] = entry
                     logger.info("ocr_incremental: parse-cache hit %s: no OCR", _sha16(sha))
@@ -1070,7 +1185,9 @@ class IncrementalBatchRunner:
                 if sha in need:
                     future = ocr_futures.pop(sha, None)
                     ocr_errors[sha] = (
-                        future.result() if future is not None else ocr(sha, need[sha], shared.get(sha))
+                        future.result()
+                        if future is not None
+                        else ocr(sha, need[sha], shared.get(sha))
                     )
                 # Start the next book's OCR before this book's ingest, so its label can run while
                 # the current import is waiting on the worker pool.
@@ -1099,7 +1216,10 @@ class IncrementalBatchRunner:
                         continue
                     try:
                         results[f.file_id] = self._ingest(
-                            f, sha, verdicts.get(f.file_id), parse_entry=parse_hits.get(sha),
+                            f,
+                            sha,
+                            verdicts.get(f.file_id),
+                            parse_entry=parse_hits.get(sha),
                             label_future=label_futures.get(f.file_id),
                         )
                     except CacheEntryRejected as exc:
@@ -1107,7 +1227,9 @@ class IncrementalBatchRunner:
                         # paid result wasted.  The row fails; an operator re-runs the entry with force.
                         logger.warning(
                             "ocr_incremental: parse-cache entry of %s rejected (%s); %s fails without OCR",
-                            _sha16(sha), exc, f.file_id,
+                            _sha16(sha),
+                            exc,
+                            f.file_id,
                         )
                         results[f.file_id] = f"parse cache entry rejected: {exc}"
         finally:
@@ -1157,7 +1279,9 @@ class IncrementalBatchRunner:
                     by_kb[key] = kb_content_hashes(Path(kb_base) / kb_id)
                 same = sorted(name for name, sha in by_kb[key].items() if sha == str(f.sha256))
             except Exception:
-                logger.exception("ocr_incremental: duplicate check of %s failed; the file goes on", f.file_id)
+                logger.exception(
+                    "ocr_incremental: duplicate check of %s failed; the file goes on", f.file_id
+                )
                 continue
             if not same:
                 continue
@@ -1165,19 +1289,31 @@ class IncrementalBatchRunner:
             if any(replaced.get((*key, name), set()) - {f.file_id} for name in same):
                 logger.info(
                     "ocr_incremental: %s duplicates %s/%s, which a replacement in this batch changes; "
-                    "normal path", f.file_id, kb_id, original,
+                    "normal path",
+                    f.file_id,
+                    kb_id,
+                    original,
                 )
                 continue
             try:
                 self._merge_duplicate_refs(Path(kb_base) / kb_id, Path(kb_base), original, f)
             except Exception as exc:
-                logger.warning("ocr_incremental: ref merge for duplicate %s failed: %s", f.file_id, exc)
+                logger.warning(
+                    "ocr_incremental: ref merge for duplicate %s failed: %s", f.file_id, exc
+                )
                 results[f.file_id] = f"duplicate ref merge failed: {type(exc).__name__}: {exc}"
                 continue
             results[f.file_id] = None
-            self._details[f.file_id] = {"has_gaps": False, "gap_pages": [], "duplicate_of": original}
+            self._details[f.file_id] = {
+                "has_gaps": False,
+                "gap_pages": [],
+                "duplicate_of": original,
+            }
             logger.info(
-                "ocr_incremental: duplicate %s of %s/%s: refs merged, no OCR", f.file_id, kb_id, original,
+                "ocr_incremental: duplicate %s of %s/%s: refs merged, no OCR",
+                f.file_id,
+                kb_id,
+                original,
             )
 
     @staticmethod
@@ -1190,11 +1326,7 @@ class IncrementalBatchRunner:
             Path(kb_dir),
             Path(kb_base),
             raw_name,
-            [
-                dict(r)
-                for r in (getattr(f, "upload_refs", None) or [])
-                if isinstance(r, dict)
-            ],
+            [dict(r) for r in (getattr(f, "upload_refs", None) or []) if isinstance(r, dict)],
         )
 
     def _adopt_orphans(self, need: dict[str, Path]) -> None:
@@ -1217,10 +1349,14 @@ class IncrementalBatchRunner:
             logger.info("ocr_incremental: adopted %d left-over paid book(s): no OCR", len(adopted))
 
     def _resolve_deferred(
-        self, files: Sequence[Any], deferred: dict[str, tuple[Any, str, str]], results: dict[str, str | None],
+        self,
+        files: Sequence[Any],
+        deferred: dict[str, tuple[Any, str, str]],
+        results: dict[str, str | None],
     ) -> None:
         """A deferred upload (its original is in this batch): excluded when the original reached
         ``ingested``, otherwise back to ``queued`` without spending an attempt (next batch decides)."""
+
         def raw_name(g: Any) -> str | None:
             try:
                 return safe_raw_name(g.name)
@@ -1230,15 +1366,20 @@ class IncrementalBatchRunner:
         for file_id, (f, original_name, reason) in deferred.items():
             kb = self._target(f)
             original_ingested = any(
-                g.file_id != file_id and raw_name(g) == original_name and self._target(g) == kb
-                and g.file_id in results and results[g.file_id] is None
+                g.file_id != file_id
+                and raw_name(g) == original_name
+                and self._target(g) == kb
+                and g.file_id in results
+                and results[g.file_id] is None
                 for g in files
             )
             if original_ingested:
                 results[file_id] = EXCLUDED_PREFIX + reason
                 self._note_excluded_replacement(f, reason)
             else:
-                results[file_id] = DEFERRED_PREFIX + reason  # its original in this batch was not ingested
+                results[file_id] = (
+                    DEFERRED_PREFIX + reason
+                )  # its original in this batch was not ingested
 
     def _not_in_library(self, f: Any) -> str | None:
         """Why a file queued from its library must not be paid for: it was deleted or replaced."""
@@ -1291,13 +1432,18 @@ class IncrementalBatchRunner:
         for page in row["pages"]:
             try:
                 self.review.resolve(
-                    row["kb_name"], row["file_id"], page, ok=page in ok_pages,
+                    row["kb_name"],
+                    row["file_id"],
+                    page,
+                    ok=page in ok_pages,
                     error=None if page in ok_pages else (error or "no engine could read this page"),
                 )
             except Exception:
                 logger.exception("could not resolve review page %s of %s", page, row["file_id"])
 
-    def _publish_retry(self, sha: str, doc: dict, chain: ChainResult, ok: set[int]) -> tuple[dict, str | None]:
+    def _publish_retry(
+        self, sha: str, doc: dict, chain: ChainResult, ok: set[int]
+    ) -> tuple[dict, str | None]:
         """Stage a copy of the book dir with the new payloads and document, gate it, then
         swap it in.  A failing gate leaves the published cache untouched."""
         book = self.book_dir(sha)
@@ -1310,7 +1456,9 @@ class IncrementalBatchRunner:
         try:
             shutil.copytree(book, stage)
             write_vendor_payloads(stage, archive_files(chain.archive))
-            issues = validate_server_side(new_doc, page_count=len(new_doc["pages"]), entry_dir=stage)
+            issues = validate_server_side(
+                new_doc, page_count=len(new_doc["pages"]), entry_dir=stage
+            )
             if issues:
                 return doc, "server-side gate failed: " + "; ".join(issues[:5])
             atomic_write_json(stage / "ocr_pages.json", new_doc)
@@ -1318,7 +1466,11 @@ class IncrementalBatchRunner:
             if meta:
                 meta["gap_pages"] = self._gaps(new_doc)
                 meta["page_engines"] = sorted(
-                    {str(p.get("engine") or "") for p in new_doc.get("pages", []) if isinstance(p, dict) and p.get("engine")}
+                    {
+                        str(p.get("engine") or "")
+                        for p in new_doc.get("pages", [])
+                        if isinstance(p, dict) and p.get("engine")
+                    }
                 )
                 atomic_write_json(stage / "meta.json", meta)
             os.replace(book, old)
@@ -1342,7 +1494,9 @@ class IncrementalBatchRunner:
         for path in sorted(self.work_root.glob(f".{_sha16(sha256)}.old-*")):
             if path.is_dir() and _SWAP_RE.fullmatch(path.name):
                 os.replace(path, book)
-                logger.warning("restored OCR cache %s from an interrupted retry swap", _sha16(sha256))
+                logger.warning(
+                    "restored OCR cache %s from an interrupted retry swap", _sha16(sha256)
+                )
                 return
 
     def sweep_swaps(self) -> list[str]:
@@ -1397,8 +1551,11 @@ class IncrementalBatchRunner:
                 try:  # the work dir goes on every exit, including a raise or a stop
                     chain = self._run_engines(sha, source, todo, work)
                     fixed = {
-                        p for p in todo
-                        if p in chain.pages and chain.pages[p].engine != MANUAL and chain.pages[p].status == "ok"
+                        p
+                        for p in todo
+                        if p in chain.pages
+                        and chain.pages[p].engine != MANUAL
+                        and chain.pages[p].status == "ok"
                     }
                     if fixed:
                         doc, error = self._publish_retry(sha, doc, chain, fixed)
@@ -1425,7 +1582,11 @@ class IncrementalBatchRunner:
 
     def _reindex(self, row: dict, sha: str, doc: dict) -> str | None:
         """Only the retried document is re-indexed in its KB (``StepSet`` with ``reindex=True``)."""
-        entry = self.review.entry(row["kb_name"], row["file_id"]) if hasattr(self.review, "entry") else None
+        entry = (
+            self.review.entry(row["kb_name"], row["file_id"])
+            if hasattr(self.review, "entry")
+            else None
+        )
         meta = (entry or {}).get("meta") or {}
         job = IngestJob(
             kb_id=meta.get("kb_id") or row["kb_name"],
@@ -1450,6 +1611,8 @@ class IncrementalBatchRunner:
         try:
             ingest_document(job, self.steps)
         except Exception as exc:
-            logger.warning("re-index after retry of %s failed: %s: %s", row["file_id"], type(exc).__name__, exc)
+            logger.warning(
+                "re-index after retry of %s failed: %s: %s", row["file_id"], type(exc).__name__, exc
+            )
             return f"reindex failed: {type(exc).__name__}: {exc}"
         return None
