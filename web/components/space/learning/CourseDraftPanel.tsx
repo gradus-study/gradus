@@ -1369,7 +1369,6 @@ export function CourseDraftPanel({
                                   }`}
                                 >
                                   {source.label}
-                                  {source.kind === "book" ? ` · ${t("Removed material")}` : ""}
                                 </span>
                                 {live ? (
                                   <button

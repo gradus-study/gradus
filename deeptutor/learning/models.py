@@ -595,13 +595,10 @@ class TopicSourceKind(str, Enum):
     """Source kinds stored with a mastery goal.
 
     Readable or searchable sources include notes, indexed corpora and their
-    documents, past conversations, answered questions, and Co-Writer drafts.
-    ``BOOK`` and ``PARTNER_GROUP`` remain valid for persisted sources but are
-    unavailable during tutoring.
+    documents, past conversations, and answered questions.
     """
 
     GOAL = "goal"
-    BOOK = "book"
     NOTEBOOK = "notebook"
     KNOWLEDGE_BASE = "knowledge_base"
     FILE = "file"
@@ -610,10 +607,6 @@ class TopicSourceKind(str, Enum):
     #: One question-bank entry — a question the learner has already answered.
     #: ``source_id`` is its numeric entry id.
     QUESTION_BANK = "question_bank"
-    #: Legacy note reference, retained only to read persisted sources.
-    COWRITER = "cowriter"
-    #: Retained for persisted sources; tutoring marks this material unavailable.
-    PARTNER_GROUP = "partner_group"
 
 
 class TopicSource(BaseModel):
@@ -630,17 +623,6 @@ class TopicSource(BaseModel):
     available: bool = True
     metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: float = Field(default_factory=time.time)
-
-    @model_validator(mode="after")
-    def mark_removed_material(self) -> TopicSource:
-        if self.kind in (
-            TopicSourceKind.BOOK,
-            TopicSourceKind.PARTNER_GROUP,
-            TopicSourceKind.COWRITER,
-        ):
-            self.available = False
-            self.excerpt = ""
-        return self
 
 
 class TopicMetadata(BaseModel):
