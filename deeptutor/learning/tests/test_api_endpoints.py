@@ -1,6 +1,7 @@
 # Modified by the Gradus project, 2026.
 """API endpoint tests for the mastery_path router."""
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, patch
 
@@ -619,6 +620,37 @@ class TestTopicProductApi:
         session_store.get_session_summaries.assert_awaited_once_with(["session-1"])
         session_store.get_session_with_messages.assert_not_awaited()
 
+
+    def test_topic_sessions_missing_database_returns_empty_then_recovers(self, client, monkeypatch):
+        from deeptutor.learning.models import TopicMetadata
+        from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+        path_id = "synthetic-navigation"
+        store = LearningStore(root=client.app.state.learning_root)
+        LearningService(store).create_topic(
+            path_id,
+            name="Synthetic navigation",
+            modules=[LearningModule.model_validate(_module_payload())],
+            metadata=TopicMetadata(path_id=path_id, goal="Read existing conversations"),
+            sources=[],
+        )
+        store.bind_session(path_id, "session-1")
+        sessions = SQLiteSessionStore(client.app.state.learning_root / "chat.db")
+        asyncio.run(sessions.create_session(session_id="session-1", title="Synthetic session"))
+        monkeypatch.setattr("deeptutor.services.session.get_session_store", lambda: sessions)
+        route = f"/api/mastery-paths/topics/{path_id}/sessions"
+        assert len(client.get(route).json()["sessions"]) == 1
+        path = sessions.db_path
+        saved = path.with_suffix(".temporarily-offline")
+        path.rename(saved)
+        try:
+            response = client.get(route)
+            assert response.status_code == 200
+            assert response.json()["sessions"] == []
+            assert not path.exists()
+        finally:
+            saved.rename(path)
+        assert len(client.get(route).json()["sessions"]) == 1
 
     def test_generate_mixed_source_draft_without_persisting(self, client):
         response_json = json.dumps(

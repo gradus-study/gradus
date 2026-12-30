@@ -16,6 +16,9 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[2]
 DB = "deeptutor/learning/db.py"
 REPOSITORIES = {
+    "condition_similarity_jobs": "condition_similarity",
+    "condition_pairs": "condition_pair",
+    "turn_record_refs": "turn_record",
     **dict.fromkeys(
         (
             "learning_traits",

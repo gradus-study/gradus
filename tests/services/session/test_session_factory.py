@@ -1,6 +1,8 @@
 # Modified by the Gradus project, 2026.
 from __future__ import annotations
 
+from pathlib import Path
+import sqlite3
 from unittest.mock import patch
 
 import pytest
@@ -45,8 +47,68 @@ async def test_scoped_async_reader_batches_session_summaries(account, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_batch_summary_missing_file_is_not_a_missing_session(account):
+    from deeptutor.multi_user.paths import get_account_path_service
+    from deeptutor.services.session.ports import session_source_reader
+    from deeptutor.services.session.reader_factory import AccountSessionReaderFactory
+
+    store = session_package.get_sqlite_session_store()
+    await store.create_session(session_id="existing")
+    await store.begin_turn("existing", turn_id="existing-turn")
+    await store.add_message("existing", "user", "Synthetic source question")
+    reader = AccountSessionReaderFactory(account=get_account_path_service()).reader("")
+    strict = session_source_reader()
+    assert await reader.get_session_summaries(("missing",)) == ()
+    assert await strict.get_session_summaries(("missing",)) == ()
+    queries = {
+        "get_session_summaries": ("existing",),
+        "get_messages_for_context": "existing",
+        "get_messages": "existing",
+        "get_turn": "existing-turn",
+    }
+    path = Path(store.db_path)
+    saved = path.with_suffix(".temporarily-offline")
+    path.rename(saved)
+    try:
+        assert await reader.get_session_summaries(()) == ()
+        assert await strict.get_session_summaries(()) == ()
+        for method, argument in queries.items():
+            assert await getattr(reader, method)(argument) == (None if method == "get_turn" else ())
+            with pytest.raises(sqlite3.OperationalError):
+                await getattr(strict, method)(argument)
+        assert not path.exists()
+    finally:
+        saved.rename(path)
+    assert [row["id"] for row in await reader.get_session_summaries(("existing",))] == ["existing"]
+    for method, argument in queries.items():
+        assert await getattr(strict, method)(argument)
+
+
+@pytest.mark.asyncio
+async def test_cold_source_reader_missing_database_never_initializes_store(account):
+    from deeptutor.services.session.ports import session_source_reader
+    from deeptutor.services.session.sqlite_store import _instances
+
+    path = account.get_chat_history_db()
+    assert not path.exists()
+    cached = set(_instances)
+    reader = session_source_reader()
+    for method, argument in {
+        "get_session_summaries": ("existing",),
+        "get_messages_for_context": "existing",
+        "get_messages": "existing",
+        "get_turn": "existing-turn",
+    }.items():
+        with pytest.raises(sqlite3.OperationalError):
+            await getattr(reader, method)(argument)
+    assert not path.exists()
+    assert set(_instances) == cached
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source_verification", [False, True])
 async def test_injected_reader_factory_restores_captured_user_and_workspace(
-    account, tmp_path, monkeypatch
+    account, tmp_path, monkeypatch, source_verification
 ):
     from deeptutor.access.account import current_principal
     from deeptutor.multi_user.models import CurrentUser, UserScope
@@ -54,7 +116,9 @@ async def test_injected_reader_factory_restores_captured_user_and_workspace(
     from deeptutor.services.session.reader_factory import AccountSessionReaderFactory
     from deeptutor.services.workspace.context import get_workspace_scope
 
-    factory = AccountSessionReaderFactory(account=get_account_path_service())
+    factory = AccountSessionReaderFactory(
+        account=get_account_path_service(), source_verification=source_verification
+    )
     store = session_package.get_session_store()
     await store.create_session(session_id="private", title="Captured session")
     sync_reader = factory.sync_reader("")
@@ -70,6 +134,7 @@ async def test_injected_reader_factory_restores_captured_user_and_workspace(
         )
         assert sync_reader.get_session("private")["title"] == "Captured session"
         assert (await reader.get_session("private"))["title"] == "Captured session"
+        assert (await reader.get_session_summaries(("private",)))[0]["title"] == "Captured session"
         assert current_principal().user_id == other.id
         assert get_workspace_scope() is None
 

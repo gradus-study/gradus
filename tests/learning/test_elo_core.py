@@ -84,22 +84,6 @@ class TestDelta:
         assert elo.delta(1000.0, 3, s, 0, ai_graded=True) == pytest.approx(96 * (s - p))
 
 
-class TestTier:
-    @pytest.mark.parametrize(
-        ("theta", "tier"),
-        [
-            (0.0, "入门"),
-            (1099.999, "入门"),
-            (1100.0, "熟悉"),
-            (1399.999, "熟悉"),
-            (1400.0, "掌握"),
-            (2400.0, "掌握"),
-        ],
-    )
-    def test_tier_boundaries(self, elo, theta, tier):
-        assert elo.tier(theta) == tier
-
-
 class TestMasteryPace:
     def test_all_correct_at_fixed_level_masters_in_thirteen_attempts(self, elo):
         theta, attempts = 1000.0, 0

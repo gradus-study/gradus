@@ -667,7 +667,7 @@ class LearningIngestBuffer:
             superseded_turn_id=str(metadata.get("superseded_turn_id") or ""),
             abandoned=metadata.get("tm_abandoned_refs"),
         )
-        # The tutor can only name points this turn's snapshot (v3) showed it: the current point, its
+        # The tutor can only name points this turn's snapshot (v4) showed it: the current point, its
         # prerequisites and the previous point.
         snapshot = deeptutor.get("mastery_snapshot") or {}
         points = [

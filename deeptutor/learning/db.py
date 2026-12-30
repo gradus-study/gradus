@@ -115,6 +115,71 @@ class LearningDatabase:
                     """
                     PRAGMA journal_mode = WAL;
 
+                    CREATE TABLE IF NOT EXISTS condition_similarity_jobs (
+                        user_id TEXT NOT NULL,
+                        target TEXT NOT NULL,
+                        reference TEXT NOT NULL,
+                        finished_at_ns INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(user_id,target,reference)
+                    );
+
+                    CREATE TABLE IF NOT EXISTS condition_pairs (
+                        user_id TEXT NOT NULL CHECK(length(trim(user_id))>0),
+                        target_course_id TEXT NOT NULL,
+                        target_path_id TEXT NOT NULL,
+                        target_kp_id TEXT NOT NULL,
+                        target_version TEXT NOT NULL,
+                        target_condition_id TEXT NOT NULL,
+                        reference_course_id TEXT NOT NULL,
+                        reference_path_id TEXT NOT NULL,
+                        reference_kp_id TEXT NOT NULL,
+                        reference_version TEXT NOT NULL,
+                        reference_condition_id TEXT NOT NULL,
+                        is_similar INTEGER NOT NULL CHECK(is_similar IN (0,1)),
+                        decided_at REAL NOT NULL
+                            CHECK(abs(decided_at)<=1.7976931348623157e308),
+                        CHECK(target_course_id!=reference_course_id),
+                        PRIMARY KEY(user_id,target_course_id,target_path_id,target_kp_id,
+                            target_version,target_condition_id,reference_course_id,
+                            reference_path_id,reference_kp_id,reference_version,
+                            reference_condition_id)
+                    );
+
+                    CREATE TABLE IF NOT EXISTS turn_record_refs (
+                        user_id TEXT NOT NULL CHECK(length(trim(user_id))>0),
+                        session_id TEXT NOT NULL CHECK(length(trim(session_id))>0),
+                        turn_id TEXT NOT NULL CHECK(length(trim(turn_id))>0),
+                        ref TEXT NOT NULL CHECK(length(ref) BETWEEN 2 AND 4
+                            AND substr(ref,2) NOT GLOB '*[^0-9]*'),
+                        kind TEXT NOT NULL CHECK(kind IN ('mastery','trait','conversation')),
+                        path_id TEXT CHECK(length(trim(path_id))>0),
+                        kp_id TEXT CHECK(length(trim(kp_id))>0),
+                        conditions_version TEXT CHECK(length(trim(conditions_version))>0),
+                        condition_id TEXT CHECK(length(trim(condition_id))>0),
+                        trait_id TEXT CHECK(length(trim(trait_id))>0),
+                        source_session_id TEXT CHECK(length(trim(source_session_id))>0),
+                        expires_at REAL NOT NULL
+                            CHECK(abs(expires_at)<=1.7976931348623157e308),
+                        PRIMARY KEY(user_id,session_id,turn_id,ref),
+                        CHECK((kind='mastery' AND substr(ref,1,1)='m')
+                            OR (kind='trait' AND substr(ref,1,1)='t')
+                            OR (kind='conversation' AND substr(ref,1,1)='c')),
+                        CHECK(
+                            (kind='mastery' AND path_id IS NOT NULL AND kp_id IS NOT NULL
+                                AND conditions_version IS NOT NULL AND trait_id IS NULL
+                                AND source_session_id IS NULL)
+                            OR (kind='trait' AND trait_id IS NOT NULL AND path_id IS NULL
+                                AND kp_id IS NULL AND conditions_version IS NULL
+                                AND condition_id IS NULL AND source_session_id IS NULL)
+                            OR (kind='conversation' AND source_session_id IS NOT NULL
+                                AND path_id IS NULL AND kp_id IS NULL
+                                AND conditions_version IS NULL AND condition_id IS NULL
+                                AND trait_id IS NULL)
+                        )
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_turn_record_refs_expiry
+                        ON turn_record_refs(expires_at);
+
                     CREATE TABLE IF NOT EXISTS mastery_paths (
                         path_id TEXT PRIMARY KEY,
                         state_json TEXT NOT NULL,

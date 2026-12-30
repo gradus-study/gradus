@@ -12,17 +12,18 @@ import os
 import sys
 import sysconfig
 from types import SimpleNamespace
-from typing import Any, AsyncIterator, Dict, Mapping, Optional
+from typing import Annotated, Any, AsyncIterator, Dict, Mapping, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BeforeValidator, ValidationError
 
 from .config import REPO_ROOT, ServiceConfig
 from .contracts import HandoffData, StatusData
 from .host import ServiceHost
 from .learning import LearningEventRelay
-from .schemas import StreamEvent, TurnRequest
+from .schemas import LearnerRecordSummary, StreamEvent, TurnRequest
 from .snapshot import SnapshotChecker
 from .turn_points import TurnPointsRelay, readable_earlier_turns
 
@@ -48,6 +49,27 @@ log = logging.getLogger("tm_service")
 _FATAL_CONTENT_PREFIXES = (
     "[管道异常]",
 )
+
+
+def _discard_invalid_learner_record(body: Any) -> Any:
+    """Drop only an invalid optional summary before validating the full request.
+
+    Contract models stay strict for producers and direct consumers. Do not log
+    validation details: even field names can contain private learner content.
+    """
+    if not isinstance(body, dict):
+        return body
+    metadata = body.get("metadata")
+    deeptutor = metadata.get("deeptutor") if isinstance(metadata, dict) else None
+    if not isinstance(deeptutor, dict) or deeptutor.get("learner_record") is None:
+        return body
+    try:
+        LearnerRecordSummary.model_validate(deeptutor["learner_record"])
+    except ValidationError:
+        log.warning("discarding invalid learner record summary")
+        remaining = {key: value for key, value in deeptutor.items() if key != "learner_record"}
+        return {**body, "metadata": {**metadata, "deeptutor": remaining}}
+    return body
 
 
 def _redact_text(
@@ -434,7 +456,10 @@ def create_app(
         )
 
     @app.post("/v1/turns")
-    async def turns(turn: TurnRequest, request: Request) -> StreamingResponse:
+    async def turns(
+        turn: Annotated[TurnRequest, BeforeValidator(_discard_invalid_learner_record)],
+        request: Request,
+    ) -> StreamingResponse:
         del request
         try:
             import teaching_pipe

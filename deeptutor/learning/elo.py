@@ -35,12 +35,7 @@ class EloConfig:
     AI_NOISE_BAND = 0.1
     MIN_GRADE_CONFIDENCE = 0.8
 
-    TIER_ENTERING = 1100.0
-    TIER_FAMILIAR = 1400.0
     MASTERED_THETA = 1400.0
-    TIER_NAMES = ("入门", "熟悉", "掌握")
-
-    TARGET_OFFSET = 150.0
 
     LEGACY_LOW = 0.4
     LEGACY_HIGH = 0.8
@@ -108,18 +103,6 @@ class EloMastery:
             if max(0, int(n_prior_counted)) < self.config.EARLY_K_ATTEMPTS
             else self.config.K_LATE
         )
-
-    def tier(self, theta: float) -> str:
-        """``入门`` below 1100, ``熟悉`` from 1100 to 1400, ``掌握`` at 1400+."""
-        value = float(theta)
-        if value < self.config.TIER_ENTERING:
-            return self.config.TIER_NAMES[0]
-        if value < self.config.TIER_FAMILIAR:
-            return self.config.TIER_NAMES[1]
-        return self.config.TIER_NAMES[2]
-
-    def is_mastered(self, theta: float) -> bool:
-        return float(theta) >= self.config.MASTERED_THETA
 
     def legacy_theta(self, level01: float | None, has_attempts: bool) -> float:
         """Map one pre-Elo 0..1 mastery score to a starting rating."""

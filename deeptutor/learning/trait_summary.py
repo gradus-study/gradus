@@ -11,8 +11,11 @@ import logging
 import re
 from typing import Any
 
+from deeptutor.access.account import get_current_user
+from deeptutor.learning.application import LearningApplication
 from deeptutor.learning.db import LearningDatabase
-from deeptutor.learning.earlier_turns import EarlierTurn, EarlierTurnReader
+from deeptutor.learning.earlier_turns import EarlierTurn
+from deeptutor.learning.learner_record_sources import LearnerRecordSources, RecordSourceUnavailable
 from deeptutor.learning.objective_conditions import ObjectiveConditions
 from deeptutor.learning.prompts import LearningPrompts, strip_source_comments
 from deeptutor.learning.trait_store import (
@@ -28,7 +31,8 @@ from deeptutor.runtime.agentic.tool_call_stream import ToolCallAccumulator
 from deeptutor.services.llm import get_llm_config
 from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
 from deeptutor.services.session.events import SessionScope
-from deeptutor.services.session.ports import session_reader
+from deeptutor.services.session.ports import session_source_reader
+from deeptutor.services.workspace.context import current_workspace_id
 
 logger = logging.getLogger(__name__)
 
@@ -58,24 +62,30 @@ class TraitSummarizer:
     def __init__(self, database: LearningDatabase, *, user_id: str) -> None:
         # Traits deliberately belong to a student, not a workspace.
         self._store = TraitStore(database, scope=SessionScope(user_id, ""))
+        self._database = database
+        self._user_id = user_id
 
     async def summarize(self, batch: TraitSummaryBatch) -> bool:
         """Return false on a failed model/JSON response; invalid actions are skipped."""
         try:
+            sources = await self._source_reader()
             context = self._store.summary_context(record_limit=TRAIT_SUMMARY_RECORD_LIMIT)
             seen: dict[tuple[str, str], EarlierTurn] = {}
             allowed = {(batch.session_id, row["turn_id"]) for row in batch.turns}
             for row in batch.turns:
-                turn = await self._read_turn(batch.session_id, row["turn_id"])
-                if turn is not None:
-                    seen[(batch.session_id, row["turn_id"])] = replace(turn, turn_at=row["turn_at"])
+                turn = await sources.turn(batch.session_id, row["turn_id"])
+                if turn is None:
+                    # A known-invalid input discards the whole batch, not just its evidence.
+                    return True
+                seen[(batch.session_id, row["turn_id"])] = replace(turn, turn_at=row["turn_at"])
+            context, context_sources = await self._live_context(context, sources)
             for trait in context["traits"]:
                 for evidence in trait["evidence"]:
                     allowed.update(
                         (evidence["session_id"], turn_id) for turn_id in evidence["turn_ids"]
                     )
             allowed.update((row["session_id"], row["turn_id"]) for row in context["index"])
-            session = await session_reader().get_session(batch.session_id)
+            session = await sources.live_session(batch.session_id)
             prompts = LearningPrompts.section("learning_trait_summary", "en")
             system = strip_source_comments(prompts["system"])
             user = strip_source_comments(prompts["user"]).format(
@@ -112,15 +122,32 @@ class TraitSummarizer:
             data.setdefault("supporting_evidence", [])
             if not isinstance(data["supporting_evidence"], list):
                 raise ValueError("Trait supporting evidence must be an action list")
+            # All actions depend on the inputs, including alternative confirmations.
+            # Keep the complete opened-source history for the transactional source fence.
+            final_sources = await self._source_reader()
+            for key, opened in {**context_sources, **seen}.items():
+                live = await final_sources.turn(*key)
+                if live is None or (
+                    live.student_message != opened.student_message
+                    or live.tutor_reply != opened.tutor_reply
+                ):
+                    return True
         except Exception:
             # A provider or source failure must leave the durable batch retryable.
-            logger.warning("Could not read learning trait summary", exc_info=True)
+            logger.warning("Could not read learning trait summary")
             return False
         if not ObjectiveConditions.enabled():
             return False
         now = max(row["turn_at"] for row in batch.turns)
         existing_ids = {row["id"] for row in context["traits"]}
-        summary_sources = {(batch.session_id, row["turn_id"]) for row in batch.turns} | set(seen)
+        verified_evidence_ids = {
+            item["id"] for trait in context["traits"] for item in trait["evidence"]
+        }
+        summary_sources = (
+            {(batch.session_id, row["turn_id"]) for row in batch.turns}
+            | set(context_sources)
+            | set(seen)
+        )
         for action in (
             "new_traits",
             "supporting_evidence",
@@ -142,6 +169,7 @@ class TraitSummarizer:
                             item["alternative_index"],
                             now=now,
                             summary_sources=summary_sources,
+                            verified_evidence_ids=verified_evidence_ids,
                         )
                     else:
                         item["evidence"] = self._evidence(
@@ -164,6 +192,7 @@ class TraitSummarizer:
                                 ],
                                 now=now,
                                 summary_sources=summary_sources,
+                                verified_evidence_ids=verified_evidence_ids,
                             )
                         else:
                             evidence = [
@@ -176,6 +205,7 @@ class TraitSummarizer:
                                 narrowed_situation=item.get("narrowed_situation"),
                                 now=now,
                                 summary_sources=summary_sources,
+                                verified_evidence_ids=verified_evidence_ids,
                             )
                 except Exception:
                     # A rejected action must not suppress other independent changes.
@@ -183,6 +213,59 @@ class TraitSummarizer:
                         "Could not apply learning trait %s action", action, exc_info=True
                     )
         return True
+
+    async def _live_context(
+        self, context: dict[str, Any], sources: LearnerRecordSources
+    ) -> tuple[dict[str, Any], dict[tuple[str, str], EarlierTurn]]:
+        """Filter cached context before rendering; verification is not an evidence opening."""
+        verified = {}
+        traits = []
+        for trait in context["traits"]:
+            evidence = []
+            trait_sources = {}
+            for item in trait["evidence"]:
+                if item["excluded"] or not item["turn_ids"]:
+                    continue
+                turns = {}
+                for turn_id in item["turn_ids"]:
+                    turn = await sources.turn(item["session_id"], turn_id)
+                    if turn is None:
+                        break
+                    turns[turn_id] = turn
+                else:
+                    quoted = turns.get(item["quote_turn_id"])
+                    if item["learner_quote"] and (
+                        quoted is None or item["learner_quote"] not in quoted.student_message
+                    ):
+                        continue
+                    evidence.append(item)
+                    trait_sources.update(
+                        ((item["session_id"], turn_id), turn) for turn_id, turn in turns.items()
+                    )
+            if any(item["role"] != "counterexample" for item in evidence):
+                traits.append(
+                    {
+                        **trait,
+                        "evidence": evidence,
+                        "confidence": TraitStore.evidence_confidence(
+                            evidence,
+                            counterexample_searched=trait["counterexample_searched"],
+                        ),
+                        "last_supported_at": max(
+                            item["occurred_at"]
+                            for item in evidence
+                            if item["role"] != "counterexample"
+                        ),
+                    }
+                )
+                verified.update(trait_sources)
+        index = []
+        for row in context["index"]:
+            turn = await sources.turn(row["session_id"], row["turn_id"])
+            if turn is not None:
+                index.append(row)
+                verified[(row["session_id"], row["turn_id"])] = turn
+        return {**context, "traits": traits, "index": index}, verified
 
     def _evidence(
         self,
@@ -314,29 +397,36 @@ class TraitSummarizer:
             key = (arguments.get("session_id"), arguments.get("turn_id"))
             if not all(isinstance(part, str) for part in key) or key not in allowed:
                 raise ValueError("Turn not in the supplied index")
-            turn = seen.get(key) or await self._read_turn(*key)
+            turn = await self._read_turn(*key)
             if turn is not None:
-                seen[key] = turn
-                payload = self._render_turn(turn)
-        except (ValueError, TypeError):
+                opened = seen.get(key)
+                if opened is None or (
+                    opened.student_message == turn.student_message
+                    and opened.tutor_reply == turn.tutor_reply
+                ):
+                    seen.setdefault(key, turn)
+                    payload = self._render_turn(seen[key])
+        except (ValueError, TypeError, RecordSourceUnavailable):
             pass
         return {"role": "tool", "tool_call_id": str(call.get("id") or ""), "content": payload}
 
     async def _read_turn(self, session_id: str, turn_id: str) -> EarlierTurn | None:
-        turn = await EarlierTurnReader.read(session_id, turn_id)
-        if turn is None:
-            return None
-        student = next((row for row in turn.messages if row["role"] == "user"), None)
-        if student is None:
-            return None
-        return replace(
-            turn,
-            student_message=student["content"],
-            tutor_reply="\n".join(
-                row["content"] for row in turn.messages if row["role"] == "assistant"
-            ),
-            turn_at=float(student.get("created_at") or 0),
+        try:
+            # Each opening must recheck the owner, branch and revocation receipts.
+            return await (await self._source_reader()).turn(session_id, turn_id)
+        except Exception:
+            # Unknown availability must remain retryable, distinct from a proven missing source.
+            raise RecordSourceUnavailable from None
+
+    async def _source_reader(self) -> LearnerRecordSources:
+        user = get_current_user()
+        if user.id != self._user_id:
+            raise ValueError("Trait summary owner does not match the active account")
+        application = LearningApplication(
+            self._database, scope=SessionScope(user.id, current_workspace_id())
         )
+        reader = await asyncio.to_thread(session_source_reader)
+        return LearnerRecordSources(reader, application.record_detail_live_turns)
 
     def _render_trait(self, trait: dict[str, Any]) -> str:
         fields = {key: value for key, value in trait.items() if key != "alternatives"}

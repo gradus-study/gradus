@@ -24,6 +24,30 @@ ALLOWLIST = Path(__file__).with_name("db_boundary_allowlist.json")
 
 
 @pytest.mark.parametrize(
+    "table,owner",
+    [
+        ("turn_record_refs", "turn_record"),
+        ("condition_pairs", "condition_pair"),
+        ("condition_similarity_jobs", "condition_similarity"),
+    ],
+)
+def test_record_tables_have_one_writer_and_cannot_open_or_commit_database(table, owner):
+    source = f'conn.execute("DELETE FROM {table}")'
+    assert not scan(source, f"deeptutor/learning/{owner}_repository.py")
+    assert not scan(source, "deeptutor/learning/db.py")
+    assert f"writer:{table}" in {
+        item.rule for item in scan(source, "deeptutor/learning/teaching_repository.py")
+    }
+    assert {
+        item.rule
+        for item in scan(
+            'import sqlite3\nsqlite3.connect("mastery.sqlite3")\nconn.commit()',
+            f"deeptutor/learning/{owner}_repository.py",
+        )
+    } >= {"physical-open", "repository-lifecycle"}
+
+
+@pytest.mark.parametrize(
     "table",
     [
         "learning_traits",

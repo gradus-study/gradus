@@ -14,13 +14,14 @@ from .sqlite_reader import SQLiteSessionReader
 class AccountSessionReaderFactory:
     """Capture account authorization; workspace IDs still resolve through its catalog."""
 
-    def __init__(self, account=None):
+    def __init__(self, account=None, *, source_verification=False):
         from deeptutor.access.account import capture_user_context
         from deeptutor.multi_user.paths import get_account_path_service
 
         self._user_context = capture_user_context()
         self._account = account or get_account_path_service()
         self._injected_account = account is not None
+        self._source_verification = source_verification
 
     @contextmanager
     def _scope(self, workspace):
@@ -50,7 +51,9 @@ class AccountSessionReaderFactory:
                 WorkspacePathService(self._account, workspace)
                 if workspace.workspace_id else self._account
             )
-            return SQLiteSessionReader(paths.get_chat_history_db())
+            return SQLiteSessionReader(
+                paths.get_chat_history_db(), source_verification=self._source_verification
+            )
 
     def sync_reader(self, workspace_id):
         workspace = self._resolve(workspace_id)

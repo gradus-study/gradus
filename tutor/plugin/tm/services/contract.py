@@ -29,7 +29,7 @@ class ContractBuilder:
     def attach_node_mode(
         contract: Dict[str, Any], metadata: Any, *, focus_point: Optional[Dict[str, Any]] = None
     ) -> Optional[str]:
-        """Resume at the snapshot's current point; snapshot v3 carries no outline node mode.
+        """Resume at the snapshot's current point; snapshot v4 carries no outline node mode.
 
         A turn with neither anchor nor topic whose text only asks to go on ("继续学习<课程>", "接着学") resumes at
         the snapshot's ``current`` point: ``contract["topic"]`` becomes the current point's name and

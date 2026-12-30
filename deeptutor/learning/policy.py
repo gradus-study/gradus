@@ -85,7 +85,7 @@ def gate_threshold(kp_type: KnowledgeType, theta: float | None = None) -> float:
 def is_assessed_mastered(progress: LearningProgress, kp: KnowledgePoint) -> bool:
     """Whether ``kp`` clears its mastery gate.
 
-    Any objective with an Elo rating is gated by θ ≥ 1400 (tier 掌握). An
+    Any objective with an Elo rating is gated by θ ≥ 1400. An
     objective without one keeps the old accuracy gate for MEMORY / PROCEDURE.
     CONCEPT / DESIGN are gated by θ only: a qualitative assessment is feedback
     and never grants mastery, so without a θ they are not mastered.

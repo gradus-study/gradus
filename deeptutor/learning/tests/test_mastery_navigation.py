@@ -261,6 +261,32 @@ async def test_mastery_sessions_lists_the_conversations_on_one_topic(store, sess
 
 
 @pytest.mark.asyncio
+async def test_missing_session_database_preserves_navigation_empty_results(store, session_store):
+    _create_topic()
+    session = await session_store.create_session(title="Synthetic navigation")
+    store.bind_session("stats_101", session["id"])
+    assert len(await navigation.topic_sessions("stats_101")) == 1
+    path = session_store.db_path
+    saved = path.with_suffix(".temporarily-offline")
+    path.rename(saved)
+    try:
+        assert await navigation.topic_sessions("stats_101") == []
+        listed = await MasterySessionsTool().execute(path_id="stats_101")
+        assert listed.success and _payload(listed)["sessions"] == []
+        opened = await MasteryOpenSessionTool().execute(
+            path_id="stats_101", session_id=session["id"]
+        )
+        assert not opened.success and "no conversation" in opened.content
+        assert not path.exists()
+    finally:
+        saved.rename(path)
+    assert len(await navigation.topic_sessions("stats_101")) == 1
+    assert (
+        await MasteryOpenSessionTool().execute(path_id="stats_101", session_id=session["id"])
+    ).success
+
+
+@pytest.mark.asyncio
 async def test_mastery_sessions_rejects_a_topic_that_does_not_exist(store):
     result = await MasterySessionsTool().execute(path_id="nope")
 

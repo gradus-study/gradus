@@ -256,6 +256,11 @@ class TurnFocusProjection:
                 session_id=session_id,
                 turn_id="",
             )
+        from deeptutor.learning.record_cleanup import RecordCleanup
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        TurnRecordRepository(conn).revoke_turns(user_id=user, session_id=session_id, turn_ids=turns)
+        RecordCleanup(conn).prune_sources(user_id=user)
         return sorted(paths)
 
 

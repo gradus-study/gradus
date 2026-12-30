@@ -531,6 +531,8 @@ source_modules = [
     "deeptutor.capabilities.academic",
     "deeptutor.adapters.tm_service.snapshot",
     "deeptutor.adapters.tm_service.capability",
+    "deeptutor.adapters.tm_service.learner_record",
+    "deeptutor.adapters.tm_service.learner_record_detail",
     "deeptutor.services.persona",
 ]
 excluded_sources = [
@@ -591,6 +593,8 @@ forbidden_modules = [
     "deeptutor.capabilities.academic",
     "deeptutor.adapters.tm_service.snapshot",
     "deeptutor.adapters.tm_service.capability",
+    "deeptutor.adapters.tm_service.learner_record",
+    "deeptutor.adapters.tm_service.learner_record_detail",
     "deeptutor.services.persona",
 ]
 excluded_targets = [
@@ -691,6 +695,8 @@ academic_modules = [
     "deeptutor.capabilities.academic",
     "deeptutor.adapters.tm_service.snapshot",
     "deeptutor.adapters.tm_service.capability",
+    "deeptutor.adapters.tm_service.learner_record",
+    "deeptutor.adapters.tm_service.learner_record_detail",
     "deeptutor.api.routers.courses", "deeptutor.api.routers.mastery_path",
     "deeptutor.api.routers.course_map", "deeptutor.api.routers.dashboard",
     "deeptutor.services.persona",

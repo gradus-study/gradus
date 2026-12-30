@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from functools import partial
 from itertools import count
 import json
+from pathlib import Path
 import sqlite3
 from types import SimpleNamespace
 from uuid import UUID
@@ -19,14 +20,27 @@ from deeptutor.learning.learning_ingest import IngestRequest
 from deeptutor.learning.models import KnowledgePoint, LearningModule
 from deeptutor.learning.session_cleanup import AcademicSessionCleanup
 from deeptutor.learning.storage import LearningStore
-from deeptutor.learning.trait_store import TraitPendingTurns, TraitStore
+from deeptutor.learning.trait_store import (
+    CounterexampleInput,
+    TraitInput,
+    TraitPendingTurns,
+    TraitStore,
+    TraitSummaryBatch,
+)
+from deeptutor.learning.trait_summary import TraitSummarizer
 from deeptutor.learning.trait_summary_jobs import TraitSummaryJobs
 from deeptutor.learning.turn_operations import AcademicTurnService
+from deeptutor.multi_user.paths import get_account_path_service
 from deeptutor.services.model_selection.tasks import TaskKind
 from deeptutor.services.session.events import SessionEvent
 from deeptutor.services.session.ports import adapt_session_store
+from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.session.turn_changes import TurnChangeLifecycle
+from deeptutor.services.session.turn_changes import (
+    TranscriptMutation,
+    TurnChangeLifecycle,
+    voided_event,
+)
 
 
 @pytest.fixture
@@ -55,7 +69,9 @@ def summary_turns(explicit_account, tmp_path, monkeypatch):
             f"deeptutor.services.session.{module}.uuid",
             SimpleNamespace(uuid4=lambda: UUID(int=next(identifiers))),
         )
-    sessions = SQLiteSessionStore(tmp_path / "sessions.sqlite3", session_scope=store.scope)
+    sessions = SQLiteSessionStore(
+        get_account_path_service().get_chat_history_db(), session_scope=store.scope
+    )
     sessions.deletions._clock = lambda: clock.value
     sessions.turn_voids._clock = lambda: clock.value
     sessions.deletions.registry.subscribe(
@@ -438,7 +454,6 @@ def summary_model(summary_turns, monkeypatch):
     world = summary_turns
     reader = adapt_session_store(world.sessions).reader
     monkeypatch.setattr("deeptutor.learning.earlier_turns.session_reader", lambda: reader)
-    monkeypatch.setattr(module, "session_reader", lambda: reader)
     monkeypatch.setattr("deeptutor.learning.trait_summary_jobs.TraitSummaryJobs", TraitSummaryJobs)
     identifiers = count(1000)
     monkeypatch.setattr("deeptutor.learning.trait_store.uuid4", lambda: UUID(int=next(identifiers)))
@@ -736,6 +751,271 @@ async def test_real_tenth_turn_saves_weak_trait_with_verified_source_and_clean_p
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["recycle", "rewrite", "revoke"])
+async def test_source_changed_during_model_response_cannot_support_trait(summary_model, change):
+    world = summary_model
+
+    async def respond():
+        if change == "recycle":
+            with world.sessions._connect() as conn:
+                conn.execute("UPDATE sessions SET deleted_at=999 WHERE id='session-a'")
+        elif change == "rewrite":
+            with world.sessions._connect() as conn:
+                conn.execute(
+                    "UPDATE messages SET content='Changed synthetic question' WHERE id=?",
+                    (world.messages["turn-1"],),
+                )
+        else:
+            from deeptutor.learning.teaching_repository import TeachingRepository
+
+            with world.store._db.transaction() as conn:
+                TeachingRepository(conn).revoke_points(
+                    user_id=world.store.scope.user_id,
+                    workspace_id=world.store.scope.workspace_id,
+                    session_id="session-a",
+                    turn_ids=["turn-1"],
+                    now=999,
+                )
+        return summary_answer(summary_trait())
+
+    await ten_turn_summary(world, respond)
+    assert "<student>编的计数问题</student>" in world.calls[0]["messages"][1]["content"]
+    assert stored_traits(world) == []
+    assert [row["status"] for row in world.rows()] == ["done"] * 10
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["batch", "opened"])
+@pytest.mark.parametrize("change", ["recycle", "rewrite"])
+async def test_invalid_source_discards_all_actions_including_alternative(
+    summary_model, source, change
+):
+    world = summary_model
+    await ten_turn_summary(world, summary_answer(summary_trait()))
+    before = stored_traits(world)
+    world.send("session-b")
+    await world.drain()
+
+    async def respond():
+        session, turn = ("session-b", "turn-11") if source == "batch" else ("session-a", "turn-1")
+        with world.sessions._connect() as conn:
+            if change == "recycle":
+                conn.execute("UPDATE sessions SET deleted_at=999 WHERE id=?", (session,))
+            else:
+                conn.execute(
+                    "UPDATE messages SET content='Changed synthetic source' WHERE id=?",
+                    (world.messages[turn],),
+                )
+        return summary_answer(
+            summary_trait(summary_evidence("session-b", "turn-11"), statement="A new proposal"),
+            confirmed_alternatives=[dict(trait_id=before[0]["id"], alternative_index=0)],
+        )
+
+    if source == "opened":
+        world.script.append([("session-a", "turn-1")])
+    world.script.append(respond)
+    world.send("session-c")
+    await world.drain()
+    assert stored_traits(world) == before
+    assert world.traits.summary_context(record_limit=80)["removals"] == []
+    assert world.rows()[10]["status"] == "done"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["recycle", "replace_answer", "edited_quote"])
+async def test_initial_prompt_omits_stale_trait_quote_and_learner_said_index(summary_model, change):
+    world = summary_model
+    private = "SYNTHETIC-STALE-SOURCE-QUOTE"
+    world.script.append(
+        summary_answer(summary_trait(summary_evidence(turn="turn-10", learner_quote=private)))
+    )
+    for index in range(10):
+        world.send()
+        if index == 9:
+            with world.sessions._connect() as conn:
+                conn.execute(
+                    "UPDATE messages SET content=? WHERE id=?",
+                    (private, world.messages["turn-10"]),
+                )
+            with world.store._db.transaction() as conn:
+                conn.execute(
+                    "UPDATE point_learning_records SET taught=?,learner_said=? "
+                    "WHERE session_id='session-a' AND turn_id='turn-10'",
+                    ("逐个比较编的集合" if change == "edited_quote" else private, private),
+                )
+        await world.drain()
+    assert private in world.calls[0]["messages"][1]["content"]
+    assert stored_traits(world)[0]["evidence"][0]["learner_quote"] == private
+    if change == "recycle":
+        with world.sessions._connect() as conn:
+            conn.execute("UPDATE sessions SET deleted_at=999 WHERE id='session-a'")
+    elif change == "edited_quote":
+        with world.sessions._connect() as conn:
+            conn.execute(
+                "UPDATE messages SET content='Changed synthetic source' WHERE id=?",
+                (world.messages["turn-10"],),
+            )
+    else:
+        answer = (await world.sessions.get_messages("session-a"))[-1]
+        await world.sessions.begin_turn("session-a", "tm_mastery", turn_id="replacement")
+        event = voided_event(
+            world.store.scope,
+            "session-a",
+            turn_ids=("turn-10",),
+            message_ids=(str(answer["id"]),),
+            replacement_turn_id="replacement",
+        )
+        world.sessions.apply_turn_void(
+            event,
+            TranscriptMutation(
+                "replace_answer",
+                str(answer["id"]),
+                (str(answer["id"]),),
+                str(world.messages["turn-10"]),
+            ),
+        )
+        assert world.sessions._get_turn_sync("turn-10")["status"] == "completed"
+    world.script.append(summary_answer())
+    for _ in range(10):
+        world.send("session-b")
+        await world.drain()
+    prompt = world.calls[-1]["messages"][1]["content"]
+    assert private not in prompt
+    if change == "edited_quote":
+        assert "<turn_id>turn-10</turn_id>" in prompt
+    else:
+        assert "<turn_id>turn-10</turn_id>" not in prompt
+    assert prompt.split("<existing_traits>", 1)[1].split("</existing_traits>", 1)[0].strip() == ""
+    # No academic cleanup has run: filtering must happen at the read boundary.
+    assert stored_traits(world)[0]["evidence"][0]["learner_quote"] == private
+
+
+@contextmanager
+def unavailable_session_database(sessions, *, missing_file=False):
+    """Produce a real, immediate owner I/O failure without replacing its reader."""
+    path = Path(sessions.db_path)
+    saved = path.with_suffix(".temporarily-offline")
+    path.rename(saved)
+    if not missing_file:
+        path.mkdir()
+    try:
+        assert path.exists() is not missing_file
+        yield
+        assert path.exists() is not missing_file
+    finally:
+        if not missing_file:
+            path.rmdir()
+        saved.rename(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["initial", "after_model"])
+@pytest.mark.parametrize("missing_file", [False, True], ids=["io_error", "missing_file"])
+async def test_temporary_batch_source_failure_stays_pending_and_retries(
+    summary_model, phase, missing_file
+):
+    world = summary_model
+    for _ in range(9):
+        world.send()
+        await world.drain()
+    world.send()
+    outage = unavailable_session_database(world.sessions, missing_file=missing_file)
+
+    async def respond():
+        outage.__enter__()
+        return summary_answer(summary_trait())
+
+    if phase == "after_model":
+        world.script.append(respond)
+    else:
+        outage.__enter__()
+    try:
+        await world.drain()
+    finally:
+        outage.__exit__(None, None, None)
+    assert [(row["status"], row["failures"]) for row in world.rows()] == [("pending", 1)] * 10
+    assert stored_traits(world) == []
+    assert len(world.calls) == (0 if phase == "initial" else 1)
+    world.script.append(summary_answer(summary_trait()))
+    await TraitSummaryJobs(world.store._db).drain(world.store.scope.user_id, "session-a")
+    assert [(row["status"], row["failures"]) for row in world.rows()] == [("done", 1)] * 10
+    assert stored_traits(world)[0]["evidence"][0]["turn_ids"] == ["turn-1"]
+
+
+@pytest.mark.asyncio
+async def test_cold_cache_missing_session_file_keeps_batch_pending_without_creating_file(
+    summary_model, monkeypatch
+):
+    from deeptutor.services.session.sqlite_store import _instances
+
+    world = summary_model
+    for _ in range(9):
+        world.send()
+        await world.drain()
+    world.send()
+    path = Path(world.sessions.db_path)
+    for key, store in list(_instances.items()):
+        if Path(store.db_path) == path:
+            monkeypatch.delitem(_instances, key)
+    cached = set(_instances)
+    with unavailable_session_database(world.sessions, missing_file=True):
+        await world.drain()
+        assert not path.exists()
+        assert set(_instances) == cached
+    assert [(row["status"], row["failures"]) for row in world.rows()] == [("pending", 1)] * 10
+    assert stored_traits(world) == []
+    assert world.calls == []
+    world.script.append(summary_answer(summary_trait()))
+    await TraitSummaryJobs(world.store._db).drain(world.store.scope.user_id, "session-a")
+    assert [(row["status"], row["failures"]) for row in world.rows()] == [("done", 1)] * 10
+    assert stored_traits(world)[0]["evidence"][0]["turn_ids"] == ["turn-1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["initial", "after_model"])
+@pytest.mark.parametrize("method", ["get_messages_for_context", "get_messages", "get_turn"])
+async def test_session_file_disappears_during_source_read_remains_retryable(
+    summary_model, monkeypatch, phase, method
+):
+    world = summary_model
+    for _ in range(9):
+        world.send()
+        await world.drain()
+    world.send()
+    original = getattr(SQLiteSessionReader, method)
+    outage = unavailable_session_database(world.sessions, missing_file=True)
+    state = {"armed": phase == "initial", "entered": False}
+
+    def read(reader, *args, **kwargs):
+        if state["armed"] and not state["entered"]:
+            state["entered"] = True
+            outage.__enter__()
+        return original(reader, *args, **kwargs)
+
+    monkeypatch.setattr(SQLiteSessionReader, method, read)
+
+    async def respond():
+        state["armed"] = True
+        return summary_answer(summary_trait())
+
+    if phase == "after_model":
+        world.script.append(respond)
+    try:
+        await world.drain()
+        assert state["entered"]
+        assert [(row["status"], row["failures"]) for row in world.rows()] == [("pending", 1)] * 10
+        assert stored_traits(world) == []
+        assert len(world.calls) == (0 if phase == "initial" else 1)
+    finally:
+        if state["entered"]:
+            outage.__exit__(None, None, None)
+    world.script.append(summary_answer(summary_trait()))
+    await TraitSummaryJobs(world.store._db).drain(world.store.scope.user_id, "session-a")
+    assert [(row["status"], row["failures"]) for row in world.rows()] == [("done", 1)] * 10
+    assert stored_traits(world)[0]["evidence"][0]["turn_ids"] == ["turn-1"]
+
+
+@pytest.mark.asyncio
 async def test_two_conversations_support_confirmed_trait_only_after_index_turn_is_opened(
     summary_model,
 ):
@@ -876,6 +1156,288 @@ async def test_counterexamples_require_two_independent_conversations(summary_mod
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("regenerated", [False, True])
+async def test_counterexample_write_counts_only_verified_old_sources(summary_model, regenerated):
+    world = summary_model
+    await ten_turn_summary(world, summary_answer(summary_trait()))
+    trait_id = stored_traits(world)[0]["id"]
+    world.send("session-b")
+    await world.drain()
+    world.script.append(
+        summary_answer(
+            counterexamples=[
+                dict(trait_id=trait_id, evidence=[summary_evidence("session-b", "turn-11")])
+            ]
+        )
+    )
+    world.send("session-c")
+    await world.drain()
+    if regenerated:
+        answer = (await world.sessions.get_messages("session-b"))[-1]
+        await world.sessions.begin_turn("session-b", "tm_mastery", turn_id="replacement")
+        world.sessions.apply_turn_void(
+            voided_event(
+                world.store.scope,
+                "session-b",
+                turn_ids=("turn-11",),
+                message_ids=(str(answer["id"]),),
+                replacement_turn_id="replacement",
+            ),
+            TranscriptMutation(
+                "replace_answer",
+                str(answer["id"]),
+                (str(answer["id"]),),
+                str(world.messages["turn-11"]),
+            ),
+        )
+        assert world.sessions._get_turn_sync("turn-11")["status"] == "completed"
+        # The owner mutation has not delivered academic cleanup.
+        assert len(world.traits.read(trait_id)["evidence"]) == 2
+    world.script.append(
+        summary_answer(
+            counterexamples=[
+                dict(trait_id=trait_id, evidence=[summary_evidence("session-c", "turn-12")])
+            ]
+        )
+    )
+    world.send("session-d")
+    await world.drain()
+    trait = world.traits.read(trait_id)
+    removals = world.traits.summary_context(record_limit=80)["removals"]
+    if regenerated:
+        assert trait is not None
+        assert trait["confidence"] == "weak"
+        assert len(trait["evidence"]) == 3
+        assert removals == []
+        prompt = world.calls[-1]["messages"][1]["content"]
+        assert "turn-11" not in prompt
+    else:
+        assert trait is None
+        assert [row["reason"] for row in removals] == ["counterexamples"]
+
+
+@pytest.mark.asyncio
+async def test_alternative_removal_does_not_blacklist_regenerated_support(summary_model):
+    world = summary_model
+    await ten_turn_summary(world, summary_answer(summary_trait()))
+    trait_id = stored_traits(world)[0]["id"]
+    world.send("session-b")
+    await world.drain()
+    world.script.append(
+        summary_answer(
+            supporting_evidence=[
+                dict(
+                    trait_id=trait_id,
+                    evidence=[summary_evidence("session-b", "turn-11", role="support_worked")],
+                )
+            ]
+        )
+    )
+    world.send("session-c")
+    await world.drain()
+    assert world.traits.read(trait_id)["confidence"] == "confirmed"
+    answer = (await world.sessions.get_messages("session-b"))[-1]
+    await world.sessions.begin_turn("session-b", "tm_mastery", turn_id="replacement")
+    world.sessions.apply_turn_void(
+        voided_event(
+            world.store.scope,
+            "session-b",
+            turn_ids=("turn-11",),
+            message_ids=(str(answer["id"]),),
+            replacement_turn_id="replacement",
+        ),
+        TranscriptMutation(
+            "replace_answer",
+            str(answer["id"]),
+            (str(answer["id"]),),
+            str(world.messages["turn-11"]),
+        ),
+    )
+    assert world.sessions._get_turn_sync("turn-11")["status"] == "completed"
+    assert len(world.traits.read(trait_id)["evidence"]) == 2
+    world.script.append(
+        summary_answer(confirmed_alternatives=[dict(trait_id=trait_id, alternative_index=0)])
+    )
+    world.send("session-d")
+    await world.drain()
+    assert world.traits.read(trait_id) is None
+    with world.store._database.connect() as conn:
+        assert [
+            tuple(row)
+            for row in conn.execute(
+                "SELECT session_id,role FROM learning_trait_removal_sessions ORDER BY session_id"
+            )
+        ] == [("session-a", "support")]
+    # A new, live source in B is new support, not part of the removed trait's blacklist.
+    world.sessions._transition_turn_sync("replacement", "failed")
+    world.script.append(summary_answer())
+    world.send("session-b")
+    await world.drain()
+    world.script.append(summary_answer(summary_trait(summary_evidence("session-b", "turn-14"))))
+    world.send("session-e")
+    await world.drain()
+    assert len(stored_traits(world)) == 1
+    assert stored_traits(world)[0]["evidence"][0]["turn_ids"] == ["turn-14"]
+
+
+@pytest.mark.asyncio
+async def test_same_summary_narrowing_then_overturn_records_only_unexcluded_counterexamples(
+    summary_model,
+):
+    world = summary_model
+    await ten_turn_summary(world, summary_answer(summary_trait()))
+    trait_id = stored_traits(world)[0]["id"]
+    for session in ("narrowed-a", "counter-b", "counter-c", "session-d"):
+        world.send(session)
+    world.script.extend(
+        [
+            [("narrowed-a", "turn-11"), ("counter-b", "turn-12"), ("counter-c", "turn-13")],
+            summary_answer(
+                counterexamples=[
+                    dict(
+                        trait_id=trait_id,
+                        evidence=[summary_evidence("narrowed-a", "turn-11")],
+                        clue="Only large synthetic collections",
+                        narrowed_situation="Only small synthetic collections",
+                    ),
+                    dict(trait_id=trait_id, evidence=[summary_evidence("counter-b", "turn-12")]),
+                    dict(trait_id=trait_id, evidence=[summary_evidence("counter-c", "turn-13")]),
+                ]
+            ),
+        ]
+    )
+    summarizer = TraitSummarizer(world.store._database, user_id=world.store.scope.user_id)
+    assert await summarizer.summarize(
+        TraitSummaryBatch(
+            "session-d",
+            ({"turn_id": "turn-14", "turn_at": 114},),
+        )
+    )
+    assert world.traits.read(trait_id) is None
+    assert (
+        world.traits.summary_context(record_limit=80)["removals"][0]["reason"] == "counterexamples"
+    )
+    with world.store._database.connect() as conn:
+        assert [
+            tuple(row)
+            for row in conn.execute(
+                "SELECT session_id,role FROM learning_trait_removal_sessions ORDER BY session_id"
+            )
+        ] == [
+            ("counter-b", "counterexample"),
+            ("counter-c", "counterexample"),
+            ("session-a", "support"),
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stale", "expected"), [("support", "weak"), ("counterexample", "confirmed")]
+)
+async def test_prompt_confidence_uses_only_live_evidence(summary_model, stale, expected):
+    world = summary_model
+    for session in ("session-a", "session-b", "session-c", "session-d"):
+        world.send(session)
+    support = [
+        summary_evidence("session-a", "turn-1"),
+        summary_evidence("session-b", "turn-2", role="support_worked"),
+    ]
+    trait = world.traits.create(
+        TraitInput.model_validate(
+            summary_trait(
+                *[{**row, "source": "conversation", "occurred_at": 100} for row in support]
+            )
+        ),
+        now=100,
+    )
+    if stale == "counterexample":
+        world.traits.submit_counterexample(
+            trait["id"],
+            [
+                CounterexampleInput.model_validate(
+                    {
+                        **summary_evidence("session-c", "turn-3", role="counterexample"),
+                        "source": "conversation",
+                        "occurred_at": 101,
+                    }
+                )
+            ],
+            now=101,
+        )
+    before = world.traits.read(trait["id"])["confidence"]
+    assert before == ("confirmed" if stale == "support" else "weak")
+    with world.sessions._connect() as conn:
+        conn.execute(
+            "UPDATE sessions SET deleted_at=999 WHERE id=?",
+            ("session-b" if stale == "support" else "session-c",),
+        )
+    world.script.append(summary_answer())
+    summarizer = TraitSummarizer(world.store._database, user_id=world.store.scope.user_id)
+    assert await summarizer.summarize(
+        TraitSummaryBatch(
+            "session-d",
+            ({"turn_id": "turn-4", "turn_at": 104},),
+        )
+    )
+    prompt = world.calls[-1]["messages"][1]["content"]
+    assert f"<confidence>{expected}</confidence>" in prompt
+    assert world.traits.read(trait["id"])["confidence"] == before
+
+
+@pytest.mark.asyncio
+async def test_post_model_verification_reads_each_session_once_and_is_fresh(
+    summary_model, monkeypatch
+):
+    world = summary_model
+    reads = []
+    original = SQLiteSessionReader.get_messages_for_context
+
+    def counted(reader, session_id, **kwargs):
+        reads.append(session_id)
+        return original(reader, session_id, **kwargs)
+
+    monkeypatch.setattr(SQLiteSessionReader, "get_messages_for_context", counted)
+
+    async def first_answer():
+        assert reads == ["session-a"]
+        reads.clear()
+        world.script.append(after_tools)
+        return [("session-a", "turn-1"), ("session-a", "turn-2")]
+
+    async def after_tools():
+        assert reads == ["session-a", "session-a"]
+        reads.clear()
+        return summary_answer(summary_trait())
+
+    await ten_turn_summary(world, first_answer)
+    assert reads == ["session-a"]
+    assert len(stored_traits(world)) == 1
+
+    async def second_answer():
+        reads.clear()
+        # This batch source was already read before the model call.
+        with world.sessions._connect() as conn:
+            conn.execute(
+                "UPDATE messages SET content='Changed synthetic source' WHERE id=?",
+                (world.messages["turn-20"],),
+            )
+        return summary_answer(
+            confirmed_alternatives=[
+                dict(trait_id=stored_traits(world)[0]["id"], alternative_index=0)
+            ]
+        )
+
+    world.script.append(second_answer)
+    for _ in range(10):
+        world.send("session-b")
+        await world.drain()
+    assert reads.count("session-b") == 1
+    assert reads.count("session-a") == 1
+    assert len(stored_traits(world)) == 1
+    assert world.traits.summary_context(record_limit=80)["removals"] == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "output", ["not JSON", "[]", '{"new_traits": []}', RuntimeError("offline")]
 )
@@ -948,7 +1510,7 @@ async def test_index_is_bounded_by_turns_and_sorted_oldest_first(summary_model, 
 
 
 @pytest.mark.asyncio
-async def test_missing_original_is_skipped_but_its_pending_row_is_completed(summary_model):
+async def test_missing_batch_source_discards_batch_without_a_model_call(summary_model):
     world = summary_model
     world.send()
     await world.drain()
@@ -964,13 +1526,8 @@ async def test_missing_original_is_skipped_but_its_pending_row_is_completed(summ
         world.send()
         await world.drain()
     assert [r["status"] for r in world.rows()] == ["done"] * 10
-    evidence = stored_traits(world)[0]["evidence"]
-    assert len(evidence) == 1
-    assert evidence[0]["turn_ids"] == ["turn-2"]
-    assert evidence[0]["occurred_at"] == 102
-    turns = world.calls[0]["messages"][1]["content"].split("<turns>", 1)[1].split("</turns>", 1)[0]
-    assert "<turn_id>turn-1</turn_id>" not in turns
-    assert turns.count("<turn>") == 9
+    assert stored_traits(world) == []
+    assert world.calls == []
 
 
 @pytest.mark.asyncio

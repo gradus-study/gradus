@@ -107,6 +107,28 @@ def draft(*evidence, **changes):
     )
 
 
+def test_list_traits_returns_all_confidences_across_workspaces_but_not_students(database, store):
+    assert store.list_traits() == []
+    weak = store.create(draft(observation()), now=20)
+    sibling = TraitStore(database, scope=SessionScope("student-a", "workspace-b"))
+    confirmed = sibling.create(
+        draft(observation(), observation("session-b", "support_worked")), now=10
+    )
+    foreign = TraitStore(database, scope=SessionScope("student-b", "workspace-a"))
+    other = foreign.create(draft(observation()), now=5)
+    removed = store.create(draft(observation("removed-session")), now=30)
+    store.confirm_alternative(removed["id"], 0, now=40)
+    # More than five traits must survive: this list is not a summary budget.
+    extra = [store.create(draft(observation()), now=50 + i) for i in range(6)]
+    expected = [confirmed, weak, *extra]
+    assert [row["confidence"] for row in expected[:2]] == ["confirmed", "weak"]
+    assert store.list_traits() == sibling.list_traits() == expected
+    assert foreign.list_traits() == [other]
+    detached = store.list_traits()
+    detached[0]["evidence"].clear()
+    assert store.list_traits() == expected
+
+
 @pytest.mark.parametrize("target", ["missing", "foreign"])
 def test_add_support_rejects_missing_or_foreign_traits_without_writing(store, database, target):
     other = TraitStore(database, scope=SessionScope("student-b", "workspace-b"))
@@ -375,6 +397,78 @@ def test_two_unseparated_counterexample_sessions_overturn_across_submissions(sto
         {"session_id": "support-a", "role": "support"},
         {"session_id": "support-b", "role": "support"},
     ]
+
+
+def test_verified_summary_actions_keep_new_evidence_but_never_count_stale_old_evidence(store):
+    saved = store.create(draft(observation("support-a")), now=40)
+    verified = {row["id"] for row in saved["evidence"]}
+    store.submit_counterexample(saved["id"], [counterexample("stale-counter")], now=41)
+    store.add_support(
+        saved["id"],
+        [TraitEvidenceInput.model_validate(observation("support-b", "support_worked"))],
+        now=42,
+        verified_evidence_ids=verified,
+    )
+    assert store.read(saved["id"])["confidence"] == "confirmed"
+    assert len(verified) == 2
+    assert (
+        store.submit_counterexample(
+            saved["id"],
+            [counterexample("counter-a")],
+            now=43,
+            verified_evidence_ids=verified,
+        )
+        == "downgraded_or_kept"
+    )
+    assert store.read(saved["id"])["confidence"] == "weak"
+    assert removal_rows(store) == []
+    assert len(verified) == 3
+    assert (
+        store.submit_counterexample(
+            saved["id"],
+            [counterexample("counter-b")],
+            now=44,
+            verified_evidence_ids=verified,
+        )
+        == "overturned"
+    )
+    assert store.read(saved["id"]) is None
+    assert removal_rows(store)[0]["sessions"] == [
+        {"session_id": "counter-a", "role": "counterexample"},
+        {"session_id": "counter-b", "role": "counterexample"},
+        {"session_id": "support-a", "role": "support"},
+        {"session_id": "support-b", "role": "support"},
+    ]
+
+
+@pytest.mark.parametrize("action", ["support", "counterexample"])
+def test_failed_summary_write_does_not_publish_uncommitted_verified_ids(store, action):
+    saved = store.create(draft(observation()), now=40)
+    verified = {row["id"] for row in saved["evidence"]}
+    before = set(verified)
+    with store._database.transaction() as conn:
+        conn.execute(
+            """CREATE TRIGGER reject_trait_update BEFORE UPDATE ON learning_traits
+               BEGIN SELECT RAISE(ABORT,'synthetic trait update failure'); END"""
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic trait update failure"):
+        if action == "support":
+            store.add_support(
+                saved["id"],
+                [TraitEvidenceInput.model_validate(observation("support-b", "support_worked"))],
+                now=42,
+                verified_evidence_ids=verified,
+            )
+        else:
+            store.submit_counterexample(
+                saved["id"],
+                [counterexample()],
+                now=42,
+                verified_evidence_ids=verified,
+            )
+    assert verified == before
+    assert store.read(saved["id"]) == saved
+    assert removal_rows(store) == []
 
 
 def test_overturn_blacklists_same_support_but_allows_new_support(store):
