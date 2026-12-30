@@ -20,7 +20,6 @@ it.each([true, false])("asks about a document id and returns presence %s", async
   expect([...url.searchParams]).toEqual([
     ["kb", "user:kb:notes"],
     ["document_id", "doc-synthetic"],
-    ["dt_workspace", ""],
   ]);
 });
 

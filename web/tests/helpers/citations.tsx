@@ -86,7 +86,7 @@ export function mixedSourcesEvent() {
 export const bookTarget: ReaderTabTarget = {
   bookId: encodeReaderBookId(
     "math kb",
-    "doc-synthetic-source",
+    "source.pdf",
     "doc-synthetic-source",
   ),
   pageId: "12",

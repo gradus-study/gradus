@@ -56,7 +56,7 @@ const ROW = {
 function open(mode: ReaderViewMode = 'reflow', compact = false) {
   return render(
     <ReaderScreen
-      bookId={encodeReaderBookId('my-files', 'notes.pdf')}
+      bookId={encodeReaderBookId('my-files', 'notes.pdf', 'doc-notes-1')}
       dataSource={new ExistingApiReaderDataSource()}
       initialPageId="7"
       userId="learner"
@@ -126,7 +126,7 @@ describe('a book that is no longer there', () => {
   readerTest('notices a file deleted since the book was last opened', async () => {
     server = { rows: [ROW], file: 206, pages: 200 }
     const source = new ExistingApiReaderDataSource()
-    const id = encodeReaderBookId('my-files', 'notes.pdf')
+    const id = encodeReaderBookId('my-files', 'notes.pdf', 'doc-notes-1')
     expect((await source.getBook(id)).unavailable).toBeUndefined()
     server = { rows: [ROW], file: 404, pages: 422 }
     expect((await source.getBook(id)).unavailable).toBe('deleted')

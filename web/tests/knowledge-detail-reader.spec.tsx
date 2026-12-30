@@ -70,6 +70,7 @@ describe("KnowledgeBookDetail", () => {
               kb_id: "user:kb:我的资料",
               kb_name: "我的资料",
               kb_source: "user",
+              document_id: "doc-wrong-answers",
               path: "题库/错题.pdf",
               file_name: "错题.pdf",
               title: "错题精讲",
@@ -94,10 +95,13 @@ describe("KnowledgeBookDetail", () => {
       const library = catalog.libraries[0];
       const permissions = new LibraryPermissions(library, false);
       const bookId = permissions.readerBookId(book);
-      expect(bookId).toBe(encodeReaderBookId("我的资料", "题库/错题.pdf"));
+      expect(bookId).toBe(
+        encodeReaderBookId("我的资料", "题库/错题.pdf", "doc-wrong-answers"),
+      );
       expect(decodeReaderBookId(bookId!)).toEqual({
         kbName: "我的资料",
         documentKey: "题库/错题.pdf",
+        documentId: "doc-wrong-answers",
       });
       const href = readerPageRoute(bookId!);
       expect(href).toContain(encodeURIComponent(bookId!));

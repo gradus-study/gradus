@@ -24,11 +24,13 @@ vi.mock('next/navigation', () => ({
 
 const categories = [{ id: 'learning', label: 'My learning', icon: MessageCircle, href: '/learning' }]
 const BOOK_SEARCH_DELAY = 250
+const LINEAR_DOCUMENT_ID = 'doc-linear-algebra'
 const LINEAR = rawBook({
   title: 'Linear Algebra',
   authors: ['Gilbert Strang'],
   kb_name: 'Textbooks',
   path: 'books/linear.pdf',
+  document_id: LINEAR_DOCUMENT_ID,
 })
 
 function session(id: string, title: string): SessionSummary {
@@ -143,7 +145,7 @@ it('finds a book by title and opens its reader route', async () => {
 
   expect(close.onClose).toHaveBeenCalledTimes(1)
   expect(nav.push).toHaveBeenCalledWith(
-    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf')}`,
+    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf', LINEAR_DOCUMENT_ID)}`,
   )
 })
 
@@ -280,7 +282,7 @@ it('keeps the active row by identity when the Books group arrives above it', asy
   fireEvent.keyDown(input, { key: 'Enter' })
   expect(nav.push).toHaveBeenCalledWith('/chat/s2')
   expect(nav.push).not.toHaveBeenCalledWith(
-    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf')}`,
+    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf', LINEAR_DOCUMENT_ID)}`,
   )
 })
 

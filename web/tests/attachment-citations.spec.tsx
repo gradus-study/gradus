@@ -101,7 +101,7 @@ function row(filename = "指导书.pdf", attachment?: Record<string, unknown>) {
     n: 1,
     type: "rag",
     title: filename,
-    document_key: "attachment:5c5c82a0",
+    document_id: "attachment:5c5c82a0",
     page: 3,
     chunk_id: "attachment:5c5c82a0:2:0",
     attachment: attachment ?? {
@@ -406,9 +406,8 @@ describe("the reader showing a sent file", () => {
     n: 1,
     type: "rag",
     kb_name: "account:kb:我的资料",
-    document_key: "第一章/培训.pptx",
+    file_name: "第一章/培训.pptx",
     document_id: "doc-training-pptx",
-    file_name: "培训.pptx",
     page: 3,
   };
 
@@ -484,7 +483,7 @@ describe("the reader showing a sent file", () => {
       url.pathname === "/api/file-preview/pdf"
         ? new Response("", { status: 413 })
         : new Response("x", { status: 206 });
-    openReader(targetOf({ ...lecture, document_key: "大/培训.pptx" }));
+    openReader(targetOf({ ...lecture, file_name: "大/培训.pptx" }));
     expect(
       await screen.findByText("文件太大，不能在这里预览。请下载后查看。"),
     ).toBeInTheDocument();
@@ -502,7 +501,7 @@ describe("the reader showing a sent file", () => {
       url.pathname === "/api/file-preview/pdf"
         ? (converting as unknown as Response)
         : new Response("x", { status: 206 });
-    openReader(targetOf({ ...lecture, document_key: "慢/培训.pptx" }));
+    openReader(targetOf({ ...lecture, file_name: "慢/培训.pptx" }));
     expect(screen.getByRole("heading", { name: "培训.pptx" })).toBeInTheDocument();
     expect(screen.getByRole("textbox")).toHaveValue("");
     expect(screen.queryByText(/第 0 页/)).toBeNull();

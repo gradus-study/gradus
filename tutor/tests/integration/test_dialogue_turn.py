@@ -1513,7 +1513,7 @@ def test_files_of_one_name_in_two_libraries_open_their_own_original(service_file
     turn = _turn(service_files, script, valves=_dialogue(),
                  chunks=lambda body: [book, own] if body["query"] == "一" else [own, book])
     (event,) = [e for e in turn.events if e["type"] == "sources"]
-    assert [(row["n"], row["kb_name"], row["document_key"], row["page"]) for row in event["data"]["sources"]] == [
+    assert [(row["n"], row["kb_name"], row["document_id"], row["page"]) for row in event["data"]["sources"]] == [
         (1, "textbooks", "signals-document-id", book["page"]),
         (2, "account:kb:notes", "own-signals-document-id", book["page"])]
     listed = turn.text.split(":::references[")[1]
@@ -1770,7 +1770,7 @@ def test_a_book_figure_goes_from_the_search_to_the_reply(service_files) -> None:
     )
     assert turn.text.count("::ref[") == 1
     (sources,) = [e["data"]["sources"] for e in turn.events if e["type"] == "sources"]
-    assert [(row["n"], row["document_key"], row["page"], row["kb_name"]) for row in sources] == [
+    assert [(row["n"], row["document_id"], row["page"], row["kb_name"]) for row in sources] == [
         (1, DOC, 15, "admin:kb:synth")
     ]
     assert sources[0]["chunk_ids"] == ["alg-2"]
@@ -2284,7 +2284,7 @@ def test_a_citation_of_the_students_file_names_the_file_and_its_page(service_fil
     book, sent = event["data"]["sources"]
     assert book["kb_name"] == "kb-nt"
     # The app finds the file by its key and opens it at the page; a library name would point to a book.
-    assert sent == {"n": 2, "type": "rag", "title": sent["title"], "document_key": "attachment-document-id", "page": 12,
+    assert sent == {"n": 2, "type": "rag", "title": sent["title"], "document_id": "attachment-document-id", "page": 12,
                     "chunk_id": "attachment:f:11:0", "chunk_ids": ["attachment:f:11:0"]}
     assert "（你发的文件）" in turn.text and "（知识库）" not in turn.text
 
