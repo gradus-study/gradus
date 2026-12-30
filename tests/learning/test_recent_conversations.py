@@ -14,8 +14,7 @@ from deeptutor.learning.recent_conversations import read_recent_conversations
 from deeptutor.learning.storage import LearningStore
 from deeptutor.multi_user.paths import user_context
 from deeptutor.services.session.sqlite_store import get_sqlite_session_store
-from deeptutor.services.workspace import get_content_workspace_service
-from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
+from deeptutor.services.workspace.context import workspace_context
 
 
 def seed_conversation(sessions, session_id, *, title=None, at=0, deleted_at=None, turns=1):
@@ -31,25 +30,20 @@ def seed_conversation(sessions, session_id, *, title=None, at=0, deleted_at=None
 
 
 @pytest.mark.asyncio
-async def test_recent_pages_fill_five_exclude_current_trash_and_foreign_scopes(make_user):
+async def test_recent_pages_fill_five_exclude_current_trash_and_foreign_accounts(make_user):
     student = make_user("index-a")
     foreign = make_user("index-b")
     at = datetime(2026, 5, 6, 0, 30, tzinfo=UTC).timestamp()
-    with user_context(foreign):
+    with user_context(foreign), workspace_context():
         courses = CourseStore(LearningStore())
-        courses.create_course(
-            canonical_name="Foreign course", discipline="other", session_id="foreign"
+        foreign_course, _, _ = courses.create_course(
+            canonical_name="Foreign course", discipline="other", session_id="old-1"
         )
-        seed_conversation(get_sqlite_session_store(), "foreign", at=at + 100)
-    with user_context(student):
-        registered = get_content_workspace_service().create_workspace("Other index")
-        binding = get_content_workspace_service().binding_by_id(registered["workspace_id"])
-        other_workspace = WorkspaceScope(binding.workspace_id, student.scope.root, binding.root)
-        with workspace_context(other_workspace):
-            CourseStore(LearningStore()).create_course(
-                canonical_name="Other workspace", discipline="other", session_id="workspace-only"
-            )
-            seed_conversation(get_sqlite_session_store(), "workspace-only", at=at + 100)
+        # Matching conversation IDs must not leak either transcripts or course bindings.
+        seed_conversation(
+            get_sqlite_session_store(), "old-1", title="Foreign chat", at=at + 100, turns=2
+        )
+    with user_context(student), workspace_context():
         courses = CourseStore(LearningStore())
         course, _, _ = courses.create_course(
             canonical_name="Synthetic Algebra", discipline="math", session_id="old-1"
@@ -99,10 +93,19 @@ async def test_recent_pages_fill_five_exclude_current_trash_and_foreign_scopes(m
             )
             == before
         )
-    with user_context(foreign):
+    with user_context(foreign), workspace_context():
         assert [
-            row.session_id for row in await read_recent_conversations(current_session_id="unused")
-        ] == ["foreign"]
+            asdict(row) for row in await read_recent_conversations(current_session_id="unused")
+        ] == [
+            {
+                "session_id": "old-1",
+                "title": "Foreign chat",
+                "date": "2026-05-06",
+                "course_id": foreign_course.course_id,
+                "course_name": "Foreign course",
+                "turn_count": 2,
+            }
+        ]
 
 
 @pytest.mark.asyncio
