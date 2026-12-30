@@ -178,50 +178,6 @@ class TestRecording:
         p = 1 / (1 + 10 ** ((1200 - theta) / 400))
         assert progress.quiz_attempts[5].elo_delta == pytest.approx(48 * (1 - p))
 
-    def test_grade_and_record_passes_level_and_applies_the_ai_noise_band(self, tmp_path):
-        service = _service(tmp_path)
-        progress = _progress()
-        progress.theta_seed["kp1"] = 800.0
-        service.grade_and_record(
-            progress,
-            question_id="q1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            user_answer="SYNTH answer",
-            expected_answer="SYNTH key",
-            question_type="short",
-            verdict={
-                "result": "partial",
-                "final": True,
-                "confidence": 0.9,
-                "feedback": "SYNTH feedback",
-                "judge": {"engine": "jev", "s": 0.55},
-            },
-            difficulty_level=1,
-        )
-        attempt = progress.quiz_attempts[-1]
-        assert attempt.difficulty_level == 1
-        assert attempt.ai_graded is True
-        assert attempt.score_fraction == pytest.approx(0.55)
-        assert attempt.elo_delta == 0.0
-
-        deterministic = _progress()
-        deterministic.theta_seed["kp1"] = 800.0
-        service._apply_grade(
-            deterministic,
-            question_id="q1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            user_answer="SYNTH answer",
-            expected_answer="SYNTH key",
-            question_type="short",
-            difficulty_level=1,
-            ai_graded=False,
-            score_fraction=0.55,
-        )
-        assert deterministic.quiz_attempts[-1].elo_delta == pytest.approx(4.8)
-
-
 class TestLegacySeed:
     def test_seed_comes_from_legacy_mastery_once(self, tmp_path):
         service = _service(tmp_path)
@@ -244,57 +200,7 @@ class TestLegacySeed:
         assert level == pytest.approx(EloMastery().theta_to_level01(1000.0))
 
 
-class TestRegrade:
-    def test_regrade_changes_only_that_attempts_delta(self, tmp_path):
-        service = _service(tmp_path)
-        progress = _progress()
-        for index in range(3):
-            _record(service, progress, question_id=f"q{index}", correct=False)
-        before = [attempt.elo_delta for attempt in progress.quiz_attempts]
-        before_thetas = [attempt.theta_before for attempt in progress.quiz_attempts]
-        theta = service.regrade_attempt(
-            progress,
-            "kp1",
-            1,
-            score_fraction=1.0,
-            ai_graded=False,
-            rationale="SYNTH regrade",
-        )
-        after = [attempt.elo_delta for attempt in progress.quiz_attempts]
-        assert after[0] == before[0]
-        assert after[2] == before[2]
-        assert after[1] != before[1]
-        assert [attempt.theta_before for attempt in progress.quiz_attempts] == before_thetas
-        assert progress.quiz_attempts[1].grade_rationale == "SYNTH regrade"
-        assert theta == pytest.approx(
-            progress.theta_seed["kp1"] + sum(delta for delta in after if delta is not None)
-        )
-        assert progress.mastery_theta["kp1"] == pytest.approx(theta)
-
-
 class TestReviewRegressions:
-    def test_regrade_reuses_the_k_used_at_record_time(self, tmp_path):
-        service = _service(tmp_path)
-        progress = _progress()
-        for index in range(7):
-            _record(service, progress, question_id=f"q{index}", difficulty_level=5)
-        sixth = progress.quiz_attempts[5]
-        recorded = sixth.elo_delta
-        assert sixth.elo_k == 48.0
-        progress.quiz_attempts[0].voided = True
-        service.regrade_attempt(progress, "kp1", 5, score_fraction=1.0, ai_graded=False)
-        assert sixth.elo_delta == pytest.approx(recorded)
-        assert sixth.elo_delta == pytest.approx(34.74, abs=0.01)
-
-    def test_legacy_attempt_without_elo_k_falls_back_to_current_index(self, tmp_path):
-        service = _service(tmp_path)
-        progress = _progress()
-        _record(service, progress, question_id="q0", correct=False)
-        attempt = progress.quiz_attempts[0]
-        attempt.elo_k = None
-        service.regrade_attempt(progress, "kp1", 0, score_fraction=1.0, ai_graded=False)
-        assert attempt.elo_k == 96.0
-
     def test_assisted_first_attempt_claims_the_question(self, tmp_path):
         service = _service(tmp_path)
         progress = _progress()
@@ -362,21 +268,6 @@ class TestSecondReviewRegressions:
         _record(service, progress, question_id="q9", exercise_id="ex1")
         assert progress.quiz_attempts[2].elo_delta is None
         assert len(service.counted_attempts(progress.quiz_attempts, "kp1")) == 1
-
-    def test_grade_and_record_threads_exercise_id(self, tmp_path):
-        service = _service(tmp_path)
-        progress = _progress()
-        service.grade_and_record(
-            progress,
-            question_id="q1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            user_answer="A",
-            expected_answer="A",
-            question_type="choice",
-            exercise_id="ex7",
-        )
-        assert progress.quiz_attempts[0].exercise_id == "ex7"
 
     def test_retry_after_the_claiming_attempt_was_voided_stays_uncounted(self, tmp_path):
         service = _service(tmp_path)

@@ -1,6 +1,6 @@
-"""Course.books sync from topic book and file sources.
+"""Course.books sync from topic file sources.
 
-course.books is what the course detail's 本课书籍 reads. It follows the book and file sources of the topic and
+course.books is what the course detail's 本课书籍 reads. It follows the file sources of the topic and
 nothing else. The sync must not change any other course field.
 """
 
@@ -12,8 +12,8 @@ from tests.acceptance.course_draft.helpers import (
     book_entries,
     candidate_source,
     candidates_of,
-    create_topic,
     course_of,
+    create_topic,
     draft_card,
     mode_kwargs,
     preview_id_of,
@@ -25,16 +25,16 @@ pytestmark = pytest.mark.asyncio
 UNTOUCHED = ("canonical_name", "discipline", "discipline_sub", "path_id", "path_status", "aliases", "status", "kind", "origin")
 
 
-async def test_book_source_fills_books(cc_env, library):
-    """A book source on the topic appears in course.books."""
-    book = {"kind": "book", "source_id": "bk-a", "label": "Textbook A"}
+async def test_file_without_a_library_fills_books(cc_env, library):
+    """A file without a library reference still appears in course.books."""
+    book = {"kind": "file", "source_id": "bk-a", "label": "Textbook A"}
     created = await create_topic(cc_env, name="线性代数", sources=[book])
     books = book_entries(await course_of(cc_env, created["path_id"]))
     assert len(books) == 1 and books[0] in ("bk-a", "Textbook A"), books
 
 
 async def test_knowledge_base_source_is_not_a_book(cc_env, library):
-    """Only book and file sources sync. A knowledge_base source leaves course.books empty."""
+    """Only file sources sync. A knowledge_base source leaves course.books empty."""
     kb_source = {"kind": "knowledge_base", "source_id": "tb_a", "label": "tb_a"}
     created = await create_topic(cc_env, name="线性代数", sources=[kb_source])
     assert book_entries(await course_of(cc_env, created["path_id"])) == []
@@ -68,7 +68,7 @@ async def test_adding_and_removing_a_book_source_updates_books(cc_env, library):
 
 async def test_sync_leaves_every_other_course_field_alone(cc_env, library):
     """The sync writes books only. Name, discipline, path, status and origin stay the same."""
-    book = {"kind": "book", "source_id": "bk-a", "label": "Textbook A"}
+    book = {"kind": "file", "source_id": "bk-a", "label": "Textbook A"}
     created = await create_topic(cc_env, name="线性代数", sources=[book])
     path_id = created["path_id"]
     before = await course_of(cc_env, path_id)

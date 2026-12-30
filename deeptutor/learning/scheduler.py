@@ -67,8 +67,6 @@ _EPS = 1e-6
 _SAME_SESSION_DAYS = 0.25
 _EVIDENCE_SOURCE_LABELS = {
     "deep_question": "Question Bank",
-    "book": "Book",
-    "partner_chat": "Study Partner",
     "import": "Imported",
 }
 
