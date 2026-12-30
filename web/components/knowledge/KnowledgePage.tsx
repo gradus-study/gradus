@@ -59,7 +59,7 @@ export default function KnowledgePage() {
       : "knowledge-bases";
 
   const {
-    kbs: allKbs,
+    kbs,
     providers,
     uploadPolicy,
     loading,
@@ -86,14 +86,6 @@ export default function KnowledgePage() {
     connectIma,
     connectKiwix,
   } = useKnowledgeBases();
-
-  // Connected subagents are stored as ``type: subagent`` KBs so the chat
-  // composer can select them, but they are agents, not knowledge bases — keep
-  // them out of the Knowledge Center entirely.
-  const kbs = useMemo(
-    () => allKbs.filter((kb) => kb.metadata?.type !== "subagent"),
-    [allKbs],
-  );
 
   const [explicitSelection, setExplicitSelection] = useState<string | null>(
     initialKb,

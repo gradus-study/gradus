@@ -105,7 +105,6 @@ async function sendAndReadAnchor(text = "Why twice?") {
 }
 
 const conversation = { title: "Fork and exec", leafMessageId: 12, language: "en" };
-const ada = { kind: "subagent" as const, id: "ada", name: "Ada" };
 
 function renderPanel() {
   const ref = createRef<SessionViewerPanelHandle>();
@@ -138,7 +137,6 @@ function threadRow(sourceMessageId: number | string | null): SessionSummary {
     preferences: {
       parent_session_id: "session-a",
       session_kind: "selection_tutor",
-      answer_by: "subagent:ada",
       tutor_source_message_id: sourceMessageId,
     },
   };
@@ -147,7 +145,7 @@ function threadRow(sourceMessageId: number | string | null): SessionSummary {
 it("files the first send under the message the passage came from", async () => {
   const ref = renderPanel();
 
-  act(() => ref.current!.openSideChatTab({ responder: ada, quote: "rc = fork()", sourceMessageId: 7 }));
+  act(() => ref.current!.openSideChatTab({ quote: "rc = fork()", sourceMessageId: 7 }));
 
   expect(await sendAndReadAnchor()).toBe(7);
 });
@@ -155,10 +153,10 @@ it("files the first send under the message the passage came from", async () => {
 it("keeps the anchor when the side chat is opened again without a new selection", async () => {
   const ref = renderPanel();
 
-  act(() => ref.current!.openSideChatTab({ responder: ada, quote: "rc = fork()", sourceMessageId: 7 }));
+  act(() => ref.current!.openSideChatTab({ quote: "rc = fork()", sourceMessageId: 7 }));
   await screen.findByText("About this conversation");
   // Bare open: nothing new is being asked about, so the thread stays put.
-  act(() => ref.current!.openSideChatTab({ responder: ada }));
+  act(() => ref.current!.openSideChatTab());
 
   expect(await sendAndReadAnchor()).toBe(7);
 });
@@ -166,11 +164,11 @@ it("keeps the anchor when the side chat is opened again without a new selection"
 it("leaves the thread unattached when a new selection has no persisted message", async () => {
   const ref = renderPanel();
 
-  act(() => ref.current!.openSideChatTab({ responder: ada, quote: "rc = fork()", sourceMessageId: 7 }));
+  act(() => ref.current!.openSideChatTab({ quote: "rc = fork()", sourceMessageId: 7 }));
   await screen.findByText("About this conversation");
   // The passage comes from an optimistic row: its negative temporary id is
   // not a message the thread can be filed under, so the old anchor must go.
-  act(() => ref.current!.openSideChatTab({ responder: ada, quote: "A draft passage", sourceMessageId: null }));
+  act(() => ref.current!.openSideChatTab({ quote: "A draft passage", sourceMessageId: null }));
 
   expect(await sendAndReadAnchor()).toBeNull();
 });
@@ -198,7 +196,7 @@ it("keeps a detached thread's anchor when another message is detached", async ()
 it("forgets a new side chat's anchor once its first send binds a session", async () => {
   const ref = renderPanel();
 
-  act(() => ref.current!.openSideChatTab({ responder: ada, quote: "rc = fork()", sourceMessageId: 7 }));
+  act(() => ref.current!.openSideChatTab({ quote: "rc = fork()", sourceMessageId: 7 }));
   expect(await sendAndReadAnchor("First")).toBe(7);
 
   // The server names the new thread and finishes the turn: the tab still has
@@ -220,7 +218,7 @@ it("keeps an anchor the learner moved after the detached one", async () => {
 
   act(() => ref.current!.openSideChatThread(threadRow(7)));
   await screen.findByText("About this conversation");
-  act(() => ref.current!.openSideChatTab({ responder: ada, quote: "execve()", sourceMessageId: 9 }));
+  act(() => ref.current!.openSideChatTab({ quote: "execve()", sourceMessageId: 9 }));
 
   // The marker under message 7 was detached, but the tab already points at 9:
   // the newest selection wins over the entry point that was removed.

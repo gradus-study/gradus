@@ -1,5 +1,5 @@
 // Modified by the Gradus project, 2026.
-import { Activity, Archive, BarChart3, Bot, Settings2 } from 'lucide-react'
+import { Activity, Archive, BarChart3, Settings2 } from 'lucide-react'
 import {
   SETTINGS_CATEGORIES,
   isSettingsCategoryVisible,
@@ -7,17 +7,7 @@ import {
   type Lang,
   type SettingsLeaf,
 } from './settings-nav'
-import type { LucideIcon } from 'lucide-react'
 import type { SettingsAccess } from './settings-access'
-
-/** Related service pages share a compact navigation row, with explicit tabs. */
-export const SETTINGS_PAGE_FAMILIES: string[][] = [
-  SETTINGS_CATEGORIES.find(category => category.key === 'agents')!.children!.map(leaf => leaf.key),
-]
-
-export function settingsPageFamily(key: string): string[] {
-  return SETTINGS_PAGE_FAMILIES.find(family => family.includes(key)) ?? [key]
-}
 
 const extraPages: SettingsLeaf[] = [
   {
@@ -82,24 +72,8 @@ export function visibleSettingsPages(access: SettingsAccess): SettingsLeaf[] {
 
 export function settingsPageLabel(key: string, fallback: Lang): Lang {
   if (key === 'llm') return { en: 'Language models', zh: '语言模型' }
-  if (key === 'agent-claude-code') return { en: 'Connected agents', zh: '连接的智能体' }
   if (key === 'connections') return { en: 'Providers', zh: '提供方' }
   if (key === 'knowledge') return { en: 'Knowledge & documents', zh: '知识与文档' }
-  return fallback
-}
-
-/**
- * Icon for a page as the navigation shows it.
- *
- * The counterpart to ``settingsPageLabel``: where a row stands for a whole
- * family it is titled for the family, so it cannot also wear one member's
- * brand mark. "Connected agents" carried Claude Code's orange glyph — the one
- * saturated mark in a column of neutral line icons, and wrong about the page,
- * which configures every connected agent. Search results address the leaf itself and
- * keep the vendor glyph, matching the label they show.
- */
-export function settingsPageIcon(key: string, fallback: LucideIcon): LucideIcon {
-  if (key === 'agent-claude-code') return Bot
   return fallback
 }
 

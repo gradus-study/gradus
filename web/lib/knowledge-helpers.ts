@@ -105,7 +105,7 @@ export interface KnowledgeBase {
     indexed_embedding_dim?: number;
     current_embedding_model?: string;
     current_embedding_dim?: number;
-    /** Connected-source kind (e.g. "obsidian", "subagent"); absent for ordinary indexed KBs. */
+    /** Connected-source kind (e.g. "obsidian"); absent for ordinary indexed KBs. */
     type?: string;
     /** Absolute path of a connected Obsidian vault (when type === "obsidian"). */
     vault_path?: string;
@@ -113,8 +113,6 @@ export interface KnowledgeBase {
     server_url?: string;
     zim_name?: string;
     zim_title?: string;
-    /** Backend of a connected subagent (when type === "subagent"): "claude_code" | "codex" | "antigravity" | "kimi" | "opencode" | "mimo" | "hermes" | "openclaw" | "deepseek_harness". */
-    agent_kind?: string;
   };
   progress?: ProgressInfo;
   statistics?: {
@@ -227,18 +225,6 @@ export const formatKnowledgeTimestamp = (value?: string): string | null => {
 export const MARGINNOTE4_KB_TYPE = "marginnote4";
 
 /**
- * A connected local or remote subagent, reachable live via
- * `consult_subagent`. It owns no documents and nothing to retrieve, so any
- * picker that feeds static context into a generation step (Mastery topic
- * sources, Book sources) must exclude it — unlike the chat composer's
- * "attach knowledge" picker, where surfacing it is the point.
- */
-export const SUBAGENT_KB_TYPE = "subagent";
-
-export const isSubagentKb = (kb: KnowledgeBase): boolean =>
-  kb.metadata?.type === SUBAGENT_KB_TYPE;
-
-/**
  * A connected MarginNote 4 library.
  *
  * It owns no documents and no index: the Add-on pushes objects into its own
@@ -256,7 +242,6 @@ export const isMarginNoteKb = (kb: KnowledgeBase): boolean =>
 const CONNECTED_KB_TYPES: ReadonlySet<string> = new Set([
   "obsidian",
   "linked",
-  SUBAGENT_KB_TYPE,
   "lightrag_server",
   "ima",
   "weknora",
@@ -266,7 +251,7 @@ const CONNECTED_KB_TYPES: ReadonlySet<string> = new Set([
 
 /**
  * Whether a library can be default-shared with students: an ordinary indexed
- * book library, not a connected/pointer or subagent kind. Mirrors
+ * book library, not a connected/pointer kind. Mirrors
  * `DefaultSharedLibraries`' exclusion rule so the student-visibility switch
  * only appears where it actually has an effect.
  */
