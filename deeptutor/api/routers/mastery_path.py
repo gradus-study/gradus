@@ -1545,7 +1545,10 @@ async def get_progress_map(book_id: str):
     lives in ``learning.policy`` so the dashboard and the tutor agree."""
     _validate_book_id(book_id)
     service = get_learning_service()
-    progress = service.get_or_create(book_id)
+    try:
+        progress = service.get_or_create(book_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Mastery progress not found") from exc
     moment = time.time()
     progress = _read_projection(progress, now=moment)
     return {
@@ -1565,7 +1568,10 @@ async def get_progress_board(book_id: str):
     tutor and the map view use."""
     _validate_book_id(book_id)
     service = get_learning_service()
-    progress = service.get_or_create(book_id)
+    try:
+        progress = service.get_or_create(book_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Mastery progress not found") from exc
     moment = time.time()
     progress = _read_projection(progress, now=moment)
     summary = learning_policy.map_summary(progress, now=moment)
