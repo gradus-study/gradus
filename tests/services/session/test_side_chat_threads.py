@@ -37,7 +37,7 @@ class _SideChat:
                 "knowledge_bases": [],
                 "attachments": [],
                 "language": language,
-                "config": {"selection_tutor_context": about},
+                "selection_tutor_context": about,
             }
         )
         await read_turn(self.runtime, turn["id"])
@@ -54,7 +54,6 @@ class _SideChat:
 
 
 @pytest.mark.asyncio
-@pytest.mark.filterwarnings("ignore:Runtime turn options in config:DeprecationWarning")
 async def test_the_tutor_reads_the_stored_message_not_the_clients_copy(tmp_path) -> None:
     """Selected text must survive public config validation into turn execution."""
     store = new_store(tmp_path / "selection-tutor.db")
@@ -94,7 +93,6 @@ class _ParentStillWritten(SQLiteSessionStore):
 
 
 @pytest.mark.asyncio
-@pytest.mark.filterwarnings("ignore:Runtime turn options in config:DeprecationWarning")
 async def test_side_chat_starts_from_the_parent_alone(tmp_path) -> None:
     store = new_store(tmp_path / "side-chat.db")
     chat = _SideChat(store)
@@ -118,7 +116,6 @@ async def test_side_chat_starts_from_the_parent_alone(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.filterwarnings("ignore:Runtime turn options in config:DeprecationWarning")
 async def test_side_chat_reads_its_parent_when_the_turn_runs(tmp_path) -> None:
     """The transcript is resolved again when the turn runs, never queued with it."""
     store = new_store(tmp_path / "side-chat.db", _ParentStillWritten)
@@ -132,7 +129,6 @@ async def test_side_chat_reads_its_parent_when_the_turn_runs(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.filterwarnings("ignore:Runtime turn options in config:DeprecationWarning")
 async def test_side_chat_records_the_quoted_message(tmp_path) -> None:
     """A quoted passage names the message it came from, even for a side chat
     about the whole conversation (the branch tip is a different id)."""
@@ -160,7 +156,6 @@ async def test_side_chat_records_the_quoted_message(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.filterwarnings("ignore:Runtime turn options in config:DeprecationWarning")
 @pytest.mark.parametrize("second_turn", ["omits the quote", "quotes another", "sends null"])
 async def test_the_next_turn_keeps_moves_or_clears_the_quoted_message(
     tmp_path, second_turn: str
@@ -196,7 +191,6 @@ async def test_the_next_turn_keeps_moves_or_clears_the_quoted_message(
 
 
 @pytest.mark.asyncio
-@pytest.mark.filterwarnings("ignore:Runtime turn options in config:DeprecationWarning")
 async def test_a_quoted_message_outside_the_parent_is_treated_as_a_detach(tmp_path) -> None:
     store = new_store(tmp_path / "quoted-invalid.db")
     chat = _SideChat(store)

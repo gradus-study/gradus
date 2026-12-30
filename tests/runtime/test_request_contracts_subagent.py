@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from pydantic import ValidationError
 import pytest
 
 from deeptutor.core.turn_request import TurnRequest
@@ -12,14 +13,12 @@ from deeptutor.runtime.request_contracts import (
 )
 
 
-def test_turn_request_translates_legacy_subagent_consult_budget() -> None:
-    with pytest.warns(DeprecationWarning):
-        request = TurnRequest(
+def test_turn_request_rejects_subagent_consult_budget_in_config() -> None:
+    with pytest.raises(ValidationError, match="subagent_consult_budget"):
+        TurnRequest(
             content="delegate this",
             config={"subagent_consult_budget": 5},
         )
-    assert request.subagent_consult_budget == 5
-    assert request.config == {}
 
 
 def test_chat_config_rejects_runtime_subagent_consult_budget() -> None:
