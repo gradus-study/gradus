@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from deeptutor.capabilities.mastery.mode import TOOL_MODES
+from deeptutor.learning.session_mode import TOOL_MODES
 from tests.acceptance.course_draft.helpers import (
     GROUPS,
     LIBRARY,

@@ -6,17 +6,14 @@
  *
  * Two actions, kept apart because they go to different places: "Add to chat"
  * quotes the passage into the main composer (it rides the next message as an
- * attachment), and "Ask" opens a side chat about it — with Dito unless the
- * learner picks a partner, a partner group, or a connected agent from the
- * menu beside it. Either way the passage arrives as a quote; nothing is sent
+ * attachment), and "Ask" opens a side chat with Dito about it. Either way the
+ * passage arrives as a quote; nothing is sent
  * until the learner writes their question.
  */
 
-import { useEffect, useState } from "react";
-import { ChevronDown, MessagesSquare, TextQuote } from "lucide-react";
+import { useEffect } from "react";
+import { MessagesSquare, TextQuote } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import ResponderList from "@/components/chat/home/ResponderList";
-import { DITO, type SideChatResponder } from "@/lib/side-chat";
 
 export interface SelectionAnchor {
   left: number;
@@ -27,8 +24,6 @@ export interface SelectionAnchor {
 
 const BAR_WIDTH = 232;
 const BAR_HEIGHT = 36;
-const MENU_WIDTH = 248;
-const MENU_MAX_HEIGHT = 320;
 const EDGE = 12;
 const GAP = 8;
 
@@ -39,40 +34,34 @@ function place(anchor: SelectionAnchor) {
     Math.min(anchor.right - BAR_WIDTH, window.innerWidth - BAR_WIDTH - EDGE),
   );
   const below = anchor.bottom + GAP;
-  const fitsBelow =
-    below + BAR_HEIGHT + MENU_MAX_HEIGHT <= window.innerHeight - EDGE;
+  const fitsBelow = below + BAR_HEIGHT <= window.innerHeight - EDGE;
   const top = fitsBelow ? below : Math.max(EDGE, anchor.top - BAR_HEIGHT - GAP);
-  return { left, top, menuAbove: !fitsBelow };
+  return { left, top };
 }
 
 export default function SelectionActions({
   anchor,
-  agents,
   onAddToChat,
   onAsk,
   onDismiss,
 }: {
   anchor: SelectionAnchor;
-  /** Connected agents this account can talk to. */
-  agents: { name: string; kind?: string }[];
   onAddToChat: () => void;
-  onAsk: (responder: SideChatResponder) => void;
+  onAsk: () => void;
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const { left, top, menuAbove } = place(anchor);
+  const { left, top } = place(anchor);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
-      if (menuOpen) setMenuOpen(false);
-      else onDismiss();
+      onDismiss();
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [menuOpen, onDismiss]);
+  }, [onDismiss]);
 
   const segment =
     "inline-flex h-full items-center gap-1.5 px-2.5 text-[12.5px] font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--background)_14%,transparent)] focus-visible:outline-hidden focus-visible:bg-[color-mix(in_srgb,var(--background)_18%,transparent)]";
@@ -104,40 +93,13 @@ export default function SelectionActions({
         />
         <button
           type="button"
-          onClick={() => onAsk(DITO)}
-          className={`${segment} pr-1.5`}
+          onClick={onAsk}
+          className={`${segment} flex-1 justify-center`}
         >
           <MessagesSquare size={14} strokeWidth={1.8} aria-hidden="true" />
           {t("Ask Dito")}
         </button>
-        <button
-          type="button"
-          aria-label={t("Ask someone else")}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((value) => !value)}
-          className={`${segment} px-1.5`}
-        >
-          <ChevronDown
-            size={14}
-            strokeWidth={1.8}
-            aria-hidden="true"
-            className={`transition-transform ${menuOpen ? "rotate-180" : ""}`}
-          />
-        </button>
       </div>
-
-      {menuOpen ? (
-        <div
-          role="menu"
-          className={`absolute right-0 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--popover,var(--card))] p-1 text-[var(--foreground)] shadow-lg ${
-            menuAbove ? "bottom-full mb-1.5" : "top-full mt-1.5"
-          }`}
-          style={{ width: MENU_WIDTH, maxHeight: MENU_MAX_HEIGHT }}
-        >
-          <ResponderList agents={agents} onPick={onAsk} />
-        </div>
-      ) : null}
     </div>
   );
 }

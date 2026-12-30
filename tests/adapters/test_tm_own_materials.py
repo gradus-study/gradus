@@ -182,7 +182,9 @@ class World:
             names = TurnGrantIssuer._expanded_kb_names([])
         if begun is None:
             self.converse(user)
-        return RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(user, "", names, TURN, 300)
+        return RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(
+            user, "", names, TURN, 300, session_id=SESSION
+        )
 
     def ask(self, user: str = "bob", query: str = QUESTION, **overrides) -> dict:
         request = RetrievalSearchV5Request.model_validate(

@@ -5,7 +5,6 @@ import {
   Archive,
   AudioLines,
   BarChart3,
-  Bot,
   Brain,
   Clapperboard,
   Database,
@@ -71,8 +70,6 @@ export const ADMIN_PAGE_GROUPS: AdminPageGroup[] = [
     entries: [
       { key: "tools", label: { en: "Tools", zh: "工具" }, icon: Wrench },
       { key: "capabilities", label: { en: "Capabilities", zh: "能力" }, icon: SlidersHorizontal },
-      // The family row stands for every connected-agent editor (sub-nav inside).
-      { key: "agent-claude-code", label: { en: "Connected agents", zh: "连接的智能体" }, icon: Bot },
     ],
   },
   {
@@ -123,6 +120,6 @@ export function resolveAdminRoute(section: string): AdminRoute {
   const rawKey = (section || "").trim();
   if (!rawKey) return { key: ADMIN_DEFAULT_KEY };
   const key = rawKey;
-  if (ADMIN_PAGE_KEYS.has(key) || key.startsWith("agent-")) return { key };
+  if (ADMIN_PAGE_KEYS.has(key)) return { key };
   return { key: ADMIN_DEFAULT_KEY, unknown: true };
 }

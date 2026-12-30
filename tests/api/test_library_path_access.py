@@ -373,9 +373,8 @@ def test_old_records_reach_neither_retrieval_nor_the_vault_tools(lab):
     lab.record("mallory", "linked", type="linked", external_path=str(lab.victim))
     lab.record("mallory", "vault", type="obsidian", vault_path=str(lab.victim))
     lab.record("mallory", "mn", type="marginnote4", db_path=str(lab.victim / "x.db"))
-    lab.record("mallory", "agent", type="subagent", agent_kind="codex", cwd=str(lab.victim))
     with account_context("mallory"):
-        for name in ("linked", "vault", "mn", "agent"):
+        for name in ("linked", "vault", "mn"):
             metadata = resolve_kb_metadata(name)
             assert metadata["type"] and str(lab.victim) not in json.dumps(metadata)
         for name in ("linked", "vault"):

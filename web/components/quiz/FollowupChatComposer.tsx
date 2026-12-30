@@ -37,8 +37,7 @@ import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
 import { hasPendingAskUser } from "@/lib/ask-user-state";
 import { buildQuizFollowupConfig } from "@/lib/quiz-types";
 import { quoteAttachment } from "@/core/turn/quote-attachments";
-import SideChatResponderMenu from "@/components/chat/home/SideChatResponderMenu";
-import { sideChatTurnConfig, type SideChatResponder } from "@/lib/side-chat";
+import { sideChatTurnConfig } from "@/lib/side-chat";
 
 // Single-capability list — the follow-up tab is locked to "chat".
 const FOLLOWUP_CAPABILITIES = [
@@ -57,30 +56,21 @@ export function followupPlaceholder(
   context: QuizFollowupTabContext,
   t: (key: string, options?: Record<string, unknown>) => string,
 ): string {
-  const side = context.sideChat;
-  if (!side) {
+  if (!context.sideChat) {
     return t("Ask anything about this question, your answer, or the AI judgment.");
   }
-  return side.responder.kind === "dito"
-    ? t("Ask Dito…")
-    : t("Ask {{name}}…", { name: side.responder.name });
+  return t("Ask Dito…");
 }
 
 interface FollowupChatComposerProps {
   context: QuizFollowupTabContext;
   /** The conversation's skills and connectors; each thread picks its own. */
   resourceCatalog?: ComposerResourceCatalog;
-  /** Connected agents a side chat can be handed to. */
-  agents?: { name: string; kind?: string }[];
-  /** Hand a side chat to someone else; absent, who answers is fixed. */
-  onResponderChange?: (responder: SideChatResponder) => void;
 }
 
 function FollowupChatComposerImpl({
   context,
   resourceCatalog,
-  agents = [],
-  onResponderChange,
 }: FollowupChatComposerProps) {
   const { t } = useTranslation();
   const controller = useQuizFollowupController();
@@ -213,18 +203,6 @@ function FollowupChatComposerImpl({
       // picker for a thread that only ever chats.
       docked
       showCapabilityChip={false}
-      // In a side chat, who answers is the side chat — its own menu says so.
-      agentControls={!context.sideChat}
-      trayEnd={
-        context.sideChat && onResponderChange ? (
-          <SideChatResponderMenu
-            value={context.sideChat.responder}
-            onChange={onResponderChange}
-            agents={agents}
-            aboutConversation={Boolean(context.sideChat.parentSessionId)}
-          />
-        ) : undefined
-      }
       resourceCatalog={resourceCatalog}
       resourceSelection={thread.resourceSelection}
       onResourceSelectionChange={setResourceSelection}

@@ -11,7 +11,7 @@
 | 要改的 | 先读 | 规则 |
 |---|---|---|
 | `tutor/` | [讲解](tutor/AGENTS.md) | [explanation.md](docs/rules/explanation.md) |
-| `deeptutor/learning/`、`deeptutor/capabilities/academic/`、`deeptutor/capabilities/mastery/`、日历、练习 | [学务](deeptutor/learning/AGENTS.md) | [academic.md](docs/rules/academic.md) |
+| `deeptutor/learning/`、`deeptutor/capabilities/academic/`、`deeptutor/capabilities/mastery/` | [学务](deeptutor/learning/AGENTS.md) | [academic.md](docs/rules/academic.md) |
 | `deeptutor/services/rag/`、资料库、题库、文档解析和识别入库 | [证据](deeptutor/services/rag/AGENTS.md) | [evidence.md](docs/rules/evidence.md) |
 | `web/` | [用户界面](web/AGENTS.md) | [ui.md](docs/rules/ui.md) |
 | 账号、权限、对话记录 | [access](deeptutor/access/README.md) | [conversation-account.md](docs/rules/conversation-account.md) |

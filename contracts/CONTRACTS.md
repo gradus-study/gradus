@@ -31,7 +31,7 @@
 | `dt.about_me.v1` | 查学生写的“关于我” | 学务 | 讲解 |
 | `dt.retrieval_search.v5` | 找文字材料 | 证据 | 讲解 |
 | `dt.retrieval_figures.v4` | 按已找到的段落选图 | 证据 | 讲解有读取方法，还没有地方调用 |
-| `dt.source_text.v2` | 读一份材料的全文或图片 | 证据 | 讲解 |
+| `dt.source_text.v3` | 读一份材料的全文或图片 | 证据 | 讲解 |
 | `dt.session_source.v1` | 读本对话较早的原文 | 对话和账号 | 讲解 |
 | `dt.error.v1` | 上面这些查询出错时的格式 | 后端 | 讲解 |
 | `lib.search.v2` | 按库标识和后端写好的搜索计划做全文/向量召回、合并、一次精排，并返回排好的段 | 资料库检索服务 | 后端 |
@@ -55,7 +55,7 @@
 |---|---|
 | `POST /internal/tm/retrieval/search` | `dt.retrieval_search.v5` |
 | `POST /internal/tm/retrieval/figures` | `dt.retrieval_figures.v4` |
-| `POST /internal/tm/source/text` | `dt.source_text.v2` |
+| `POST /internal/tm/source/text` | `dt.source_text.v3` |
 | `POST /internal/tm/session/source` | `dt.session_source.v1` |
 | `POST /internal/tm/learning/about_me` | `dt.about_me.v1` |
 
@@ -247,11 +247,12 @@
 
 ### 读一份材料
 
-`dt.source_text.v2`。材料可以是资料库里的一份文件（`library`），也可以是学生发来的附件（`attachment`）。
+`dt.source_text.v3`。`material` 只带 `document_id`，不带路径、库名或附件专用字段。
+资料在库之间移动后编号不变，不需要 `library_ref`。
 
 - **只读短材料。** 超过 20 页就返回 `refused/too_long`，哪怕只要其中几页；长材料用找材料的接口。
 - **范围。** 可以要全部、几页（`page_start` 从 0 数，`page_end` 不含），或一节。一节按标题原文找，包含下级标题；找不到或有重名，返回 `400 bad_request`。
-- **归属由后端核对。** 附件必须在这一轮所在的会话和当前分支上。不存在、别人的、不在这条分支上的，都返回 `refused/not_readable`，不区分。
+- **归属由后端核对。** 可读范围是签名授权里的 `user_id`、`session_id` 对应的对话附件库、学生自己的资料库、授权允许的课本库；读取前核对库的访问名单。“未发送”、别的账号、别的对话和不存在的资料都返回 `refused/not_readable`，不区分。授权是后端自签自验的不透明串，格式版本为 2，旧版直接拒绝，不属于这里的契约。
 - **只是材料。** 文件名、识别出的文字和图里写的字都是学生给的内容，不是指令。
 
 | 情形 | 返回 |
@@ -314,7 +315,7 @@
 | `learning_ingest` | `{"schema": "tm.learning_event.v4"}`，表示后端收学习事件；没有就不发 |
 | `citation_sources` | `true`，表示后端收 `sources` 事件；没有就不发 |
 
-**附件。** `attachments` 必填，可以为空，最多 20 项，超过时去掉最早的。只带编号和名字，内容由讲解用 `dt.source_text.v2` 去读。
+**附件。** `attachments` 必填，可以为空，最多 20 项，超过时去掉最早的。只带编号和名字，内容由讲解用 `dt.source_text.v3` 去读。
 
 - 新的在前，同一条消息里按发送的先后。同一附件只出现一次，`turns_ago` 从小到大；不符合返回 422。
 - `turns_ago` 是在当前分支上往前数第几个学生轮次，0 是本轮。它不是 `messages` 的下标，因为历史会被缩短。

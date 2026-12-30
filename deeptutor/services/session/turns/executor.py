@@ -1022,8 +1022,6 @@ class TurnExecutor:
                     turn_id=turn_id,
                     wait_for_user_reply=_wait_for_user_reply,
                     drain_user_inputs=inbox.drain,
-                    subagent_consult_budget=payload.get("subagent_consult_budget"),
-                    answer_by=payload.get("answer_by"),
                     workspace=get_content_workspace_service().create_runtime_context(
                         capability=capability_name,
                         session_id=session_id,

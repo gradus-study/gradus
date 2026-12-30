@@ -8,7 +8,6 @@ from pathlib import Path
 
 from deeptutor.services.ocr_incremental import dedupe, ingest
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
-from deeptutor.services.rag.book_meta_publish import match_documents
 
 REF1 = {"kb": "kb1", "file_id": "x1", "filename": "a.pdf"}
 REF2 = {"kb": "kb2", "file_id": "x2", "filename": "copy.pdf"}
@@ -59,15 +58,6 @@ def test_write_doc_meta_merges_legacy_refs_and_writes_only_the_new_key(tmp_path)
     entry = json.loads((base / "kb1" / "doc_meta.json").read_text())["a.pdf"]
     assert [r["file_id"] for r in entry["upload_refs"]] == ["x1", "x2"]
     assert "owui_refs" not in entry and entry["tags"] == ["t"]
-
-
-def test_book_meta_matching_by_file_id_works_on_both_spellings():
-    merged = [{"kb": "kb1", "source_path": "p/x.pdf", "sha256": "s1"}]
-    for key in ("owui_refs", "upload_refs"):
-        plan = [{"kb": "kb1", "source_path": "p/x.pdf", "sha256": "s1", key: [{"file_id": "f1"}]}]
-        meta = {"kb1": {"doc.pdf": {key: [{"file_id": "f1", "filename": "doc.pdf"}]}}}
-        matches, unmatched = match_documents(merged, plan, meta)
-        assert not unmatched and list(matches) == [("kb1", "doc.pdf")], key
 
 
 def test_bib_pending_entry_with_the_legacy_key_rebuilds_its_job():

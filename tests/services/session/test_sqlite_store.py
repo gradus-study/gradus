@@ -353,6 +353,113 @@ def test_upsert_notebook_entries_persists_all(store: SQLiteSessionStore) -> None
     assert all(e["session_title"] == "Test" for e in result["items"])
 
 
+def test_upsert_unknown_source_rolls_back_batch(store: SQLiteSessionStore) -> None:
+    session = asyncio.run(store.create_session())
+    items = _make_items(("valid", "2+2?", False), ("invalid", "3+3?", False))
+    items[0]["source"] = "import"
+    items[1]["source"] = "unknown_source"
+
+    with pytest.raises(ValueError, match="Unsupported assessment source: unknown_source"):
+        asyncio.run(store.upsert_notebook_entries(session["id"], items))
+
+    assert asyncio.run(store.list_notebook_entries()) == {"items": [], "total": 0}
+
+
+def test_upsert_unknown_source_leaves_existing_entry_unchanged(
+    store: SQLiteSessionStore,
+) -> None:
+    session = asyncio.run(store.create_session())
+    item = {**_make_items(("q1", "2+2?", False))[0], "source": "import"}
+    assert asyncio.run(store.upsert_notebook_entries(session["id"], [item])) == 1
+    before = asyncio.run(store.list_notebook_entries())
+
+    with pytest.raises(ValueError, match="Unsupported assessment source: unknown_source"):
+        asyncio.run(
+            store.upsert_notebook_entries(
+                session["id"], [{**item, "source": "unknown_source", "user_answer": "4"}]
+            )
+        )
+
+    assert asyncio.run(store.list_notebook_entries()) == before
+
+
+def test_record_unknown_source_rolls_back_attempt_and_entry(
+    store: SQLiteSessionStore,
+) -> None:
+    session = asyncio.run(store.create_session())
+    item = {**_make_items(("q1", "2+2?", False))[0], "source": "unknown_source"}
+    attempt = {**item, "attempt_id": "invalid-attempt"}
+
+    with pytest.raises(ValueError, match="Unsupported assessment source: unknown_source"):
+        asyncio.run(store.record_assessment(session["id"], item, attempt))
+
+    assert asyncio.run(store.get_assessment_attempt("invalid-attempt")) is None
+    assert asyncio.run(store.list_notebook_entries()) == {"items": [], "total": 0}
+
+
+@pytest.mark.parametrize("source", ["deep_question", "mastery_path", "import"])
+def test_upsert_known_sources_can_be_queried(store: SQLiteSessionStore, source: str) -> None:
+    session = asyncio.run(store.create_session())
+    items = [
+        {**item, "source": item_source}
+        for item, item_source in zip(
+            _make_items(("quiz", "2+2?", False), ("path", "3+3?", False), ("file", "4+4?", True)),
+            ["deep_question", "mastery_path", "import"],
+            strict=True,
+        )
+    ]
+
+    assert asyncio.run(store.upsert_notebook_entries(session["id"], items)) == 3
+
+    result = asyncio.run(store.list_notebook_entries(source=source))
+    assert result["total"] == 1
+    entry = result["items"][0]
+    expected = next(item for item in items if item["source"] == source)
+    assert entry["question_id"] == expected["question_id"]
+    assert entry["question"] == expected["question"]
+    assert entry["source"] == source
+
+
+@pytest.mark.parametrize("source_fields", [{}, {"source": None}, {"source": ""}, {"source": False}])
+def test_upsert_missing_or_falsy_source_defaults_to_deep_question(
+    store: SQLiteSessionStore, source_fields: dict[str, object]
+) -> None:
+    session = asyncio.run(store.create_session())
+    item = {**_make_items(("q1", "2+2?", False))[0], **source_fields}
+
+    assert asyncio.run(store.upsert_notebook_entries(session["id"], [item])) == 1
+
+    result = asyncio.run(store.list_notebook_entries(source="deep_question"))
+    assert result["total"] == 1
+    assert result["items"][0]["question_id"] == "q1"
+    assert result["items"][0]["source"] == "deep_question"
+
+
+def test_list_notebook_entries_rejects_unknown_source(store: SQLiteSessionStore) -> None:
+    with pytest.raises(ValueError, match="Unsupported assessment source: made_up_source"):
+        asyncio.run(store.list_notebook_entries(source="made_up_source"))
+
+
+def test_list_notebook_entries_without_source_does_not_filter(
+    store: SQLiteSessionStore,
+) -> None:
+    session = asyncio.run(store.create_session())
+    items = [
+        {**item, "source": source}
+        for item, source in zip(
+            _make_items(("deep", "2+2?", False), ("path", "3+3?", False)),
+            ["deep_question", "mastery_path"],
+            strict=True,
+        )
+    ]
+    assert asyncio.run(store.upsert_notebook_entries(session["id"], items)) == 2
+
+    result = asyncio.run(store.list_notebook_entries())
+
+    assert result["total"] == 2
+    assert {item["question_id"] for item in result["items"]} == {"deep", "path"}
+
+
 def test_list_notebook_entries_intersects_session_filters(
     store: SQLiteSessionStore,
 ) -> None:
@@ -505,7 +612,7 @@ def test_non_conversation_origin_upserts_without_a_session(
         "origin_ref": "book:algebra:page-12",
         "question_id": "q1",
         "question": "What is the slope?",
-        "source": "book",
+        "source": "import",
         "material_id": "algebra",
         "is_correct": False,
     }
@@ -699,7 +806,7 @@ def test_question_bank_materials_respect_session_scope(store: SQLiteSessionStore
                     "question_id": "q-a",
                     "question": "A?",
                     "is_correct": False,
-                    "source": "book",
+                    "source": "import",
                     "material_id": "book-a",
                     "material_title": "Book A",
                 }
@@ -714,7 +821,7 @@ def test_question_bank_materials_respect_session_scope(store: SQLiteSessionStore
                     "question_id": "q-b",
                     "question": "B?",
                     "is_correct": True,
-                    "source": "book",
+                    "source": "import",
                     "material_id": "book-b",
                     "material_title": "Book B",
                 }
@@ -724,7 +831,7 @@ def test_question_bank_materials_respect_session_scope(store: SQLiteSessionStore
 
     assert asyncio.run(store.list_question_bank_materials([first["id"]])) == [
         {
-            "source": "book",
+            "source": "import",
             "material_id": "book-a",
             "material_title": "Book A",
             "entry_count": 1,

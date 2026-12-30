@@ -72,7 +72,7 @@ import KnowledgeSelector from "./KnowledgeSelector";
 import ModelSelector from "./ModelSelector";
 import styles from "./ChatComposer.module.css";
 import { ComposerTray, type TrayCreate, type TrayMode } from "./ComposerTray";
-import type { AnswerModeProps, AgentLinkProps } from "./AnswerModeMenu";
+import type { AnswerModeProps } from "./AnswerModeMenu";
 import type { LeadToken } from "./ComposerLead";
 import { modeIcon } from "./ComposerIcons";
 import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
@@ -248,13 +248,6 @@ const AccountComposer = memo(function AccountComposer({
   attachmentProcessing = [],
   activeCap,
   knowledgeBases,
-  connectedAgents = [],
-  answerBy = null,
-  onAnswerByChange,
-  selectedAgent = null,
-  onSelectAgent,
-  subagentBudget = null,
-  onSubagentBudgetChange,
   llmOptions,
   activeLLMDefault,
   llmSelection,
@@ -322,7 +315,6 @@ const AccountComposer = memo(function AccountComposer({
   draftConversation,
   isOpening = false,
   isBesideConversation = false,
-  trayEnd,
   composeTab,
   composeOwner,
   composeTabHost = null,
@@ -360,17 +352,6 @@ const AccountComposer = memo(function AccountComposer({
   attachmentProcessing?: AttachmentProcessingItem[];
   activeCap: CapabilityDef;
   knowledgeBases: KnowledgeBase[];
-  /** Connected local subagents (Claude Code / Codex) selectable for this turn. */
-  connectedAgents?: { name: string; kind?: string }[];
-  /** The connected agent selected for this turn, if any (single-select). */
-  /** Who answers instead of DeepTutor: `subagent:<name>` or null. */
-  answerBy?: string | null;
-  onAnswerByChange?: (value: string | null) => void;
-  selectedAgent?: string | null;
-  onSelectAgent?: (name: string | null) => void;
-  /** Max times DeepTutor may consult the selected agent this turn. */
-  subagentBudget?: number | null;
-  onSubagentBudgetChange?: (budget: number) => void;
   llmOptions: LLMOption[];
   activeLLMDefault: LLMSelection | null;
   llmSelection: LLMSelection | null;
@@ -503,8 +484,6 @@ const AccountComposer = memo(function AccountComposer({
    * without pretending `hasMessages` is true.
    */
   pinned?: boolean;
-  /** A surface's own control at the far end of the tray (who answers). */
-  trayEnd?: ReactNode;
   /** The right sidebar's Compose tab: exists, owner, visible. */
   composeTab?: ComposeTabState;
   /** This composer's identity in the tab's owner field. */
@@ -1312,37 +1291,14 @@ const AccountComposer = memo(function AccountComposer({
       : []),
   ];
   const answerMode: AnswerModeProps | undefined =
-    onPersonaSelectionChange || onAnswerByChange
+    onPersonaSelectionChange
       ? {
-          persona: onPersonaSelectionChange
-            ? { value: personaSelection ?? "", onChange: onPersonaSelectionChange }
-            : undefined,
-          answerers: onAnswerByChange
-            ? {
-                value: answerBy,
-                onChange: onAnswerByChange,
-                agents: connectedAgents,
-              }
-            : undefined,
+          persona: { value: personaSelection ?? "", onChange: onPersonaSelectionChange },
           // `/persona` opens this list; only when the parent can hear it close.
           open: onPersonaSelectorOpenChange ? Boolean(personaSelectorOpen) : undefined,
           onOpenChange: onPersonaSelectorOpenChange,
         }
       : undefined;
-  // Working with connected agents: DeepTutor still answers, having asked them first.
-  const agentLinks: AgentLinkProps | undefined =
-    onSelectAgent && connectedAgents.length > 0
-      ? {
-          agents: {
-            options: connectedAgents,
-            selected: selectedAgent,
-            onSelect: onSelectAgent,
-            budget: subagentBudget,
-            onBudgetChange: onSubagentBudgetChange,
-          },
-        }
-      : undefined;
-
   const isSecondClick = useCallback(
     () => performance.now() - sentByHandAtRef.current < DOUBLE_CLICK_MS,
     [],
@@ -1515,9 +1471,6 @@ const AccountComposer = memo(function AccountComposer({
             onSend={doSend}
             onInputChange={handleInputChange}
             onPaste={onPaste}
-            connectedAgents={connectedAgents}
-            selectedAgent={selectedAgent}
-            onSelectAgent={onSelectAgent}
             selectedCounts={spaceSelectionCounts}
             knowledgeAvailable={false}
             personaAvailable={!onPersonaSelectionChange}
@@ -1843,7 +1796,7 @@ const AccountComposer = memo(function AccountComposer({
             </div>
           </div>
         </div>
-        {gradusBar ? null : trayMode || (resourceCatalog && resourceSelection && onResourceSelectionChange) || trayCreate || answerMode || agentLinks || trayEnd ? (
+        {gradusBar ? null : trayMode || (resourceCatalog && resourceSelection && onResourceSelectionChange) || trayCreate || answerMode ? (
           <ComposerTray
             controls={controls}
             placement={bottomLayout || docked ? "up" : "down"}
@@ -1854,9 +1807,7 @@ const AccountComposer = memo(function AccountComposer({
                 : undefined
             }
             create={trayCreate}
-            agents={agentLinks}
             answer={answerMode}
-            end={trayEnd}
           />
         ) : null}
       </div>

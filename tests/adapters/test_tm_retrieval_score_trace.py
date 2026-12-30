@@ -257,6 +257,7 @@ def _ticket(*, turn_id: str = "turn-1") -> str:
         ["kb-a"],
         turn_id,
         300,
+        session_id="s",
     )
 
 

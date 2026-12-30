@@ -52,15 +52,6 @@ def _build() -> argparse.ArgumentParser:
     for each in (paddle, mineru):
         each.add_argument("--page-map", help="comma separated book page of each job page (default 0,1,..)")
         each.add_argument("--out", type=Path)
-    backfill = sub.add_parser("backfill", help="archive stock fallback-page vendor files and point cache pages at them")
-    backfill.add_argument("--manifest", type=Path, required=True)
-    backfill.add_argument("--cache-root", type=Path, required=True)
-    backfill.add_argument("--work-root", type=Path, required=True)
-    backfill.add_argument("--backup-root", type=Path, required=True)
-    backfill.add_argument("--utc-date", help="backup directory date YYYY-MM-DD (default: today, UTC)")
-    backfill.add_argument("--apply", action="store_true", help="write (default is a dry run)")
-    backfill.add_argument("--inventory", action="store_true", help="also write BACKUP/mig13b2_<date>/inventory.json")
-    backfill.add_argument("--json", action="store_true")
     return parser
 
 
@@ -184,10 +175,6 @@ def _write(out: Path, converter: VendorConverter, pages: list[ConvertedPage]) ->
 
 def main(argv: list[str] | None = None) -> int:
     args = _build().parse_args(argv)
-    if args.command == "backfill":
-        from .backfill import run
-
-        return run(args)
     return _gate(args) if args.command == "gate" else _convert(args)
 
 

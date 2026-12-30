@@ -4,9 +4,7 @@
 from __future__ import annotations
 
 import json
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import threading
 
 import pytest
 
@@ -84,37 +82,22 @@ def test_substitutes_are_copies(tmp_path: Path):
     assert isinstance(settings.cache_preference, tuple)
 
 
-def test_unknown_engine_is_dropped_and_warned_once_concurrently(tmp_path: Path, monkeypatch, caplog):
+def test_unknown_engine_in_cache_preference_raises(tmp_path: Path, monkeypatch):
     cfg = tmp_path / "ocr_engines.json"
     cfg.write_text(
         json.dumps({"version": 1, "cache_preference": ["unknown-ocr", "mineru"]}),
         encoding="utf-8",
     )
     monkeypatch.setenv("DEEPTUTOR_OCR_ENGINES_FILE", str(cfg))
-    monkeypatch.setattr(OcrAdapterRegistry, "_warned_unknown", set())
 
-    expected_order = ("mineru", "ovisocr", "paddlevl")
-    assert OcrAdapterRegistry.engine_order() == expected_order
+    with pytest.raises(ValueError, match="unknown-ocr") as exc_info:
+        OcrEngineSettings.load(cfg)
+    message = str(exc_info.value)
+    for valid_engine in ("mineru", "ovisocr", "paddlevl"):
+        assert valid_engine in message
 
-    worker_count = 4
-    barrier = threading.Barrier(worker_count)
-
-    def get_engine_order():
-        barrier.wait()
-        return OcrAdapterRegistry.engine_order()
-
-    with ThreadPoolExecutor(max_workers=worker_count) as workers:
-        orders = list(workers.map(lambda _: get_engine_order(), range(worker_count)))
-
-    assert orders == [expected_order] * worker_count
-    assert all("unknown-ocr" not in order for order in orders)
-    assert all(set(order) == {"ovisocr", "paddlevl", "mineru"} for order in orders)
-    warnings = [
-        record.getMessage()
-        for record in caplog.records
-        if "Unknown engine 'unknown-ocr' in cache_preference ignored" == record.getMessage()
-    ]
-    assert warnings == ["Unknown engine 'unknown-ocr' in cache_preference ignored"]
+    with pytest.raises(ValueError, match="unknown-ocr"):
+        OcrAdapterRegistry.engine_order()
 
 
 def test_engine_config_file_override(tmp_path: Path):

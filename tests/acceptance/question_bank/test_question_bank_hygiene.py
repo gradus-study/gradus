@@ -10,9 +10,9 @@
 from __future__ import annotations
 
 import ast
-import subprocess
 from fnmatch import fnmatch
 from pathlib import Path
+import subprocess
 
 from tests.acceptance.question_bank.harness import (
     SRC_A,
@@ -21,7 +21,6 @@ from tests.acceptance.question_bank.harness import (
     bank_source_names,
     item,
     seeded_store,
-    select,
     solution,
 )
 
@@ -80,11 +79,10 @@ def test_qbank_package_imports_no_network_or_model_client() -> None:
     assert offenders == []
 
 
-def test_write_then_select_round_trip_runs_with_sockets_blocked(tmp_path) -> None:
+def test_write_then_query_round_trip_runs_with_sockets_blocked(tmp_path) -> None:
     store = seeded_store(tmp_path)
     add_source(store, SRC_A + "-extra", kind="textbook", kb_name=None, document_key="doc-x", enabled=True)
     store.upsert_batch(SRC_A + "-extra", [item("7.7", document_key="doc-x", qtype="short")], [solution("7.7")])
 
-    result = select(store, document_keys=("doc-x",))
-    assert [view.number_label for view in result.items] == ["7.7"]
-    assert result.reason == "ok"
+    rows = store.query_items(source_ids=[SRC_A + "-extra"], document_keys=("doc-x",))
+    assert [row["number_label"] for row in rows] == ["7.7"]

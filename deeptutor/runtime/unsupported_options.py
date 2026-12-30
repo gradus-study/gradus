@@ -11,11 +11,11 @@ def validate_supported_options(options: Mapping[str, Any]) -> None:
         "consult_partner_id",
         "partner_discussion_group_id",
         "partner_group_references",
+        "answer_by",
+        "subagent_consult_budget",
     ):
         if name in options:
             raise RuntimeError(f"Unsupported option: {name}")
-    if str(options.get("answer_by") or "").strip().startswith("partner:"):
-        raise RuntimeError("Unsupported option: answer_by partner")
     references = options.get("history_references")
     if isinstance(references, (str, bytes)):
         raise RuntimeError("Unsupported option: history_references must be a list")

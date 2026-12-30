@@ -14,7 +14,6 @@ from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
 from tests.acceptance.course_identity.harness import build_env, rows
 from tests.acceptance.learning_data.harness import bound_turn
-from tests.services.session.test_tm_learning_turns import _open_card
 
 pytestmark = pytest.mark.asyncio
 
@@ -314,68 +313,6 @@ async def test_repeat_void_writes_nothing_and_late_delivery_keeps_new_turn(env):
     assert env.turn_record(later.turn_id)["status"] == "active"
 
 
-@pytest.mark.parametrize("role", ["user", "assistant"])
-async def test_void_removes_records_abandons_unanswered_keeps_scores_and_children(env, role):
-    from deeptutor.learning.learning_data import LearningDataStore
-    from deeptutor.learning.learning_ingest import IngestRequest
-
-    bound = await bound_turn(env)
-    sid, pid, cid = bound["session_id"], bound["path_id"], bound["course_id"]
-    qid = _open_card(pid, "graded")
-    graded = await env.turns.send(
-        sid, "B", mastery_answer={"question_id": qid, "text": "B"}
-    )
-    service = LearningService()
-    store = env.turns.store
-    assert LearningDataStore().ingest(IngestRequest(
-        session_id=sid, turn_id=graded.turn_id, course_id=cid,
-        user_id=store.deletions.scope.user_id, workspace_id="",
-        learner_message="B", outcome="done", candidate_kp_ids=frozenset({"kp-eigen"}),
-        events=[{
-            "schema": "tm.learning_event.v4", "session_id": sid, "turn_id": graded.turn_id,
-            "course_id": cid, "seq": 0, "event_type": "turn_focus", "kp_id": "kp-eigen",
-            "payload": {"points": [{"kp_id": "kp-eigen", "relation": "teach",
-                "coverage": "complete", "learner_said": "B",
-                "taught": "Synthetic explanation"}], "navigation": "next"},
-            "created_at": 1.0,
-        }],
-    )).status == "ok"
-    assert "kp-eigen" in service.store.load(pid).taught_points
-    child = await env.turns.send(sid, "surviving child")
-    open_id = _open_card(pid, "unanswered")
-
-    def provenance(tx):
-        card = tx.get_interaction(open_id)
-        card.session_id, card.turn_id = sid, graded.turn_id
-        tx.put_interaction(card)
-
-    service.store.mutate(pid, provenance)
-    before = service.store.load(pid)
-    assert before.mastery_theta
-    evidence = service.store.list_learning_evidence(pid)
-    messages = await store.get_messages(sid)
-    target = next(m for m in messages if m["role"] == role
-                  and m["metadata"].get("turn_id") == graded.turn_id)
-    removed = store._capture_turn_deletion_sync(sid, target["id"])
-    removed_ids = set(removed["deleted_message_ids"])
-    await store.delete_turn_by_message(sid, target["id"])
-    progress = service.store.load(pid)
-    assert "kp-eigen" not in progress.taught_points
-    assert progress.quiz_attempts == before.quiz_attempts
-    assert progress.mastery_theta == before.mastery_theta
-    assert progress.mastery_levels == before.mastery_levels
-    assert progress.theta_seed == before.theta_seed
-    assert service.store.list_learning_evidence(pid) == evidence
-    assert service.store.get_interaction(pid, qid).status == InteractionStatus.GRADED
-    assert service.store.get_interaction(pid, open_id).status == InteractionStatus.ABANDONED
-    assert not rows(env.db_path,
-                    "SELECT * FROM point_learning_records WHERE turn_id=?", (graded.turn_id,))
-    assert env.turn_record(child.turn_id) is None, "a turn without learning events has no record"
-    surviving = await store.get_messages(sid)
-    assert any(m["metadata"].get("turn_id") == child.turn_id for m in surviving)
-    child_user = next(m for m in surviving if m["role"] == "user"
-                      and m["metadata"].get("turn_id") == child.turn_id)
-    assert child_user["parent_message_id"] not in removed_ids
 
 
 @pytest.mark.parametrize("operation", ["delete", "regenerate", "edit"])

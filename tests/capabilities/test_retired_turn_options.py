@@ -16,6 +16,8 @@ RETIRED_OPTIONS = [
     {"partner_discussion_group_id": "g1"},
     {"partner_group_references": [{"group_id": "g1", "session_key": "s1"}]},
     {"answer_by": "partner:p1"},
+    {"answer_by": "subagent:Codex"},
+    {"subagent_consult_budget": 3},
     {"history_references": ["partner:p1:web:s1"]},
 ]
 
@@ -38,16 +40,15 @@ async def test_retired_request_rejected_before_store_resolution(option, operatio
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "field", ["consult_partner_id", "partner_discussion_group_id", "answer_by"]
+    "field",
+    ["consult_partner_id", "partner_discussion_group_id", "answer_by", "subagent_consult_budget"],
 )
 async def test_direct_engine_request_uses_terminal_error_frames(field):
-    value = "partner:p1" if field == "answer_by" else "retired-id"
+    value = 2 if field == "subagent_consult_budget" else "retired-id"
     context = UnifiedContext(
         user_message="Hello",
-        runtime=TurnRuntimeContext(answer_by=value)
-        if field == "answer_by"
-        else TurnRuntimeContext(),
-        metadata={} if field == "answer_by" else {field: value},
+        runtime=TurnRuntimeContext(),
+        metadata={field: value},
     )
     orchestrator = object.__new__(ChatOrchestrator)
     events = [event async for event in orchestrator.handle(context)]
@@ -57,10 +58,9 @@ async def test_direct_engine_request_uses_terminal_error_frames(field):
     assert events[-1].metadata["status"] == "failed"
 
 
-def test_ordinary_agent_answers_remain_supported():
+def test_ordinary_history_references_remain_supported():
     validate_supported_options(
         {
-            "answer_by": "subagent:Codex",
             "history_references": ["chat-session"],
         }
     )

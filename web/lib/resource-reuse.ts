@@ -5,7 +5,6 @@ export const RESOURCE_KINDS = [
   "my_agents",
   "knowledge",
   "persona",
-  "agent",
   "skills",
   "mcp",
 ] as const;
@@ -17,16 +16,9 @@ export const DEFAULT_RESOURCE_REUSE: ResourceReuse = {
   my_agents: false,
   knowledge: true,
   persona: true,
-  agent: true,
   skills: true,
   mcp: true,
 };
-export function retainedKnowledgeBases(
-  names: string[],
-  agents: Set<string>,
-  reuse: ResourceReuse,
-) {
-  return names.filter(
-    (name) => reuse[agents.has(name) ? "agent" : "knowledge"],
-  );
+export function retainedKnowledgeBases(names: string[], reuse: ResourceReuse) {
+  return reuse.knowledge ? names : [];
 }

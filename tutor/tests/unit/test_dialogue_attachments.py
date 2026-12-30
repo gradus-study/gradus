@@ -17,7 +17,7 @@ from tm.services import dialogue_attachments as da
 from tm.services.attachment_notes import NOTES_EN, NOTES_ZH, note_text, shown_name, without_notes
 from tm.services.dialogue_attachments import AttachmentRef, AttachmentSet
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "contracts/examples/dt.source_text.v2"
+EXAMPLES = Path(__file__).resolve().parents[3] / "contracts/examples/dt.source_text.v3"
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +63,7 @@ class Port:
 
     async def source_text(self, **kwargs):
         self.calls.append(kwargs)
-        ident = kwargs["attachment_id"]
+        ident = kwargs["document_id"]
         if self.delays.get(ident):
             await asyncio.sleep(self.delays[ident])  # noqa: TID251 -- run_virtual advances this timeout scenario without wall time.
         answer = self.answers.get(ident)
@@ -137,6 +137,7 @@ def test_the_line_of_a_long_file_says_to_search_in_its_language():
     block = load([file(name="Guide_EN.pdf")], Port({"f": example("too_long")})).text_block(can_search=True)
     assert "Guide_EN.pdf" in block and "in the language the file is written in" in block
     assert "both Chinese and English" in block
+    assert "按页范围或按章节读取" in notes(load([file()], Port({"f": example("too_long")})))
 
 
 def test_what_cannot_be_opened_asks_for_a_format_that_can():
@@ -187,7 +188,7 @@ def test_reads_run_in_parallel_and_stop_when_the_turn_is_cancelled():
                 entered.set()
                 await asyncio.Event().wait()
             finally:
-                stopped.append(kwargs["attachment_id"])
+                stopped.append(kwargs["document_id"])
 
     async def cancel():
         task = asyncio.ensure_future(AttachmentSet([photo("x")], Slow()).load())
@@ -222,7 +223,7 @@ def test_four_pictures_this_turn_first_and_the_rest_named():
 def test_a_fifth_photo_is_not_fetched_and_the_student_is_told():
     port = Port()
     attachments = load([photo(str(i), name=f"{i}.jpg") for i in range(6)], port)
-    assert [call["attachment_id"] for call in port.calls] == ["0", "1", "2", "3"]
+    assert [call["document_id"] for call in port.calls] == ["0", "1", "2", "3"]
     assert notes(attachments) == "一次最多看 4 张图片，这次没有看《4.jpg》、《5.jpg》。"
 
 
@@ -247,7 +248,7 @@ def test_one_page_longer_than_the_budget_is_cut(monkeypatch):
 
 def test_a_long_file_is_noted_only_when_it_was_not_searched():
     attachments = load([file()], Port({"f": example("too_long")}))
-    assert "没有通读，可以把" in notes(attachments)
+    assert "没有整份读取，可以按页范围或按章节读取" in notes(attachments)
     assert notes(attachments, searched=True) == ""
 
 
@@ -408,7 +409,7 @@ def test_a_file_page_is_turned_alone():
         assert await attachments.turn("picture 2", "right", timeout=1)
         return attachments
     assert [p.data for p in asyncio.run(go()).pictures] == ["a@0", "turned@270"]
-    assert port.calls[-1] == {"attachment_id": "f", "page_index": 1, "pictures": 1, "rotation": 270,
+    assert port.calls[-1] == {"document_id": "f", "page_index": 1, "pictures": 1, "rotation": 270,
                               "timeout_seconds": 1}
 
 
@@ -505,10 +506,15 @@ def test_a_scan_with_more_pages_than_places_says_how_many_were_seen():
 @pytest.mark.parametrize("answer", ["too_long", "parse_failed"])
 def test_no_screenshot_is_asked_for_when_no_model_can_see_it(answer):
     attachments = load([file()], Port({"f": example(answer)}))
-    assert "截图" in notes(attachments)
+    if answer == "too_long":
+        assert "按页范围或按章节读取" in notes(attachments)
+        assert "截图" not in notes(attachments)
+    else:
+        assert "截图" in notes(attachments)
     attachments.hide_pictures("planner_no_vision")
-    assert "截图" not in notes(attachments)
-    assert "screenshot" not in " ".join(attachments.student_notes(english=True))
+    if answer == "parse_failed":
+        assert "截图" not in notes(attachments)
+        assert "screenshot" not in " ".join(attachments.student_notes(english=True))
 
 
 def test_english_notes_agree_in_number():

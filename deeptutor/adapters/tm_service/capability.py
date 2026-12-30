@@ -147,6 +147,7 @@ class TurnGrantIssuer:
         workspace: str,
         kb_names: list[str],
         turn_id: str,
+        session_id: str,
     ) -> dict[str, Any]:
         granted_names = self._expanded_kb_names(kb_names)
         lifetime = (
@@ -160,6 +161,7 @@ class TurnGrantIssuer:
                 granted_names,
                 turn_id,
                 lifetime,
+                session_id=session_id,
             ),
             "workspace": workspace,
         }
@@ -195,7 +197,7 @@ class TurnGrantIssuer:
         return list(dict.fromkeys(names))
 
 
-def issue_academic_retrieval_grant(turn_id: str) -> dict[str, Any]:
+def issue_academic_retrieval_grant(turn_id: str, session_id: str) -> dict[str, Any]:
     """Sign for the current student and workspace, using the tutor's shared-library scope.
 
     Raises:
@@ -214,10 +216,16 @@ def issue_academic_retrieval_grant(turn_id: str) -> dict[str, Any]:
     if not settings.configured:
         raise RetrievalSearchError(404, "retrieval_not_configured", "Retrieval is not configured")
     user_id = str(getattr(get_current_user(), "id", "") or "")
-    if not user_id or not turn_id:
-        raise RetrievalSearchError(400, "bad_request", "Student and turn identity are required")
+    if not user_id or not turn_id or not session_id:
+        raise RetrievalSearchError(
+            400, "bad_request", "Student, conversation and turn identity are required"
+        )
     fields = TurnGrantIssuer(settings, service, clock=time.time).issue(
-        user_id=user_id, workspace=_workspace_id(), kb_names=[], turn_id=turn_id
+        user_id=user_id,
+        workspace=_workspace_id(),
+        kb_names=[],
+        turn_id=turn_id,
+        session_id=session_id,
     )
     return {
         "user_id": user_id,
@@ -316,6 +324,7 @@ def build_turn_request(
                 workspace=workspace,
                 kb_names=knowledge_bases,
                 turn_id=turn_id,
+                session_id=session_id,
             )
         )
     try:
@@ -439,8 +448,10 @@ class TmMasteryCapability(TurnCapability):
                             )
                         )
                         ingest.delivered_at = time.time()
-                        ingest.delivery_ref = {"turn_id": request_turn_id,
-                                               "content_delivered_at": ingest.delivered_at}
+                        ingest.delivery_ref = {
+                            "turn_id": request_turn_id,
+                            "content_delivered_at": ingest.delivered_at,
+                        }
                     continue
 
                 if event_type == tm_citation_sources.EVENT_TYPE:
@@ -482,8 +493,9 @@ class TmMasteryCapability(TurnCapability):
                             secrets=(settings.token,),
                             limit=64,
                         )
-                        if safe_code not in LESSON_NOTICE_CODES and not _SERVER_ERROR_CODE.fullmatch(
-                            safe_code
+                        if (
+                            safe_code not in LESSON_NOTICE_CODES
+                            and not _SERVER_ERROR_CODE.fullmatch(safe_code)
                         ):
                             safe_code = "tm_service_upstream"
                         safe_message = sanitize_text(
@@ -502,10 +514,7 @@ class TmMasteryCapability(TurnCapability):
                             "done event requires string session_id and turn_id",
                             partial_response=emitted_content,
                         )
-                    if (
-                        done_session_id != payload["session_id"]
-                        or done_turn_id != request_turn_id
-                    ):
+                    if done_session_id != payload["session_id"] or done_turn_id != request_turn_id:
                         raise _protocol_error(
                             "done event ids do not match the request",
                             partial_response=emitted_content,
@@ -521,8 +530,10 @@ class TmMasteryCapability(TurnCapability):
                             )
                         )
                         ingest.delivered_at = time.time()
-                        ingest.delivery_ref = {"turn_id": request_turn_id,
-                                               "content_delivered_at": ingest.delivered_at}
+                        ingest.delivery_ref = {
+                            "turn_id": request_turn_id,
+                            "content_delivered_at": ingest.delivered_at,
+                        }
                     terminal_done = True
                     drain = PostDoneDrain(rejected_types=frozenset({HANDOFF_EVENT_TYPE}))
                     # Late learning events are counted, never ingested.
@@ -605,8 +616,10 @@ class TmMasteryCapability(TurnCapability):
         names = MasterySnapshotBuilder.point_names(snapshot)
         if names.get(focus.get("kp_id")):
             record["kp_name"] = names[focus["kp_id"]]
-        record["points"] = [dict(p, **({"kp_name": names[p["kp_id"]]}
-                            if names.get(p["kp_id"]) else {})) for p in focus.get("points", [])]
+        record["points"] = [
+            dict(p, **({"kp_name": names[p["kp_id"]]} if names.get(p["kp_id"]) else {}))
+            for p in focus.get("points", [])
+        ]
         return record
 
     #: Shown instead of a teaching turn while the path's outline cannot be sent (re-plan needed or unreadable).

@@ -5,9 +5,8 @@
 
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowUpRight, Bot, MessageCircle, Minus, Plus, UserRound, Users } from "lucide-react";
+import { ArrowUpRight, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { agentGlyph, agentKindLabel } from "@/components/agents/agent-icons";
 import { listPersonas, type PersonaInfo } from "@/lib/personas-api";
 import { personaDescription, personaLabel } from "@/lib/persona-display";
 import type { ResourceKind } from "@/lib/resource-reuse";
@@ -23,74 +22,24 @@ import {
 } from "./ComposerTrayMenu";
 import { PlainVoiceIcon } from "./ComposerIcons";
 
-const BUDGET_MIN = 1;
-const BUDGET_MAX = 12;
 const SEARCH_FROM = 9;
-
-type Agent = { name: string; kind?: string };
-
-interface Choice<T> {
-  options: T[];
-  selected: string | null;
-  onSelect: (id: string | null) => void;
-  loading?: boolean;
-  error?: boolean;
-}
-
-/** Connected agents a turn can be handed to: `subagent:<name>`. */
-export interface Answerers {
-  value: string | null;
-  onChange: (value: string | null) => void;
-  agents: Agent[];
-  loading?: boolean;
-  error?: boolean;
-}
 
 export interface AnswerModeProps {
   /** DeepTutor's own register for this conversation; "" is its usual voice. */
   persona?: { value: string; onChange: (persona: string) => void };
-  answerers?: Answerers;
   /** Controlled open state, so `/persona` can open this list. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
 
-export interface AgentLinkProps {
-  agents?: Choice<Agent> & {
-    /** Most times DeepTutor may ask the agent in one turn. */
-    budget?: number | null;
-    onBudgetChange?: (budget: number) => void;
-  };
-}
-
-function AgentFace({ kind, size }: { kind?: string; size: number }) {
-  // Held in an object, as elsewhere: the glyph is a module constant, not a component made here.
-  const glyph = { Icon: agentGlyph(kind) ?? Bot };
-  return <glyph.Icon size={size} className="shrink-0" />;
-}
-
-/**
- * How this conversation is answered — the right end of the composer tray.
- *
- * Two questions in one list: in what voice DeepTutor answers, and who answers
- * at all. Choosing a connected agent hands the turn to them
- * whole: they get the message as written, their reply is the answer, and their
- * work shows in the conversation the way DeepTutor's own does. Asking them
- * something on DeepTutor's behalf is a different thing and lives in the
- * consultation menu beside this one.
- */
+/** In what voice this conversation is answered — the right end of the composer tray. */
 export default function AnswerModeMenu({
   persona,
-  answerers,
   open,
   onOpenChange,
   placement,
 }: AnswerModeProps & { placement: TrayPlacement }) {
   const { t } = useTranslation();
-  const chosen = answerers?.value ?? "";
-  const kind = chosen.slice(0, Math.max(0, chosen.indexOf(":")));
-  const id = kind ? chosen.slice(kind.length + 1) : "";
-  const agent = kind === "subagent" ? answerers?.agents.find((item) => item.name === id) : undefined;
   // Loaded here, not in the list, so the closed trigger can name the voice
   // instead of printing its id. Client-cached by the personas API.
   const [personas, setPersonas] = useState<PersonaInfo[] | null>(null);
@@ -107,23 +56,19 @@ export default function AnswerModeMenu({
       alive = false;
     };
   }, [wantsPersonas]);
-  // The trigger names whoever answers; a voice only when DeepTutor does.
-  let icon: ReactNode = <UserRound size={14} strokeWidth={1.7} className="shrink-0" />;
+  // The trigger names the voice.
+  const icon: ReactNode = <UserRound size={14} strokeWidth={1.7} className="shrink-0" />;
   let value = t("Default");
   if (persona?.value) {
     const voice = personas?.find((item) => item.name === persona.value);
     value = voice ? personaLabel(t, voice) : "…";
-  }
-  if (kind === "subagent") {
-    icon = <AgentFace kind={agent?.kind} size={14} />;
-    value = id;
   }
   return (
     <TrayMenu
       icon={icon}
       label={t("Preferences")}
       value={value}
-      active={Boolean(chosen || persona?.value)}
+      active={Boolean(persona?.value)}
       placement={placement}
       align="end"
       open={onOpenChange ? open : undefined}
@@ -132,7 +77,6 @@ export default function AnswerModeMenu({
       {(close) => (
         <AnswerList
           persona={persona}
-          answerers={answerers}
           personas={personas ?? []}
           close={close}
         />
@@ -143,10 +87,9 @@ export default function AnswerModeMenu({
 
 function AnswerList({
   persona,
-  answerers,
   personas,
   close,
-}: Pick<AnswerModeProps, "persona" | "answerers"> & {
+}: Pick<AnswerModeProps, "persona"> & {
   personas: PersonaInfo[];
   close: () => void;
 }) {
@@ -159,12 +102,7 @@ function AnswerList({
   const styleRows = personas.filter((item) =>
     matches(personaLabel(t, item), personaDescription(t, item)),
   );
-  const agentRows = answerers?.agents.filter((item) => matches(item.name)) ?? [];
-  const total = personas.length + (answerers?.agents.length ?? 0);
-  const pick = (value: string | null) => {
-    answerers?.onChange(value);
-    close();
-  };
+  const total = personas.length;
   const reuse: ResourceKind[] = persona ? ["persona"] : [];
 
   return (
@@ -202,34 +140,7 @@ function AnswerList({
             ))}
           </TraySection>
         )}
-        {answerers && (
-          <TraySection title={t("composer.tray.whoAnswers")} hint={t("composer.tray.whoAnswersHint")}>
-            {matches("Gradus") && (
-              <TrayOption
-                selected={!answerers.value}
-                onSelect={() => pick(null)}
-                leading={<MessageCircle size={14} strokeWidth={1.7} />}
-                title={t("composer.tray.deeptutor")}
-                meta={t("composer.tray.deeptutorAnswers")}
-              />
-            )}
-            {agentRows.map((item) => (
-              <TrayOption
-                key={`subagent:${item.name}`}
-                selected={answerers.value === `subagent:${item.name}`}
-                onSelect={() => pick(`subagent:${item.name}`)}
-                leading={<AgentFace kind={item.kind} size={15} />}
-                title={item.name}
-                meta={agentKindLabel(item.kind) || undefined}
-              />
-            ))}
-            {answerers.loading && <p className="dt-tray-empty">{t("Loading...")}</p>}
-            {!answerers.loading && !needle && !agentRows.length && (
-              <p className="dt-tray-empty">{t("composer.tray.noHandOff")}</p>
-            )}
-          </TraySection>
-        )}
-        {needle && !styleRows.length && !agentRows.length && (
+        {needle && !styleRows.length && (
           <p className="dt-tray-empty">{t("navigation.noResults")}</p>
         )}
       </TrayList>
@@ -241,115 +152,5 @@ function AnswerList({
         </Link>
       </TrayFoot>
     </>
-  );
-}
-
-/**
- * Connected-agent consultation in the composer tray.
- *
- * Here DeepTutor still answers: it puts questions to a connected agent and
- * writes the reply from what it said. Consultation is disabled while the
- * turn is handed to an agent outright.
- */
-export function AgentLinkMenu({
-  agents,
-  placement,
-}: AgentLinkProps & { placement: TrayPlacement }) {
-  const { t } = useTranslation();
-  const agent = agents?.options.find((item) => item.name === agents.selected);
-  let icon: ReactNode = <Users size={14} strokeWidth={1.7} className="shrink-0" />;
-  let value = "";
-  if (agents?.selected) {
-    icon = <AgentFace kind={agent?.kind} size={14} />;
-    value = agents.selected;
-  }
-  if (!agents?.options.length) return null;
-  return (
-    <TrayMenu
-      icon={icon}
-      label={t("Agents")}
-      value={value}
-      active={Boolean(value)}
-      placement={placement}
-      align="end"
-    >
-      {(close) => <AgentLinkList agents={agents} close={close} />}
-    </TrayMenu>
-  );
-}
-
-function AgentLinkList({
-  agents,
-  close,
-}: AgentLinkProps & { close: () => void }) {
-  const { t } = useTranslation();
-  const reuse: ResourceKind[] = agents?.options.length ? ["agent"] : [];
-  const nothing = !agents?.options.length;
-  return (
-    <>
-      <TrayList label={t("Agents")}>
-        {agents && agents.options.length > 0 && (
-          <TraySection title={t("Ask subagent")} hint={t("composer.tray.askAgentHint")}>
-            {agents.options.map((item) => {
-              const chosen = agents.selected === item.name;
-              return (
-                <div key={item.name}>
-                  <TrayOption
-                    selected={chosen}
-                    onSelect={() => {
-                      agents.onSelect(chosen ? null : item.name);
-                      // Stay open on a new pick so its round limit can be set.
-                      if (chosen || !agents.onBudgetChange) close();
-                    }}
-                    leading={<AgentFace kind={item.kind} size={15} />}
-                    title={item.name}
-                    meta={agentKindLabel(item.kind) || undefined}
-                  />
-                  {chosen && agents.onBudgetChange && (
-                    <Budget value={agents.budget ?? null} onChange={agents.onBudgetChange} />
-                  )}
-                </div>
-              );
-            })}
-          </TraySection>
-        )}
-        {nothing && <p className="dt-tray-empty">{t("composer.tray.noHandOff")}</p>}
-      </TrayList>
-      {reuse.length > 0 && (
-        <TrayFoot>
-          <TrayReuse kinds={reuse} />
-        </TrayFoot>
-      )}
-    </>
-  );
-}
-
-/** How many times DeepTutor may ask the chosen agent this turn. */
-function Budget({ value, onChange }: { value: number | null; onChange: (value: number) => void }) {
-  const { t } = useTranslation();
-  const current = value ?? BUDGET_MIN;
-  return (
-    <div className="dt-tray-budget">
-      <span>{t("Max rounds Gradus may ask")}</span>
-      <span className="flex items-center gap-1">
-        <button
-          type="button"
-          aria-label={t("Fewer rounds")}
-          disabled={current <= BUDGET_MIN}
-          onClick={() => onChange(Math.max(BUDGET_MIN, current - 1))}
-        >
-          <Minus size={12} />
-        </button>
-        <span className="dt-tray-budget-value">{value ?? "–"}</span>
-        <button
-          type="button"
-          aria-label={t("More rounds")}
-          disabled={current >= BUDGET_MAX}
-          onClick={() => onChange(Math.min(BUDGET_MAX, current + 1))}
-        >
-          <Plus size={12} />
-        </button>
-      </span>
-    </div>
   );
 }

@@ -184,11 +184,9 @@ def _usable_paths(root: Path, entry: dict) -> dict:
     """The library record without external paths its account may not use.
 
     The library itself still resolves, so its owner can disconnect it, but the
-    vault tools, MarginNote tools and agents never receive a refused path.
-    A subagent also loses its backend: without a folder it would run in the
-    server process's own one.
+    vault tools and MarginNote tools never receive a refused path.
     """
-    linked_paths = ("external_path", "vault_path", "db_path", "cwd")
+    linked_paths = ("external_path", "vault_path", "db_path")
     if not any(entry.get(key) for key in linked_paths):
         return entry
     from deeptutor.services.rag.linked_kb import stored_path_allowed
@@ -196,8 +194,6 @@ def _usable_paths(root: Path, entry: dict) -> dict:
     refused = {
         key for key in linked_paths if entry.get(key) and not stored_path_allowed(root, entry[key])
     }
-    if "cwd" in refused:
-        refused.add("agent_kind")
     return {key: value for key, value in entry.items() if key not in refused}
 
 
@@ -405,6 +401,14 @@ def model_rows(principal, administrative=False):
         for profile in service.get("profiles", []):
             for model in profile.get("models", []):
                 effective = resolve_profile_provider(catalog, "llm", profile, model)
+                raw_bindings = (
+                    profile.get("binding"),
+                    profile.get("provider"),
+                    effective.get("binding"),
+                    effective.get("provider"),
+                )
+                if any(str(b or "").strip() not in {"", "custom"} for b in raw_bindings):
+                    continue
                 bound = is_owner_bound(profile) or is_owner_bound(effective)
                 if source == "personal" and (administrative or not bound):
                     continue

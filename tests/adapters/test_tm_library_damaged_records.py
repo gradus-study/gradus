@@ -28,8 +28,10 @@ def test_a_saved_file_is_not_reported_as_deleted(chat, ocr):
     records.write_bytes(DAMAGED)
     assert chat.state() == "kept"
     assert ocr.page_status()["saved_to_library"] is True
-    # Without the copy the conversation still has the file.
-    assert chat.read()["reason_code"] == "too_long"
+    # A retained original is not authority to bypass an unreadable destination registry.
+    result = chat.read()
+    assert (result["outcome"], result["reason_code"]) == ("unavailable", "dependency_unavailable")
+    assert "pages" not in result
 
 
 def test_a_file_sent_again_is_not_saved_again(chat, ocr, caplog):
@@ -50,7 +52,9 @@ def test_a_scan_in_the_students_library_is_reported_as_failed(chat, ocr):
     assert ocr.page_status()["state"] == "parsed"
     (ocr.folder() / "metadata.json").write_bytes(DAMAGED)
     assert ocr.page_status()["state"] == "failed"
-    assert chat.read()["reason_code"] == "parse_failed"
+    result = chat.read()
+    assert (result["outcome"], result["reason_code"]) == ("unavailable", "dependency_unavailable")
+    assert "pages" not in result
     assert "Student files unreadable: 1." in ocr.ask()["notes"]
 
 

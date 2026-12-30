@@ -22,15 +22,6 @@ class PointTeachingState:
 
 
 @dataclass(frozen=True)
-class PointLearningState:
-    course_id: str
-    kp_id: str
-    revision: int
-    state: PointLearningReadState
-    taught: bool
-
-
-@dataclass(frozen=True)
 class PointLearningRecordPage:
     course_id: str
     kp_id: str

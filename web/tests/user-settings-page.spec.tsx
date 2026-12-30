@@ -117,9 +117,6 @@ beforeEach(() => {
         must_change_password: false,
       });
     }
-    if (req.pathname === "/api/subagents/connections") {
-      return jsonResponse({ connections: [] });
-    }
     if (req.pathname === "/api/space/mcp") {
       return jsonResponse({
         servers: {},
@@ -310,7 +307,7 @@ describe("the retired modern/classic layout switch is gone", () => {
     personal: "Likes algebra",
     kb: "Storage usage",
     archive: "No archived content.",
-    ext: "Agents",
+    ext: "MCP services",
     about: "Version",
   };
 

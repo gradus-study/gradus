@@ -680,12 +680,12 @@ class BookTocTool(_PromptHintsMixin, BaseTool):
         ``outline`` mode: any other mode (including ``None`` from non-mastery
         callers) is refused before touching any knowledge base.
         """
-        from deeptutor.capabilities.mastery.mode import OUTLINE, enforced_mode, wrong_mode_message
+        from deeptutor.learning.session_mode import OUTLINE, SessionMode
 
         raw = kwargs.get("_mastery_session_mode")
-        if enforced_mode(raw) == OUTLINE:
+        if SessionMode.enforced_mode(raw) == OUTLINE:
             return None
-        return ToolResult(content=wrong_mode_message(tool_name, raw), success=False)
+        return ToolResult(content=SessionMode.wrong_mode_message(tool_name, raw), success=False)
 
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
@@ -1581,7 +1581,7 @@ USER_TOGGLEABLE_TOOL_NAMES: tuple[str, ...] = (
 # ``tool_composition.AUTO_MOUNTED_TOOLS`` is derived from this tuple, so the
 # two stay in lockstep; this ordering is the canonical display order for the
 # tool configuration UI. Capability-owned tools (the mastery *tutoring* tools,
-# solve/obsidian/subagent) are intentionally absent — they are gated by
+# solve/obsidian) are intentionally absent — they are gated by
 # capability activation, never by this surface. The four ``mastery_*``
 # navigation tools listed here are the exception that proves the rule: they
 # only read the atlas and propose a hand-off card, so they are ordinary

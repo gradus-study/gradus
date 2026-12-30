@@ -285,7 +285,6 @@ describe("the user settings rail", () => {
       adminOnly: true,
     });
     expect(resolveSettingsRoute("llm", studentAccess).adminOnly).toBe(true);
-    expect(resolveSettingsRoute("agent-codex", studentAccess).adminOnly).toBe(true);
   });
 
   it("redirects admins to the matching /admin panel page", () => {

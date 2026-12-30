@@ -49,17 +49,34 @@ def fake_service(tmp_path, monkeypatch) -> tuple[RAGService, _FakePipeline]:
 
 
 def test_provider_argument_honored_for_known_provider(tmp_path) -> None:
-    """An explicit known provider wins (used at create time); unknown/legacy
-    strings collapse to the default engine."""
-    assert RAGService(kb_base_dir=str(tmp_path), provider="library_search").provider == "library_search"
-    assert RAGService(kb_base_dir=str(tmp_path), provider="raganything").provider == "library_search"
+    """An explicit known provider wins (trimmed/lowercased); unknown names raise."""
+    assert (
+        RAGService(kb_base_dir=str(tmp_path), provider="  LIBRARY_SEARCH  ").provider
+        == "library_search"
+    )
+    with pytest.raises(ValueError, match="Unknown RAG provider") as exc_info:
+        RAGService(kb_base_dir=str(tmp_path), provider="no_such_engine")
+    assert "library_search" in str(exc_info.value)
+
+
+def test_initializer_and_document_adder_reject_unknown_provider(tmp_path: Path) -> None:
+    from deeptutor.knowledge.add_documents import DocumentAdder
+    from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
+
+    with pytest.raises(ValueError, match="Unknown RAG provider"):
+        KnowledgeBaseInitializer("demo", base_dir=str(tmp_path), rag_provider="no_such_engine")
+
+    kb_dir = tmp_path / "demo"
+    kb_dir.mkdir()
+    with pytest.raises(ValueError, match="Unknown RAG provider"):
+        DocumentAdder("demo", base_dir=str(tmp_path), rag_provider="no_such_engine")
 
 
 @pytest.mark.asyncio
 async def test_search_force_overwrites_provider_in_result(fake_service) -> None:
-    """Even if the underlying pipeline lies about its provider, RAGService normalizes."""
+    """Even if the underlying pipeline lies about its provider, RAGService overwrites it."""
     service, pipeline = fake_service
-    pipeline.search_result = {"answer": "x", "provider": "raganything"}
+    pipeline.search_result = {"answer": "x", "provider": "other_engine"}
 
     result = await service.search(query="hello", kb_name="kb")
     assert result["provider"] == "library_search"

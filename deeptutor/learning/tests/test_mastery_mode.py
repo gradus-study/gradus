@@ -2,7 +2,7 @@
 """The mode decides what a mastery conversation may do — and can change.
 
 Enforcement lives at call time rather than at mount time (see
-``deeptutor.capabilities.mastery.mode``), so these drive the tools directly:
+``deeptutor.learning.session_mode``), so these drive the tools directly:
 that is exactly where the guarantee now is.
 """
 
@@ -13,16 +13,6 @@ from pathlib import Path
 
 import pytest
 
-from deeptutor.capabilities.mastery.mode import (
-    MODES,
-    OUTLINE,
-    REVIEW,
-    STUDY,
-    enforced_mode,
-    normalize_mode,
-    owning_modes,
-    tool_is_allowed,
-)
 from deeptutor.capabilities.mastery.tools import (
     MASTERY_TOOL_NAMES,
     MasteryBuildTool,
@@ -30,8 +20,8 @@ from deeptutor.capabilities.mastery.tools import (
     MasteryReviseTool,
     MasteryStatusTool,
 )
+from deeptutor.learning.session_mode import MODES, OUTLINE, REVIEW, STUDY, SessionMode
 from deeptutor.learning.storage import LearningStore
-from deeptutor.learning.tests.quiz_registration import register_quiz
 
 
 @pytest.fixture
@@ -84,10 +74,10 @@ async def _build(path_id, mode=OUTLINE):
 
 def test_changing_the_map_belongs_to_outline_alone():
     for tool in ("mastery_build", "mastery_revise"):
-        assert owning_modes(tool) == (OUTLINE,), tool
-        assert tool_is_allowed(tool, OUTLINE)
-        assert not tool_is_allowed(tool, STUDY)
-        assert not tool_is_allowed(tool, REVIEW)
+        assert SessionMode.owning_modes(tool) == (OUTLINE,), tool
+        assert SessionMode.tool_is_allowed(tool, OUTLINE)
+        assert not SessionMode.tool_is_allowed(tool, STUDY)
+        assert not SessionMode.tool_is_allowed(tool, REVIEW)
 
 
 def test_grading_and_skipping_tm_cards_belong_to_study_and_review():
@@ -95,8 +85,8 @@ def test_grading_and_skipping_tm_cards_belong_to_study_and_review():
         "mastery_grade",
         "mastery_skip_question",
     ):
-        assert owning_modes(tool) == (STUDY, REVIEW), tool
-        assert not tool_is_allowed(tool, OUTLINE)
+        assert SessionMode.owning_modes(tool) == (STUDY, REVIEW), tool
+        assert not SessionMode.tool_is_allowed(tool, OUTLINE)
 
 
 
@@ -147,19 +137,19 @@ def test_everything_else_is_shared_by_every_mode():
     assert shared <= set(MASTERY_TOOL_NAMES)
     for tool in shared:
         for mode in MODES:
-            assert tool_is_allowed(tool, mode), (tool, mode)
+            assert SessionMode.tool_is_allowed(tool, mode), (tool, mode)
 
 
 def test_a_conversation_that_never_recorded_a_mode_is_not_restricted():
     """The CLI, the SDK and every pre-modes conversation pass no mode. Reading
     that as a real mode would forbid things they have always been able to do."""
-    assert enforced_mode(None) is None
-    assert enforced_mode("") is None
-    assert enforced_mode("something_new") is None
+    assert SessionMode.enforced_mode(None) is None
+    assert SessionMode.enforced_mode("") is None
+    assert SessionMode.enforced_mode("something_new") is None
     for tool in MASTERY_TOOL_NAMES:
-        assert tool_is_allowed(tool, None), tool
+        assert SessionMode.tool_is_allowed(tool, None), tool
     # …while the mode shown and framed with still has to be *something*.
-    assert normalize_mode(None) == STUDY
+    assert SessionMode.normalize_mode(None) == STUDY
 
 
 # ── enforcement, driven through the real tools ─────────────────────────────

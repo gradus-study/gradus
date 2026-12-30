@@ -195,7 +195,9 @@ async def test_the_tutor_finds_passages_of_a_long_file_of_the_turn(start, explic
         metadata={"turn_id": chat.turn_id},
     )
     secret = "offline-retrieval-secret"
-    grant = RetrievalGrantSigner(secret).issue(explicit_account.id, "", [], chat.turn_id, 60)
+    grant = RetrievalGrantSigner(secret).issue(
+        explicit_account.id, "", [], chat.turn_id, 60, session_id=chat.id
+    )
     response = await TmRetrievalService(
         RetrievalGrantVerifier(secret), LibrarySearchKbSearcher()
     ).handle(

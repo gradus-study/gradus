@@ -52,9 +52,8 @@ describe('provider branding', () => {
   })
 
   it('resolves legacy aliases but leaves unknown custom brands generic', () => {
-    expect(providerIconSpec(' workbuddy ')).toEqual(providerIconSpec('codebuddy'))
     expect(providerIconSpec('atlas_cloud')).toEqual(providerIconSpec('atlascloud'))
-    for (const id of ['my-gateway', '__proto__', 'constructor', '', null]) {
+    for (const id of ['codebuddy', 'workbuddy', 'github_copilot', 'my-gateway', '__proto__', 'constructor', '', null]) {
       expect(providerIconSpec(id)).toBeUndefined()
     }
   })

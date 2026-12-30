@@ -288,8 +288,8 @@ relations:
     gives: 材料和出处
     up: OHS/PL
     down: ACL
-    what: 证据给讲解材料和出处，并说明是找到了、找到的不太好，还是查询出错。出错时不自动联网。证据不看学生的情况，够不够用由讲解判断。找配图的接口已有，讲解还没调用
-    contracts: [dt.retrieval_search.v5, dt.source_text.v2, dt.retrieval_figures.v4]
+    what: 证据给讲解材料和出处，并说明是找到了、找到的不太好，还是查询出错。出错时不自动联网。讲解按资料编号取原文，后端用签发授权中的账号和对话编号核对可读库，不查会话存储；资料移动后编号不变，未发送的文件不能读。证据不看学生的情况，够不够用由讲解判断。找配图的接口已有，讲解还没调用
+    contracts: [dt.retrieval_search.v5, dt.source_text.v3, dt.retrieval_figures.v4]
     rules: evidence.md
   - from: evidence
     to: academic
