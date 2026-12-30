@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-import json
 from typing import Any
 
 from deeptutor.access.account import get_current_user_or_none
@@ -93,35 +92,6 @@ def default_optional_tools(excluded: Iterable[str] = ()) -> list[str]:
         and name not in excluded_set
         and name not in AUTO_MOUNTED_TOOLS
     ]
-
-
-def admin_enabled_optional_tools() -> list[str]:
-    """Read the administrator's enabled user-toggleable tools.
-
-    Missing or unreadable settings retain the default toggleable set.
-    """
-    from deeptutor.multi_user.paths import get_admin_path_service
-
-    try:
-        path = get_admin_path_service().get_settings_file("interface")
-        if not path.exists():
-            return list(USER_TOGGLEABLE_TOOL_NAMES)
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except Exception:
-        return list(USER_TOGGLEABLE_TOOL_NAMES)
-
-    value = data.get("enabled_optional_tools") if isinstance(data, dict) else None
-    if not isinstance(value, list):
-        return list(USER_TOGGLEABLE_TOOL_NAMES)
-    allowed = set(USER_TOGGLEABLE_TOOL_NAMES)
-    seen: set[str] = set()
-    out: list[str] = []
-    for name in value:
-        if isinstance(name, str) and name in allowed and name not in seen:
-            seen.add(name)
-            out.append(name)
-    return out
 
 
 @dataclass(frozen=True)
@@ -293,7 +263,6 @@ __all__ = [
     "AUTO_MOUNTED_TOOLS",
     "ToolMountFlags",
     "WORKSPACE_BASELINE_TOOLS",
-    "admin_enabled_optional_tools",
     "compose_enabled_tools",
     "default_optional_tools",
     "user_has_mastery_topics",

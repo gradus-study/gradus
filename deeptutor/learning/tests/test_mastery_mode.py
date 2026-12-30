@@ -22,7 +22,6 @@ from deeptutor.capabilities.mastery.tools import (
 )
 from deeptutor.learning.session_mode import MODES, OUTLINE, REVIEW, STUDY, SessionMode
 from deeptutor.learning.storage import LearningStore
-from deeptutor.learning.tests.quiz_registration import register_quiz
 
 
 @pytest.fixture

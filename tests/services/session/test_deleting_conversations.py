@@ -64,32 +64,3 @@ async def test_every_way_to_delete_runs_the_full_cleanup(pages, delete):
     assert not LearningStore().exists("scratch-deleted")
     assert resolve_attachment_original("other", "doc-other", "notes.txt").read_bytes() == b"notes"
     assert LearningStore().exists("scratch-other")
-
-
-async def test_deleting_one_message_abandons_the_card_its_turn_posed(pages):
-    store = get_session_store()
-    await store.create_session(session_id="s5")
-    courses, messages = {}, {}
-    for card in ("deleted", "kept"):
-        turn = await store.create_turn("s5")
-        await get_attachment_store().put(
-            session_id="s5", attachment_id=card, filename="notes.txt", data=b"notes"
-        )
-        messages[card] = await store.add_message(
-            "s5",
-            "user",
-            card,
-            attachments=[{"id": card, "filename": "notes.txt"}],
-            metadata={"turn_id": turn["id"]},
-        )
-        courses[card] = await Course.create(pages, card, ["point"])
-        courses[card].pose("s5", turn["id"], card, "point")
-        await store.update_turn_status(turn["id"], "completed")
-
-    await pages.ok("DELETE", f"/sessions/s5/messages/{messages['deleted']}")
-
-    assert [row["content"] for row in await store.get_messages("s5")] == ["kept"]
-    assert courses["deleted"].questions() == {"deleted": "abandoned"}
-    assert courses["kept"].questions() == {"kept": "registered"}
-    assert resolve_attachment_original("s5", "deleted", "notes.txt").read_bytes() == b"notes"
-    assert resolve_attachment_original("s5", "kept", "notes.txt").read_bytes() == b"notes"

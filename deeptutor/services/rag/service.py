@@ -18,7 +18,7 @@ from .factory import (
     LIBRARY_SEARCH_PROVIDER,
     get_pipeline,
     list_pipelines,
-    normalize_provider_name,
+    resolve_provider_name,
 )
 from .provider_binding import resolve_bound_provider
 
@@ -53,7 +53,9 @@ class RAGService:
                 )
                 kb_base_dir = DEFAULT_KB_BASE_DIR
         self.kb_base_dir = kb_base_dir
-        self._provider_override = normalize_provider_name(provider) if provider else None
+        self._provider_override = (
+            resolve_provider_name(provider) if provider is not None else None
+        )
         # ``self.provider`` kept for callers that read it directly; the real
         # selection happens per kb_name in ``_resolve_provider``.
         self.provider = self._provider_override or DEFAULT_PROVIDER
@@ -274,4 +276,7 @@ class RAGService:
     @staticmethod
     def get_current_provider() -> str:
         # Global default; per-KB selection happens in ``_resolve_provider``.
-        return normalize_provider_name(os.getenv("RAG_PROVIDER"))
+        raw = os.getenv("RAG_PROVIDER")
+        if raw is None or not raw.strip():
+            return DEFAULT_PROVIDER
+        return resolve_provider_name(raw)
