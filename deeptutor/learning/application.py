@@ -142,7 +142,7 @@ class _CourseOperations:
             repository = ConditionPairRepository(conn)
             related = repository.list_related(
                 user_id=self.scope.user_id, course_id=course.course_id,
-                path_id=path_id, kp_id=kp_id,
+                path_id=path_id, kp_id=kp_id, limit=None,
             )
             return [
                 (row, [dict(evidence) for evidence in repository._evidence(

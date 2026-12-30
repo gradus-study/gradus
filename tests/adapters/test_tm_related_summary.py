@@ -184,6 +184,108 @@ async def test_invalid_newest_pair_is_filtered_before_limit_and_next_live_pair_f
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("deletion", ["recycle", "permanent", "turn", "message"])
+async def test_dead_newest_source_is_replaced_before_summary_cap_and_registration(
+    learning, monkeypatch, deletion,
+):
+    store, service = learning
+    _, target, references = seed_related(store, service, count=5)
+    # Two target conditions can refer to the same complete reference.
+    assert save(
+        store._db, user=store.scope.user_id,
+        target=target.model_copy(update={"condition_id": "2"}),
+        reference=references[3], now=10,
+    )
+    sessions = get_sqlite_session_store()
+    with sessions._connect() as conn:
+        if deletion == "recycle":
+            conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='chat'")
+        elif deletion == "permanent":
+            conn.execute("DELETE FROM sessions WHERE id='chat'")
+        elif deletion == "turn":
+            conn.execute("DELETE FROM turns WHERE id='ref-turn-4'")
+        else:
+            conn.execute(
+                """DELETE FROM messages WHERE session_id='chat'
+                   AND json_extract(metadata_json,'$.turn_id')='ref-turn-4'"""
+            )
+    # The older four references remain backed by another live owner conversation.
+    seed_source("surviving", *(f"live-{n}" for n in range(4)))
+    with store._db.transaction() as conn:
+        for n in range(4):
+            conn.execute(
+                """UPDATE point_learning_records SET session_id='surviving',turn_id=?
+                   WHERE path_id=?""",
+                (f"live-{n}", references[n].path_id),
+            )
+            conn.execute(
+                """UPDATE condition_records SET session_id='surviving',turn_id=?
+                   WHERE knowledge_point_id=?""",
+                (f"live-{n}", references[n].kp_id),
+            )
+    with TmServiceStub() as stub:
+        _configure_env(
+            monkeypatch, stub, TM_RETRIEVAL_SECRET="synthetic-secret-for-summary",
+            TM_RETRIEVAL_TOKEN="synthetic-reverse-token",
+        )
+        context = _context()
+        context.metadata["mastery_path_id"] = "p1"
+        await TmMasteryCapability().run(context, RecordingStream())
+        payload = stub.snapshot()[0].body
+    summary = payload["metadata"]["deeptutor"]["learner_record"]
+    related = [row for row in summary["mastery"] if row["scope"] == "related"]
+    assert [row["course_name"] for row in related] == [
+        "Course reference-3", "Course reference-2", "Course reference-1",
+    ]
+    grant = RetrievalGrantVerifier("synthetic-secret-for-summary").verify(payload["retrieval_grant"])
+    with store._db.connect(read_only=True) as conn:
+        rows = conn.execute(
+            """SELECT ref,path_id,kp_id,conditions_version,condition_id
+               FROM turn_record_refs
+               WHERE user_id=? AND session_id=? AND turn_id=? AND condition_id IS NOT NULL
+               ORDER BY ref""",
+            (grant.user_id, grant.session_id, grant.turn_id),
+        ).fetchall()
+    assert [tuple(row) for row in rows] == [
+        (item["ref"], f"path-reference-{n}", f"related-{n}", "v1", "1")
+        for item, n in zip(related, (3, 2, 1), strict=True)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_related_cap_deduplicates_complete_references_not_knowledge_points(learning):
+    store, service = learning
+    snapshot, target, references = seed_related(store, service, count=4)
+    second = references[3].model_copy(update={"condition_id": "2"})
+    seed_source("chat", "second-condition")
+    seed_evidence(store._db, second, user=store.scope.user_id, turn="second-condition")
+    for condition, at in (("1", 10), ("2", 11)):
+        assert save(
+            store._db,
+            user=store.scope.user_id,
+            target=target.model_copy(update={"condition_id": condition}),
+            reference=second,
+            now=at,
+        )
+    built = await build(service, snapshot)
+    related = [row for row in built.summary["mastery"] if row["scope"] == "related"]
+    assert [
+        (row["course_name"], row["conditions"][0]["condition_id"]) for row in related
+    ] == [
+        ("Course reference-3", "2"),
+        ("Course reference-3", "1"),
+        ("Course reference-2", "1"),
+    ]
+    assert [
+        (row.ref, row.path_id, row.kp_id, row.conditions_version, row.condition_id)
+        for row in built.entries if row.condition_id
+    ] == [
+        (row["ref"], f"path-reference-{n}", f"related-{n}", "v1", condition)
+        for row, n, condition in zip(related, (3, 3, 2), ("2", "1", "1"), strict=True)
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("unbound", ["no_snapshot", "unavailable", "no_course", "workspace"])
 async def test_unbound_or_nondefault_scope_never_exposes_saved_references(learning, unbound):
     store, service = learning

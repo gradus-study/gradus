@@ -143,12 +143,14 @@ class LearnerRecordBuilder:
             {**row, "ref": f"s{index}"} for index, row in enumerate(reports[:30], 1)
         ]
         mastery = []
+        related_count = 0
         for point in value["mastery"]:
             ref = point["ref"]
             if point["scope"] == "related":
                 evidence = sources[ref]
-                if not evidence:
+                if not evidence or related_count == 3:
                     continue
+                related_count += 1
                 condition = point["conditions"][0]
                 latest = ConditionRecordStore._latest_by_condition(evidence)[condition["condition_id"]]
                 condition.update(

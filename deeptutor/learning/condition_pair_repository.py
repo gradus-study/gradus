@@ -119,11 +119,17 @@ class ConditionPairRepository:
         )
 
     def list_related(
-        self, *, user_id: str, course_id: str, path_id: str, kp_id: str
+        self,
+        *,
+        user_id: str,
+        course_id: str,
+        path_id: str,
+        kp_id: str,
+        limit: int | None = 3,
     ) -> list[RelatedCondition]:
-        """Read at most three live pairs TOTAL for this target knowledge point.
+        """Read saved references, capped at three unless the caller defers the cap.
 
-        Filter stale pairs before applying the cap, not before validation.
+        Use no cap when owner-side source validation must precede truncation.
         Kept mastery states and self-reports are not live evidence. The query
         deliberately does not generate candidates or run similarity judgement.
         """
@@ -162,7 +168,7 @@ class ConditionPairRepository:
                     last_date=max(item["turn_date"] for item in evidence),
                 )
             )
-            if len(result) == 3:
+            if limit is not None and len(result) >= limit:
                 break
         return result
 
