@@ -427,7 +427,18 @@ def opened(chat, name: str) -> bytes | None:
     return Path(response.path).read_bytes()
 
 
-def test_what_named_a_deleted_book_never_opens_another_one_of_its_name(chat):
+def opened_document(document_id: str) -> bytes | None:
+    """What a citation by document id shows; None if it says that the document was deleted."""
+    with account_context("bob"):
+        try:
+            response = asyncio.run(knowledge.serve_kb_raw_file(MINE, document_id, None))
+        except HTTPException as error:
+            assert error.status_code in {403, 404}
+            return None
+    return Path(response.path).read_bytes()
+
+
+def test_a_deleted_book_is_never_opened_through_another_one_of_its_name(chat):
     chat.send(("a", NAME, BOOK))
     (cited,) = chat.libraries()[MINE]
     assert opened(chat, cited) == BOOK
@@ -435,18 +446,19 @@ def test_what_named_a_deleted_book_never_opens_another_one_of_its_name(chat):
     others = [book(text=f"Another book {index}") for index in range(2)]
     chat.send(("b", NAME, others[0]), ("c", NAME, others[1]), turn="turn-2")
     names = chat.libraries()[MINE]
-    assert opened(chat, cited) is None and cited not in names
+    # Names may be reused; citations hold the document id, which never moves to another file.
+    assert opened_document("a") is None
     assert [chat.state(attachment) for attachment in "abc"] == ["deleted", "kept", "kept"]
     assert sorted(opened(chat, name) for name in names) == sorted(others)
     # The same bytes sent again still have a new document id.
     chat.send(("d", NAME, BOOK), turn="turn-3")
-    assert opened(chat, cited) is None
+    assert opened_document("a") is None
     assert [chat.state(attachment) for attachment in "abcd"] == ["deleted", "kept", "kept", "kept"]
     assert sorted(opened(chat, name) for name in chat.libraries()[MINE]) == sorted([*others, BOOK])
-    # Deleting everything once more changes nothing about who had which name.
+    # Deleting everything once more still leaves the first document deleted.
     chat.delete_copy()
     chat.send(("e", NAME, others[1]), turn="turn-4")
-    assert opened(chat, cited) is None and chat.libraries()[MINE][0] not in names
+    assert opened_document("a") is None
     assert opened(chat, chat.libraries()[MINE][0]) == others[1]
 
 

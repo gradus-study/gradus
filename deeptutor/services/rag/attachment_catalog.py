@@ -293,7 +293,29 @@ def resolve_attachment_original(
         if row is None or filename != row["filename"]:
             return None
         path = Path(row["original_path"])
-        return path if path.is_file() and not path.is_symlink() else None
+        if row["saved_reference"]:
+            path = _saved_path(path, document_id=attachment_id)
+        return path if path and path.is_file() and not path.is_symlink() else None
+
+
+def _saved_path(recorded: Path, *, document_id: str) -> Path | None:
+    """Follow a saved document by its id; a deleted one must not open a later file of its name."""
+    from deeptutor.knowledge.document_registry import document_path_for_id
+
+    raw = next(
+        (
+            p
+            for p in reversed(recorded.parents)
+            if p.name == "raw" and (p.parent / "metadata.json").is_file()
+        ),
+        None,
+    )
+    if raw is None:
+        return None
+    try:
+        return raw / document_path_for_id(raw.parent / "metadata.json", document_id)
+    except KeyError:
+        return None
 
 
 def require_conversation_library(db: sqlite3.Connection, label: str) -> None:
