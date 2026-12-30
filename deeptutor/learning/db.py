@@ -395,7 +395,7 @@ class LearningDatabase:
             );
             CREATE TABLE IF NOT EXISTS learning_traits (
                 id TEXT PRIMARY KEY NOT NULL,
-                user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
                 kind TEXT NOT NULL CHECK(kind IN (
                     'anchor_contrast','worked_cases','entry_concreteness','why_kind',
                     'explicitness','knowledge_structure','help_after_attempt','justification')),
@@ -412,11 +412,11 @@ class LearningDatabase:
                 created_at REAL NOT NULL, updated_at REAL NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_learning_traits_scope
-                ON learning_traits(user_id,workspace_id);
+                ON learning_traits(user_id);
             CREATE TABLE IF NOT EXISTS learning_trait_evidence (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 trait_id TEXT NOT NULL REFERENCES learning_traits(id) ON DELETE CASCADE,
-                user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
                 role TEXT NOT NULL CHECK(role IN (
                     'support_stuck','support_worked','counterexample')),
                 source TEXT NOT NULL CHECK(source IN ('conversation','prefill')),
@@ -435,7 +435,7 @@ class LearningDatabase:
                     (quote_turn_id IS NOT NULL AND length(trim(quote_turn_id))>0))
             );
             CREATE INDEX IF NOT EXISTS idx_learning_trait_evidence_session
-                ON learning_trait_evidence(user_id,workspace_id,session_id);
+                ON learning_trait_evidence(user_id,session_id);
             CREATE TABLE IF NOT EXISTS learning_trait_evidence_turns (
                 evidence_id INTEGER NOT NULL
                     REFERENCES learning_trait_evidence(id) ON DELETE CASCADE,
@@ -444,7 +444,7 @@ class LearningDatabase:
             );
             CREATE TABLE IF NOT EXISTS learning_trait_removals (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
                 trait_id TEXT NOT NULL,
                 kind TEXT NOT NULL CHECK(kind IN (
                     'anchor_contrast','worked_cases','entry_concreteness','why_kind',
@@ -456,7 +456,7 @@ class LearningDatabase:
                 removed_at REAL NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_learning_trait_removals_scope
-                ON learning_trait_removals(user_id,workspace_id,kind);
+                ON learning_trait_removals(user_id,kind);
             CREATE TABLE IF NOT EXISTS learning_trait_removal_sessions (
                 removal_id INTEGER NOT NULL
                     REFERENCES learning_trait_removals(id) ON DELETE CASCADE,
