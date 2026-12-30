@@ -115,6 +115,13 @@ class LearningDatabase:
                     """
                     PRAGMA journal_mode = WAL;
 
+                    CREATE TABLE IF NOT EXISTS condition_similarity_jobs (
+                        user_id TEXT NOT NULL,
+                        target TEXT NOT NULL,
+                        reference TEXT NOT NULL,
+                        PRIMARY KEY(user_id,target,reference)
+                    );
+
                     CREATE TABLE IF NOT EXISTS condition_pairs (
                         user_id TEXT NOT NULL CHECK(length(trim(user_id))>0),
                         target_course_id TEXT NOT NULL,

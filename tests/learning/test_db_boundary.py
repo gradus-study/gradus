@@ -25,7 +25,11 @@ ALLOWLIST = Path(__file__).with_name("db_boundary_allowlist.json")
 
 @pytest.mark.parametrize(
     "table,owner",
-    [("turn_record_refs", "turn_record"), ("condition_pairs", "condition_pair")],
+    [
+        ("turn_record_refs", "turn_record"),
+        ("condition_pairs", "condition_pair"),
+        ("condition_similarity_jobs", "condition_similarity"),
+    ],
 )
 def test_record_tables_have_one_writer_and_cannot_open_or_commit_database(table, owner):
     source = f'conn.execute("DELETE FROM {table}")'

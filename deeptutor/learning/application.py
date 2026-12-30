@@ -13,7 +13,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 import uuid
 
 from pydantic import ValidationError
@@ -81,6 +81,9 @@ from deeptutor.learning.turn_operations import TurnOperations
 from deeptutor.learning.turn_record_repository import TurnRecordRef
 from deeptutor.services.session.events import SessionDeleted, SessionScope
 from deeptutor.services.session.ports import is_reserved_session_id
+
+if TYPE_CHECKING:
+    from deeptutor.learning.condition_pair_repository import ConditionRef
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -1737,6 +1740,7 @@ class _TeachingOperations:
             )
             if target is None or target.objective_conditions_version != version:
                 return
+            first_conditions = target.objective_conditions_status != "ok"
             target.objective_conditions = point.objective_conditions
             target.objective_conditions_status = point.objective_conditions_status
             target.objective_conditions_version = point.objective_conditions_version
@@ -1744,6 +1748,127 @@ class _TeachingOperations:
                 current, expected_revision=current.version, now=time.time()
             )
             self._write_local.signals.append((path_id, revision, reason))
+            if first_conditions and outcome == "ok":
+                self._enqueue_condition_similarity(
+                    conn, path_id, kp_id, point.objective_conditions_version or "", "written"
+                )
+        self._schedule_condition_similarity()
+
+    def _enqueue_condition_similarity(
+        self,
+        conn: sqlite3.Connection,
+        path_id: str,
+        kp_id: str,
+        version: str,
+        kind: Literal["written", "evidence"],
+        numbers: set[str] | None = None,
+    ) -> None:
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled() or self.scope.workspace_id:
+            return
+        # Optional context must not roll back committed learning or condition definitions.
+        conn.execute("SAVEPOINT condition_similarity")
+        try:
+            ConditionSimilarityRepository(conn).enqueue(
+                user_id=self.scope.user_id,
+                path_id=path_id,
+                kp_id=kp_id,
+                version=version,
+                kind=kind,
+                numbers=numbers,
+            )
+        except Exception:
+            conn.execute("ROLLBACK TO condition_similarity")
+            logger.warning("Could not enqueue condition similarity", exc_info=True)
+        finally:
+            conn.execute("RELEASE condition_similarity")
+
+    def record_first_condition_evidence(
+        self,
+        path_id: str,
+        kp_id: str,
+        version: str,
+        numbers: set[str],
+    ) -> None:
+        """Register only newly evidenced conditions, after their judgement commits."""
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not numbers or not ObjectiveConditions.enabled() or self.scope.workspace_id:
+            return
+        try:
+            with self._write() as conn:
+                self._enqueue_condition_similarity(
+                    conn, path_id, kp_id, version, "evidence", numbers
+                )
+            self._schedule_condition_similarity()
+        except Exception:
+            logger.warning("Could not schedule first condition evidence", exc_info=True)
+
+    def condition_evidence_numbers(
+        self,
+        path_id: str,
+        kp_id: str,
+        version: str,
+    ) -> set[str] | None:
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled() or self.scope.workspace_id:
+            return None
+        try:
+            with self._write() as conn:
+                repository = ConditionSimilarityRepository(conn)
+                repository.discard_stale(self.scope.user_id)
+                return repository.evidenced_numbers(self.scope.user_id, path_id, kp_id, version)
+        except Exception:
+            logger.warning("Could not read first condition evidence", exc_info=True)
+            return None
+
+    def _schedule_condition_similarity(self) -> None:
+        from deeptutor.learning.condition_similarity_jobs import ConditionSimilarityJobs
+
+        try:
+            ConditionSimilarityJobs(self).schedule()
+        except Exception:
+            logger.warning("Could not schedule condition similarity", exc_info=True)
+
+    def pending_condition_similarity(self) -> list[tuple[ConditionRef, ConditionRef]]:
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+
+        with self._write() as conn:
+            repository = ConditionSimilarityRepository(conn)
+            repository.discard_stale(self.scope.user_id)
+            return repository.pending(self.scope.user_id)
+
+    def condition_similarity_materials(
+        self,
+        target: ConditionRef,
+        reference: ConditionRef,
+    ) -> tuple[tuple[str, str, str], tuple[str, str, str]] | None:
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+
+        with self._read() as conn:
+            return ConditionSimilarityRepository(conn).materials(
+                self.scope.user_id, target, reference
+            )
+
+    def finish_condition_similarity(
+        self,
+        target: ConditionRef,
+        reference: ConditionRef,
+        decision: bool | None,
+    ) -> None:
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled():
+            return
+        with self._write() as conn:
+            ConditionSimilarityRepository(conn).finish(
+                self.scope.user_id, target, reference, decision, now=time.time()
+            )
 
     async def rewrite_point_conditions(
         self, path_id: str, kp_id: str, request: str, *, expected_revision: int
