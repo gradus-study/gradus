@@ -633,8 +633,8 @@ def module_limit_for(sources: list[TopicSource]) -> int:
 def _covered_documents(raw_modules: list[Any]) -> set[str]:
     """Which documents the model says its regions are built from.
 
-    Read off the optional per-region ``materials`` list. It is not persisted —
-    :class:`LearningModule` ignores unknown keys — because it answers a
+    Read off the optional per-region ``materials`` list. The draft parser does
+    not copy it into :class:`LearningModule`, because it answers a
     question that only exists while the draft is on screen: did this route
     account for everything the learner selected?
     """

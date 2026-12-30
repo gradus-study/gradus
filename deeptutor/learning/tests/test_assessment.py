@@ -12,6 +12,7 @@ import asyncio
 from pathlib import Path
 import sqlite3
 
+from pydantic import ValidationError
 import pytest
 
 from deeptutor.learning.assessment import (
@@ -99,14 +100,14 @@ def test_record_round_trip_persists_all_phase2_fields(store: SQLiteSessionStore)
     assert entry["quality"] == 0.0
 
 
-def test_unknown_source_falls_back_to_deep_question() -> None:
-    record = AssessmentRecord(
-        session_id="s",
-        question_id="q",
-        question="...",
-        source="made_up_surface",
-    )
-    assert record.source == "deep_question"
+def test_unknown_source_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="Unknown assessment source: 'made_up_surface'"):
+        AssessmentRecord(
+            session_id="s",
+            question_id="q",
+            question="...",
+            source="made_up_surface",
+        )
 
 
 def test_result_wins_over_conflicting_bool() -> None:
@@ -457,6 +458,7 @@ def test_linked_evidence_retries_after_restart_in_event_order(
             "result": "correct",
             "is_correct": True,
             "created_at": 1_100_000.0,
+            "occurred_at": 1_100_000.0,
         }
     )
     asyncio.run(record_assessment(newer))

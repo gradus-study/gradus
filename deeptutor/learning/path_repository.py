@@ -144,7 +144,7 @@ class PathRepository:
         return value
 
     @classmethod
-    def _progress_from_row(cls, row: sqlite3.Row) -> LearningProgress:
+    def _progress_from_row(cls, row: sqlite3.Row | dict[str, Any]) -> LearningProgress:
         state = json.loads(row["state_json"])
         legacy_cursor = {
             key: state.pop(key) for key in ("current_module_id", "current_kp_index") if key in state
