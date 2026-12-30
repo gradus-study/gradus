@@ -1,5 +1,6 @@
 """Summary batches from real learning intake, persistence and deletion entries."""
 
+import asyncio
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -88,7 +89,7 @@ def summary_turns(explicit_account, tmp_path, monkeypatch):
     monkeypatch.setattr(
         ConditionJobs.shared(),
         "submit",
-        lambda root, key, work: scheduled.append((root, key, work)),
+        lambda root, key, work, **kwargs: scheduled.append((root, key, work, kwargs)),
     )
     batches = []
     outcomes = []
@@ -174,9 +175,10 @@ def summary_turns(explicit_account, tmp_path, monkeypatch):
 
     async def drain():
         while scheduled:
-            _, key, work = scheduled.pop(0)
+            _, key, work, kwargs = scheduled.pop(0)
             if key.startswith("trait:"):
                 assert key == f"trait:{store.scope.user_id}"
+                assert not kwargs.get("coalesce", False)
                 await work()
 
     def rows():
@@ -283,7 +285,7 @@ async def test_replay_keeps_one_pending_row_and_does_not_reschedule_summary(summ
     assert len(before) == 1
     assert world.store._application._ingest_once(world.requests[0]).status == "ok"
     assert world.rows() == before
-    assert all(not key.startswith("trait:") for _, key, _ in world.scheduled)
+    assert all(not key.startswith("trait:") for _, key, _, _ in world.scheduled)
 
 
 @pytest.mark.asyncio
@@ -498,7 +500,10 @@ def summary_model(summary_turns, monkeypatch):
         async def create(self, **kwargs):
             world.calls.append(deepcopy(kwargs))
             assert world.script, "Unexpected model request"
-            return Response(world.script.pop(0))
+            answer = world.script.pop(0)
+            if callable(answer):
+                answer = await answer()
+            return Response(answer)
 
     monkeypatch.setattr(module, "task_llm_scope", scope)
     monkeypatch.setattr(
@@ -507,6 +512,137 @@ def summary_model(summary_turns, monkeypatch):
         lambda config: SimpleNamespace(chat=SimpleNamespace(completions=Completions())),
     )
     return world
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["new", "support", "counterexample"])
+@pytest.mark.parametrize("deleted_source", ["first", "second", "session"])
+async def test_paused_summary_cannot_restore_deleted_multi_turn_sources(
+    summary_model, action, deleted_source
+):
+    world = summary_model
+    await ten_turn_summary(
+        world, summary_answer() if action == "new" else summary_answer(summary_trait())
+    )
+    before = stored_traits(world)
+    for _ in range(2):
+        world.send("session-b")
+        await world.drain()
+    evidence = [
+        summary_evidence("session-b", "turn-11"),
+        summary_evidence("session-b", "turn-11", turn_ids=["turn-11", "turn-12"]),
+    ]
+    if action == "new":
+        answer = summary_answer(summary_trait(*evidence))
+    else:
+        item = dict(trait_id=before[0]["id"], evidence=evidence)
+        answer = (
+            summary_answer(supporting_evidence=[item])
+            if action == "support"
+            else summary_answer(counterexamples=[item])
+        )
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def paused():
+        entered.set()
+        await release.wait()
+        return answer
+
+    world.script.append(paused)
+    world.send("session-c")
+    draining = asyncio.create_task(world.drain())
+    try:
+        async with asyncio.timeout(10):
+            await entered.wait()
+        if deleted_source == "session":
+            await world.sessions.delete_session("session-b")
+            assert world.sessions._get_session_sync("session-b") is None
+        else:
+            turn_id = "turn-11" if deleted_source == "first" else "turn-12"
+            result = await world.sessions.delete_turn_by_message(
+                "session-b", world.messages[turn_id]
+            )
+            assert result["deleted"]
+    finally:
+        release.set()
+        async with asyncio.timeout(10):
+            await draining
+    assert stored_traits(world) == before
+    with world.store._database.connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM learning_trait_evidence WHERE session_id='session-b'"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM learning_trait_evidence_turns "
+                "WHERE turn_id IN ('turn-11','turn-12')"
+            ).fetchone()[0]
+            == 0
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["new", "support", "counterexample", "alternative"])
+@pytest.mark.parametrize("deleted_source", ["batch_session", "batch_turn", "opened_turn"])
+async def test_all_summary_actions_fence_the_batch_and_opened_sources(
+    summary_model, action, deleted_source
+):
+    world = summary_model
+    await ten_turn_summary(world, summary_answer(summary_trait()))
+    before = stored_traits(world)
+    trait_id = before[0]["id"]
+    for _ in range(2):
+        world.send("session-b")
+        await world.drain()
+    item = dict(trait_id=trait_id, evidence=[summary_evidence()])
+    if action == "new":
+        answer = summary_answer(summary_trait())
+    elif action == "support":
+        answer = summary_answer(supporting_evidence=[item])
+    elif action == "counterexample":
+        answer = summary_answer(counterexamples=[item])
+    else:
+        answer = summary_answer(
+            confirmed_alternatives=[dict(trait_id=trait_id, alternative_index=0)]
+        )
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def paused():
+        entered.set()
+        await release.wait()
+        return answer
+
+    world.script.extend([[("session-a", "turn-1"), ("session-a", "turn-2")], paused])
+    world.send("session-c")
+    draining = asyncio.create_task(world.drain())
+    try:
+        async with asyncio.timeout(10):
+            await entered.wait()
+        replies = [row["content"] for row in world.calls[-1]["messages"] if row["role"] == "tool"]
+        assert "<turn_id>turn-2</turn_id>" in replies[1]
+        if deleted_source == "batch_session":
+            await world.sessions.delete_session("session-b")
+            assert world.sessions._get_session_sync("session-b") is None
+        else:
+            session_id, turn_id = (
+                ("session-b", "turn-12")
+                if deleted_source == "batch_turn"
+                else ("session-a", "turn-2")
+            )
+            result = await world.sessions.delete_turn_by_message(
+                session_id, world.messages[turn_id]
+            )
+            assert result["deleted"]
+        assert stored_traits(world) == before
+    finally:
+        release.set()
+        async with asyncio.timeout(10):
+            await draining
+    assert stored_traits(world) == before
+    assert world.traits.summary_context(record_limit=80)["removals"] == []
 
 
 def summary_answer(

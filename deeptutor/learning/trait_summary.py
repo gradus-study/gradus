@@ -120,6 +120,7 @@ class TraitSummarizer:
             return False
         now = max(row["turn_at"] for row in batch.turns)
         existing_ids = {row["id"] for row in context["traits"]}
+        summary_sources = {(batch.session_id, row["turn_id"]) for row in batch.turns} | set(seen)
         for action in (
             "new_traits",
             "supporting_evidence",
@@ -137,14 +138,21 @@ class TraitSummarizer:
                         if type(item.get("alternative_index")) is not int:
                             raise ValueError("Alternative index must be an integer")
                         self._store.confirm_alternative(
-                            item["trait_id"], item["alternative_index"], now=now
+                            item["trait_id"],
+                            item["alternative_index"],
+                            now=now,
+                            summary_sources=summary_sources,
                         )
                     else:
                         item["evidence"] = self._evidence(
                             item.get("evidence"), seen, counterexample=action == "counterexamples"
                         )
                         if action == "new_traits":
-                            self._store.create(TraitInput.model_validate(item), now=now)
+                            self._store.create(
+                                TraitInput.model_validate(item),
+                                now=now,
+                                summary_sources=summary_sources,
+                            )
                         elif action == "supporting_evidence":
                             if not item["evidence"]:
                                 continue
@@ -155,6 +163,7 @@ class TraitSummarizer:
                                     for row in item["evidence"]
                                 ],
                                 now=now,
+                                summary_sources=summary_sources,
                             )
                         else:
                             evidence = [
@@ -166,6 +175,7 @@ class TraitSummarizer:
                                 clue=item.get("clue"),
                                 narrowed_situation=item.get("narrowed_situation"),
                                 now=now,
+                                summary_sources=summary_sources,
                             )
                 except Exception:
                     # A rejected action must not suppress other independent changes.

@@ -454,6 +454,9 @@ off_course_point_extract:
 
     Name what the student was actually trying to learn, not every topic the tutor touched on. If the tutor's reply went beyond the question, the student's question still decides what the point is. If the student asked about several things, name the one the turn was mainly about. The course name tells you the student's level and the angle they are likely coming from. It does not decide the point, because the turn is outside that course's outline.
 
+    <!-- src: Gradus academic rules, off-course learning -->
+    An empty course name means this conversation has no course or outline, so infer the student’s level and perspective only from their question and the tutor’s reply in this turn.
+
     The scope is what a later comparison and the conditions writer rely on to know where the point stops. In one or two sentences, say what the point covers and what it does not. Set the depth from what the student asked and what the tutor actually explained in this turn, not from everything the topic could include. A student who asked what a determinant is for a 2×2 matrix and got that explanation has not started on cofactor expansion, so the scope should say so.
 
     Some turns have nothing a student could be judged on: greetings, chit-chat, logistics, questions about the app, or emotional support with no subject content. For these, return both fields as empty strings, and nothing will be created. A point made from such a turn would sit in the student's record with conditions nobody can meet or fail.

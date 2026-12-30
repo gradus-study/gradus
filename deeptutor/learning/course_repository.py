@@ -88,6 +88,8 @@ class CourseRepository:
             "SELECT session_id FROM tm_course_proposals UNION "
             "SELECT session_id FROM tm_turn_records UNION "
             "SELECT session_id FROM point_learning_records UNION "
+            "SELECT session_id FROM off_course_learning_records UNION "
+            "SELECT session_id FROM student_off_course_turns UNION "
             "SELECT session_id FROM point_learning_navigation_facts WHERE session_id<>? UNION "
             "SELECT session_id FROM tm_events "
             "WHERE session_id NOT IN (SELECT session_id FROM tm_deleted_sessions)) "

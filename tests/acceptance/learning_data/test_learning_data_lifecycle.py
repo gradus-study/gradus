@@ -52,8 +52,9 @@ def _count(env: CourseEnv, table: str, where: str, params: tuple) -> int:
     return q(env, f"SELECT COUNT(*) AS n FROM {table} WHERE {where}", params)[0]["n"]
 
 
+@pytest.mark.parametrize("unbound_event", ["legacy_move", "null_focus"])
 async def test_unbound_events_are_keyed_by_binding_then_backfilled_on_resolve(
-    course_env: CourseEnv, monkeypatch
+    course_env: CourseEnv, monkeypatch, unbound_event
 ):
     env = course_env
     env.jev.probs = {}  # no match: the first turn stays pending
@@ -62,8 +63,24 @@ async def test_unbound_events_are_keyed_by_binding_then_backfilled_on_resolve(
     binding = await env.binding(sid)
     assert binding is not None and binding["state"] == "pending", binding
     bid = binding["binding_id"]
+    event = (
+        learning_line(sid, tid, "", 0, "move_executed")
+        if unbound_event == "legacy_move"
+        else learning_line(
+            sid,
+            tid,
+            None,
+            0,
+            "turn_focus",
+            kp_id=None,
+            payload={"points": [], "navigation": "none"},
+        )
+    )
     await run_tm_turn(
-        monkeypatch, env, tid, _script(sid, tid, learning_line(sid, tid, "", 0, "move_executed"))
+        monkeypatch,
+        env,
+        tid,
+        _script(sid, tid, event),
     )
     rows = q(env, "SELECT course_id, binding_id FROM tm_events WHERE turn_id = ?", (tid,))
     assert rows and rows[0]["course_id"] == "", "unbound events carry course_id '' (G8)"
