@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+import shutil
 from types import SimpleNamespace
+import zipfile
 
 from fastapi import FastAPI
 import httpx
@@ -15,7 +18,6 @@ from deeptutor.api.routers import attachments, file_preview, uploads
 from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.services.rag import owned_document, resolve_attachment_original, unsent_uploads
 from deeptutor.services.rag.attachment_catalog import catalog, require_conversation_library
-from deeptutor.services.rag.attachment_store import get_attachment_store
 from deeptutor.services.rag.library_search_client import from_env
 from tests._support.chat import RecordingTutor
 from tests._support.libraries import create_library
@@ -166,28 +168,63 @@ async def test_saved_original_is_moved_and_survives_conversation_deletion(
 
 
 async def test_a_generated_file_outlives_the_cleared_workspace(
-    api,
-    open_chat,
-    students,
-    library_search,
-    tmp_path,
+    api, open_chat, students, library_search
 ):
+    from deeptutor.core.stream import StreamEvent, StreamEventType
+    from deeptutor.services.path_service import get_path_service
+    from deeptutor.services.session import get_session_store
+
     with account_context("owner"):
-        chat, turn, _, _, _, _ = await send(api, open_chat)
-        workspace_file = tmp_path / "workspace" / "generated.txt"
-        workspace_file.parent.mkdir()
-        workspace_file.write_bytes(b"generated synthetic notes")
-        attachment_id, url = await get_attachment_store().put_file(
-            session_id=turn.session_id,
-            filename="generated.txt",
-            original=workspace_file,
-            mime_type="text/plain",
+        relative_path = Path("workspace/chat/chat/synthetic-turn/exec/generated.pptx")
+        workspace_file = get_path_service().get_public_outputs_root() / relative_path
+        workspace_file.parent.mkdir(parents=True)
+        slide = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+            ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            "<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r>"
+            "<a:t>Synthetic generated preview</a:t></a:r></a:p></p:txBody></p:sp>"
+            "</p:spTree></p:cSld></p:sld>"
         )
-        workspace_file.unlink()
-        workspace_file.parent.rmdir()
-        assert (await api.get(url)).content == b"generated synthetic notes"
-        copied = resolve_attachment_original(turn.session_id, attachment_id, "generated.txt")
+        with zipfile.ZipFile(workspace_file, "w") as archive:
+            archive.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types/>')
+            archive.writestr("ppt/slides/slide1.xml", slide)
+
+        async def tutor(_context, stream):
+            await stream.emit(
+                StreamEvent(
+                    type=StreamEventType.SOURCES,
+                    metadata={
+                        "sources": [
+                            {
+                                "type": "artifact",
+                                "filename": "generated.pptx",
+                                "url": f"/files/outputs/{relative_path.as_posix()}",
+                                "mime_type": (
+                                    "application/vnd.openxmlformats-officedocument."
+                                    "presentationml.presentation"
+                                ),
+                            }
+                        ]
+                    },
+                )
+            )
+            await stream.content("Here is the generated file.", source="chat")
+
+        chat = open_chat(account="owner", tutor=tutor, store=get_session_store())
+        turn = await chat.ask("Make a synthetic file")
+        assistant = (await chat.store.get_messages(turn.session_id))[-1]
+        attachment = assistant["attachments"][0]
+        attachment_id = attachment["id"]
+        url = attachment["url"]
+        assert "Synthetic generated preview" in attachment["extracted_text"]
+        copied = resolve_attachment_original(turn.session_id, attachment_id, "generated.pptx")
         assert copied is not None
+        assert copied.read_bytes() == workspace_file.read_bytes()
+        shutil.rmtree(workspace_file.parents[4])
+        assert not workspace_file.exists()
+        assert (await api.get(url)).content == copied.read_bytes()
+        assert copied.is_file()
         assert await chat.store.delete_session(turn.session_id)
         assert not copied.exists()
 
