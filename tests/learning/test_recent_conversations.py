@@ -4,13 +4,14 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 import json
 from pathlib import Path
+import sqlite3
 import threading
 
 import jsonschema
 import pytest
 
 from deeptutor.learning.course_store import CourseStore
-from deeptutor.learning.recent_conversations import read_recent_conversations
+from deeptutor.learning.recent_conversations import RecentConversation
 from deeptutor.learning.storage import LearningStore
 from deeptutor.multi_user.paths import user_context
 from deeptutor.services.session.sqlite_store import get_sqlite_session_store
@@ -62,7 +63,7 @@ async def test_recent_pages_fill_five_exclude_current_trash_and_foreign_accounts
         before = sessions._get_session_summaries_sync(
             ["current", "trash", *(f"old-{i}" for i in range(1, 8))]
         )
-        result = await read_recent_conversations(current_session_id="current")
+        result = await RecentConversation.read_recent_conversations(current_session_id="current")
         assert [asdict(row) for row in result] == [
             {
                 "session_id": f"old-{i}",
@@ -95,7 +96,7 @@ async def test_recent_pages_fill_five_exclude_current_trash_and_foreign_accounts
         )
     with user_context(foreign), workspace_context():
         assert [
-            asdict(row) for row in await read_recent_conversations(current_session_id="unused")
+            asdict(row) for row in await RecentConversation.read_recent_conversations(current_session_id="unused")
         ] == [
             {
                 "session_id": "old-1",
@@ -112,12 +113,12 @@ async def test_recent_pages_fill_five_exclude_current_trash_and_foreign_accounts
 async def test_recent_empty_and_short_indexes_keep_owner_tie_order(make_user):
     with user_context(make_user("short-index")):
         CourseStore(LearningStore())
-        assert await read_recent_conversations(current_session_id="current") == ()
+        assert await RecentConversation.read_recent_conversations(current_session_id="current") == ()
         sessions = get_sqlite_session_store()
         at = datetime(2026, 5, 5, 23, 59, tzinfo=UTC).timestamp()
         seed_conversation(sessions, "z", title="Last by ID", at=at)
         seed_conversation(sessions, "a", title="First by ID", at=at)
-        result = await read_recent_conversations(current_session_id="unused")
+        result = await RecentConversation.read_recent_conversations(current_session_id="unused")
         assert [(row.session_id, row.title, row.date, row.course_name) for row in result] == [
             ("a", "First by ID", "2026-05-05", None),
             ("z", "Last by ID", "2026-05-05", None),
@@ -144,6 +145,12 @@ async def test_recent_continues_after_excluded_pages_and_handles_missing_fields(
         async def get_messages_for_context(self, session_id):
             return ({"role": "user"},)
 
+        async def get_session_summaries(self, session_ids):
+            return tuple(
+                {"id": sid, "deleted_at": None, "created_at": 86400 if sid == "unbound" else 172800}
+                for sid in session_ids if sid != "trash"
+            )
+
     with user_context(make_user("fallback-index")):
         courses = CourseStore(LearningStore())
         courses.create_course(
@@ -167,7 +174,7 @@ async def test_recent_continues_after_excluded_pages_and_handles_missing_fields(
             return course_rows, bound | {"missing-course": "absent"}
 
         monkeypatch.setattr(LearningService, "session_map", dangling)
-        result = await read_recent_conversations(current_session_id="current")
+        result = await RecentConversation.read_recent_conversations(current_session_id="current")
         assert [asdict(row) for row in result] == [
             {
                 "session_id": "unbound",
@@ -205,5 +212,94 @@ async def test_recent_turn_count_uses_selected_branch_not_all_messages(make_user
         sessions._add_message_sync("branch", "assistant", "Synthetic attachment response")
         sessions._create_session_sync(session_id="assistant-only")
         sessions._add_message_sync("assistant-only", "assistant", "No student turn")
-        result = await read_recent_conversations(current_session_id="unused")
+        result = await RecentConversation.read_recent_conversations(current_session_id="unused")
         assert [(row.session_id, row.turn_count) for row in result] == [("branch", 2)]
+
+
+@pytest.mark.asyncio
+async def test_real_list_fallback_does_not_leak_recycled_rows(make_user, monkeypatch):
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+    with user_context(make_user("fallback-deletion")):
+        sessions = get_sqlite_session_store()
+        seed_conversation(sessions, "trash", at=30, deleted_at=30)
+        seed_conversation(sessions, "live", at=20)
+
+        def broken_list(*_args, **_kwargs):
+            raise sqlite3.OperationalError("Synthetic list query failure")
+
+        monkeypatch.setattr(SQLiteSessionStore, "_list_session_summaries_sync", broken_list)
+        result = await RecentConversation.read_recent_conversations(current_session_id="current")
+        assert [row.session_id for row in result] == ["live"]
+
+
+@pytest.mark.asyncio
+async def test_get_session_fallback_is_not_trusted_and_batch_failure_propagates(make_user, monkeypatch):
+    from deeptutor.services.session.ports import session_reader
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+    with user_context(make_user("fallback-batch-error")):
+        sessions = get_sqlite_session_store()
+        seed_conversation(sessions, "trash", at=30, deleted_at=30)
+        seed_conversation(sessions, "live", at=20)
+
+        def broken_batch(*_args, **_kwargs):
+            raise sqlite3.OperationalError("Synthetic summary query failure")
+
+        monkeypatch.setattr(SQLiteSessionStore, "_get_session_summaries_sync", broken_batch)
+        reader = session_reader()
+        # The old single-row fallback really loses the deletion flag; it cannot authorize display.
+        unsafe = await reader.get_session("trash")
+        assert unsafe is not None and "deleted_at" not in unsafe
+        with pytest.raises(sqlite3.OperationalError, match="summary query failure"):
+            await RecentConversation.read_recent_conversations(current_session_id="current")
+
+
+@pytest.mark.asyncio
+async def test_changed_offset_pages_are_deduplicated_and_unknown_liveness_is_hidden(
+    make_user, monkeypatch,
+):
+    class Reader:
+        reads = []
+
+        async def list_sessions(self, *, offset, **_kwargs):
+            return {
+                0: tuple({"id": sid} for sid in ("current", "a", "unconfirmed", "gone", "trash")),
+                5: tuple({"id": sid} for sid in ("a", "b", "b", "imported_hidden")),
+            }.get(offset, ())
+
+        async def get_session_summaries(self, session_ids):
+            rows = {
+                "a": {"id": "a", "deleted_at": None},
+                "b": {"id": "b", "deleted_at": None},
+                "unconfirmed": {"id": "unconfirmed"},
+                "trash": {"id": "trash", "deleted_at": 0},
+                "imported_hidden": {"id": "imported_hidden", "deleted_at": None},
+            }
+            return tuple(rows[sid] for sid in session_ids if sid in rows)
+
+        async def get_messages_for_context(self, sid):
+            self.reads.append(sid)
+            return ({"role": "user"},)
+
+    reader = Reader()
+    monkeypatch.setattr("deeptutor.learning.recent_conversations.session_reader", lambda: reader)
+    with user_context(make_user("moving-pages")):
+        result = await RecentConversation.read_recent_conversations(current_session_id="current")
+        assert [row.session_id for row in result] == ["a", "b"]
+        assert reader.reads == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_absent_learning_database_is_empty_mapping_and_is_not_created(make_user):
+    from deeptutor.learning.service import LearningService
+
+    with user_context(make_user("no-learning-db")):
+        service = LearningService.for_point_learning_reads()
+        path = service._store.db_path
+        assert not path.exists()
+        assert service.session_map() == ([], {})
+        seed_conversation(get_sqlite_session_store(), "live", at=20)
+        result = await RecentConversation.read_recent_conversations(current_session_id="current")
+        assert [(row.session_id, row.course_name) for row in result] == [("live", None)]
+        assert not path.exists()

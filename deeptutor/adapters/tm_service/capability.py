@@ -33,7 +33,7 @@ from .contracts import TmChatAttachment, TmStyleCard, TmTurnRequest, TmTurnUser
 from .drain import PostDoneDrain
 from .errors import TmServiceError, sanitize_text
 from .redaction import StreamingTokenRedactor
-from .retrieval_grant import RetrievalGrantSigner
+from .retrieval_grant import RetrievalGrantSigner, RetrievalGrantVerifier
 from .retrieval_purpose import KbPurposeResolver
 from .retrieval_settings import TmRetrievalSettings
 from .snapshot import MasterySnapshotBuilder
@@ -361,6 +361,7 @@ class TmMasteryCapability(TurnCapability):
         metadata = context.metadata if isinstance(context.metadata, Mapping) else {}
         if await self._gate_snapshot(stream, context, payload, metadata):
             return
+        await self._attach_learner_record(payload)
         from deeptutor.learning.learning_ingest import LearningIngestBuffer
 
         # learning_event lines are a known type only when this request declared them.
@@ -621,6 +622,55 @@ class TmMasteryCapability(TurnCapability):
             for p in focus.get("points", [])
         ]
         return record
+
+    @staticmethod
+    async def _attach_learner_record(payload: dict[str, Any]) -> None:
+        """Optional summary failures never relax the independent snapshot gate."""
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+        from deeptutor.learning.service import LearningService
+
+        from .learner_record import build_learner_record
+
+        metadata = payload["metadata"]["deeptutor"]
+        metadata.pop("learner_record", None)
+        if not ObjectiveConditions.enabled():
+            return
+        try:
+            settings = TmRetrievalSettings.from_env()
+            grant = RetrievalGrantVerifier(settings.secret).verify(payload["retrieval_grant"])
+            if (
+                grant.user_id != payload["user"]["id"]
+                or grant.session_id != payload["session_id"]
+                or grant.turn_id != payload["turn_id"]
+                or grant.workspace != payload["workspace"]
+            ):
+                raise ValueError("Learner record grant scope mismatch")
+            service = await asyncio.to_thread(LearningService.for_point_learning_reads)
+            record = await build_learner_record(
+                service,
+                snapshot=metadata.get("mastery_snapshot"),
+                course_name=metadata["course"].get("canonical_name"),
+                session_id=payload["session_id"],
+            )
+            # Validate the final wire block before issuing any readable pointers.
+            from .learner_record_contract import LearnerRecordV1
+
+            summary = LearnerRecordV1.model_validate(record.summary).model_dump(
+                mode="json", by_alias=True
+            )
+            await asyncio.to_thread(
+                service.register_turn_record_refs,
+                user_id=grant.user_id,
+                session_id=grant.session_id,
+                turn_id=grant.turn_id,
+                entries=record.entries,
+                expires_at=grant.exp,
+                now=time.time(),
+            )
+            metadata["learner_record"] = summary
+        except Exception as exc:
+            # Neither source text, identifiers, tokens nor validation input belongs in logs.
+            logger.warning("learner summary omitted: error_type=%s", type(exc).__name__)
 
     #: Shown instead of a teaching turn while the path's outline cannot be sent (re-plan needed or unreadable).
     REPLAN_NOTICE = {

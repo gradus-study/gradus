@@ -580,7 +580,7 @@ def test_condition_view_isolated_by_version_and_self_reports_are_not_evidence(tm
         ("2", "New condition", "no_evidence"),
     ]
     assert new_view[0].attainment == "met_independently"
-    assert conditions._read_self_reports("kp-synthetic") == [
+    assert conditions.read_self_reports("kp-synthetic") == [
         SelfReport("kp-synthetic", "2", "I know this", "s3", "t3", 3)
     ]
     state = conditions.read_mastery(

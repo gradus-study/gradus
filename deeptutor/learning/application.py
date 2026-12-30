@@ -78,6 +78,7 @@ from deeptutor.learning.storage import LearningTransaction
 from deeptutor.learning.teaching_repository import TeachingRepository
 from deeptutor.learning.turn_focus import revoke_turn_focus
 from deeptutor.learning.turn_operations import TurnOperations
+from deeptutor.learning.turn_record_repository import TurnRecordRef
 from deeptutor.services.session.events import SessionDeleted, SessionScope
 from deeptutor.services.session.ports import is_reserved_session_id
 
@@ -1097,6 +1098,22 @@ class _CourseOperations:
 
 
 class _TeachingOperations:
+    def register_turn_record_refs(
+        self, *, user_id: str, session_id: str, turn_id: str, entries: Iterable[TurnRecordRef],
+        expires_at: float, now: float,
+    ) -> None:
+        """Replace the issued whitelist and purge expired pointers atomically."""
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        self._db.ensure_initialized()
+        with self._db.transaction() as conn:
+            repository = TurnRecordRepository(conn)
+            repository.purge_expired(now=now)
+            repository.replace(
+                user_id=user_id, session_id=session_id, turn_id=turn_id,
+                entries=entries, expires_at=expires_at, now=now,
+            )
+
     DT_SCHEMA = LearningDataVocabulary.ENVELOPE_SCHEMA
 
     DELETED_BY = "deleted"

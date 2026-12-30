@@ -373,10 +373,10 @@ class ConditionRecordStore:
                 ),
             )
 
-    def _read_self_reports(
+    def read_self_reports(
         self, knowledge_point_id: str, *, condition_number: str | None = None
     ) -> list[SelfReport]:
-        """Internal read of student claims without treating them as evidence."""
+        """Read own student claims without treating them as evidence."""
         query = """
             SELECT knowledge_point_id,condition_number,learner_quote,
                    session_id,turn_id,reported_at
@@ -440,7 +440,7 @@ class ConditionRecordStore:
         condition_views = tuple(
             self._condition_view(knowledge_point_id, conditions_version, conditions)
         )
-        self_reports = tuple(self._read_self_reports(knowledge_point_id))
+        self_reports = tuple(self.read_self_reports(knowledge_point_id))
         with self._database.connect() as conn:
             row = conn.execute(
                 """

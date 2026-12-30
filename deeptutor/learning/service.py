@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 import logging
 import posixpath
@@ -47,8 +47,10 @@ if TYPE_CHECKING:
 
     from deeptutor.learning.condition_store import ConditionRecordStore
     from deeptutor.learning.course_models import Course
+    from deeptutor.learning.learner_record import BuiltLearnerRecord
     from deeptutor.learning.scheduler import SpacedRepetitionScheduler
     from deeptutor.learning.turn_operations import AcademicTurnService
+    from deeptutor.learning.turn_record_repository import TurnRecordRef
 
 
 def session_deletion_consumer(scope: SessionScope) -> AcademicSessionCleanup:
@@ -597,6 +599,32 @@ class LearningService:
 
         return ConditionRecordStore(self._store._db, scope=self._store.scope)
 
+    async def build_learner_record(
+        self, *, snapshot: dict[str, Any] | None, course_name: str | None, session_id: str
+    ) -> BuiltLearnerRecord:
+        """Build optional facts without changing learning state or invoking a model."""
+        from deeptutor.learning.learner_record import LearnerRecordBuilder
+
+        return await LearnerRecordBuilder(self._store, self.condition_records).build(
+            snapshot=snapshot, course_name=course_name, session_id=session_id
+        )
+
+    def register_turn_record_refs(
+        self, *, user_id: str, session_id: str, turn_id: str, entries: Iterable[TurnRecordRef],
+        expires_at: float, now: float,
+    ) -> None:
+        """Publish only final readable refs, expiring with the actual turn grant."""
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled():
+            return
+        if user_id != self._point_scope[0]:
+            raise ValueError("Foreign learner record scope")
+        self._store._application.register_turn_record_refs(
+            user_id=user_id, session_id=session_id, turn_id=turn_id,
+            entries=entries, expires_at=expires_at, now=now,
+        )
+
     async def read_earlier_turn(self, session_id: str, turn_id: str) -> EarlierTurn | None:
         """Read one live transcript turn through the session owner's public port."""
         from deeptutor.learning.earlier_turns import EarlierTurnReader
@@ -612,6 +640,8 @@ class LearningService:
         return cls(store)
 
     def session_map(self) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        if not self._store.db_path.exists():
+            return [], {}
         return self._store._application.session_map()
 
     @staticmethod
