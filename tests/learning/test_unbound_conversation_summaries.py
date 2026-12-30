@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-import time
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -49,7 +49,11 @@ async def test_unbound_taught_is_readable_and_revocation_removes_it(unbound, mon
     )
     current = await env.chat.create_session(title="编的详情读取对话")
     active = await env.chat.begin_turn(current["id"], "tm_mastery")
-    now = time.time()
+    now = 2_000_000_000
+    monkeypatch.setattr(
+        "deeptutor.adapters.tm_service.retrieval_endpoint.time",
+        SimpleNamespace(time=lambda: now),
+    )
     learning = LearningService(env.store)
     assert learning.register_turn_record_refs(
         user_id=env.store.scope.user_id,
@@ -60,14 +64,14 @@ async def test_unbound_taught_is_readable_and_revocation_removes_it(unbound, mon
         now=now,
     )
     secret, token = "synthetic-unbound-secret", "synthetic-unbound-bearer"
-    grant = RetrievalGrantSigner(secret).issue(
+    grant = RetrievalGrantSigner(secret, clock=lambda: now).issue(
         env.store.scope.user_id, "", [], active["id"], 300, session_id=current["id"]
     )
     app = FastAPI()
     assert mount_tm_retrieval(
         app,
         {"TM_RETRIEVAL_SECRET": secret, "TM_RETRIEVAL_TOKEN": token},
-        learner_record_detail_reader=TmLearnerRecordDetailService().handle,
+        learner_record_detail_reader=TmLearnerRecordDetailService(clock=lambda: now).handle,
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
