@@ -79,14 +79,7 @@ PURGE_SESSION_WRITERS = {
     "point_learning_records",
     "point_learning_navigation_facts",
 }
-GENERIC_OPENERS = {
-    "deeptutor/services/workspace/data_migration.py": {
-        "_empty_scaffold",
-        "_snapshot",
-        "_rebind_feature_urls",
-        "_restore_database",
-    },
-}
+GENERIC_OPENERS: dict[str, set[str]] = {}
 DATABASE_USERS = {
     DB,
     "deeptutor/learning/application.py",
@@ -100,7 +93,6 @@ CONNECTION_METHODS = {
     "LearningDatabase": {
         "connect",
         "transaction",
-        "maintenance_transaction",
         "store_connection",
     },
     "LearningApplication": {"_read", "_write", "_point_read"},

@@ -1,5 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Owner operations for offline workspace snapshots and transcript transfer."""
+"""Owner operations for offline conversation database copies."""
 
 from __future__ import annotations
 
@@ -21,9 +21,7 @@ def sqlite_sessions(database: Path) -> list[dict]:
         return []
     with closing(sqlite3.connect(f"file:{quote(str(database), safe='/')}?mode=ro", uri=True)) as conn:
         conn.row_factory = sqlite3.Row
-        return [dict(row) for row in conn.execute(
-            "SELECT id,title,preferences_json FROM sessions",
-        )]
+        return [dict(row) for row in conn.execute("SELECT id,title,preferences_json FROM sessions")]
 
 
 def transfer_workspace_sessions(
@@ -33,7 +31,6 @@ def transfer_workspace_sessions(
     source_workspace_id: str,
     destination_workspace_id: str,
 ) -> int:
-    """Compose source deletion delivery and transfer selected transcripts."""
     from deeptutor.services.session.deletion_lifecycle import compose_session_deletions
     from deeptutor.services.session.sqlite_store import SQLiteSessionStore
     from deeptutor.services.session.transfer import transfer_sessions
@@ -79,7 +76,6 @@ def conflicting_ids(source: Path, destination: Path, session_ids: set[str]) -> b
 
 
 def artifact_values(database: Path, session_ids: set[str]) -> tuple[set[str], tuple[str, ...]]:
-    """Capture artifact identifiers and serialized values without leaking a connection."""
     identifiers, values = set(session_ids), []
     if database.exists():
         with closing(sqlite3.connect(database)) as conn:
@@ -118,7 +114,6 @@ def backup(source: Path, destination: Path) -> None:
 
 
 def rebind_urls(database: Path, workspace_id: str) -> None:
-    """Rebind an offline copy, retaining the legacy extension-column behavior."""
     with closing(sqlite3.connect(database)) as conn, conn:
         tables = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
@@ -135,12 +130,12 @@ def rebind_urls(database: Path, workspace_id: str) -> None:
                     updated = rebind_local_urls(value, workspace_id)
                     if updated != value:
                         conn.execute(
-                            f"UPDATE {quoted} SET {column}=? WHERE {column}=?", (updated, value),
+                            f"UPDATE {quoted} SET {column}=? WHERE {column}=?",
+                            (updated, value),
                         )
 
 
 def prune_snapshot(database: Path, session_ids: set[str]) -> None:
-    """Filter an offline export; never emit live session deletion events."""
     with closing(sqlite3.connect(database)) as conn, conn:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("CREATE TEMP TABLE retained_sessions (id TEXT PRIMARY KEY)")
@@ -157,7 +152,6 @@ def prune_snapshot(database: Path, session_ids: set[str]) -> None:
 
 
 def drop_raw_logs(database: Path) -> None:
-    """Clean an offline copy of a conversation database from any version."""
     with closing(sqlite3.connect(database)) as conn, conn:
         _drop_raw_logs(conn)
         conn.commit()
@@ -165,13 +159,12 @@ def drop_raw_logs(database: Path) -> None:
 
 
 def _drop_raw_logs(conn: sqlite3.Connection) -> None:
-    # The oldest databases predate the event table and the message column.
     columns = {
         table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
         for table in ("turn_events", "messages")
     }
     if "metadata_json" in columns["turn_events"]:
-        conn.execute(f"DELETE FROM turn_events WHERE NOT ({NOT_RAW_LOG_SQL})")  # nosec B608 - literal
+        conn.execute(f"DELETE FROM turn_events WHERE NOT ({NOT_RAW_LOG_SQL})")
     if "events_json" in columns["messages"]:
         for message_id, raw in conn.execute(
             "SELECT id,events_json FROM messages WHERE events_json LIKE '%trace_layer%'",
@@ -189,7 +182,6 @@ def _drop_raw_logs(conn: sqlite3.Connection) -> None:
 
 
 def adopt_legacy_bindings(database: Path, *, save_original) -> int:
-    """Preserve the existing account-wide legacy adoption, backups and timestamp behavior."""
     original = []
     if database.exists():
         with closing(sqlite3.connect(database)) as conn, conn:
@@ -202,8 +194,11 @@ def adopt_legacy_bindings(database: Path, *, save_original) -> int:
                 prefs = row["preferences"]
                 conn.execute(
                     "UPDATE sessions SET preferences_json=? WHERE id=?",
-                    (json.dumps({
-                        **prefs, "legacy_workspace_id": prefs["workspace_id"], "workspace_id": "",
-                    }), row["id"]),
+                    (
+                        json.dumps({
+                            **prefs, "legacy_workspace_id": prefs["workspace_id"], "workspace_id": "",
+                        }),
+                        row["id"],
+                    ),
                 )
     return len(original)

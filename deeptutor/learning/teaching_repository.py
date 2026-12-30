@@ -1543,33 +1543,3 @@ class TeachingRepository:
             sql += " AND path_id = ?"
             params = (path_id,)
         return {row[0] for row in self._connection.execute(sql, params).fetchall()}
-
-    URL_TABLES = {
-        "tm_notation",
-        "tm_attempt_meta",
-        "tm_kp_facets",
-        "tm_misconceptions",
-        "tm_events",
-        "tm_misconception_evidence",
-        "tm_answer_exposures",
-        "tm_error_tags",
-        "tm_turn_records",
-    }
-
-    def rebind_workspace_urls(self, table, name, target_id):
-        from deeptutor.services.workspace.references import rebind_local_urls
-
-        if table not in self.URL_TABLES:
-            raise ValueError(table)
-        quoted = '"' + table.replace('"', '""') + '"'
-        column = '"' + name.replace('"', '""') + '"'
-        values = self._connection.execute(
-            f"SELECT DISTINCT {column} FROM {quoted} WHERE {column} LIKE '%/files/%'"
-        ).fetchall()
-        for (value,) in values:
-            updated = rebind_local_urls(value, target_id)
-            if updated != value:
-                self._connection.execute(
-                    f"UPDATE {quoted} SET {column}=? WHERE {column}=?",
-                    (updated, value),
-                )

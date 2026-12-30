@@ -456,18 +456,6 @@ def test_attachment_and_output_pages_are_sandboxed(lab, monkeypatch, tmp_path):
     assert output.headers["x-content-type-options"] == "nosniff"
 
 
-def test_workspace_refusal_does_not_reveal_whether_a_folder_exists(lab):
-    from deeptutor.access.account import account_context
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    with account_context("mallory"):
-        service = get_content_workspace_service()
-        errors = {
-            service.validate(path)["error"] for path in (lab.victim, lab.tmp / "no-such-folder")
-        }
-    assert len(errors) == 1
-
-
 def _server_folders(lab):
     data = lab.tmp / "data"
     folders = {
@@ -608,60 +596,6 @@ def test_config_accepts_unchanged_fields_of_any_type(lab):
     assert lab.entry("mallory", "mine")["description"] is None
     changed = lab.call("mallory", "PUT", "/mine/config", json={"search_mode": None})
     assert changed.status_code == 400
-
-
-@pytest.fixture
-def workspace_call(lab):
-    from deeptutor.api.routers.workspace import settings_router
-
-    app = FastAPI()
-    app.include_router(
-        settings_router, prefix="/api/settings/workspace", dependencies=[Depends(require_auth)]
-    )
-    with TestClient(app, raise_server_exceptions=False) as client:
-
-        def call(user, method, path, body):
-            account = lab.users[user]
-            token = signed_session_token(account.id)
-            return client.request(
-                method,
-                "/api/settings/workspace" + path,
-                headers={"Authorization": "Bearer " + token},
-                json=body,
-            )
-
-        yield call
-
-
-def test_workspace_refusal_echoes_only_what_was_typed(lab, workspace_call):
-    link = lab.tmp / "innocent"
-    link.symlink_to(lab.victim, target_is_directory=True)
-    answer = workspace_call("mallory", "POST", "/validate", {"path": f"{link}/"})
-    assert answer.status_code == 200, answer.text
-    body = answer.json()
-    assert body["status"] == "invalid" and body["error"]
-    assert body["path"] == f"{link}/" and body["display_name"] == "innocent"
-    assert "victim" not in answer.text
-    direct = workspace_call("mallory", "POST", "/validate", {"path": str(lab.victim)})
-    # Nor may the identifier tell that both names lead to one folder.
-    assert direct.json()["workspace_id"] != body["workspace_id"]
-    own = lab.tmp / "own"
-    own.mkdir()
-    accepted = workspace_call("operator", "POST", "/validate", {"path": f"{own}/"}).json()
-    assert accepted["status"] == "ready" and accepted["path"] == str(own)
-
-
-@pytest.mark.parametrize("user", ["mallory", "operator"])
-@pytest.mark.parametrize("path", ["/tmp/\x00x", "~no-such-account/x"])
-@pytest.mark.parametrize("route", ["validate", "set", "create"])
-def test_workspace_paths_that_name_no_folder_are_a_client_error(workspace_call, user, path, route):
-    method, url, body = {
-        "validate": ("POST", "/validate", {"path": path}),
-        "set": ("PUT", "", {"path": path}),
-        "create": ("POST", "/registrations", {"name": "x", "path": path}),
-    }[route]
-    answer = workspace_call(user, method, url, body)
-    assert answer.status_code == 400, answer.text
 
 
 @pytest.mark.parametrize("user, library", [("mallory", "mine"), ("operator", "shared")])

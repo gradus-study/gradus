@@ -545,29 +545,15 @@ def session_reader_factory(account=None) -> SessionReaderFactory:
 
 
 async def shared_admin_migration_readers() -> dict[str, SessionReadPort]:
-    """Offline SQLite readers for the shared admin workspace and its registered storage."""
+    """Read only the shared administrator's existing default conversation store."""
     from deeptutor.multi_user.paths import get_admin_path_service
-    from deeptutor.services.workspace.context import (
-        WorkspacePathService,
-        shared_admin_workspace_scopes,
-    )
 
     from .port_adapters import AsyncSessionReader
     from .sqlite_reader import SQLiteSessionReader
 
-    account = get_admin_path_service()
-    readers = {}
-    for scope in shared_admin_workspace_scopes():
-        try:
-            paths = WorkspacePathService(account, scope) if scope.workspace_id else account
-            reader = AsyncSessionReader(SQLiteSessionReader(paths.get_chat_history_db()))
-            await reader.list_sessions(limit=1, include_deleted=True, include_imported=True)
-        except Exception as exc:
-            raise ValueError(f"Workspace {scope.workspace_id!r} cannot produce a usable reader: "
-                             f"{exc}") from exc
-        readers[scope.workspace_id] = reader
-    return readers
-
+    reader = AsyncSessionReader(SQLiteSessionReader(get_admin_path_service().get_chat_history_db()))
+    await reader.list_sessions(limit=1, include_deleted=True, include_imported=True)
+    return {"": reader}
 
 def transfer_sessions(
     source: Path,
@@ -577,18 +563,17 @@ def transfer_sessions(
     *,
     deletions: SQLiteSessionDeletionOutbox | None = None,
 ) -> int:
-    """Copy and verify transcript IDs before owner deletion; preserve legacy notebook behavior."""
+    """Copy and verify transcript IDs before owner deletion."""
     from .transfer import transfer_sessions as transfer
 
     return transfer(source, destination, session_ids, workspace_id, deletions=deletions)
 
 
 def session_workspace_operations() -> ModuleType:
-    """Resolve owner operations for quiesced transfer/export; never for academic reads."""
+    """Resolve owner operations for quiesced transfer/export."""
     from . import workspace_io
 
     return workspace_io
-
 
 async def session_snapshots(reader: SessionReadPort | None = None) -> tuple[SessionSummary, ...]:
     """Read detached live native pages before a consumer starts mutating preferences."""

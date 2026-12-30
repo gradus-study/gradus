@@ -473,7 +473,6 @@ ignore_imports = [
     "tests.multi_user.test_kb_catalog_api -> deeptutor.multi_user.context",
     "tests.multi_user.test_kb_catalog_api -> deeptutor.multi_user.knowledge_access",
     "tests.multi_user.test_kb_manifest_access -> deeptutor.multi_user.knowledge_access",
-    "tests.multi_user.test_kb_move -> deeptutor.multi_user.knowledge_access",
     "tests.multi_user.test_ocr_queue_delete -> deeptutor.multi_user.context",
     "tests.multi_user.test_ocr_queue_delete -> deeptutor.multi_user.knowledge_access",
     "tests.multi_user.test_owner_bound_models -> deeptutor.multi_user.context",

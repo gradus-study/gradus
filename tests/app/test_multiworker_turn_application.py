@@ -14,7 +14,6 @@ from deeptutor.services.llm.config import clear_llm_config_cache
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from deeptutor.services.session.turns import executor
-from deeptutor.services.workspace.activity import data_activity
 from tests._support.chat import model_catalog
 from tests._support.model_server import serve_models
 from tests._support.timing import HeldAsyncioTimers
@@ -577,8 +576,6 @@ async def test_remote_cancel_waits_for_waiting_turn_teardown(tmp_path) -> None:
     assert persisted["status"] == "cancelled"
     assert await coordinator.get_lease(turn["id"]) is None
     assert turn["id"] not in runtime_a._executions
-    with data_activity(exclusive=True):
-        pass
     await runtime_a.close()
     await runtime_b.close()
 

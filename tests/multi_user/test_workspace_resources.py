@@ -12,7 +12,7 @@ from deeptutor.multi_user.knowledge_access import (
 )
 from deeptutor.services.skill.runtime import runtime_skills, skill_manifest
 from deeptutor.services.skill.service import get_skill_service
-from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError
+from deeptutor.services.workspace import WorkspaceError
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.knowledge import (
     knowledge_catalog,
@@ -81,12 +81,8 @@ def test_default_word_never_replaces_an_unselected_library(as_user):
             assert resolve_selected("default", ["account:kb:Algebra"]).name == "Algebra"
 
 
-def test_name_catalog_does_not_consult_workspace_registration(as_user, monkeypatch):
+def test_name_catalog_lists_only_the_default_account_library(as_user):
     with as_user("alice"):
-        def forbidden(*args, **kwargs):
-            pytest.fail("The account catalog must not consult retired workspaces")
-
-        monkeypatch.setattr(ContentWorkspaceService, "_catalog", forbidden)
         current_kb_manager().register_obsidian_vault(
             "account-notes", str(current_kb_manager().base_dir)
         )
@@ -193,55 +189,10 @@ def test_selection_persistence_missing_and_default(as_user):
         get_skill_service().delete("one")
         with turn_resource_selection(skills=["one"]):
             assert runtime_skills() == {}
-        from deeptutor.services.workspace.resources import validate_resources
-
-        with pytest.raises(WorkspaceError):
-            validate_resources({"skills": ["unknown"]})
         with workspace_context():
             assert skill_manifest() == inherited_manifest
             assert current_resources().skills is None
         assert isinstance(resource_catalog()["mcp"], list)
-
-
-@pytest.mark.asyncio
-async def test_resource_api_roundtrip(as_user):
-    from deeptutor.api.routers.workspace import (
-        CreateWorkspacePayload,
-        UpdateWorkspacePayload,
-        create_workspace,
-        update_registered_workspace,
-        workspace_resource_catalog,
-    )
-
-    with as_user("alice"):
-        result = await create_workspace(
-            CreateWorkspacePayload(
-                name="Selected", resources={"skills": [], "mcp": [], "knowledge_bases": []}
-            )
-        )
-        assert result["workspace"]["resources"] == {"skills": [], "mcp": [], "knowledge_bases": []}
-        changed = await update_registered_workspace(
-            result["workspace"]["workspace_id"], UpdateWorkspacePayload(resources={"skills": None})
-        )
-        assert changed["workspace"]["resources"]["skills"] is None
-        assert set(await workspace_resource_catalog()) == {"skills", "mcp", "knowledge_bases"}
-
-
-def test_migration_reports_workspaces_that_reference_the_source(as_user):
-    from deeptutor.services.workspace.resources import knowledge_migration_blockers, resource_usage
-
-    with as_user("alice"):
-        current_kb_manager().register_obsidian_vault("math", str(current_kb_manager().base_dir))
-        service = ContentWorkspaceService()
-        row = service.create_workspace(
-            "Consumer", resources={"knowledge_bases": ["account:kb:math"]}
-        )
-        assert "Consumer" in knowledge_migration_blockers("")[0]
-        assert row["workspace_id"] in {
-            r["workspace_id"] for r in resource_usage("knowledge_bases", "account:kb:math")
-        }
-        service.update_workspace(row["workspace_id"], resources={"knowledge_bases": []})
-        assert knowledge_migration_blockers("") == []
 
 
 @pytest.mark.asyncio

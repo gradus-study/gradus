@@ -1,16 +1,18 @@
 # Modified by the Gradus project, 2026.
-"""Resolution, confinement, and publication for a user's content workspace."""
+"""Default account runtime files, confinement, and immutable delivery."""
 
 from __future__ import annotations
 
 from collections import deque
-from datetime import datetime, timezone
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import socket
+import sqlite3
 import tempfile
 from typing import Any, Iterable, Mapping
 from urllib.parse import quote
@@ -20,34 +22,19 @@ from deeptutor.access.account import get_current_user
 from deeptutor.core.context import WorkspaceRuntimeContext
 from deeptutor.multi_user.paths import get_account_path_service as get_path_service
 from deeptutor.services.settings.interface_settings import atomic_update
-from deeptutor.services.workspace.catalog import WorkspaceCatalogMixin
 from deeptutor.services.workspace.models import (
     WorkspaceBinding,
     WorkspaceError,
     WorkspaceItem,
-    resolve_folder_input,
-)
-from deeptutor.services.workspace.ownership import (
-    FOLDER_REFUSED,
-    OLD_ROOT_CLOSED,
-    ForeignFolders,
-    acting_account,
-    registration_lock,
 )
 from deeptutor.utils.file_types import FileTypeRouter
 from deeptutor.utils.secret_files import ensure_private_directory
 
-_SETTINGS_VERSION = 1
-_SETTINGS_NAME = "content_workspace"
-_DEPLOYMENT_ROOT_ENV = "DEEPTUTOR_WORKSPACE_ROOT"
-_ALLOWED_ROOTS_ENV = "DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS"
 _INTERNAL_DIR = ".deeptutor"
 _MAX_SEARCH_SCAN_ENTRIES = 10_000
 _SAFE_COMPONENT = re.compile(r"[^A-Za-z0-9._-]+")
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _safe_component(value: str, fallback: str) -> str:
@@ -90,46 +77,57 @@ def _normalise_relative(path: str) -> str:
     return PurePosixPath(*parts).as_posix()
 
 
-class ContentWorkspaceService(WorkspaceCatalogMixin):
-    """Resolve system, general and custom content workspaces.
-
-    The legacy current folder remains available to non-chat callers. Chat
-    turns resolve a durable binding before execution and never follow it.
-    """
-
-    @staticmethod
-    def _paths():
-        return get_path_service()
-
-    def _settings_file(self) -> Path:
-        return get_path_service().get_settings_file(_SETTINGS_NAME)
+class ContentWorkspaceService:
+    """Confine runtime files to the account default directory."""
 
     def _default_root(self) -> Path:
         return get_path_service().get_workspace_dir().resolve()
 
-    def _deployment_root(self) -> Path | None:
-        raw = os.environ.get(_DEPLOYMENT_ROOT_ENV, "").strip()
-        return Path(raw).expanduser().resolve() if raw else None
+    def _catalog_file(self) -> Path:
+        return get_path_service().get_runtime_state_dir() / "workspaces.sqlite3"
 
-    def _operator_roots(self) -> tuple[Path, ...]:
-        """The roots the deployment opens to every account."""
-        raw = os.environ.get(_ALLOWED_ROOTS_ENV, "")
-        roots = [
-            Path(value).expanduser().resolve() for value in raw.split(os.pathsep) if value.strip()
-        ]
-        deployment = self._deployment_root()
-        if deployment is not None:
-            roots.append(deployment)
-        return tuple(dict.fromkeys(roots))
+    @contextmanager
+    def _catalog_connection(self):
+        """Provide the maintenance catalog connection used by session locks."""
+        path = self._catalog_file()
+        ensure_private_directory(path.parent)
+        connection = sqlite3.connect(path, timeout=30)
+        try:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS metadata "
+                "(key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
-    def _allowed_roots(self) -> tuple[Path, ...]:
-        roots = [
-            *self._operator_roots(),
-            self._default_root(),
-            self._managed_root().resolve(),
-            self._session_root().resolve(),
-        ]
-        return tuple(dict.fromkeys(roots))
+    def assert_available(self) -> None:
+        return
+
+    @contextmanager
+    def maintenance(self):
+        token = {"id": uuid.uuid4().hex, "pid": os.getpid(), "host": socket.gethostname()}
+        with self._catalog_connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute(
+                "SELECT value FROM metadata WHERE key = 'maintenance'"
+            ).fetchone():
+                raise WorkspaceError("Another workspace maintenance operation is running.")
+            connection.execute(
+                "INSERT INTO metadata VALUES ('maintenance', ?)", (json.dumps(token),)
+            )
+        try:
+            yield
+        finally:
+            with self._catalog_connection() as connection:
+                connection.execute(
+                    "DELETE FROM metadata WHERE key = 'maintenance' AND value = ?",
+                    (json.dumps(token),),
+                )
+
+
+
 
     @staticmethod
     def security_level() -> str:
@@ -141,15 +139,6 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             return "off"
         return "hard" if backend.level is IsolationLevel.SYSTEM else "best_effort"
 
-    def _read_settings(self) -> dict[str, Any]:
-        path = self._settings_file()
-        if not path.exists():
-            return {}
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {}
-        return payload if isinstance(payload, dict) else {}
 
     def _binding(self, root: Path, *, is_default: bool, locked: bool = False) -> WorkspaceBinding:
         user = get_current_user()
@@ -166,90 +155,31 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         return self._binding(root, is_default=True)
 
     def current_binding(self, *, ensure_output: bool = False) -> WorkspaceBinding:
-        deployment = self._deployment_root()
-        if deployment is not None:
-            binding = self._binding(deployment, is_default=False, locked=True)
-        else:
-            settings = self._read_settings()
-            active_id = str(settings.get("active_workspace_id") or "")
-            binding = self.default_binding()
-            for row in settings.get("bindings") or []:
-                if not isinstance(row, dict) or str(row.get("id") or "") != active_id:
-                    continue
-                raw_path = str(row.get("path") or "").strip()
-                if raw_path:
-                    root = Path(raw_path).expanduser().resolve()
-                    binding = self._binding(root, is_default=root == self._default_root())
-                break
+        """Return the account's default runtime file directory."""
+        binding = self.default_binding()
         if ensure_output:
             self._ensure_ready(binding)
         return binding
 
     def binding_by_id(self, workspace_id: str) -> WorkspaceBinding:
-        for row in self._catalog():
-            if row.get("workspace_id") == workspace_id:
-                return self._registered_binding(row)
-        current = self.current_binding()
-        self._assert_usable_root(current.root)
-        if current.workspace_id == workspace_id:
-            return current
-        default = self.default_binding()
-        if default.workspace_id == workspace_id:
-            return default
-        for row in self._read_settings().get("bindings") or []:
-            if not isinstance(row, dict) or str(row.get("id") or "") != workspace_id:
-                continue
-            root = Path(str(row.get("path") or "")).expanduser().resolve()
-            self._assert_usable_root(root)
-            binding = self._binding(root, is_default=root == self._default_root())
-            # Binding ids are derived from both the user id and the physical
-            # root.  Never trust a stored id by itself: a copied or tampered
-            # settings row must not let one user resolve another user's
-            # presentation manifest, even when both users can name the same
-            # deployment path.
-            if binding.workspace_id == workspace_id:
-                return binding
-        raise WorkspaceError("The workspace is no longer registered for this user.")
+        """Resolve only the current account's default runtime binding."""
+        binding = self.default_binding()
+        if workspace_id != binding.workspace_id:
+            raise WorkspaceError("The runtime directory is unavailable for this account.")
+        return binding
 
-    def _assert_allowed_root(self, root: Path) -> None:
-        user = get_current_user()
-        if user.is_admin:
-            return
-        for allowed in self._allowed_roots():
-            try:
-                root.relative_to(allowed)
-                return
-            except ValueError:
-                continue
-        raise WorkspaceError(
-            "This folder is outside the workspace roots allowed by the administrator."
-        )
 
-    def _assert_usable_root(self, root: Path, *, registering: bool = False) -> None:
-        """Refuse a folder outside the allowed roots or belonging to another account."""
-        self._assert_allowed_root(root)
-        if get_current_user().is_admin:
-            return
-        foreign = ForeignFolders(self, acting_account(), fresh=registering)
-        if foreign.overlaps(root) or (registering and foreign.is_unclaimable(root)):
-            raise WorkspaceError(
-                OLD_ROOT_CLOSED if foreign.is_closed_root(root) else FOLDER_REFUSED
-            )
 
-    @staticmethod
-    def _missing_folder_error() -> WorkspaceError:
-        return WorkspaceError(
-            "The selected workspace folder does not exist."
-            if get_current_user().is_admin
-            else FOLDER_REFUSED
-        )
 
     def _ensure_ready(self, binding: WorkspaceBinding) -> None:
         root = binding.root
-        # Checked first, so a refusal never tells whether the folder exists.
-        self._assert_usable_root(root)
-        if not root.exists() or not root.is_dir():
-            raise self._missing_folder_error()
+        if binding.is_default:
+            try:
+                ensure_private_directory(root)
+            except OSError as exc:
+                raise WorkspaceError("The runtime directory could not be created.") from exc
+        elif not root.exists() or not root.is_dir():
+            raise WorkspaceError("The runtime directory does not exist.")
         if not os.access(root, os.R_OK):
             raise WorkspaceError("The selected workspace folder is not readable.")
         output = root / "outputs"
@@ -265,83 +195,8 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         except OSError as exc:
             raise WorkspaceError("The workspace outputs folder is not writable.") from exc
 
-    def validate(self, path: str | Path | None) -> dict[str, Any]:
-        if path is not None and not str(path).strip():
-            binding = self.default_binding()
-            return {
-                **binding.public_dict(security_level=self.security_level(), status="invalid"),
-                "error": "The workspace folder path cannot be empty.",
-            }
-        binding = (
-            self.default_binding()
-            if path is None
-            else self._binding(resolve_folder_input(path), is_default=False)
-        )
-        try:
-            self._ensure_ready(binding)
-        except WorkspaceError as exc:
-            if path is not None:
-                # Answer with what was typed. The resolved folder, its name and
-                # the identifier derived from it would tell where a link leads.
-                binding = self._binding(Path(path), is_default=False)
-            return {
-                **binding.public_dict(security_level=self.security_level(), status="invalid"),
-                "path": str(binding.root) if path is None else str(path),
-                "error": str(exc),
-            }
-        return binding.public_dict(security_level=self.security_level())
 
-    def set_workspace(self, path: str | Path | None) -> WorkspaceBinding:
-        if self._deployment_root() is not None:
-            raise WorkspaceError("This deployment locks the workspace at startup.")
-        if path is not None and not str(path).strip():
-            raise WorkspaceError("The workspace folder path cannot be empty.")
-        binding = (
-            self.default_binding()
-            if path is None
-            else self._binding(resolve_folder_input(path), is_default=False)
-        )
 
-        def _mutate(stored: dict[str, Any]) -> dict[str, Any]:
-            rows = [row for row in stored.get("bindings") or [] if isinstance(row, dict)]
-            replacement = {
-                "id": binding.workspace_id,
-                "path": str(binding.root),
-                "display_name": binding.display_name,
-                "created_at": _utc_now(),
-            }
-            found = False
-            for index, row in enumerate(rows):
-                if str(row.get("id") or "") == binding.workspace_id:
-                    replacement["created_at"] = str(row.get("created_at") or _utc_now())
-                    rows[index] = replacement
-                    found = True
-                    break
-            if not found:
-                rows.append(replacement)
-            return {
-                "version": _SETTINGS_VERSION,
-                "active_workspace_id": binding.workspace_id,
-                "bindings": rows,
-            }
-
-        with registration_lock():
-            self._assert_usable_root(binding.root, registering=True)
-            self._ensure_ready(binding)
-            atomic_update(self._settings_file(), _mutate)
-        return binding
-
-    def describe_current(self) -> dict[str, Any]:
-        binding = self.current_binding()
-        status = self.validate(binding.root)
-        status.update(
-            {
-                "workspace_id": binding.workspace_id,
-                "is_default": binding.is_default,
-                "locked": binding.locked,
-            }
-        )
-        return status
 
     def create_runtime_context(
         self,
@@ -352,14 +207,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         workspace_id: str | None = None,
         instructions: str | None = None,
     ) -> WorkspaceRuntimeContext:
-        self.assert_available()
-        binding = (
-            self.current_binding()
-            if workspace_id is None
-            else self.binding_by_id(workspace_id)
-            if workspace_id
-            else self.session_binding(session_id)
-        )
+        binding = self.binding_by_id(workspace_id) if workspace_id else self.default_binding()
         self._ensure_ready(binding)
         logical = PurePosixPath(
             "outputs",
@@ -379,11 +227,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             output_dir=str(output),
             logical_output_dir=logical,
             security_level=self.security_level(),
-            instructions=(
-                self.workspace_instructions(binding.workspace_id)
-                if instructions is None
-                else instructions
-            ),
+            instructions=instructions or "",
         )
 
     def resolve(

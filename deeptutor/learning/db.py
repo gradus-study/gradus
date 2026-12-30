@@ -713,49 +713,8 @@ class LearningDatabase:
         database._DB_FILENAME = Path(path).name
         return database
 
-    @contextmanager
-    def maintenance_transaction(self) -> Iterator[sqlite3.Connection]:
-        """Preserve generic maintenance's implicit transaction at the first write."""
-        with self.connect(initialize=False) as conn:
-            conn.isolation_level = ""
-            try:
-                yield conn
-                conn.commit()
-            except BaseException:
-                conn.rollback()
-                raise
 
-    @staticmethod
-    def text_columns(connection: sqlite3.Connection) -> list[tuple[str, str]]:
-        columns = []
-        for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-        ).fetchall():
-            table = str(row[0])
-            quoted = '"' + table.replace('"', '""') + '"'
-            for column in connection.execute(f"PRAGMA table_info({quoted})").fetchall():
-                if str(column[2]).upper() in {"TEXT", "JSON"}:
-                    columns.append((table, str(column[1])))
-        return columns
 
-    @staticmethod
-    def rebind_auxiliary_urls(
-        connection: sqlite3.Connection, table: str, name: str, target_id: str
-    ) -> None:
-        """Retain generic maintenance for the schema ledger and unowned auxiliary tables."""
-        from deeptutor.services.workspace.references import rebind_local_urls
-
-        quoted = '"' + table.replace('"', '""') + '"'
-        column = '"' + name.replace('"', '""') + '"'
-        values = connection.execute(
-            f"SELECT DISTINCT {column} FROM {quoted} WHERE {column} LIKE '%/files/%'"
-        ).fetchall()
-        for (value,) in values:
-            updated = rebind_local_urls(value, target_id)
-            if updated != value:
-                connection.execute(
-                    f"UPDATE {quoted} SET {column}=? WHERE {column}=?", (updated, value)
-                )
 
     @contextmanager
     def transaction(

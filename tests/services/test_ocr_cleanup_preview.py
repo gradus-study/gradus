@@ -117,15 +117,6 @@ def library(root: Path, name: str) -> Path:
     return path
 
 
-def workspace(data: Path, name: str, root: Path) -> None:
-    catalog = PathService(workspace_root=data / "users" / IDS[name]).get_runtime_state_dir()
-    catalog.mkdir(parents=True)
-    row = {"owner_id": IDS[name], "workspace_id": "w", "kind": "workspace", "path": str(root)}
-    with sqlite3.connect(catalog / "workspaces.sqlite3") as db:
-        db.execute("CREATE TABLE workspaces (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
-        db.execute("INSERT INTO workspaces VALUES ('w', ?)", (json.dumps(row),))
-
-
 @pytest.mark.parametrize("accounts", ["one disabled", "one deleted", "missing", "empty"])
 def test_every_library_is_found_whatever_the_list_of_accounts_says(data, tmp_path, accounts):
     if accounts == "missing":
@@ -138,18 +129,14 @@ def test_every_library_is_found_whatever_the_list_of_accounts_says(data, tmp_pat
         library(data, "shared"),
         library(data / "users" / IDS["ann"], "own"),
         library(data / "users" / IDS["off"], "disabled"),
-        library(tmp_path / "folder" / ".deeptutor" / "data", "in-workspace"),
     }
-    workspace(data, "ann", tmp_path / "folder")
     before = tree(data)
     assert set(cleanup_library_directories()) == expected
-    assert set(library_directories()) == expected - {
-        tmp_path / "folder" / ".deeptutor" / "data" / "knowledge_bases" / "in-workspace"
-    }
+    assert set(library_directories()) == expected
     assert tree(data) == before
 
 
-@pytest.mark.parametrize("place", ["account", "workspace", "workspace list", "library link"])
+@pytest.mark.parametrize("place", ["account", "library link"])
 def test_an_unreadable_place_stops_the_search(data, tmp_path, capsys, place):
     library(data, "shared")
     own = library(data / "users" / IDS["ann"], "own").parent
@@ -157,10 +144,6 @@ def test_an_unreadable_place_stops_the_search(data, tmp_path, capsys, place):
         own.chmod(0)
     elif place == "library link":
         (own / "other-disk").symlink_to(tmp_path / "gone")
-    else:
-        workspace(data, "ann", tmp_path / "gone")
-        if place == "workspace list":
-            next(data.rglob("workspaces.sqlite3")).write_bytes(b"damaged" * 100)
     try:
         with pytest.raises(OSError) as stopped:
             service._all_library_dirs()
@@ -172,13 +155,6 @@ def test_an_unreadable_place_stops_the_search(data, tmp_path, capsys, place):
         assert main() == 1
         out = capsys.readouterr().out
         assert "none is removed until this is solved" in out and str(stopped.value) in out
-        if place == "workspace":
-            assert f"workspace w of account {IDS['ann']}" in out
-            (tmp_path / "gone").mkdir()  # The way out if the folder is lost for good.
-            assert set(service._all_library_dirs()) == {
-                data / "knowledge_bases" / "shared",
-                own / "own",
-            }
     finally:
         own.chmod(0o755)
 

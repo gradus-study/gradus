@@ -75,7 +75,7 @@ test("the admin panel groups keep their order and members", () => {
       ["connections", "llm", "task-models", "embedding", "search", "voice"],
       ["attachments"],
       ["tools", "capabilities"],
-      ["workspace", "data-migration", "usage", "network", "status"],
+      ["usage", "network", "status"],
     ],
   );
 });
@@ -89,7 +89,6 @@ test("admin-only pages stay hidden from ordinary settings navigation", () => {
 });
 
 test("settings routes expose their configuration storage destinations", () => {
-  assert.equal(storagePathFor("/settings/workspace"), "data/user/.runtime/workspaces.sqlite3");
   for (const [key, file] of Object.entries({
     network: "system.json",
     connections: "model_catalog.json",

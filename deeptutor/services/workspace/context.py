@@ -3,12 +3,10 @@
 
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-import json
 from pathlib import Path
-import sqlite3
 from typing import Iterator
 
 from deeptutor.services.path_service import PathService
@@ -23,29 +21,6 @@ class WorkspaceScope:
     archived: bool = False
 
 
-def shared_admin_workspace_scopes() -> tuple[WorkspaceScope, ...]:
-    """Offline migration scopes for the shared admin storage owner; no account is inferred."""
-    from deeptutor.multi_user.models import LOCAL_ADMIN_ID
-    from deeptutor.multi_user.paths import get_admin_path_service
-
-    paths = get_admin_path_service()
-    scopes = [WorkspaceScope("", paths.workspace_root, paths.get_workspace_dir())]
-    catalog = paths.get_runtime_state_dir() / "workspaces.sqlite3"
-    if not catalog.exists():
-        return tuple(scopes)
-    with closing(sqlite3.connect(f"{catalog.as_uri()}?mode=ro", uri=True)) as conn:
-        rows = [json.loads(row[0]) for row in conn.execute(
-            "SELECT payload FROM workspaces ORDER BY rowid"
-        )]
-    for row in rows:
-        if row.get("owner_id") != LOCAL_ADMIN_ID or row.get("kind") != "workspace":
-            continue
-        root = Path(row["path"]).expanduser().resolve()
-        if not root.is_dir():
-            raise WorkspaceError(f"Workspace {row['workspace_id']!r} is unavailable")
-        scopes.append(WorkspaceScope(row["workspace_id"], paths.workspace_root, root,
-                                     bool(row.get("archived"))))
-    return tuple(scopes)
 
 
 _scope: ContextVar[WorkspaceScope | None] = ContextVar("content_workspace_scope", default=None)

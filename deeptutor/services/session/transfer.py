@@ -1,10 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Session-owned lossless SQLite transfer; all numeric references are preserved.
-
-Transfers refuse primary-key conflicts instead of silently renumbering messages
-that books or mastery sources may refer to. Source/target updates share one
-SQLite transaction. A verified backup is retained by the migration caller.
-"""
+"""Session-owned lossless SQLite transfer; all numeric references are preserved."""
 
 from __future__ import annotations
 
@@ -46,7 +41,8 @@ def transfer_sessions(
         conn.executemany("INSERT INTO selected_sessions VALUES (?)", [(sid,) for sid in ids])
         selected = "SELECT id FROM selected_sessions"
         live = conn.execute(
-            f"SELECT id FROM turns WHERE session_id IN ({selected}) AND status IN ('queued','running','waiting_input') LIMIT 1"  # nosec B608 - fixed tables and local schema; values bound
+            f"SELECT id FROM turns WHERE session_id IN ({selected}) "
+            "AND status IN ('queued','running','waiting_input') LIMIT 1"
         ).fetchone()
         if live:
             raise WorkspaceError("Wait for active conversations before migrating data.")
@@ -56,26 +52,26 @@ def transfer_sessions(
             ("turns", f"session_id IN ({selected})"),
             (
                 "turn_events",
-                f"turn_id IN (SELECT id FROM main.turns WHERE session_id IN ({selected}))",  # nosec B608 - fixed tables and local schema; values bound
+                f"turn_id IN (SELECT id FROM main.turns WHERE session_id IN ({selected}))",
             ),
             (
                 "notebook_categories",
-                f"id IN (SELECT category_id FROM main.notebook_entry_categories WHERE entry_id IN (SELECT id FROM main.notebook_entries WHERE session_id IN ({selected})))",  # nosec B608 - fixed tables and local schema; values bound
+                f"id IN (SELECT category_id FROM main.notebook_entry_categories "
+                f"WHERE entry_id IN (SELECT id FROM main.notebook_entries "
+                f"WHERE session_id IN ({selected})))",
             ),
             ("notebook_entries", f"session_id IN ({selected})"),
             (
                 "notebook_entry_categories",
-                f"entry_id IN (SELECT id FROM main.notebook_entries WHERE session_id IN ({selected}))",  # nosec B608 - fixed tables and local schema; values bound
+                f"entry_id IN (SELECT id FROM main.notebook_entries WHERE session_id IN ({selected}))",
             ),
             ("assessment_attempts", f"session_id IN ({selected})"),
         ]
         for table, where in tables:
-            rows = conn.execute(f'SELECT * FROM main."{table}" WHERE {where}').fetchall()  # nosec B608 - fixed tables and local schema; values bound
+            rows = conn.execute(f'SELECT * FROM main."{table}" WHERE {where}').fetchall()
             if not rows:
                 continue
             columns = rows[0].keys()
-            # Preserve extension/legacy fields instead of silently discarding
-            # them when the target was created by a newer schema version.
             target_columns = {
                 row[1] for row in conn.execute(f'PRAGMA target.table_info("{table}")')
             }
@@ -91,10 +87,9 @@ def transfer_sessions(
             column_sql = ",".join(f'"{name}"' for name in columns)
             placeholders = ",".join("?" for _ in columns)
             for row in rows:
-                values = dict(row)
                 values = {
                     key: rebind_local_urls(value, workspace_id) if isinstance(value, str) else value
-                    for key, value in values.items()
+                    for key, value in dict(row).items()
                 }
                 if table == "sessions":
                     prefs = json.loads(values.get("preferences_json") or "{}")
@@ -108,43 +103,36 @@ def transfer_sessions(
                     if existing and dict(existing) == dict(row):
                         continue
                 conn.execute(
-                    f'INSERT INTO target."{table}" ({column_sql}) VALUES ({placeholders})',  # nosec B608 - fixed tables and local schema; values bound
+                    f'INSERT INTO target."{table}" ({column_sql}) VALUES ({placeholders})',
                     tuple(values[name] for name in columns),
                 )
                 info = conn.execute(f'PRAGMA main.table_info("{table}")').fetchall()
                 keys = [column[1] for column in info if column[5]]
                 predicate = " AND ".join(f'"{name}"=?' for name in keys)
                 saved = conn.execute(
-                    f'SELECT {column_sql} FROM target."{table}" WHERE {predicate}',  # nosec B608 - fixed tables and local schema; values bound
+                    f'SELECT {column_sql} FROM target."{table}" WHERE {predicate}',
                     tuple(values[key] for key in keys),
                 ).fetchone()
                 if saved is None or dict(saved) != values:
                     raise WorkspaceError("The conversation copy could not be verified.")
         copied = conn.execute(
-            f"SELECT count(*) FROM target.sessions WHERE id IN ({selected})"  # nosec B608 - fixed tables and local schema; values bound
+            f"SELECT count(*) FROM target.sessions WHERE id IN ({selected})"
         ).fetchone()[0]
         if copied != len(ids):
             raise WorkspaceError("The conversation copy could not be verified.")
-        # Notebook and assessment evidence normally survives a conversation
-        # deletion by detaching from it. A workspace transfer is different:
-        # verified copies now belong to the destination, so remove the source
-        # copies explicitly before deleting their conversations.
-        conn.execute(
-            f"DELETE FROM main.notebook_entries WHERE session_id IN ({selected})"  # nosec B608 - fixed tables and local schema; values bound
-        )
-        conn.execute(
-            f"DELETE FROM main.assessment_attempts WHERE session_id IN ({selected})"  # nosec B608 - fixed tables and local schema; values bound
-        )
+        conn.execute(f"DELETE FROM main.notebook_entries WHERE session_id IN ({selected})")
+        conn.execute(f"DELETE FROM main.assessment_attempts WHERE session_id IN ({selected})")
         for sid in ids:
             deletions.record(conn, deleted_event(deletions.scope, sid), operation="transfer")
-        conn.execute(f"DELETE FROM main.sessions WHERE id IN ({selected})")  # nosec B608 - fixed tables and local schema; values bound
+        conn.execute(f"DELETE FROM main.sessions WHERE id IN ({selected})")
         conn.commit()
         deletions.after_commit()
         return copied
     except sqlite3.IntegrityError as exc:
         conn.rollback()
         raise WorkspaceError(
-            "The destination contains conflicting conversation or question IDs. Choose an empty workspace."
+            "The destination contains conflicting conversation or question IDs. "
+            "Choose an empty workspace."
         ) from exc
     except Exception:
         conn.rollback()

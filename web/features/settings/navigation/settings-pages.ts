@@ -11,14 +11,6 @@ import type { SettingsAccess } from './settings-access'
 
 const extraPages: SettingsLeaf[] = [
   {
-    key: 'data-migration',
-    label: { en: 'Data migration', zh: '数据迁移' },
-    blurb: { en: 'Discover, migrate and export learning data', zh: '查找、迁移和导出学习数据' },
-    icon: Archive,
-    href: '/settings/data-migration',
-    tile: '',
-  },
-  {
     key: 'usage',
     label: { en: 'Usage statistics', zh: '用量统计' },
     blurb: { en: 'Model usage and conversation activity', zh: '模型用量与对话活跃情况' },
