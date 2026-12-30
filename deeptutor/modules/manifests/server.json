@@ -134,17 +134,6 @@
       "order": 710
     },
     {
-      "reference": "deeptutor.api.routers.workspace:settings_router",
-      "options": {
-        "prefix": "/api/settings/workspace",
-        "tags": [
-          "workspace-settings"
-        ]
-      },
-      "auth": "learning",
-      "order": 716
-    },
-    {
       "reference": "deeptutor.api.routers.mcp_settings:router",
       "options": {
         "prefix": "/api/settings/mcp",

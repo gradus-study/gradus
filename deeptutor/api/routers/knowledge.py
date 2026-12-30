@@ -149,7 +149,6 @@ from deeptutor.services.rag.upload_submission import (
 )
 from deeptutor.services.rag.visual_asset_index import VisualAssetStatus
 from deeptutor.services.rag.visual_assets import VisualAssetStore
-from deeptutor.services.workspace.knowledge import workspace_id_for_kb_base_dir
 from deeptutor.utils.document_extractor import (
     MAX_EXTRACTED_CHARS_PER_DOC,
     DocumentExtractionError,
@@ -4124,7 +4123,7 @@ def _upload_submission(background_tasks: BackgroundTasks) -> UploadSubmission:
             task_id=task_id,
             rag_provider=provider,
             owner=get_current_user(),
-            storage_workspace_id=workspace_id_for_kb_base_dir(base_dir),
+            storage_workspace_id="",
         )
         return task_id
 
@@ -5265,7 +5264,7 @@ async def reindex_knowledge_base(
             task_id=task_id,
             signature_hash=signature_hash,
             owner=get_current_user(),
-            storage_workspace_id=workspace_id_for_kb_base_dir(kb_base_dir),
+            storage_workspace_id="",
             **(
                 {"embedding_selection": embedding_selection, "embedding_config": embedding_config}
                 if embedding_selection
@@ -6011,7 +6010,7 @@ async def sync_folder(kb_name: str, folder_id: str, background_tasks: Background
             folder_id=folder_id,  # Pass folder_id to update state on success
             folder_root=folder_path,  # Preserve each file's path relative to this root
             owner=get_current_user(),
-            storage_workspace_id=workspace_id_for_kb_base_dir(kb_base_dir),
+            storage_workspace_id="",
         )
 
         return SyncFolderResponse(

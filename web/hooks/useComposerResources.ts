@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 
 import {
   getWorkspaceResources,
-  type ChatWorkspaceRegistration,
   type WorkspaceResourceOption,
 } from "@/lib/workspaces-api";
 import { CREATIONS_SAVED_EVENT } from "@/lib/creations";
@@ -30,18 +29,8 @@ const EMPTY: ComposerResourceCatalog = { skills: [], mcp: [] };
  */
 export function useComposerResources(
   workspaceId: string | null,
-  workspaces: ChatWorkspaceRegistration[],
 ): ComposerResourceCatalog {
   const [catalog, setCatalog] = useState<ComposerResourceCatalog>(EMPTY);
-  const allowedMcp =
-    (workspaceId
-      ? workspaces.find((row) => row.workspace_id === workspaceId)?.resources
-          ?.mcp
-      : null) ?? null;
-  // Depend on the contents rather than the array identity: `workspaces` is
-  // refetched on every session change, and re-running on a new array of the
-  // same rows would refetch the catalog with it.
-  const allowedKey = JSON.stringify(allowedMcp);
 
   useEffect(() => {
     let alive = true;
@@ -50,13 +39,9 @@ export function useComposerResources(
       void getWorkspaceResources(workspaceId ?? "")
         .then((remote) => {
           if (!alive) return;
-          const selected = JSON.parse(allowedKey) as string[] | null;
-          const allowed = selected === null ? null : new Set(selected);
           setCatalog({
             skills: remote.skills ?? [],
-            mcp: (remote.mcp ?? []).filter(
-              (option) => allowed === null || allowed.has(option.id),
-            ),
+            mcp: remote.mcp ?? [],
           });
         })
         .catch(() => {
@@ -80,7 +65,7 @@ export function useComposerResources(
       alive = false;
       window.removeEventListener(CREATIONS_SAVED_EVENT, onSaved);
     };
-  }, [workspaceId, allowedKey]);
+  }, [workspaceId]);
 
   return catalog;
 }

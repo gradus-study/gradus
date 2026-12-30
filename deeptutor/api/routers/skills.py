@@ -34,10 +34,7 @@ from deeptutor.services.skill.service import (
 
 
 def get_skill_service():
-    from deeptutor.services.skill.runtime import library_workspace, workspace_skill_service
-
-    workspace_id = library_workspace.get()
-    return workspace_skill_service(workspace_id) if workspace_id else get_account_skill_service()
+    return get_account_skill_service()
 
 
 router = APIRouter()

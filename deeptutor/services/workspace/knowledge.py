@@ -6,7 +6,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
-import json
 from pathlib import Path
 
 from deeptutor.core.errors import AccessError
@@ -49,16 +48,6 @@ def library_roots(account: PathService, owner_id: str) -> dict[str, Path]:
     return {"": account.get_knowledge_bases_root()}
 
 
-def workspace_id_for_kb_base_dir(base_dir: str | Path) -> str | None:
-    """Resolve the account KB root used by a background job."""
-    from deeptutor.multi_user.paths import get_account_path_service
-
-    root = Path(base_dir).resolve()
-    if root == get_account_path_service().get_knowledge_bases_root().resolve():
-        return ""
-    return None
-
-
 def parse_kb_id(value: str) -> tuple[str, str] | None:
     if value.startswith("account:kb:"):
         return "", value[len("account:kb:") :]
@@ -70,31 +59,12 @@ def parse_kb_id(value: str) -> tuple[str, str] | None:
     return None
 
 
-def _move_aliases_path():
-    from deeptutor.multi_user.paths import get_account_path_service
-
-    return get_account_path_service().get_runtime_state_dir() / "knowledge-move-aliases.json"
 
 
-def move_aliases() -> dict[str, str]:
-    """Old qualified IDs remain valid in saved sessions and learning sources."""
-    path = _move_aliases_path()
-    if not path.exists():
-        return {}
-    value = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(value, dict):
-        raise ValueError("Knowledge move aliases are damaged.")
-    return {str(key): str(target) for key, target in value.items()}
 
 
 def canonical_kb_id(value: str) -> str:
-    aliases = move_aliases()
-    seen = set()
-    while value in aliases:
-        if value in seen:
-            raise ValueError("Knowledge move aliases contain a cycle.")
-        seen.add(value)
-        value = aliases[value]
+    """Preserve stored knowledge references without migration aliases."""
     return value
 
 

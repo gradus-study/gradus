@@ -30,7 +30,6 @@ from deeptutor.api import main as api_main
 from deeptutor.multi_user import application_sessions, deleted_accounts, identity, paths
 from deeptutor.multi_user.models import LOCAL_ADMIN_ID
 from deeptutor.services.ocr_incremental import service as ocr_service
-from deeptutor.services.workspace.ownership import shared_content_root
 from tests.access.test_account_deletion import (
     delete,
     people,  # noqa: F401
@@ -198,19 +197,6 @@ def test_a_deletion_removes_the_credentials_and_keeps_the_rest(ids):
     assert after == before
 
 
-def test_a_library_key_in_a_retired_workspace_stays_untouched(ids):
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    with account_context(ids["alice"]):
-        folder = Path(get_content_workspace_service().create_workspace("mine")["path"])
-    root = folder / ".deeptutor" / "data" / "knowledge_bases"
-    library_of(ids["alice"], "server", root, api_key="key")
-    assert delete(ids)
-    assert json.loads((root / "kb_config.json").read_text()) == {
-        "knowledge_bases": {"server": {"path": "server", "api_key": "key"}}
-    }
-
-
 def test_deleting_an_administrator_keeps_what_the_administrators_share(ids, casdoor):
     ids["second"] = identity.save_user("second", "hash", role="admin")["id"]
     casdoor.add_user(ids["second"], "second")
@@ -331,50 +317,6 @@ def test_a_linked_list_of_libraries_is_never_rewritten(ids, caplog):
     assert link.is_symlink()
     assert target.read_text() == before
     assert f"left alone user_id={ids['alice']}" in caplog.text
-
-
-def test_the_keys_in_a_retired_workspace_registered_inside_another_account_stay(ids):
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    with account_context(ids["alice"]):
-        created = get_content_workspace_service().create_workspace("mine")
-    theirs = home(ids["alice-b"]) / "theirs"
-    root = theirs / ".deeptutor" / "data" / "knowledge_bases"
-    library_of(ids["alice-b"], "server", root, api_key="their key")
-    [catalog] = home(ids["alice"]).rglob("workspaces.sqlite3")
-    with closing(sqlite3.connect(catalog)) as db, db:
-        changed = db.execute(
-            "UPDATE workspaces SET payload = replace(payload, ?, ?) WHERE instr(payload, ?)",
-            (created["path"], str(theirs), created["path"]),
-        )
-        assert changed.rowcount == 1
-    before = (root / "kb_config.json").read_text()
-    assert delete(ids)
-    assert (root / "kb_config.json").read_text() == before
-
-
-def test_the_keys_of_the_administrators_stay_behind_a_retired_workspace(ids):
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    def workspace(user_id: str, key: str) -> tuple[Path, Path]:
-        with account_context(user_id):
-            folder = Path(get_content_workspace_service().create_workspace("mine")["path"])
-        root = folder / ".deeptutor" / "data" / "knowledge_bases"
-        library_of(user_id, "server", root, api_key=key)
-        return folder, root / "kb_config.json"
-
-    theirs, their_list = workspace(ids["boss"], "their key")
-    assert not theirs.is_relative_to(paths.USERS_ROOT)
-    ours, _ = workspace(ids["alice"], "key")
-    shutil.rmtree(ours)
-    ours.symlink_to(theirs)
-
-    assert delete(ids)
-
-    assert json.loads(their_list.read_text())["knowledge_bases"]["server"] == {
-        "path": "server",
-        "api_key": "their key",
-    }
 
 
 def test_a_credential_saved_after_the_deletion_goes_with_the_next_check(ids):
@@ -927,73 +869,6 @@ def test_everything_stays_if_the_permissions_cannot_be_right(ids, casdoor, answe
 
 
 # --- folders outside the account's own -----------------------------------------------------------
-
-
-def test_content_in_the_shared_folder_goes_and_that_of_others_stays(ids, tmp_path, monkeypatch):
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    deployment = tmp_path / "deployment"
-    write(deployment / "common.txt", "common")
-    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ROOT", str(deployment))
-    for name in ("alice", "alice-b"):
-        with account_context(ids[name]):
-            folder = get_content_workspace_service().create_workspace("mine")["path"]
-        write(Path(folder) / "outputs" / "draft.txt", name)
-    other = shared_content_root(deployment, ids["alice-b"])
-    before = tree(other)
-    assert delete(ids)
-    expire(ids["alice"])
-    check()
-    assert not shared_content_root(deployment, ids["alice"]).exists()
-    assert not home(ids["alice"]).exists()
-    assert tree(other) == before
-    assert (deployment / "common.txt").read_text() == "common"
-
-
-def test_a_linked_folder_of_shared_content_stays(ids, tmp_path, monkeypatch, caplog):
-    deployment = tmp_path / "deployment"
-    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ROOT", str(deployment))
-    other = write(shared_content_root(deployment, ids["alice-b"]) / "x", "x").parent
-    shared_content_root(deployment, ids["alice"]).symlink_to(other)
-    assert delete(ids)
-    before = tree(home(ids["alice"]))
-    expire(ids["alice"])
-    check()
-    assert (tree(other), tree(home(ids["alice"]))) == ({"x": "x"}, before)
-    assert "reason=its folder is a link or not a folder" in caplog.text
-
-
-def test_an_account_with_a_workspace_elsewhere_keeps_its_data(ids, tmp_path, monkeypatch, caplog):
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    chosen = tmp_path / "open" / "hers"
-    chosen.mkdir(parents=True)
-    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS", str(chosen.parent))
-    with account_context(ids["alice"]):
-        get_content_workspace_service().create_workspace("hers", str(chosen))
-    write(chosen / "draft.txt", "draft")
-    assert delete(ids)
-    before = tree(home(ids["alice"]))
-    expire(ids["alice"])
-    check()
-    assert tree(home(ids["alice"])) == before
-    assert (chosen / "draft.txt").read_text() == "draft"
-    assert "reason=it has a workspace in a folder outside its own" in caplog.text
-    assert str(chosen) not in caplog.text
-
-    shutil.rmtree(chosen)
-    check()
-    assert not home(ids["alice"]).exists()
-
-
-@pytest.mark.parametrize("file", [".runtime/workspaces.sqlite3", "settings/content_workspace.json"])
-def test_data_whose_workspaces_are_unknown_stays(ids, file):
-    assert delete(ids)
-    write(home(ids["alice"]) / "user" / file, "damaged")
-    before = tree(home(ids["alice"]))
-    expire(ids["alice"])
-    check()
-    assert tree(home(ids["alice"])) == before
 
 
 # --- stopping halfway ----------------------------------------------------------------------------

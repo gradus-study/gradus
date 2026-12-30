@@ -200,10 +200,6 @@ def generic(path, other):
         ),
     ],
 )
-def test_workspace_generic_sql_requires_owner_dispatch(source, allowed):
-    assert bool(storage_sites(source, "deeptutor/services/workspace/data_migration.py")) != allowed
-
-
 def test_comments_and_unrelated_sql_pass():
     assert not storage_sites(
         '# SELECT * FROM messages\n"""SELECT * FROM sessions"""\n'

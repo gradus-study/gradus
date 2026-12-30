@@ -48,27 +48,6 @@ def test_default_workspace_keeps_runtime_compatible_layout(workspace_service) ->
     assert (binding.root / "outputs").is_dir()
 
 
-def test_custom_workspace_is_saved_and_turn_output_is_scoped(
-    workspace_service, tmp_path: Path
-) -> None:
-    service, _paths = workspace_service
-    custom = tmp_path / "course-project"
-    custom.mkdir()
-
-    binding = service.set_workspace(custom)
-    context = service.create_runtime_context(
-        capability="deep research",
-        session_id="session/one",
-        turn_id="turn:1",
-    )
-
-    assert service.current_binding().workspace_id == binding.workspace_id
-    assert context.root == str(custom.resolve())
-    assert context.logical_output_dir.startswith("outputs/deep_research/session_one_")
-    assert context.logical_output_dir.endswith("/turn_1")
-    assert Path(context.output_dir).is_dir()
-
-
 def test_writes_are_confined_to_outputs(workspace_service) -> None:
     service, _paths = workspace_service
     binding = service.current_binding(ensure_output=True)
@@ -454,42 +433,6 @@ async def test_workspace_export_resume_requires_the_exact_approval(
     )
     assert "completed" in approved
     assert (binding.root / "lesson" / "draft.txt").read_text() == "draft"
-
-
-def test_deployment_root_locks_user_selection(
-    workspace_service, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    service, _paths = workspace_service
-    deployment = tmp_path / "mounted-workspace"
-    deployment.mkdir()
-    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ROOT", str(deployment))
-
-    binding = service.current_binding(ensure_output=True)
-
-    assert binding.root == deployment.resolve()
-    assert binding.locked is True
-    with pytest.raises(WorkspaceError, match="locks"):
-        service.set_workspace(tmp_path)
-
-
-def test_workspace_id_cannot_be_reused_by_another_user(workspace_service) -> None:
-    service, paths = workspace_service
-    shared = paths.get_workspace_dir() / "shared"
-    shared.mkdir(parents=True)
-    admin_binding = service.set_workspace(shared)
-    user = stored_user(
-        id="user-two",
-        username="two",
-        role="user",
-        scope=UserScope(kind="user", user_id="user-two", root=paths.workspace_root),
-    )
-
-    token = set_current_user(user)
-    try:
-        with pytest.raises(WorkspaceError, match="no longer registered"):
-            service.binding_by_id(admin_binding.workspace_id)
-    finally:
-        reset_current_user(token)
 
 
 def test_execution_environment_keeps_mutable_tool_state_in_the_turn(

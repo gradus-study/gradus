@@ -104,9 +104,9 @@ beforeEach(() => {
         user_id: 'u1',
       })
     }
-    if (req.pathname === '/api/settings/workspace/data/discover') {
+    if (req.pathname === '/api/settings/library-storage') {
       return jsonResponse({
-        features: [{ feature: 'knowledge_bases', bytes: 1073741824, files: 3, error: '' }],
+        bytes: 1073741824,
       })
     }
     if (req.pathname === '/api/settings') {

@@ -28,7 +28,6 @@ from deeptutor.services.session.thread_attribution import (
 from deeptutor.services.session.workspace_preferences import (
     WORKSPACE_MODE_MASTERY,
 )
-from deeptutor.services.workspace.activity import workspace_writer
 
 from .._turn_runtime_shared import (
     _extract_side_chat_context,
@@ -170,7 +169,6 @@ class TurnRequestPreparer:
         @staticmethod
         def _check_turn_ownership(execution: _TurnExecution) -> None: ...
 
-    @workspace_writer
     async def start_turn(
         self,
         payload: dict[str, Any],
@@ -880,15 +878,7 @@ class TurnRequestPreparer:
                 )
             self._check_turn_ownership(execution)
             async with self._lock:
-                from deeptutor.services.workspace.activity import acquire_activity
-
-                activity = acquire_activity()
-                try:
-                    execution.task = asyncio.create_task(self._run_turn(execution))
-                except BaseException:
-                    activity.close()
-                    raise
-                execution.task.add_done_callback(lambda _done: activity.close())
+                execution.task = asyncio.create_task(self._run_turn(execution))
                 execution.task.add_done_callback(lambda done: self._turn_task_done(execution, done))
                 execution.preparation_task = None
         except (Exception, asyncio.CancelledError) as exc:
