@@ -9256,11 +9256,6 @@ export interface components {
      * @description Validated turn input; ``config`` contains capability options only.
      */
     readonly TurnRequest: {
-      /**
-       * Answer By
-       * @default null
-       */
-      readonly answer_by: string | null;
       /** Attachments */
       readonly attachments?: readonly (
         | components["schemas"]["NewAttachment"]
@@ -9398,11 +9393,6 @@ export interface components {
       readonly session_id: string | null;
       /** Skills */
       readonly skills?: readonly string[];
-      /**
-       * Subagent Consult Budget
-       * @default null
-       */
-      readonly subagent_consult_budget: number | null;
       /**
        * Superseded Turn Id
        * @default null

@@ -18,7 +18,6 @@ export type ClientCommand =
   | UserInputCommand
   | CheckActiveTurnCommand
   | PingCommand;
-export type AnswerBy = string | null;
 export type Type = "upload";
 /**
  * Opaque name of an uploaded file, valid only for the account that sent it.
@@ -71,7 +70,6 @@ export type SelectionTutorContext = {
 } | null;
 export type SessionId = string | null;
 export type Skills = string[];
-export type SubagentConsultBudget = number | null;
 export type SupersededTurnId = string | null;
 export type Tools = string[] | null;
 export type Type3 = "message" | "start_turn";
@@ -270,7 +268,6 @@ export interface TurnProtocolDocument {
  * via the `definition` "StartTurnCommand".
  */
 export interface StartTurnCommand {
-  answer_by?: AnswerBy;
   attachments?: Attachments;
   auto_route?: AutoRoute;
   capability?: Capability;
@@ -304,7 +301,6 @@ export interface StartTurnCommand {
   selection_tutor_context?: SelectionTutorContext;
   session_id?: SessionId;
   skills?: Skills;
-  subagent_consult_budget?: SubagentConsultBudget;
   superseded_turn_id?: SupersededTurnId;
   tools?: Tools;
   type?: Type3;

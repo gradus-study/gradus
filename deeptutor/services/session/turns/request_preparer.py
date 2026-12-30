@@ -69,7 +69,6 @@ _REPLAY_SNAPSHOT_FIELDS: dict[str, str] = {
     "mastery_session_mode": "masterySessionMode",
     "mastery_answer": "masteryAnswer",
     "mastery_skip": "masterySkip",
-    "answer_by": "answerBy",
     "auto_route": "autoRoute",
 }
 
@@ -522,9 +521,6 @@ class TurnRequestPreparer:
             "tools": list(payload.get("tools") or []),
             "knowledge_bases": list(payload.get("knowledge_bases") or []),
             "language": str(payload.get("language") or "en"),
-            # Who this conversation is handed to; "" when DeepTutor answers.
-            # The client restates it every turn, so the last one is current.
-            "answer_by": str(payload.get("answer_by") or ""),
         }
         if payload.get("capability_once"):
             # One turn in another mode; the conversation keeps its own.
@@ -1214,13 +1210,12 @@ class TurnRequestPreparer:
                     "consult_partner_id",
                     "partner_discussion_group_id",
                     "partner_group_references",
+                    "answer_by",
+                    "subagent_consult_budget",
                 ):
                     saved_config.pop(key, None)
-                if str(saved_config.get("answer_by") or "").strip().startswith("partner:"):
-                    saved_config.pop("answer_by")
                 snapshot["config"] = saved_config
-                if str(snapshot.get("answerBy") or "").strip().startswith("partner:"):
-                    snapshot.pop("answerBy")
+                snapshot.pop("answerBy", None)
                 if isinstance(snapshot.get("historyReferences"), list):
                     snapshot["historyReferences"] = [
                         reference
@@ -1255,14 +1250,6 @@ class TurnRequestPreparer:
             else preferences.get("mcp") or []
         )
         config: dict[str, Any] = dict(overrides.get("config") or {})
-        consultation_fields = {}
-        snapshot_config = snapshot.get("config") or {}
-        for field, snapshot_key in (("answer_by", "answerBy"),):
-            consultation_fields[field] = (
-                overrides[field]
-                if field in overrides
-                else config.get(field, snapshot.get(snapshot_key, snapshot_config.get(field)))
-            )
 
         llm_selection = (
             overrides.get("llm_selection")
@@ -1322,7 +1309,6 @@ class TurnRequestPreparer:
             )
             or None,
             "config": config,
-            **consultation_fields,
             "persist_user_message": False,
             "regenerate": True,
             "regenerated_from_message_id": last_user["id"],
