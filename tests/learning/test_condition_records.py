@@ -52,6 +52,19 @@ def store(tmp_path: Path, user: str = "student-1") -> ConditionRecordStore:
     return LearningService(learning).condition_records
 
 
+def saved_reports(conditions, knowledge_point_id):
+    with conditions._database.connect() as conn:
+        return [
+            dict(row)
+            for row in conn.execute(
+                """SELECT * FROM student_condition_self_reports
+               WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+               ORDER BY reported_at,id""",
+                (conditions._scope.user_id, conditions._scope.workspace_id, knowledge_point_id),
+            )
+        ]
+
+
 def judge(
     records: list[ConditionRecord],
     condition_store: ConditionRecordStore,
@@ -455,7 +468,7 @@ def test_replacement_version_self_report_and_scope_isolation(tmp_path):
         conditions=("1",),
     )
     assert conditions.read_mastery("kp-synthetic", "v1").mastery == "partially_mastered"
-    assert conditions.read_self_reports("kp-synthetic")[0]["learner_quote"] == "I can do it"
+    assert saved_reports(conditions, "kp-synthetic")[0]["learner_quote"] == "I can do it"
     assert conditions.evidence_summary("kp-synthetic", "v1")["1"]["count"] == 1
     assert store(tmp_path, "student-2").evidence_summary("kp-synthetic", "v1") == {}
 
@@ -511,7 +524,7 @@ def test_same_turn_precedence_and_direct_turn_deletion(tmp_path):
     conditions.add_self_report(SelfReport("kp-synthetic", None, "claim", "s1", "t1", 1))
     conditions.delete_turns("s1", ["t1"])
     assert conditions.evidence_summary("kp-synthetic", "v1") == {}
-    assert conditions.read_self_reports("kp-synthetic") == []
+    assert saved_reports(conditions, "kp-synthetic") == []
 
 
 def test_voiding_a_turn_removes_its_evidence_but_keeps_mastery_and_other_turns(tmp_path):
@@ -538,7 +551,7 @@ def test_voiding_a_turn_removes_its_evidence_but_keeps_mastery_and_other_turns(t
     assert conditions.evidence_summary("kp-synthetic", "v1") == {
         "1": {"count": 1, "dates": ["2026-01-01"]}
     }
-    assert [row["turn_id"] for row in conditions.read_self_reports("kp-synthetic")] == ["t2"]
+    assert [row["turn_id"] for row in saved_reports(conditions, "kp-synthetic")] == ["t2"]
     assert conditions.read_mastery("kp-synthetic", "v1").mastery == "partially_mastered"
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 import sqlite3
 from typing import Any, Iterable
@@ -62,12 +62,131 @@ class ConditionRecordStore:
         self._database = database
         self._scope = scope
 
+    def enqueue_in(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        path_id: str,
+        session_id: str,
+        turn_id: str,
+        turn_at: float,
+        points: dict[str, str | None],
+    ) -> None:
+        """Append pending work in the teaching record's transaction, without replaying it."""
+        connection.execute(
+            """INSERT OR IGNORE INTO mastery_judgement_queue
+               (user_id,workspace_id,path_id,session_id,turn_id,turn_at,points_json)
+               VALUES (?,?,?,?,?,?,?)""",
+            (*self._identity(), path_id, session_id, turn_id, turn_at, json.dumps(points)),
+        )
+
+    def pending_judgements(self, path_id: str) -> list[dict[str, Any]]:
+        """Read pending turns oldest first, including work left by failed calls."""
+        with self._database.connect() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    """SELECT * FROM mastery_judgement_queue
+                       WHERE user_id=? AND workspace_id=? AND path_id=? AND status='pending'
+                       ORDER BY turn_at,id""",
+                    (*self._identity(), path_id),
+                )
+            ]
+
+    def judgement_is_live(self, item: dict[str, Any]) -> bool:
+        """Require the original teaching facts for every queued point to still exist."""
+        with self._database.connect() as conn:
+            points = {
+                row[0]
+                for row in conn.execute(
+                    """SELECT kp_id FROM point_learning_records
+                       WHERE user_id=? AND workspace_id=? AND path_id=?
+                         AND session_id=? AND turn_id=? AND entry_type='teaching_turn'""",
+                    (*self._identity(), item["path_id"], item["session_id"], item["turn_id"]),
+                )
+            }
+            return set(json.loads(item["points_json"])) <= points
+
+    def skip_judgement(self, item: dict[str, Any]) -> None:
+        """Retire unavailable work; a deletion must never recreate a queue row."""
+        with self._database.transaction() as conn:
+            conn.execute(
+                """UPDATE mastery_judgement_queue SET status='skipped'
+                   WHERE id=? AND user_id=? AND workspace_id=?""",
+                (item["id"], *self._identity()),
+            )
+
+    def finish_judgement(
+        self,
+        item: dict[str, Any],
+        *,
+        outcome: Any = None,
+        error: str = "",
+        measurements: dict[str, Any],
+    ) -> None:
+        """Persist one attempt and its calibration, retaining failed work for a later turn."""
+        payload = asdict(outcome) if outcome is not None else {}
+        points = payload.get("points", ())
+        calibration = [
+            {"knowledge_point_id": point["knowledge_point_id"], **entry}
+            for point in points
+            for entry in point["calibration"]
+        ]
+        metrics = {**measurements, **payload}
+        with self._database.transaction() as conn:
+            updated = conn.execute(
+                """UPDATE mastery_judgement_queue SET status=?,
+                   failures=failures+?,last_error=?
+                   WHERE id=? AND user_id=? AND workspace_id=? AND status='pending'""",
+                (
+                    "pending" if error else "judged",
+                    int(bool(error)),
+                    error,
+                    item["id"],
+                    *self._identity(),
+                ),
+            )
+            if not updated.rowcount:
+                return
+            conn.execute(
+                """INSERT INTO mastery_judgement_runs
+                   (queue_id,user_id,workspace_id,session_id,turn_id,success,error,
+                    elapsed_seconds,starting_characters,tool_rounds,revised_earlier_turn,
+                    estimated_tokens,usage_source,cost_usd,accepted_entries,rejected_entries,
+                    prediction_misses,calibration_json,outcome_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    item["id"],
+                    *self._identity(),
+                    item["session_id"],
+                    item["turn_id"],
+                    int(not error),
+                    error,
+                    metrics["elapsed_seconds"],
+                    metrics.get("starting_characters", 0),
+                    metrics.get("tool_rounds", 0),
+                    int(metrics.get("revised_earlier_turn", False)),
+                    metrics.get("estimated_tokens", 0),
+                    metrics.get("usage_source", "estimated_tokens"),
+                    metrics.get("cost_usd"),
+                    sum(point["accepted_entries"] for point in points),
+                    sum(point["rejected_entries"] for point in points),
+                    sum(entry["prediction_missed"] for entry in calibration),
+                    json.dumps(calibration, ensure_ascii=False),
+                    json.dumps(payload, ensure_ascii=False),
+                ),
+            )
+
     def replace_turn(
         self,
         records: Iterable[ConditionRecord],
         *,
         conditions: Iterable[str] = (),
         now: float | None = None,
+        knowledge_point_id: str | None = None,
+        conditions_version: str | None = None,
+        session_id: str | None = None,
+        turn_id: str | None = None,
     ) -> MasteryState:
         """Replace one judgment and synthesize the point's mastery.
 
@@ -76,11 +195,20 @@ class ConditionRecordStore:
         evidence is intentionally omitted.
         """
         rows = list(records)
-        if not rows:
-            raise ValueError("A judgment must contain at least one condition record")
-        self._validate_records(rows)
-        first = rows[0]
-        current_time = first.assessed_at if now is None else float(now)
+        if rows:
+            self._validate_records(rows)
+            first = rows[0]
+            point, version = first.knowledge_point_id, first.conditions_version
+            target_session, target_turn = first.session_id, first.turn_id
+        else:
+            if not all((knowledge_point_id, conditions_version, session_id, turn_id)):
+                raise ValueError(
+                    "A judgment must contain at least one condition record unless its "
+                    "point, version, session, and turn are supplied"
+                )
+            point, version = str(knowledge_point_id), str(conditions_version)
+            target_session, target_turn = str(session_id), str(turn_id)
+        current_time = rows[0].assessed_at if rows and now is None else float(now or 0.0)
         with self._database.transaction() as conn:
             conn.execute(
                 """
@@ -88,7 +216,7 @@ class ConditionRecordStore:
                 WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
                   AND session_id=? AND turn_id=?
                 """,
-                (*self._identity(), first.knowledge_point_id, first.session_id, first.turn_id),
+                (*self._identity(), point, target_session, target_turn),
             )
             conn.executemany(
                 """
@@ -123,14 +251,93 @@ class ConditionRecordStore:
             )
             state = self._synthesize(
                 conn,
-                first.knowledge_point_id,
-                first.conditions_version,
+                point,
+                version,
                 set(conditions) | {row.condition_number for row in rows},
-                first.session_id,
-                first.turn_id,
+                target_session,
+                target_turn,
                 current_time,
             )
         return state
+
+    def replace_condition(
+        self,
+        record: ConditionRecord | None,
+        *,
+        knowledge_point_id: str,
+        conditions_version: str,
+        condition_number: str,
+        session_id: str,
+        turn_id: str,
+        conditions: Iterable[str],
+        now: float,
+    ) -> MasteryState:
+        """Replace or clear one earlier turn's one condition in a single transaction."""
+        if record is not None:
+            self._validate_records([record])
+            if (
+                record.knowledge_point_id != knowledge_point_id
+                or record.conditions_version != conditions_version
+                or record.condition_number != condition_number
+                or record.session_id != session_id
+                or record.turn_id != turn_id
+            ):
+                raise ValueError("Condition replacement identity does not match its record")
+        with self._database.transaction() as conn:
+            conn.execute(
+                """
+                DELETE FROM condition_records
+                WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                  AND conditions_version=? AND condition_number=?
+                  AND session_id=? AND turn_id=?
+                """,
+                (
+                    *self._identity(),
+                    knowledge_point_id,
+                    conditions_version,
+                    condition_number,
+                    session_id,
+                    turn_id,
+                ),
+            )
+            if record is not None:
+                conn.execute(
+                    """
+                    INSERT INTO condition_records (
+                        user_id,workspace_id,knowledge_point_id,conditions_version,
+                        condition_number,condition_text,result,independent,learner_quote,
+                        evidence_description,session_id,turn_id,turn_date,turn_at,assessed_at,
+                        next_check,misconception
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        *self._identity(),
+                        record.knowledge_point_id,
+                        record.conditions_version,
+                        record.condition_number,
+                        record.condition_text,
+                        record.result,
+                        record.independent,
+                        record.learner_quote,
+                        record.evidence_description,
+                        record.session_id,
+                        record.turn_id,
+                        record.turn_date,
+                        record.turn_at,
+                        record.assessed_at,
+                        record.next_check,
+                        record.misconception,
+                    ),
+                )
+            return self._synthesize(
+                conn,
+                knowledge_point_id,
+                conditions_version,
+                set(conditions),
+                session_id,
+                turn_id,
+                float(now),
+            )
 
     def add_self_report(self, report: SelfReport) -> None:
         """Store a student's claim without using it as mastery evidence."""
@@ -152,21 +359,6 @@ class ConditionRecordStore:
                     report.reported_at,
                 ),
             )
-
-    def read_self_reports(self, knowledge_point_id: str) -> list[dict[str, Any]]:
-        """Read only this student's self-reports for one knowledge point."""
-        with self._database.connect() as conn:
-            return [
-                dict(row)
-                for row in conn.execute(
-                    """
-                    SELECT * FROM student_condition_self_reports
-                    WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
-                    ORDER BY reported_at,id
-                    """,
-                    (*self._identity(), knowledge_point_id),
-                )
-            ]
 
     def read_mastery(
         self,
@@ -212,6 +404,94 @@ class ConditionRecordStore:
                 item["dates"].append(row["turn_date"])
         return summary
 
+    def records(self, knowledge_point_id: str, conditions_version: str) -> list[ConditionRecord]:
+        """Read evidence for one point and the active conditions version."""
+        with self._database.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM condition_records
+                WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                  AND conditions_version=?
+                ORDER BY turn_at,id
+                """,
+                (*self._identity(), knowledge_point_id, conditions_version),
+            ).fetchall()
+        return [
+            ConditionRecord(**{key: row[key] for key in ConditionRecord.__dataclass_fields__})
+            for row in rows
+        ]
+
+    def open_misconceptions(
+        self, knowledge_point_id: str, conditions_version: str
+    ) -> list[dict[str, Any]]:
+        with self._database.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT text,session_id,turn_id FROM condition_misconceptions
+                WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                  AND conditions_version=? AND corrected_at IS NULL
+                ORDER BY id
+                """,
+                (*self._identity(), knowledge_point_id, conditions_version),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def record_misconception(
+        self,
+        *,
+        knowledge_point_id: str,
+        conditions_version: str,
+        text: str,
+        session_id: str,
+        turn_id: str,
+    ) -> None:
+        with self._database.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO condition_misconceptions(
+                    user_id,workspace_id,knowledge_point_id,conditions_version,
+                    text,session_id,turn_id
+                ) VALUES(?,?,?,?,?,?,?)
+                """,
+                (
+                    *self._identity(),
+                    knowledge_point_id,
+                    conditions_version,
+                    text,
+                    session_id,
+                    turn_id,
+                ),
+            )
+
+    def correct_misconception(
+        self,
+        *,
+        knowledge_point_id: str,
+        conditions_version: str,
+        text: str,
+        corrected_at: float,
+        corrected_session_id: str,
+        corrected_turn_id: str,
+    ) -> None:
+        with self._database.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE condition_misconceptions
+                SET corrected_at=?,corrected_session_id=?,corrected_turn_id=?
+                WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                  AND conditions_version=? AND text=? AND corrected_at IS NULL
+                """,
+                (
+                    corrected_at,
+                    corrected_session_id,
+                    corrected_turn_id,
+                    *self._identity(),
+                    knowledge_point_id,
+                    conditions_version,
+                    text,
+                ),
+            )
+
     @staticmethod
     def delete_turns_in(
         connection: sqlite3.Connection,
@@ -227,12 +507,27 @@ class ConditionRecordStore:
             return
         marks = ",".join("?" for _ in ids)
         params = (user_id, workspace_id, session_id, *ids)
-        for table in ("condition_records", "student_condition_self_reports"):
+        for table in (
+            "mastery_judgement_runs",
+            "mastery_judgement_queue",
+            "condition_records",
+            "student_condition_self_reports",
+            "condition_misconceptions",
+        ):
             connection.execute(
                 f"DELETE FROM {table} WHERE user_id=? AND workspace_id=? "
                 f"AND session_id=? AND turn_id IN ({marks})",
                 params,
             )
+        connection.execute(
+            f"""
+            UPDATE condition_misconceptions
+            SET corrected_at=NULL,corrected_session_id=NULL,corrected_turn_id=NULL
+            WHERE user_id=? AND workspace_id=? AND corrected_session_id=?
+              AND corrected_turn_id IN ({marks})
+            """,
+            params,
+        )
 
     @staticmethod
     def delete_session_in(
@@ -240,11 +535,25 @@ class ConditionRecordStore:
     ) -> None:
         """Delete condition evidence and self-reports inside an existing transaction."""
         params = (user_id, workspace_id, session_id)
-        for table in ("condition_records", "student_condition_self_reports"):
+        for table in (
+            "mastery_judgement_runs",
+            "mastery_judgement_queue",
+            "condition_records",
+            "student_condition_self_reports",
+            "condition_misconceptions",
+        ):
             connection.execute(
                 f"DELETE FROM {table} WHERE user_id=? AND workspace_id=? AND session_id=?",
                 params,
             )
+        connection.execute(
+            """
+            UPDATE condition_misconceptions
+            SET corrected_at=NULL,corrected_session_id=NULL,corrected_turn_id=NULL
+            WHERE user_id=? AND workspace_id=? AND corrected_session_id=?
+            """,
+            params,
+        )
 
     def delete_turns(self, session_id: str, turn_ids: Iterable[str]) -> None:
         ids = tuple(str(turn_id) for turn_id in turn_ids)

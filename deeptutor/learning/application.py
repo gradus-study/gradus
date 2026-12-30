@@ -1148,6 +1148,7 @@ class _TeachingOperations:
         return IngestResult(status="failed", rejected_count=rejected, error=error)
 
     def _ingest_once(self, request: IngestRequest) -> IngestResult:
+        from deeptutor.learning.condition_store import ConditionRecordStore
         from deeptutor.learning.learning_data import apply_turn_focus
         from deeptutor.learning.objective_conditions import ObjectiveConditions
 
@@ -1387,22 +1388,28 @@ class _TeachingOperations:
                     for point in module.knowledge_points
                     if point.id in taught_points
                 }
+                ConditionRecordStore(self._database, scope=self.scope).enqueue_in(
+                    conn,
+                    path_id=keys.path_id,
+                    session_id=keys.session_id,
+                    turn_id=request.turn_id,
+                    turn_at=occurred,
+                    points=taught_points,
+                )
             result = IngestResult(
                 status=status, events_count=written, rejected_count=rejected, error=error
             )
         # All teaching records and the cursor have committed before background work starts.
         try:
             from deeptutor.learning.condition_jobs import ConditionJobs
+            from deeptutor.learning.judgement_jobs import JudgementJobs
 
             if taught_points and ObjectiveConditions.enabled():
-                for kp_id, version in taught_points.items():
-                    ConditionJobs.shared().submit(
-                        self._root,
-                        f"{request.user_id}:{request.workspace_id}:{keys.path_id}:{kp_id}",
-                        lambda point_id=kp_id, expected=version: self._write_point_conditions(
-                            keys.path_id, point_id, expected
-                        ),
-                    )
+                ConditionJobs.shared().submit(
+                    self._root,
+                    f"{request.user_id}:{request.workspace_id}:{keys.path_id}",
+                    lambda: JudgementJobs(self).drain(keys.path_id),
+                )
         except Exception:
             logger.warning("Could not schedule learning objective conditions", exc_info=True)
         return result
@@ -3734,6 +3741,7 @@ class LearningApplication(
                 if kp_id not in ids:
                     raise PointLearningUnavailable("Knowledge point unavailable")
                 repository = TeachingRepository(conn)
+
                 def read_page(before: tuple[float, int] | None, limit: int) -> list[dict[str, Any]]:
                     return repository.point_record_page(
                         path_id,

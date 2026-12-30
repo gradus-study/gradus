@@ -13,6 +13,9 @@ class EarlierTurn:
     session_id: str
     turn_id: str
     messages: tuple[SessionMessage, ...]
+    student_message: str = ""
+    tutor_reply: str = ""
+    turn_at: float = 0.0
 
 
 class EarlierTurnReader:
@@ -31,24 +34,35 @@ class EarlierTurnReader:
         if turn is None or turn.get("session_id") != session_id:
             return None
         messages = await reader.get_messages(session_id)
-        answers = tuple(
+        questions = tuple(
             message
             for message in messages
             if str((message.get("metadata") or {}).get("turn_id") or "") == turn_id
-            and message.get("role") == "assistant"
+            and message.get("role") == "user"
         )
-        if not answers:
+        if not questions:
             return None
         selected: list[SessionMessage] = []
-        for answer in answers:
-            chain = await reader.get_messages_for_context(session_id, leaf_message_id=answer["id"])
-            question = next(
-                (message for message in reversed(chain) if message.get("role") == "user"), None
-            )
-            if question is None:
-                return None
-            # Regeneration keeps the original question and its old turn_id on this branch.
-            if question not in selected:
-                selected.append(question)
-            selected.append(answer)
-        return EarlierTurn(session_id=session_id, turn_id=turn_id, messages=tuple(selected))
+        student = questions[-1]
+        chain = await reader.get_messages_for_context(session_id, leaf_message_id=student["id"])
+        student_index = next(
+            (index for index, message in enumerate(chain) if message.get("id") == student["id"]),
+            -1,
+        )
+        tutor = next(
+            (
+                message
+                for message in reversed(chain[:student_index])
+                if message.get("role") == "assistant"
+            ),
+            None,
+        )
+        selected.extend(([tutor] if tutor is not None else []) + [student])
+        return EarlierTurn(
+            session_id=session_id,
+            turn_id=turn_id,
+            messages=tuple(selected),
+            student_message=str(student.get("content") or ""),
+            tutor_reply=str(tutor.get("content") or "") if tutor else "",
+            turn_at=float(turn.get("created_at") or student.get("created_at") or 0.0),
+        )

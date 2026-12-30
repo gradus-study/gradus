@@ -346,6 +346,33 @@ class LearningDatabase:
                 WHERE message_id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_point_session
                 ON point_learning_records(user_id,workspace_id,session_id,id);
+            CREATE TABLE IF NOT EXISTS mastery_judgement_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+                path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
+                session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+                turn_at REAL NOT NULL, points_json TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','judged','skipped')),
+                failures INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '',
+                UNIQUE(user_id,workspace_id,path_id,session_id,turn_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_mastery_judgement_pending
+                ON mastery_judgement_queue(user_id,workspace_id,path_id,status,turn_at,id);
+            CREATE TABLE IF NOT EXISTS mastery_judgement_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                queue_id INTEGER NOT NULL REFERENCES mastery_judgement_queue(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+                session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+                success INTEGER NOT NULL CHECK(success IN (0,1)),
+                error TEXT NOT NULL, elapsed_seconds REAL NOT NULL,
+                starting_characters INTEGER NOT NULL, tool_rounds INTEGER NOT NULL,
+                revised_earlier_turn INTEGER NOT NULL,
+                estimated_tokens INTEGER NOT NULL, usage_source TEXT NOT NULL, cost_usd REAL,
+                accepted_entries INTEGER NOT NULL, rejected_entries INTEGER NOT NULL,
+                prediction_misses INTEGER NOT NULL, calibration_json TEXT NOT NULL,
+                outcome_json TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS condition_records (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id TEXT NOT NULL,
@@ -385,6 +412,22 @@ class LearningDatabase:
             CREATE INDEX IF NOT EXISTS idx_condition_self_reports_point
                 ON student_condition_self_reports(user_id,workspace_id,knowledge_point_id,
                     reported_at,id);
+            CREATE TABLE IF NOT EXISTS condition_misconceptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                workspace_id TEXT NOT NULL,
+                knowledge_point_id TEXT NOT NULL,
+                conditions_version TEXT NOT NULL,
+                text TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                corrected_at REAL,
+                corrected_session_id TEXT,
+                corrected_turn_id TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_condition_misconceptions_open
+                ON condition_misconceptions(user_id,workspace_id,knowledge_point_id,
+                    conditions_version,corrected_at);
             CREATE INDEX IF NOT EXISTS idx_condition_self_reports_session
                 ON student_condition_self_reports(user_id,workspace_id,session_id,turn_id);
             CREATE TABLE IF NOT EXISTS condition_mastery_states (
@@ -432,6 +475,12 @@ class LearningDatabase:
                 user_id TEXT PRIMARY KEY NOT NULL, applied_at REAL NOT NULL
             );
         """)
+        misconception_columns = {
+            str(row["name"]) for row in conn.execute("PRAGMA table_info(condition_misconceptions)")
+        }
+        for name in ("corrected_session_id", "corrected_turn_id"):
+            if name not in misconception_columns:
+                conn.execute(f"ALTER TABLE condition_misconceptions ADD COLUMN {name} TEXT")
         # Schema availability is independent of each owner's content migration.
         conn.execute(
             "INSERT OR IGNORE INTO mastery_schema_migrations(name,applied_at) VALUES (?,?)",
