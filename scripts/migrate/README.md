@@ -22,6 +22,35 @@ database numbers, table presence, row counts and totals. `--apply` drops only
 tables and their rows are left untouched. Repeating after removal reports zero
 rows. Restore the backup if rollback is needed.
 
+## Remove obsolete learning-path keys
+
+Back up first, rehearse on a staging copy of the data, and obtain the project
+owner's confirmation before running in production. Stop backend writers for
+the cleanup. Use the backend Python environment and the deployment's
+`DEEPTUTOR_HOME` to select its runtime home:
+
+```bash
+python scripts/migrate/drop_legacy_learning_path_keys.py
+python scripts/migrate/drop_legacy_learning_path_keys.py --dry-run
+python scripts/migrate/drop_legacy_learning_path_keys.py --apply
+```
+
+The default preview opens learning databases read-only. Discovery uses existing
+account directories and workspace catalogs, including archived workspaces;
+it does not scan the data tree recursively or initialize missing stores.
+Each physical database is processed once. Output contains only anonymous
+database numbers, changed-path counts, and counts by removed key name; it never
+prints values, path ids or users. The script removes every key not recognized
+by the current model at a model level, not only the four previously known
+legacy keys. A path is rewritten only when it contains such a key. Rewriting
+uses `PathRepository`, increments that path's revision by one and sets
+`updated_at` to the migration time. Invalid JSON rows are skipped and counted.
+
+Before running in production, run the preview and report the per-database
+statistics to the Lead. `--apply` prints the same statistics and runs one
+transaction per database. A second `--apply` reports zero changed paths.
+Restore the backup if rollback is needed.
+
 ## Import library vectors
 
 Run the format-2 dense vector import with the service Python environment:

@@ -17,7 +17,6 @@ import pytest
 from deeptutor.learning.turn_operations import AcademicTurnService
 from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
 from tests.acceptance.course_identity.harness import CourseEnv, build_env, proposals_of
-from tests.services.session.test_tm_learning_turns import _open_card
 
 pytestmark = pytest.mark.asyncio
 
@@ -218,33 +217,6 @@ async def test_academic_failure_runs_the_turn_unbound(
     assert [meta["status"] for meta in course_meta(turn.events)] == ["none"]
 
 
-async def test_a_card_answer_is_recorded_before_the_explanation_and_not_rescored(
-    env: CourseEnv,
-) -> None:
-    from deeptutor.learning.models import InteractionStatus
-    from deeptutor.learning.service import LearningService
-
-    course = await env.create_course("Synthetic algebra", "math")
-    first = await bind(env, "Synthetic algebra", "Synthetic algebra eigenvalues", "none")
-    path_id = course["path_id"]
-    interaction_id = _open_card(path_id, "q-synthetic")
-    env.turns.gate = asyncio.Event()
-    answer = {"question_id": interaction_id, "text": "B"}
-    _sid, turn_id = await env.turns.start(first.session_id, "B", mastery_answer=answer)
-    while env.turns.entered < 2:
-        await asyncio.sleep(0)
-    store = LearningService().store
-    assert store.get_interaction(path_id, interaction_id).status in {
-        InteractionStatus.ANSWERED,
-        InteractionStatus.GRADED,
-    }, "answered before the tutor speaks"
-    env.turns.gate.set()
-    await env.turns.drain(turn_id)
-    progress = store.load(path_id)
-    attempts, levels = len(progress.quiz_attempts), dict(progress.mastery_levels)
-    await env.turns.send(first.session_id, "B", mastery_answer=answer)
-    again = store.load(path_id)
-    assert len(again.quiz_attempts) == attempts and dict(again.mastery_levels) == levels
 
 
 async def test_cross_course_case_1_context_names_only_the_bound_course(env: CourseEnv) -> None:

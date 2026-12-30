@@ -103,7 +103,7 @@ def test_callback_final_event_failure_rolls_back_state_and_sources(tmp_path, mon
     store.save(progress)
     before = store.load("course").model_dump()
     events = store.list_events("course")
-    source = TopicSource(id="source", kind="book", source_id="book", label="Book")
+    source = TopicSource(id="source", kind="file", source_id="notes.pdf", label="Notes")
     signals = []
     monkeypatch.setattr(
         "deeptutor.learning.event_hub.publish_topic_signal", lambda *a, **kw: signals.append(a)

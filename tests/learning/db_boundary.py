@@ -18,6 +18,7 @@ DB = "deeptutor/learning/db.py"
 REPOSITORIES = {
     "mastery_schema_migrations": "db",
     "mastery_paths": "path",
+    "mastery_off_course_paths": "path",
     "mastery_path_sessions": "path",
     "mastery_interactions": "path",
     "mastery_events": "path",
@@ -42,6 +43,7 @@ REPOSITORIES = {
     **dict.fromkeys(
         (
             "tm_turn_records",
+            "mastery_off_course_queue",
             "point_learning_records",
             "point_learning_navigation_facts",
             "point_learning_record_receipts",
