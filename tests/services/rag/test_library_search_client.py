@@ -17,7 +17,6 @@ from deeptutor.services.rag.library_search_client import (
     LibrarySearchServiceError,
     from_env,
     project_passage,
-    rerank_rows,
 )
 
 ROOT = Path(__file__).parents[3]
@@ -217,33 +216,6 @@ async def test_read_validates_both_contract_sides_and_surfaces_service_error() -
         match="read_http_404_document_not_found: The synthetic document is absent.",
     ):
         await client.read(request)
-
-
-@pytest.mark.asyncio
-async def test_attachment_rerank_uses_service_match_score(monkeypatch) -> None:
-    request = example("rerank", "request.basic")
-    result = dict(request["passages"][0], match_score=0.82)
-    response = {"schema_version": "lib.rerank.v1", "results": [result], "degradation": None}
-
-    def respond(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=response)
-
-    client = LibrarySearchClient(
-        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
-    )
-    monkeypatch.setattr(
-        "deeptutor.services.rag.library_search_client.from_env", lambda **_kwargs: client
-    )
-    row = {
-        **result["passage"],
-        "document_key": result["document_key"],
-        "content": result["passage"]["text"],
-        "text": result["passage"]["text"],
-        "library_ref": result["library_id"],
-    }
-    ranked, failures = await rerank_rows([row], request["query"], timeout=1)
-    assert failures == []
-    assert ranked[0]["score"] == 0.82
 
 
 @pytest.mark.asyncio

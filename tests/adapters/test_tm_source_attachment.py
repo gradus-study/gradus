@@ -42,6 +42,7 @@ TOKEN = "synthetic-source-attachment-token-0123456789"
 ROUTE = "/internal/tm/source/text"
 SCHEMA = CONTRACTS / "dt.source_text.v2.json"
 MARKER = "Synthetic private sentence"
+pytestmark = pytest.mark.usefixtures("library_search")
 
 
 class _ImmediateTimeout:

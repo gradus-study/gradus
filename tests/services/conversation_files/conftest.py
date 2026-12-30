@@ -46,7 +46,7 @@ def recognition(ocr_budget, monkeypatch):
 
 
 @pytest.fixture
-def start(explicit_account, recognition):
+def start(explicit_account, recognition, library_search):
     """Start a conversation, of the signed-in student unless another account is named."""
 
     async def start(session_id: str, account_id: str = explicit_account.id) -> Conversation:

@@ -33,7 +33,7 @@ from tests.services.rag.test_attachment_originals import (
 )
 from tests.services.test_ocr_attachment_provider import FakeGradusOcr, provider
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("library_search")]
 
 
 def mixed_pdf(pages: int, scanned: tuple[int, ...]) -> bytes:

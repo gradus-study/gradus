@@ -221,40 +221,6 @@ def from_env(*, timeout: float = 10.0) -> LibrarySearchClient:
     return LibrarySearchClient(url, token, timeout=timeout)
 
 
-def passage_payload(row: dict[str, Any], *, library_id: str) -> dict[str, Any]:
-    """Project a backend candidate into the passage contract."""
-    return {
-        "library_id": str(row.get("library_id") or library_id),
-        "document_key": str(row.get("document_key") or ""),
-        "visual_asset_ids": [str(value) for value in row.get("visual_asset_ids") or []],
-        "passage": {
-            "chunk_id": str(row.get("chunk_id") or ""),
-            "text": str(row.get("text") or row.get("content") or ""),
-            "page_index": row.get("page_index"),
-            "source_digest": str(row.get("source_digest") or "unknown"),
-            "file_name": str(row.get("file_name") or row.get("document_key") or ""),
-            "page": row.get("page"),
-            "page_label": row.get("page_label"),
-            "locator_kind": row.get("locator_kind") or "page",
-            "block_ids": [str(value) for value in row.get("block_ids") or []],
-            "page_source": row.get("page_source"),
-            "alignment_score": row.get("alignment_score"),
-            "alignment_method": row.get("alignment_method"),
-            "reference_text": str(row.get("reference_text") or ""),
-            "section": row.get("section"),
-            "ordinal": int(row.get("ordinal") or 0),
-            "metadata": {
-                key: value
-                for key, value in (row.get("metadata") or {}).items()
-                if key != "source_document_key"
-            },
-        },
-        "keyword_rank": row.get("keyword_rank"),
-        "vector_rank": row.get("vector_rank"),
-        "match_score": row.get("score"),
-    }
-
-
 def project_passage(value: dict[str, Any], *, library_ref: str | None = None) -> dict[str, Any]:
     """Turn a validated service passage back into the backend candidate shape."""
     passage = value["passage"]
@@ -287,56 +253,6 @@ def project_passage(value: dict[str, Any], *, library_ref: str | None = None) ->
             }
         )
     return row
-
-
-async def rerank_rows(
-    rows: list[dict[str, Any]], query: str, *, timeout: float, batch_size: int = 50
-) -> tuple[list[dict[str, Any]], list[Exception]]:
-    """Rerank bounded batches while preserving input order when a batch fails."""
-    if not rows:
-        return [], []
-    deadline = asyncio.get_running_loop().time() + timeout
-    ranked: list[dict[str, Any]] = []
-    failures: list[Exception] = []
-    try:
-        client = from_env(timeout=max(timeout, 0.01))
-    except LibrarySearchServiceError as exc:
-        return [dict(row, score=None) for row in rows], [exc]
-    for start in range(0, len(rows), batch_size):
-        batch = rows[start : start + batch_size]
-        left = deadline - asyncio.get_running_loop().time()
-        if left <= 0:
-            failures.append(TimeoutError())
-            ranked.extend(dict(row, score=None) for row in batch)
-            continue
-        passages = [
-            passage_payload(row, library_id=str(row.get("library_ref") or "attachment"))
-            for row in batch
-        ]
-        try:
-            async with asyncio.timeout(left):
-                response = await client.rerank(
-                    {"schema_version": "lib.rerank.v1", "query": query, "passages": passages}
-                )
-        except (LibrarySearchServiceError, TimeoutError) as exc:
-            failures.append(exc)
-            ranked.extend(dict(row, score=None) for row in batch)
-        else:
-            degradations = response.get("degradations") or []
-            if degradations or any(row.get("match_score") is None for row in response["results"]):
-                reasons = (
-                    ",".join(
-                        str(item.get("reason_code") or "rerank_degraded") for item in degradations
-                    )
-                    or "rerank_failed"
-                )
-                failures.append(LibrarySearchServiceError(reasons))
-            ranked.extend(
-                project_passage(row, library_ref=source.get("library_ref"))
-                for row, source in zip(response["results"], batch, strict=True)
-            )
-    ranked.sort(key=lambda row: (row.get("score") is None, -(row.get("score") or 0.0)))
-    return ranked, failures
 
 
 async def read_documents_passages_batch(
