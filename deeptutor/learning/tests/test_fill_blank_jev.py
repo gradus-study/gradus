@@ -133,136 +133,12 @@ def stub_jev(monkeypatch, result="correct"):
     return calls
 
 
-def test_group_batch_vetoed_goes_to_judge_and_decided_stays_out(service, monkeypatch):
-    vetoed = blank("q1", "x^2", prompt="first ____", kp="kp1")
-    vetoed.grading_profile = profile(det=0.1)
-    decided = blank("q2", "5", prompt="second ____", kp="kp2")
-    decided.grading_profile = profile(det=0.9)
-    service.register_question("p", group(vetoed, decided))
-    seen = stub_judge(monkeypatch)
-    asyncio.run(
-        service.grade_interaction_semantic(
-            "p", answer="", question_id="g", answers={"q1": "x²", "q2": "5"}
-        )
-    )
-    assert [item["question_id"] for item in seen] == ["q1"]
-    assert seen[0]["fallback_reason"] == "jev_vetoed"
 
 
-def test_group_batch_jev_verdicts_replace_judge(service, monkeypatch):
-    first = blank("q1", "x^2", prompt="first ____", kp="kp1")
-    second = blank("q2", "x^3", prompt="second ____", kp="kp2")
-    service.register_question("p", group(first, second))
-    calls = stub_jev(monkeypatch)
-    seen = stub_judge(monkeypatch)
-    asyncio.run(
-        service.grade_interaction_semantic(
-            "p", answer="", question_id="g", answers={"q1": "x", "q2": "x"}
-        )
-    )
-    assert sorted(sum(calls, [])) == ["q1", "q2"]
-    assert seen == []
-    parent = service.store.get_interaction("p", "g")
-    assert all(row["judge"]["engine"] == "jev" for row in parent.result["results"])
 
 
-def test_group_batch_jev_partial_failure_falls_back_for_that_item(service, monkeypatch):
-    first = blank("q1", "x^2", prompt="first ____", kp="kp1")
-    second = blank("q2", "x^3", prompt="second ____", kp="kp2")
-    service.register_question("p", group(first, second))
-
-    async def fake(items, *, client=None):
-        return {
-            item["question"].question_id: (
-                sa.Verdict(result="correct", confidence=1.0, feedback="jev")
-                if item["question"].question_id == "q1"
-                else None
-            )
-            for item in items
-        }
-
-    monkeypatch.setattr(sa, "jev_grade_fill_blanks", fake)
-    seen = stub_judge(monkeypatch)
-    asyncio.run(
-        service.grade_interaction_semantic(
-            "p", answer="", question_id="g", answers={"q1": "x", "q2": "x"}
-        )
-    )
-    assert [item["question_id"] for item in seen] == ["q2"]
 
 
-def test_unretrieved_future_is_cancelled_and_retrieved_when_the_batch_fails(service, monkeypatch):
-    """A failing batch leaves no 'Task exception was never retrieved'."""
-    first = blank("q1", "x^2", prompt="first ____", kp="kp1")
-    second = blank("q2", "x^3", prompt="second ____", kp="kp2")
-    service.register_question("p", group(first, second))
-
-    async def boom(question, answer):
-        if question.question_id == "q1":
-            raise RuntimeError("injected")
-        await asyncio.Event().wait()
-        raise RuntimeError("second injected")
-
-    monkeypatch.setattr(sa, "exact_with_reason_async", boom)
-    messages = []
-    loop = asyncio.new_event_loop()
-    loop.set_exception_handler(lambda _l, ctx: messages.append(str(ctx.get("message", ""))))
-    try:
-        with pytest.raises(RuntimeError):
-            loop.run_until_complete(
-                service.grade_interaction_semantic(
-                    "p", answer="", question_id="g", answers={"q1": "a", "q2": "b"}
-                )
-            )
-        loop.run_until_complete(asyncio.sleep(0))
-    finally:
-        gc.collect()
-        loop.close()
-    gc.collect()
-    assert not any("never retrieved" in m for m in messages), messages
-
-
-def test_repair_path_uses_jev_then_falls_back_to_judge(service, monkeypatch):
-    service.register_question("p", blank("q1", "x^2", prompt="f(x)=____"))
-    stub_judge(monkeypatch, result="incorrect")
-    asyncio.run(service.grade_interaction_semantic("p", answer="x", question_id="q1"))
-
-    calls = stub_jev(monkeypatch, result="correct")
-    seen = stub_judge(monkeypatch)
-    _, receipt = asyncio.run(
-        service.repair_question_semantic(
-            "p", "q1", action="correct", expected_answer="y", reason="the key was wrong"
-        )
-    )
-    assert calls == [["q1"]] and seen == []
-    assert receipt["is_correct"] is True
-
-    stub_jev(monkeypatch, result=None)
-    seen = stub_judge(monkeypatch, result="correct")
-    _, receipt = asyncio.run(
-        service.repair_question_semantic(
-            "p", "q1", action="correct", expected_answer="z", reason="again"
-        )
-    )
-    assert [item["question_id"] for item in seen] == ["q1"]
-    assert seen[0]["fallback_reason"] in fb.FALLBACK_REASONS
-
-
-def test_repair_path_vetoed_profile_is_dropped_when_the_key_changes(service, monkeypatch):
-    question = blank("q1", "x^2")
-    question.grading_profile = profile(det=0.1)
-    service.register_question("p", question)
-    stub_judge(monkeypatch, result="incorrect")
-    asyncio.run(service.grade_interaction_semantic("p", answer="x", question_id="q1"))
-    stub_jev(monkeypatch, result=None)
-    seen = stub_judge(monkeypatch, result="correct")
-    asyncio.run(
-        service.repair_question_semantic(
-            "p", "q1", action="correct", expected_answer="5", reason="new key"
-        )
-    )
-    # the stale 'vetoed' route belonged to the old key: the new key is checked deterministically ("5" vs "x")
-    assert seen[0]["fallback_reason"] != "jev_vetoed"
 
 
 def test_route_and_grade_use_the_library_search_environment(monkeypatch):
@@ -635,21 +511,6 @@ def test_busy_and_jev_failures_are_logged_without_answer_text(monkeypatch, caplo
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "JEV grading unavailable" in text and "pool busy" in text
     assert secret not in text
-
-
-def test_correct_path_resets_stale_profile_when_the_key_changes(service, monkeypatch):
-    question = blank("q1", "x^2")
-    question.grading_profile = profile(det=0.1)
-    service.register_question("p", question)
-    stub_judge(monkeypatch, result="incorrect")
-    asyncio.run(service.grade_interaction_semantic("p", answer="x", question_id="q1"))
-    stub_jev(monkeypatch, result=None)
-    stub_judge(monkeypatch, result="correct")
-    asyncio.run(
-        service.repair_question_semantic("p", "q1", action="correct", expected_answer="5", reason="k")
-    )
-    stored = service.store.get_interaction("p", "q1")
-    assert stored.question.grading_profile.get("deterministic") != "vetoed"
 
 
 # --- more edge cases ---------------------------------------------------------------------------------

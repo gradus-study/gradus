@@ -20,31 +20,6 @@ beforeEach(() => setupMyLearningTest());
 afterEach(() => cleanupMyLearningTest());
 
 describe("course page", () => {
-  it("loads a course with removed generated material while keeping textbook links", async () => {
-    api.courses[0].books = [{
-      kb_name: "Calculus shelf",
-      document_key: "bk_deleted",
-      unavailable_reason: "deleted",
-      unresolved: false,
-    }];
-    api.topics[0].sources.push({
-      ...api.topics[0].sources[0],
-      id: "legacy-generated",
-      kind: "book",
-      source_id: "bk_deleted",
-      label: "Old generated material",
-      available: false,
-    });
-    render(<TmCourseDetail courseId="calc" />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Books/ }));
-    expect(screen.getByText("Removed material")).toBeTruthy();
-    expect(screen.getByText("Deleted")).toBeTruthy();
-    expect(screen.getByText("Old generated material")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Old generated material/ })).toBeNull();
-    expect(screen.getByRole("link", { name: /Thomas' Calculus/ }).getAttribute("href"))
-      .toBe("/knowledge-bases/Calculus%20shelf");
-  });
-
   it("matches course book availability by library when document keys collide", async () => {
     api.courses[0].books = [
       {

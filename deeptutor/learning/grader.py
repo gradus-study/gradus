@@ -302,24 +302,6 @@ class Grader:
             return "essay"
         return "exact"
 
-    @staticmethod
-    def is_routed_book_exercise(question: Any) -> bool:
-        """Whether a card belongs to the book-exercise grader's contract.
-
-        New producers write ``source_type="book_exercise"``. Question-bank
-        cards predate that name: they carry their bank ``source_type`` for the
-        learner-facing source badge and identify the exercise with
-        ``exercise_id``. A grading route is what distinguishes the wired bank
-        items from ordinary cards, so the two forms meet here.
-        """
-        provenance = getattr(question, "provenance", None) or {}
-        if str(provenance.get("source_type") or "") == "book_exercise":
-            return True
-        profile = getattr(question, "grading_profile", None) or {}
-        return bool(provenance.get("exercise_id")) and bool(
-            str(profile.get("route") or "").strip()
-        )
-
     async def _grade_exact(self, question: Any, answer: str) -> GradeOutcome:
         expected = str(getattr(question, "expected_answer", "") or "")
         question_type = str(getattr(question, "question_type", "") or "short")
