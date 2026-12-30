@@ -29,7 +29,7 @@ _CONTRACT_VERSIONS = {
     "remove_document": "lib.remove_document.v1",
     "move_document": "lib.move_document.v1",
     "rebuild": "lib.rebuild.v1",
-    "status": "lib.status.v1",
+    "status": "lib.status.v2",
     "read": "lib.read.v1",
     "error": "lib.error.v1",
 }
@@ -96,7 +96,7 @@ def _status_body(
     vector_documents_backfilling: int = 0,
 ) -> dict[str, Any]:
     return {
-        "schema_version": "lib.status.v1",
+        "schema_version": "lib.status.v2",
         "contract_versions": _CONTRACT_VERSIONS,
         "service_state": "loading" if vector_state == "loading" else "ready",
         "libraries": [
@@ -165,7 +165,7 @@ def test_get_vector_status_returns_all_fields(
     response = call("owner", "GET", f"{ref}/vector-status")
 
     assert response.status_code == 200, response.text
-    assert captured == [{"schema_version": "lib.status.v1", "library_ids": [label]}]
+    assert captured == [{"schema_version": "lib.status.v2", "library_ids": [label]}]
     assert response.json() == {
         "vector_state": vector_state,
         "reason_code": reason_code,

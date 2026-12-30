@@ -12,8 +12,10 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    SerializerFunctionWrapHandler,
     StrictInt,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -121,9 +123,13 @@ class KnowledgePoint(BaseModel):
     name: str
     type: KnowledgeType
     module_id: str
-    # 学习目标: one checkable sentence of what the learner can do once the point is learnt.
-    # ``None`` on outlines written before generation produced it; those are not regenerated.
+    # Keep the legacy sentence while the student model is disabled; old outlines are not migrated.
+    # Missing sentences stay absent on legacy outlines.
     learning_objective: str | None = None
+    # Omit absent conditions on legacy writes; loading must not migrate old outlines.
+    objective_conditions: list[str] = Field(default_factory=list)
+    objective_conditions_status: Literal["ok", "needs_rewrite"] | None = None
+    objective_conditions_version: str | None = None
     # Required objectives, not a presentation order. Empty on legacy paths.
     prerequisite_ids: list[str] = Field(default_factory=list)
     # Outline structure fields of the planner fields contract. ``None`` means the
@@ -133,6 +139,18 @@ class KnowledgePoint(BaseModel):
     # Selected non-goal sources that justify this objective. They are curriculum
     # provenance, not proof of factual correctness or retrieval permission.
     topic_source_ids: list[str] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def serialize_conditions(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Leave absent fields absent when an old outline is saved."""
+        data = handler(self)
+        if not self.objective_conditions:
+            data.pop("objective_conditions", None)
+        if self.objective_conditions_status is None:
+            data.pop("objective_conditions_status", None)
+        if self.objective_conditions_version is None:
+            data.pop("objective_conditions_version", None)
+        return data
 
 
 class LearningModule(BaseModel):

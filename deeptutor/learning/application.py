@@ -1149,7 +1149,9 @@ class _TeachingOperations:
 
     def _ingest_once(self, request: IngestRequest) -> IngestResult:
         from deeptutor.learning.learning_data import apply_turn_focus
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
 
+        taught_points: dict[str, str | None] = {}
         with self._write() as conn:
             if (request.user_id, request.workspace_id) != (
                 self.scope.user_id,
@@ -1324,6 +1326,7 @@ class _TeachingOperations:
                     for point in payload["points"]:
                         if point["kp_id"] not in outline:
                             continue
+                        taught_points[point["kp_id"]] = None
                         changed |= point_repo.append_point(
                             entry_key=f"tm:{request.turn_id}:{point['kp_id']}",
                             user_id=request.user_id,
@@ -1376,9 +1379,92 @@ class _TeachingOperations:
             self._mark_turn(
                 conn, request.turn_id, status=status, error=error, rejected=rejected, events=written
             )
-            return IngestResult(
+            if taught_points and ObjectiveConditions.enabled():
+                outline = PathRepository(conn).load(keys.path_id, project=False)
+                taught_points = {
+                    point.id: point.objective_conditions_version
+                    for module in outline.modules
+                    for point in module.knowledge_points
+                    if point.id in taught_points
+                }
+            result = IngestResult(
                 status=status, events_count=written, rejected_count=rejected, error=error
             )
+        # All teaching records and the cursor have committed before background work starts.
+        try:
+            from deeptutor.learning.condition_jobs import ConditionJobs
+
+            if taught_points and ObjectiveConditions.enabled():
+                for kp_id, version in taught_points.items():
+                    ConditionJobs.shared().submit(
+                        self._root,
+                        f"{request.user_id}:{request.workspace_id}:{keys.path_id}:{kp_id}",
+                        lambda point_id=kp_id, expected=version: self._write_point_conditions(
+                            keys.path_id, point_id, expected
+                        ),
+                    )
+        except Exception:
+            logger.warning("Could not schedule learning objective conditions", exc_info=True)
+        return result
+
+    async def _write_point_conditions(
+        self, path_id: str, kp_id: str, expected_version: str | None
+    ) -> None:
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        progress = self.load(path_id)
+        if progress is None:
+            return
+        location = next(
+            (
+                (module, point)
+                for module in progress.modules
+                for point in module.knowledge_points
+                if point.id == kp_id
+            ),
+            None,
+        )
+        if location is None:
+            return
+        module, point = location
+        if point.objective_conditions_version != expected_version:
+            return
+        if point.objective_conditions and point.objective_conditions_status != "needs_rewrite":
+            return
+        version = point.objective_conditions_version
+        course = self.course_for_path(path_id)
+        topic = self.get_topic(path_id, progress=progress)
+        names = {p.id: p.name for m in progress.modules for p in m.knowledge_points}
+        outcome = await ObjectiveConditions.write(
+            point,
+            course_name=course.canonical_name if course else progress.name,
+            chapter=module.name,
+            prerequisites=[names[p] for p in point.prerequisite_ids if p in names],
+            course_goal=topic.metadata.goal if topic else "",
+        )
+        if outcome not in ("ok", "needs_rewrite") or not ObjectiveConditions.enabled():
+            return
+        # Re-read inside the write transaction: a rewrite or deletion invalidates the result.
+        with self._write() as conn:
+            current = PathRepository(conn).load(
+                path_id,
+                user_id=self._point_owner_id(conn, path_id=path_id),
+                workspace_id=self.scope.workspace_id,
+            )
+            if current is None:
+                return
+            target = next(
+                (p for m in current.modules for p in m.knowledge_points if p.id == kp_id), None
+            )
+            if target is None or target.objective_conditions_version != version:
+                return
+            target.objective_conditions = point.objective_conditions
+            target.objective_conditions_status = point.objective_conditions_status
+            target.objective_conditions_version = point.objective_conditions_version
+            revision, reason = PathRepository(conn).save_with_event(
+                current, expected_revision=current.version, now=time.time()
+            )
+            self._write_local.signals.append((path_id, revision, reason))
 
     @staticmethod
     def _tm_rows(conn: sqlite3.Connection, turn_id: str) -> int:

@@ -18,6 +18,10 @@ from deeptutor.capabilities.academic.course_tools import (
 )
 from deeptutor.capabilities.academic.export.tool import NAME as EXPORT_TOOL
 from deeptutor.capabilities.academic.export.tool import ExportDocumentTool
+from deeptutor.capabilities.academic.history import (
+    ReadEarlierTurnTool,
+    ReadPointLearningRecordTool,
+)
 from deeptutor.capabilities.academic.practice_material import FindPracticeMaterialTool
 from deeptutor.capabilities.academic.reading import AcademicToolRegistry
 from deeptutor.capabilities.academic.sent_files import ReadSentFileTool, SentFiles
@@ -207,6 +211,8 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
             ExportDocumentTool(self._files),
             FindPracticeMaterialTool(),
             ListCoursesTool(),
+            ReadEarlierTurnTool(),
+            ReadPointLearningRecordTool(),
             ReadSentFileTool(self._files),
             AcademicWriteFileTool(),
             WriteOutlineTool(),

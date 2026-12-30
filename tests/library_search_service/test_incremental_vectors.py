@@ -218,7 +218,7 @@ async def _add_doc(client: httpx.AsyncClient, doc: str, text: str, *, label: str
 async def _status_for(client: httpx.AsyncClient, label: str = "lib") -> dict[str, object]:
     response = await client.post(
         "/internal/lib/status",
-        json={"schema_version": "lib.status.v1", "library_ids": [label]},
+        json={"schema_version": "lib.status.v2", "library_ids": [label]},
     )
     assert response.status_code == 200, response.text
     return response.json()["libraries"][0]
@@ -285,6 +285,21 @@ def test_incremental_add_preserves_existing_codes_recalls_new_and_drops_removed(
     recalled_ids = {chunk_id for chunk_id, _ in hits_after_remove}
     assert "doc-2" not in recalled_ids
     assert "doc-5" in recalled_ids
+
+
+def test_delete_library_evicts_loaded_vector_index(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    passages = _seed_pending(registry, "delete-vector", [("vector-doc", "alpha")])
+    vectors = np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32)
+    persist_backfill(registry, "delete-vector", passages, vectors, "model-a")
+    manager = VectorIndexManager(registry, expected_model_id="model-a")
+    manager.load_all()
+
+    assert [chunk_id for chunk_id, _ in manager.search("delete-vector", vectors, 1)[0]] == [
+        "vector-doc"
+    ]
+    assert manager.delete("delete-vector") == (True, 1)
+    assert manager.search("delete-vector", vectors, 1) == [[]]
 
 
 def test_clipped_ratio_tracks_in_range_and_out_of_range_batches(tmp_path: Path) -> None:
