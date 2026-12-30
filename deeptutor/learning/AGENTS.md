@@ -36,7 +36,7 @@
 ## 4. 容易踩的坑
 
 - **逐条记录、档位、待判队列和逐轮判定记录在 `condition_store.py`；** 总开关打开时，待判与学习记录同事务写入，提交后由 `judgement_jobs.py` 按学生、工作区和路径串行补判积压，再判新轮。`mastery_judgement.py` 负责单轮判定和引文核对；失败留待下轮重试，不影响回复。判前核对原文和学习记录，删除时队列和逐轮记录跟随依据清理。逐轮记录保存 token 估算、用时、起点长度、查阅次数、改判、收拒条数及校准结果，不将估算当作实际金额。讲解看到的仍是由 `elo.py` 维护的连续分数。不要把分数或讲法建议交给讲解。目标规则见 [academic-mastery.md](../../docs/rules/academic-mastery.md)。
-- **学习目标的条件由 `objective_conditions.py` 写和检查，** 与判定共用 `condition_jobs.py` 的路径锁和后台任务，先写条件再判；没写成保留待判。保存前另开事务重读知识点并核对 `objective_conditions_version`，大纲重写或知识点删除后丢弃旧结果；同一学生同一知识点不并发写。`ObjectiveConditions.write(point, *, course_name, chapter, prerequisites, course_goal, book_excerpt="")` 是学务内部入口，开关读 `ObjectiveConditions.enabled()`，返回 `ok`、`needs_rewrite`（待改）、`not_written`（没写成）或 `disabled`，只更新传入的知识点。`system.json` 的 `student_model_enabled` 默认关，环境变量 `DEEPTUTOR_STUDENT_MODEL_ENABLED` 可覆盖；关着沿用一句学习目标，不写新字段、不调写条件的模型。写条件、独立检查和判定分别读任务模型配置 `objective_conditions_write`、`objective_conditions_check`、`mastery_judgement`，没设就用默认模型。检查输出不完整也退回重写，两步合计最多重写三次。现在没有按知识点取课本对应段落的现成入口，课本片段传空。
+- **学习目标的条件由 `objective_conditions.py` 写和检查，** 与判定共用 `condition_jobs.py` 的路径锁和后台任务，先写条件再判；没写成保留待判。保存前另开事务重读知识点并核对 `objective_conditions_version`，大纲重写或知识点删除后丢弃旧结果；同一学生同一知识点不并发写。`ObjectiveConditions.write(point, *, course_name, chapter, prerequisites, course_goal, book_excerpt="", student_request="")` 是学务内部入口，开关读 `ObjectiveConditions.enabled()`，返回 `ok`、`needs_rewrite`（待改）、`not_written`（没写成）或 `disabled`，只更新传入的知识点。按学生要求重写经 `LearningService.rewrite_point_conditions(course_id, kp_id, request, *, expected_revision)`，不弹卡；学生原话只作为写条件的额外输入，照常过格式和独立双重标准检查，只有 `ok` 才核对大纲和条件版本后保存并换版本，旧判定记录保留但不再计入；失败不改，已掌握的不改，开关关着不开放。`system.json` 的 `student_model_enabled` 默认关，环境变量 `DEEPTUTOR_STUDENT_MODEL_ENABLED` 可覆盖；关着沿用一句学习目标，不写新字段、不调写条件的模型。写条件、独立检查和判定分别读任务模型配置 `objective_conditions_write`、`objective_conditions_check`、`mastery_judgement`，没设就用默认模型。检查输出不完整也退回重写，两步合计最多重写三次。现在没有按知识点取课本对应段落的现成入口，课本片段传空。
 - **只有第一次、独立完成的作答计分。** 模型判的分，把握不到门槛就不计，也不改掌握度。书后题里的解答题和证明题只给反馈，不计分。
 - **填空题先由程序判，** 判不了才问模型。`grader.py` 返回的理由里不能带参考答案。
 - **参考答案有两条路，不要混。** 判分用的，由后端直接从题库取；讲解查材料时看到的，走普通查找。
@@ -69,7 +69,7 @@
 | 课程 | 学生要系统学完的一门内容，由学生建立，有一份课程大纲；不删除，只归档 | 学务 | 一次对话同一时刻只属一门课程 |
 | 课程大纲 | 一门课程要学的知识点及其先后关系 | 学务 | 课程、课程大纲、知识点三层，中间不另设层级 |
 | 知识点 | 课程大纲中对应一个学习目标、可单独学习和单独测评的最小单位 | 学务 | 讲解的“当前知识点”指向它。不用“+”“与”把几个主题并成一个 |
-| 学习目标 | 一个知识点学完要能做到什么，是几条能客观判定的条件，每条都能从学生自己写出、算出或判断出的东西判定达到没有；能构造出两种完全不同的学生表现都满足同一条描述的，不算客观条件 | 学务 | 第一次讲到时写出并保存，待改的下次讲到再写；重写大纲后清空条件并换版本，下次讲到再写。不另设一层标准，也不另设深度分档 |
+| 学习目标 | 一个知识点学完要能做到什么，是几条能客观判定的条件，每条都能从学生自己写出、算出或判断出的东西判定达到没有；能构造出两种完全不同的学生表现都满足同一条描述的，不算客观条件 | 学务 | 第一次讲到时写出并保存，待改的下次讲到再写；总开关打开时学生可点名要求重写，检查通过才换条件和版本，已掌握的不改；重写大纲后清空条件并换版本，下次讲到再写。不另设一层标准，也不另设深度分档 |
 | 前置知识点 | 学这个知识点之前要先学会的知识点 | 学务 | 讲解用它决定先唤起或补上哪些旧知识 |
 | 课程资料 | 一门课程用到的书和资料清单，学生确认，学务保存 | 讲解的词（学务保存） | 书本身归证据 |
 

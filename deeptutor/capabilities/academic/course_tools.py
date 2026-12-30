@@ -572,6 +572,42 @@ class ReviseOutlineTool(BaseTool):
         )
 
 
+class ReviseLearningObjectiveTool(BaseTool):
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name="revise_learning_objective",
+            description=(
+                "Rewrite one named knowledge point's learning objective according to the "
+                "student's request, after academic_status. No confirmation card. Conditions "
+                "must pass format and independent double-standard checks. Mastered points "
+                "cannot be edited. Unavailable when the student-model switch is off."
+            ),
+            parameters=[
+                ToolParameter(name="course_id", type="string", description="The course id."),
+                ToolParameter(name="kp_id", type="string", description="The knowledge point id."),
+                ToolParameter(
+                    name="request", type="string", description="The student's requested change."
+                ),
+            ],
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        from deeptutor.learning.service import LearningService
+
+        try:
+            result = await LearningService().rewrite_point_conditions(
+                str(kwargs.get("course_id") or "").strip(),
+                str(kwargs.get("kp_id") or "").strip(),
+                str(kwargs.get("request") or ""),
+                expected_revision=int(kwargs["_read_version"]),
+            )
+        except ValueError as exc:
+            return _refused(str(exc))
+        return ToolResult(
+            content=json.dumps(result, ensure_ascii=False), success=result["status"] == "ok"
+        )
+
+
 class UndoOutlineTool(BaseTool):
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
@@ -640,6 +676,7 @@ __all__ = [
     "CreateCourseTool",
     "WriteOutlineTool",
     "ReviseOutlineTool",
+    "ReviseLearningObjectiveTool",
     "UndoOutlineTool",
     "outline_names",
 ]

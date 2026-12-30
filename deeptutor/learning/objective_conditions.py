@@ -38,17 +38,23 @@ class ObjectiveConditions:
         prerequisites: Sequence[str],
         course_goal: str,
         book_excerpt: str = "",
+        student_request: str = "",
     ) -> ObjectiveConditionsResult:
         """Fill a point in place for the caller's existing learning-store transaction.
 
         Disabled or failed writes leave the point unchanged. Successful conditions are
-        reused; 待改 (needs rewrite) conditions are retried on the next call. The caller
-        supplies any authorized book excerpt; this module never accesses evidence.
+        reused unless student_request asks for an edit; 待改 (needs rewrite) conditions
+        are retried on the next call. The caller supplies any authorized book excerpt;
+        this module never accesses evidence.
         Each step uses its task model when one is configured, otherwise the default model.
         """
         if not cls.enabled():
             return "disabled"
-        if point.objective_conditions_status == "ok" and point.objective_conditions:
+        if (
+            not student_request
+            and point.objective_conditions_status == "ok"
+            and point.objective_conditions
+        ):
             return "ok"
 
         values = {
@@ -58,6 +64,7 @@ class ObjectiveConditions:
             "prerequisites": "\n".join(prerequisites),
             "course_goal": course_goal,
             "book_excerpt": book_excerpt,
+            "student_request": student_request,
         }
         revision = ""
         for _ in range(4):

@@ -598,6 +598,26 @@ class LearningService:
             course_id, [], user_id=self._point_scope[0], workspace_id=self._point_scope[1]
         )
 
+    async def rewrite_point_conditions(
+        self, course_id: str, kp_id: str, request: str, *, expected_revision: int
+    ) -> dict[str, Any]:
+        """Edit an unmastered point's objective after reading the course revision.
+
+        Returns accepted conditions or a refusal reason, without changing failed rewrites.
+        Raises ValueError for missing input and LearningConflictError for stale readings.
+        """
+        from deeptutor.learning.course_store import CourseStore
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled():
+            return {"status": "disabled", "reason": "Learning objective editing is not open yet."}
+        course = CourseStore(self._store).get_course(course_id)
+        if course is None:
+            raise ValueError("There is no such course.")
+        return await self._store._application.rewrite_point_conditions(
+            course.path_id, kp_id, request, expected_revision=expected_revision
+        )
+
     def read_point_learning_record(
         self, course_id: str, kp_id: str, *, before: str | None = None, limit: int = 20
     ) -> PointLearningRecordPage:

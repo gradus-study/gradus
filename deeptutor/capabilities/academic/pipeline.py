@@ -14,6 +14,7 @@ from deeptutor.capabilities.academic.confirm import Replies, words
 from deeptutor.capabilities.academic.course_tools import (
     CONFIRMED_TOOLS,
     CreateCourseTool,
+    ReviseLearningObjectiveTool,
     ReviseOutlineTool,
     UndoOutlineTool,
     WriteOutlineTool,
@@ -218,6 +219,7 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
             ReadSentFileTool(self._files),
             AcademicWriteFileTool(),
             ReviseOutlineTool(),
+            ReviseLearningObjectiveTool(),
             UndoOutlineTool(),
             WriteOutlineTool(),
         )

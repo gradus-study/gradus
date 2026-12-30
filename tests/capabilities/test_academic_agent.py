@@ -58,6 +58,7 @@ EXPECTED_TOOLS = {
     "read_point_learning_record",
     "read_sent_file",
     "revise_outline",
+    "revise_learning_objective",
     "undo_outline",
     "web_fetch",
     "web_search",

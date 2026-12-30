@@ -1473,6 +1473,83 @@ class _TeachingOperations:
             )
             self._write_local.signals.append((path_id, revision, reason))
 
+    async def rewrite_point_conditions(
+        self, path_id: str, kp_id: str, request: str, *, expected_revision: int
+    ) -> dict[str, Any]:
+        """Rewrite outside the transaction and commit only an accepted, still-current result."""
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+        from deeptutor.learning.policy import find_knowledge_point, is_mastered
+
+        if not ObjectiveConditions.enabled():
+            return {"status": "disabled", "reason": "Learning objective editing is not open yet."}
+        progress = self.load(path_id)
+        if progress is None or progress.version != expected_revision:
+            raise LearningConflictError(
+                path_id, expected_revision, progress.version if progress else -1
+            )
+        point, _, chapter = find_knowledge_point(progress, kp_id)
+        if point is None:
+            raise ValueError(f"No knowledge point has id {kp_id!r}.")
+        if is_mastered(progress, point):
+            return {
+                "status": "mastered",
+                "reason": f"{point.name!r} is already mastered, so its objective cannot be changed.",
+            }
+        if not request.strip():
+            raise ValueError("A student request is required.")
+        version = point.objective_conditions_version
+        course = self.course_for_path(path_id)
+        topic = self.get_topic(path_id, progress=progress)
+        names = {p.id: p.name for m in progress.modules for p in m.knowledge_points}
+        outcome = await ObjectiveConditions.write(
+            point,
+            course_name=course.canonical_name if course else progress.name,
+            chapter=chapter,
+            prerequisites=[names[p] for p in point.prerequisite_ids if p in names],
+            course_goal=topic.metadata.goal if topic else "",
+            student_request=request,
+        )
+        if outcome != "ok":
+            return {
+                "status": outcome,
+                "reason": "The objective could not be rewritten and checked; nothing was changed.",
+            }
+        if not ObjectiveConditions.enabled():
+            return {"status": "disabled", "reason": "Learning objective editing is not open yet."}
+        with self._write() as conn:
+            current = PathRepository(conn).load(
+                path_id,
+                user_id=self._point_owner_id(conn, path_id=path_id),
+                workspace_id=self.scope.workspace_id,
+            )
+            # The model calls take a while and background judgement may save meanwhile; only a
+            # change to this point (removed, rewritten, or now mastered) invalidates the result.
+            target, _, _ = (
+                find_knowledge_point(current, kp_id) if current is not None else (None, None, None)
+            )
+            if (
+                current is None
+                or target is None
+                or target.objective_conditions_version != version
+                or is_mastered(current, target)
+            ):
+                raise LearningConflictError(
+                    path_id, expected_revision, current.version if current else -1
+                )
+            target.objective_conditions = point.objective_conditions
+            target.objective_conditions_status = point.objective_conditions_status
+            target.objective_conditions_version = point.objective_conditions_version
+            revision, reason = PathRepository(conn).save_with_event(
+                current, expected_revision=current.version, now=time.time()
+            )
+            self._write_local.signals.append((path_id, revision, reason))
+        return {
+            "status": "ok",
+            "knowledge_point": point.name,
+            "objective_conditions": point.objective_conditions,
+            "objective_conditions_version": point.objective_conditions_version,
+        }
+
     @staticmethod
     def _tm_rows(conn: sqlite3.Connection, turn_id: str) -> int:
         return TeachingRepository(conn)._tm_rows(turn_id)
