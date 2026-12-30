@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from deeptutor.learning.condition_pair_repository import ConditionRef
 from deeptutor.learning.condition_store import ConditionRecordStore
 from deeptutor.learning.recent_conversations import RecentConversation
 from deeptutor.learning.trait_store import TraitStore
@@ -29,6 +30,7 @@ class LearnerRecordBuilder:
         self._sources: dict[str, list[dict[str, Any]]] = {}
         self._trait_checks: dict[str, bool] = {}
         self._report_times: dict[str, float] = {}
+        self._related_refs: dict[str, ConditionRef] = {}
 
     @staticmethod
     def _date(timestamp: float) -> str:
@@ -40,6 +42,7 @@ class LearnerRecordBuilder:
         value, entries = await asyncio.to_thread(self._facts, snapshot, course_name)
         live = await self._live_sources()
         self._filter_sources(value, live)
+        await asyncio.to_thread(self._finalize_related, value, entries)
         retained = {
             row["ref"] for section in ("mastery", "traits") for row in value[section]
         }
@@ -261,28 +264,23 @@ class LearnerRecordBuilder:
                 )
         current = snapshot["current"]
         if current is not None:
-            self._related(value, entries, progress.book_id, current["kp_id"])
+            self._related(value, progress.book_id, current["kp_id"])
         return value, entries
 
-    def _related(
-        self, value: dict[str, Any], entries: list[TurnRecordRef], path_id: str, kp_id: str
-    ) -> None:
+    def _related(self, value: dict[str, Any], path_id: str, kp_id: str) -> None:
         for row, evidence in self._store._application.read_related_conditions(path_id, kp_id):
             source = row.reference
-            mastery = self._records.read_mastery(
-                source.kp_id, source.conditions_version
-            ).mastery
-            ref = f"m{len(value['mastery']) + 1}"
-            self._sources[ref] = [
-                {**item, "turn_ids": [item["turn_id"]]} for item in evidence
-            ]
+            # Candidate keys are not issued refs: most will fail visibility or the cap.
+            ref = f"related-{len(self._related_refs)}"
+            self._related_refs[ref] = source
+            self._sources[ref] = [{**item, "turn_ids": [item["turn_id"]]} for item in evidence]
             value["mastery"].append(
                 {
                     "ref": ref,
                     "scope": "related",
                     "course_name": row.course_name,
                     "knowledge_point_name": row.knowledge_point_name,
-                    "status": "partial" if mastery == "partially_mastered" else mastery,
+                    "status": "unassessed",
                     "conditions": [
                         {
                             "condition_id": source.condition_id,
@@ -296,10 +294,24 @@ class LearnerRecordBuilder:
                     "is_reference_only": True,
                 }
             )
+
+    def _finalize_related(self, value: dict[str, Any], entries: list[TurnRecordRef]) -> None:
+        for index, point in enumerate(value["mastery"], 1):
+            if point["scope"] != "related":
+                continue
+            source = self._related_refs[point["ref"]]
+            mastery = self._records.read_mastery(source.kp_id, source.conditions_version).mastery
+            ref = f"m{index}"
+            point["ref"] = ref
+            point["status"] = "partial" if mastery == "partially_mastered" else mastery
             entries.append(
                 TurnRecordRef(
-                    ref=ref, kind="mastery", path_id=source.path_id, kp_id=source.kp_id,
-                    conditions_version=source.conditions_version, condition_id=source.condition_id,
+                    ref=ref,
+                    kind="mastery",
+                    path_id=source.path_id,
+                    kp_id=source.kp_id,
+                    conditions_version=source.conditions_version,
+                    condition_id=source.condition_id,
                 )
             )
 

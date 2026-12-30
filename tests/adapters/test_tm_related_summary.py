@@ -10,7 +10,7 @@ from deeptutor.adapters.tm_service.learner_record import build_learner_record
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
 from deeptutor.adapters.tm_service.snapshot import MasterySnapshotBuilder
 from deeptutor.learning.condition_pair_repository import ConditionRef
-from deeptutor.learning.condition_store import SelfReport
+from deeptutor.learning.condition_store import ConditionRecordStore, SelfReport
 from deeptutor.learning.objective_conditions import ObjectiveConditions
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
@@ -249,6 +249,123 @@ async def test_dead_newest_source_is_replaced_before_summary_cap_and_registratio
     assert [tuple(row) for row in rows] == [
         (item["ref"], f"path-reference-{n}", f"related-{n}", "v1", "1")
         for item, n in zip(related, (3, 2, 1), strict=True)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_large_candidate_pool_numbers_only_selected_live_references(
+    learning,
+    monkeypatch,
+):
+    store, service = learning
+    _, _, references = seed_related(store, service, count=4)
+    seed_source("doomed", "doomed-turn")
+    with store._db.transaction() as conn:
+        templates = {
+            table: dict(conn.execute(f"SELECT * FROM {table} WHERE {where}", (key,)).fetchone())
+            for table, where, key in (
+                ("mastery_paths", "path_id=?", references[0].path_id),
+                ("tm_courses", "course_id=?", references[0].course_id),
+                ("condition_records", "knowledge_point_id=?", references[0].kp_id),
+                ("point_learning_records", "kp_id=?", references[0].kp_id),
+                ("condition_pairs", "reference_kp_id=?", references[0].kp_id),
+            )
+        }
+        templates["tm_courses"].pop("name")  # Generated from canonical_name.
+
+        def clone(table, **changes):
+            row = {**templates[table], **changes}
+            row.pop("id", None)
+            conn.execute(
+                f"INSERT INTO {table} ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",
+                tuple(row.values()),
+            )
+
+        for n in range(4, 1001):
+            candidate = endpoint(f"reference-{n}", point=f"related-{n}")
+            state = json.loads(templates["mastery_paths"]["state_json"])
+            state["book_id"] = candidate.path_id
+            point = state["modules"][0]["knowledge_points"][0]
+            point.update(id=candidate.kp_id, name=f"Synthetic reference-{n}")
+            clone("mastery_paths", path_id=candidate.path_id, state_json=json.dumps(state))
+            clone(
+                "tm_courses",
+                course_id=candidate.course_id,
+                path_id=candidate.path_id,
+                canonical_name=f"Course reference-{n}",
+                name_key=candidate.course_id,
+            )
+            clone(
+                "point_learning_records",
+                entry_key=f"bulk-{n}",
+                course_id=candidate.course_id,
+                path_id=candidate.path_id,
+                kp_id=candidate.kp_id,
+                session_id="doomed",
+                turn_id="doomed-turn",
+                source_ref="doomed-turn",
+            )
+            clone(
+                "condition_records",
+                knowledge_point_id=candidate.kp_id,
+                session_id="doomed",
+                turn_id="doomed-turn",
+            )
+            clone(
+                "condition_pairs",
+                reference_course_id=candidate.course_id,
+                reference_path_id=candidate.path_id,
+                reference_kp_id=candidate.kp_id,
+                decided_at=float(n + 1),
+            )
+    # Leave four live references behind a large, newer pool awaiting academic cleanup.
+    with get_sqlite_session_store()._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='doomed'")
+    reads = []
+    read_mastery = ConditionRecordStore.read_mastery
+
+    def tracked_read(self, point, version, **kwargs):
+        if point.startswith("related-"):
+            reads.append((point, version))
+        return read_mastery(self, point, version, **kwargs)
+
+    monkeypatch.setattr(ConditionRecordStore, "read_mastery", tracked_read)
+    with TmServiceStub() as stub:
+        _configure_env(
+            monkeypatch,
+            stub,
+            TM_RETRIEVAL_SECRET="synthetic-secret-for-summary",
+            TM_RETRIEVAL_TOKEN="synthetic-reverse-token",
+        )
+        context = _context()
+        context.metadata["mastery_path_id"] = "p1"
+        await TmMasteryCapability().run(context, RecordingStream())
+        payload = stub.snapshot()[0].body
+    summary = payload["metadata"]["deeptutor"]["learner_record"]
+    related = [row for row in summary["mastery"] if row["scope"] == "related"]
+    assert [
+        (row["ref"], row["scope"]) for row in summary["mastery"] if row["scope"] != "related"
+    ] == [("m1", "current"), ("m2", "prerequisite")]
+    assert [(row["ref"], row["course_name"]) for row in related] == [
+        ("m3", "Course reference-3"),
+        ("m4", "Course reference-2"),
+        ("m5", "Course reference-1"),
+    ]
+    assert reads == [("related-3", "v1"), ("related-2", "v1"), ("related-1", "v1")]
+    grant = RetrievalGrantVerifier("synthetic-secret-for-summary").verify(
+        payload["retrieval_grant"]
+    )
+    with store._db.connect(read_only=True) as conn:
+        pointers = conn.execute(
+            """SELECT ref,kp_id FROM turn_record_refs
+               WHERE user_id=? AND session_id=? AND turn_id=? AND condition_id IS NOT NULL
+               ORDER BY ref""",
+            (grant.user_id, grant.session_id, grant.turn_id),
+        ).fetchall()
+    assert [tuple(row) for row in pointers] == [
+        ("m3", "related-3"),
+        ("m4", "related-2"),
+        ("m5", "related-1"),
     ]
 
 
