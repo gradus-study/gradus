@@ -34,21 +34,30 @@ class OffCourseRecognition:
             if turn is None:
                 continue
             student_message = next(
-                (str(message.get("content") or "") for message in turn.messages if message.get("role") == "user"),
+                (
+                    str(message.get("content") or "")
+                    for message in turn.messages
+                    if message.get("role") == "user"
+                ),
                 "",
             )
             tutor_reply = next(
-                (str(message.get("content") or "") for message in reversed(turn.messages) if message.get("role") == "assistant"),
+                (
+                    str(message.get("content") or "")
+                    for message in reversed(turn.messages)
+                    if message.get("role") == "assistant"
+                ),
                 "",
             )
             if not student_message or not tutor_reply:
                 continue
             item["student_message"] = self._summary(student_message, 120)
             item["tutor_reply"] = self._summary(tutor_reply, 200)
-            course = self._application.get_course(item["course_id"])
-            if course is None:
+            course = self._application.get_course(item["course_id"]) if item["course_id"] else None
+            if item["course_id"] and course is None:
                 continue
-            extracted = await self._extract(course.canonical_name, student_message, tutor_reply)
+            course_name = course.canonical_name if course else ""
+            extracted = await self._extract(course_name, student_message, tutor_reply)
             if extracted is None:
                 continue
             name, scope = extracted
@@ -63,9 +72,7 @@ class OffCourseRecognition:
                 chosen = None
             if isinstance(chosen, str):
                 item["kp_id"] = chosen
-            result = self._application.finish_off_course(
-                item, point_name=name, point_scope=scope
-            )
+            result = self._application.finish_off_course(item, point_name=name, point_scope=scope)
             if result is None:
                 continue
             actual_path, kp_id, version = result
@@ -75,7 +82,7 @@ class OffCourseRecognition:
                 actual_path,
                 kp_id,
                 version,
-                course_name=course.canonical_name,
+                course_name=course_name,
                 chapter="",
                 prerequisites=(),
                 course_goal="",
@@ -101,9 +108,7 @@ class OffCourseRecognition:
                 if not config.model.strip():
                     return None
                 response = await asyncio.wait_for(
-                    complete_with_config(
-                        config, prompt=user, system_prompt=system, max_retries=0
-                    ),
+                    complete_with_config(config, prompt=user, system_prompt=system, max_retries=0),
                     timeout=60,
                 )
             data = parse_json_response(response, fallback=None)

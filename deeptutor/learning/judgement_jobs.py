@@ -38,7 +38,7 @@ class JudgementJobs:
                 started = time.monotonic()
                 judge = MasteryJudge(self._learning)
                 try:
-                    progress = self._application.load(path_id)
+                    progress = self._application.learning_job_progress(path_id)
                     for module in progress.modules if progress else ():
                         for point in module.knowledge_points:
                             if point.id in json.loads(item["points_json"]):
@@ -47,7 +47,7 @@ class JudgementJobs:
                                 )
                     if not ObjectiveConditions.enabled():
                         return
-                    progress = self._application.load(path_id)
+                    progress = self._application.learning_job_progress(path_id)
                     points = (
                         {p.id: p for m in progress.modules for p in m.knowledge_points}
                         if progress

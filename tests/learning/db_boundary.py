@@ -54,6 +54,8 @@ REPOSITORIES = {
         (
             "tm_turn_records",
             "mastery_off_course_queue",
+            "student_off_course_turns",
+            "off_course_learning_records",
             "point_learning_records",
             "point_learning_navigation_facts",
             "point_learning_record_receipts",

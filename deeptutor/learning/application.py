@@ -864,6 +864,8 @@ class _CourseOperations:
             TeachingRepository(conn).course_finish_turn_update_turn_records(
                 (time.time(), message_id, message_id, terminal, terminal, turn_id)
             )
+        if message_id and not terminal:
+            self.schedule_turn_learning_jobs(turn_id, schedule_traits=True)
 
     def _active_course(self, conn: sqlite3.Connection, course_id: str) -> Course:
         course = self._course(
@@ -1103,6 +1105,19 @@ class _TeachingOperations:
 
     EXPOSURE_KINDS = LearningDataVocabulary.EXPOSURE_KINDS
 
+    def learning_job_progress(self, path_id: str) -> LearningProgress | None:
+        """Read a course or this student's hidden path for internal learning jobs."""
+        progress = self.load(path_id)
+        if progress is not None:
+            return progress
+        with self._read() as conn:
+            owned = conn.execute(
+                "SELECT 1 FROM mastery_off_course_paths "
+                "WHERE user_id=? AND workspace_id=? AND path_id=?",
+                (self.scope.user_id, self.scope.workspace_id, path_id),
+            ).fetchone()
+            return PathRepository(conn).load(path_id, project=False) if owned else None
+
     def pending_off_course(self, path_id: str) -> list[dict[str, Any]]:
         with self._read() as conn:
             return TeachingRepository(conn).pending_off_course(
@@ -1120,6 +1135,7 @@ class _TeachingOperations:
                 workspace_id=self.scope.workspace_id,
                 session_id=item["session_id"],
                 turn_id=item["turn_id"],
+                no_course=item["course_id"] is None,
             )
 
     def off_course_candidates(self, path_id: str) -> list[dict[str, str]]:
@@ -1168,6 +1184,7 @@ class _TeachingOperations:
                 workspace_id=self.scope.workspace_id,
                 session_id=item["session_id"],
                 turn_id=item["turn_id"],
+                no_course=item["course_id"] is None,
             )
             if queue is None:
                 return None
@@ -1175,7 +1192,16 @@ class _TeachingOperations:
             if (
                 turn is None
                 or turn["status"] != "active"
-                or turn["course_id"] != queue["course_id"]
+                # Course resolution can backfill the turn after an unbound task was queued.
+                # The queue, not the mutable turn projection, owns its original identity.
+                or (queue["course_id"] is not None and turn["course_id"] != queue["course_id"])
+                or repository.point_revoked(
+                    self.scope.user_id,
+                    self.scope.workspace_id,
+                    item["session_id"],
+                    item["turn_id"],
+                    str(turn["message_id"] or ""),
+                )
             ):
                 return None
             progress = PathRepository(conn).load(queue["path_id"], project=False)
@@ -1248,6 +1274,7 @@ class _TeachingOperations:
                 session_id=item["session_id"],
                 turn_id=item["turn_id"],
                 kp_id=point_id,
+                no_course=item["course_id"] is None,
             )
             if ObjectiveConditions.enabled():
                 ConditionRecordStore(self._database, scope=self.scope).enqueue_in(
@@ -1313,7 +1340,6 @@ class _TeachingOperations:
         from deeptutor.learning.trait_store import TraitPendingTurns
 
         taught_points: dict[str, str | None] = {}
-        off_course_path = ""
         trait_pending = False
         with self._write() as conn:
             if (request.user_id, request.workspace_id) != (
@@ -1418,13 +1444,18 @@ class _TeachingOperations:
             retained = []
             for row in batch.rows:
                 if row["event_type"] == "turn_focus":
+                    no_course_focus = (
+                        not request.course_id and not keys.course_id and not keys.path_id
+                    )
                     if (
                         not keys.recorded
                         or message_row is None
-                        or not keys.course_id
-                        or not keys.path_id
+                        or (not no_course_focus and (not keys.course_id or not keys.path_id))
                         or keys.course_id != request.course_id
-                        or message_row["course_user_id"] not in ("", request.user_id)
+                        or (
+                            not no_course_focus
+                            and message_row["course_user_id"] not in ("", request.user_id)
+                        )
                     ):
                         batch.rejected += 1
                         continue
@@ -1491,7 +1522,6 @@ class _TeachingOperations:
                             workspace_id=request.workspace_id,
                             now=now,
                         )
-                        off_course_path = hidden_path
                         point_repo.enqueue_off_course(
                             user_id=request.user_id,
                             workspace_id=request.workspace_id,
@@ -1512,6 +1542,9 @@ class _TeachingOperations:
                             if request.occurred_at is not None
                             else float(message_row["created_at"]),
                         )
+                    if not keys.course_id:
+                        # A hidden record never supplies a course cursor or navigation fact.
+                        continue
                     outline = self.outline_kp_ids(conn, keys.path_id) or frozenset()
                     changed = False
                     occurred = (
@@ -1602,34 +1635,55 @@ class _TeachingOperations:
             result = IngestResult(
                 status=status, events_count=written, rejected_count=rejected, error=error
             )
-        # All teaching records and the cursor have committed before background work starts.
+        # Streaming ingest precedes answer persistence. The turn owner's finish hook
+        # schedules new work; a later ingest replay can wake already persisted turns.
+        if message_row is not None and message_row["finished_at"]:
+            self.schedule_turn_learning_jobs(request.turn_id, schedule_traits=trait_pending)
+        return result
+
+    def schedule_turn_learning_jobs(self, turn_id: str, *, schedule_traits: bool = False) -> None:
+        """Wake durable work only after the session owner has saved the answer."""
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled():
+            return
+        try:
+            with self._read() as conn:
+                repository = TeachingRepository(conn)
+                session_id = repository.point_turn_session(turn_id)
+                if session_id is None:
+                    return
+                paths = repository.pending_learning_paths(
+                    turn_id, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id
+                )
+        except Exception:
+            logger.warning("Could not read pending learning jobs", exc_info=True)
+            return
         try:
             from deeptutor.learning.condition_jobs import ConditionJobs
 
-            if (taught_points or off_course_path) and ObjectiveConditions.enabled():
+            for path_id, off_course_path in paths:
                 ConditionJobs.shared().submit(
                     self._root,
-                    f"{request.user_id}:{request.workspace_id}:{off_course_path or keys.path_id}",
-                    lambda: self._drain_learning_jobs(
-                        off_course_path or keys.path_id, off_course_path
+                    f"{self.scope.user_id}:{self.scope.workspace_id}:{path_id}",
+                    lambda path_id=path_id, off_course_path=off_course_path: (
+                        self._drain_learning_jobs(path_id, off_course_path)
                     ),
+                    coalesce=True,
                 )
         except Exception:
             logger.warning("Could not schedule learning objective conditions", exc_info=True)
         try:
             from deeptutor.learning.trait_summary_jobs import TraitSummaryJobs
 
-            if trait_pending and ObjectiveConditions.enabled():
+            if schedule_traits and ObjectiveConditions.enabled():
                 ConditionJobs.shared().submit(
                     self._root,
-                    f"trait:{request.user_id}",
-                    lambda: TraitSummaryJobs(self._database).drain(
-                        request.user_id, keys.session_id
-                    ),
+                    f"trait:{self.scope.user_id}",
+                    lambda: TraitSummaryJobs(self._database).drain(self.scope.user_id, session_id),
                 )
         except Exception:
             logger.warning("Could not schedule learning trait summary", exc_info=True)
-        return result
 
     async def _drain_learning_jobs(self, path_id: str, off_course_path: str) -> None:
         from deeptutor.learning.judgement_jobs import JudgementJobs
@@ -1656,12 +1710,7 @@ class _TeachingOperations:
 
         if not ObjectiveConditions.enabled():
             return
-        progress = self.load(path_id)
-        if progress is None:
-            with self._read() as conn:
-                hidden = PathRepository(conn).load(path_id, project=False)
-                if hidden is not None and hidden.off_course:
-                    progress = hidden
+        progress = self.learning_job_progress(path_id)
         if progress is None:
             return
         location = next(
@@ -2060,6 +2109,17 @@ class _TeachingOperations:
                 (turn_id, target, session_id)
             )
         cls.supersede_turns(conn, session_id=session_id, turn_ids=targets, by_turn_id=turn_id)
+        from deeptutor.learning.condition_store import ConditionRecordStore
+        from deeptutor.learning.trait_store import TraitStore
+
+        ConditionRecordStore.delete_turns_in(
+            conn,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            turn_ids=targets,
+        )
+        TraitStore.delete_turns_in(conn, user_id=user_id, session_id=session_id, turn_ids=targets)
         # What a voided turn_focus left on the course (taught marks, cursor) is rebuilt from the rest.
         revoke_turn_focus(
             conn,
@@ -2109,9 +2169,7 @@ class _TeachingOperations:
             session_id=session_id,
             turn_ids=targets,
         )
-        TraitStore.delete_turns_in(
-            conn, user_id=user_id, session_id=session_id, turn_ids=targets
-        )
+        TraitStore.delete_turns_in(conn, user_id=user_id, session_id=session_id, turn_ids=targets)
         cls.supersede_turns(
             conn, session_id=session_id, turn_ids=targets, by_turn_id=cls.DELETED_BY
         )

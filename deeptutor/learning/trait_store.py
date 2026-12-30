@@ -13,6 +13,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from deeptutor.learning.db import LearningDatabase
+from deeptutor.learning.teaching_repository import TeachingRepository
 from deeptutor.services.session.events import SessionScope
 
 TraitKind = Literal[
@@ -162,13 +163,23 @@ class CounterexampleInput(TraitEvidenceInput):
 
 
 class TraitStore:
-    """Store learning traits scoped to one user."""
+    """Store learning traits scoped to one user.
+
+    Summary actions pass their batch and opened turns as ``summary_sources``;
+    revoked inputs reject the whole action inside its write transaction.
+    """
 
     def __init__(self, database: LearningDatabase, *, scope: SessionScope) -> None:
         self._database = database
         self._user_id = scope.user_id
 
-    def create(self, draft: TraitInput, *, now: float) -> dict[str, Any]:
+    def create(
+        self,
+        draft: TraitInput,
+        *,
+        now: float,
+        summary_sources: Iterable[tuple[str, str]] = (),
+    ) -> dict[str, Any]:
         """Save accepted support atomically, or raise ValueError without writing.
 
         Input model validation reports invalid content and quotes. Following a single
@@ -177,6 +188,7 @@ class TraitStore:
         """
         evidence = self._accepted_support(draft.evidence)
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, summary_sources)
             sessions = {item.session_id for item in evidence}
             for removal in self._removals_in(conn, kind=draft.kind):
                 old_support = {
@@ -218,7 +230,12 @@ class TraitStore:
             return self._traits_in(conn, trait_id=trait_id)[0]
 
     def add_support(
-        self, trait_id: str, evidence: list[TraitEvidenceInput], *, now: float
+        self,
+        trait_id: str,
+        evidence: list[TraitEvidenceInput],
+        *,
+        now: float,
+        summary_sources: Iterable[tuple[str, str]] = (),
     ) -> dict[str, Any]:
         """Append support and recompute confidence atomically.
 
@@ -228,6 +245,7 @@ class TraitStore:
         """
         accepted = self._accepted_support(evidence)
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, summary_sources)
             if self._owned_trait_in(conn, trait_id) is None:
                 raise ValueError("Trait not found")
             for item in accepted:
@@ -423,14 +441,14 @@ class TraitStore:
             rows = conn.execute(
                 """WITH recent AS (
                        SELECT session_id,turn_id,MAX(occurred_at) AS occurred_at
-                       FROM point_learning_records WHERE user_id=?
+                       FROM learning_record_index WHERE user_id=?
                        GROUP BY session_id,turn_id
                        ORDER BY occurred_at DESC,session_id,turn_id LIMIT ?
                    )
                    SELECT r.session_id,r.turn_id,r.occurred_at,r.kp_id,r.learner_said,
                           r.taught,r.answer_ref,p.state_json
                    FROM recent
-                   JOIN point_learning_records r USING(session_id,turn_id)
+                   JOIN learning_record_index r USING(session_id,turn_id)
                    LEFT JOIN mastery_paths p ON p.path_id=r.path_id
                    WHERE r.user_id=?
                    ORDER BY recent.occurred_at,r.session_id,r.turn_id,r.id""",
@@ -471,6 +489,7 @@ class TraitStore:
         now: float,
         clue: NonemptyText | None = None,
         narrowed_situation: NonemptyText | None = None,
+        summary_sources: Iterable[tuple[str, str]] = (),
     ) -> str:
         """Narrow, downgrade, or overturn a trait using new counterexample evidence."""
         if not evidence:
@@ -484,6 +503,7 @@ class TraitStore:
         ):
             raise ValueError("clue and narrowed_situation must be nonempty")
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, summary_sources)
             trait = self._owned_trait_in(conn, trait_id)
             if trait is None:
                 raise ValueError("Trait not found")
@@ -515,9 +535,17 @@ class TraitStore:
                 )
             return result
 
-    def confirm_alternative(self, trait_id: str, alternative_index: int, *, now: float) -> None:
+    def confirm_alternative(
+        self,
+        trait_id: str,
+        alternative_index: int,
+        *,
+        now: float,
+        summary_sources: Iterable[tuple[str, str]] = (),
+    ) -> None:
         """Remove a trait after one of its alternative explanations is confirmed."""
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, summary_sources)
             trait = self._owned_trait_in(conn, trait_id)
             if trait is None:
                 raise ValueError("Trait not found")
@@ -531,9 +559,23 @@ class TraitStore:
             (trait_id, self._user_id),
         ).fetchone()
 
+    def _ensure_sources_live_in(
+        self, conn: sqlite3.Connection, sources: Iterable[tuple[str, str]]
+    ) -> None:
+        """Fence cached model inputs under the same write lock as the resulting action."""
+        repository = TeachingRepository(conn)
+        if any(
+            repository.trait_source_revoked(self._user_id, session_id, turn_id)
+            for session_id, turn_id in sources
+        ):
+            raise ValueError("Learning trait source was revoked")
+
     def _insert_evidence(
         self, conn: sqlite3.Connection, trait_id: str, item: TraitEvidenceInput, *, excluded: int
     ) -> None:
+        self._ensure_sources_live_in(
+            conn, ((item.session_id, turn_id) for turn_id in item.turn_ids)
+        )
         cursor = conn.execute(
             """INSERT INTO learning_trait_evidence
                (trait_id,user_id,role,source,session_id,hint_level,paths_offered,same_problem,
