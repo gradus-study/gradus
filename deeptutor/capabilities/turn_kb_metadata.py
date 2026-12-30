@@ -1,7 +1,7 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 """Access-checked metadata of the knowledge bases one turn selected.
 
-The knowledge capabilities (Obsidian, subagent, MarginNote, IMA) read it from
+The knowledge capabilities (Obsidian, MarginNote, IMA) read it from
 synchronous hooks on the event loop, where access checks are refused, so the
 turn looks it up in a worker thread first and the answer is kept here. Only an
 answer is kept: a check that was too busy to decide yields nothing now (the

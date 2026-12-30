@@ -108,7 +108,7 @@ def current_kb_manager() -> KnowledgeBaseManager:
 
 @_delegate("deeptutor.multi_user.knowledge_access")
 def account_kb_manager() -> KnowledgeBaseManager:
-    """Keep account-owned subagents independent of the active content workspace."""
+    """The account library, even when the request is workspace-scoped."""
 
 
 @_delegate("deeptutor.multi_user.knowledge_access")

@@ -4,7 +4,7 @@
 Active whenever one of the turn's selected knowledge bases is a connected Tencent
 IMA library (resolved by :mod:`deeptutor.capabilities.ima.binding`).
 
-Unlike the Obsidian and subagent capabilities this is a *plain*
+Unlike the Obsidian capability this is a *plain*
 :class:`~deeptutor.capabilities.protocol.LoopExtension`, not a
 :class:`~deeptutor.capabilities.protocol.KnowledgeCapability`: it **adds** its
 tools to chat's normal surface instead of replacing it. That difference is not
