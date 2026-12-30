@@ -18,6 +18,7 @@ import {
   kbCanReindex,
   kbNeedsReindex,
   kbProvider,
+  kbProviderMissing,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
   type IndexVersion,
@@ -40,7 +41,7 @@ export default function KbIndexVersionsSection({
   const { t } = useTranslation();
   const [submitting, setSubmitting] = useState(false);
   const provider = kbProvider(kb);
-  const missingProvider = provider === null;
+  const missingProvider = kbProviderMissing(kb);
   const modelIndependentProvider = !providerUsesEmbeddingMetadata(provider);
   const versions = kb.statistics?.index_versions ?? [];
   const activeSig = modelIndependentProvider

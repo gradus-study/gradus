@@ -10,6 +10,7 @@ import {
   kbCanUploadDocuments,
   kbNeedsReindex,
   kbProvider,
+  kbProviderMissing,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
   uploadPolicyForProvider,
@@ -81,7 +82,7 @@ export default function KbDocumentsSection({
   const status = resolveKbStatus(kb);
   const isError = status === "error";
   const provider = kbProvider(kb);
-  const missingProvider = provider === null;
+  const missingProvider = kbProviderMissing(kb);
   const policyForProvider = uploadPolicyForProvider(uploadPolicy, provider);
   const isUploadingHere =
     (task?.kind === "upload" || task?.kind === "sync") && task.executing;

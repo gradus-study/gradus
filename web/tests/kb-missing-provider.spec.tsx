@@ -251,3 +251,36 @@ it("KnowledgeHome handles a malformed non-string rag_provider alongside a health
   );
   expect(screen.getByText("Library search")).toBeInTheDocument();
 });
+
+it("KnowledgeHome keeps the missing-engine error off libraries the server could not open", () => {
+  const unavailable: KnowledgeBase = {
+    id: "user:kb:gone",
+    name: "gone-kb",
+    status: "unavailable",
+    available: false,
+    statistics: {},
+  };
+  const failedToLoad: KnowledgeBase = {
+    id: "admin:kb:broken-assigned",
+    name: "broken-assigned",
+    status: "error",
+    statistics: {},
+  };
+  render(
+    <KnowledgeHome
+      kbs={[unavailable, failedToLoad]}
+      providers={[]}
+      onOpenKb={vi.fn()}
+      onOpenEngine={vi.fn()}
+      onOpenSource={vi.fn()}
+      onCreate={vi.fn()}
+      activeSection="knowledge-bases"
+      onSectionChange={vi.fn()}
+    />,
+  );
+
+  expect(screen.getByText("gone-kb")).toBeInTheDocument();
+  expect(screen.getByText("broken-assigned")).toBeInTheDocument();
+  expect(screen.queryByText("Missing retrieval engine")).not.toBeInTheDocument();
+  expect(screen.queryByText(/library_search/i)).not.toBeInTheDocument();
+});

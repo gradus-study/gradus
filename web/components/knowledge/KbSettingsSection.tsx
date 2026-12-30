@@ -22,6 +22,7 @@ import {
   isDefaultShareableKb,
   isMarginNoteKb,
   kbProvider,
+  kbProviderMissing,
   providerUsesEmbeddingMetadata,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
@@ -154,14 +155,14 @@ export default function KbSettingsSection({
 
         <dl className="grid gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 sm:grid-cols-2">
           <Field label={t("RAG provider")}>
-            {providerLabel ?? (
+            {providerLabel ?? (kbProviderMissing(kb) ? (
               <span
                 role="alert"
                 className="text-destructive-surface-foreground"
               >
                 {t("Missing retrieval engine")}
               </span>
-            )}
+            ) : "—")}
           </Field>
           {!modelIndependentProvider && (
             <Field label={t("Embedding")}>{embeddingLabel}</Field>

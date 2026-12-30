@@ -8,6 +8,7 @@ import {
   kbCanReindex,
   kbDetailSections,
   kbProvider,
+  kbProviderMissing,
   providerUsesEmbeddingMetadata,
   resolveKnowledgeIndexFailure,
   taskFailureMessage,
@@ -133,6 +134,21 @@ test("kbCanReindex supports recovery and changing a healthy KB's model", () => {
     kbProvider(kb({ metadata: { rag_provider: "ima" } })),
     "ima",
   );
+});
+
+test("a missing engine is an error only on a library the server opened", () => {
+  assert.equal(kbProviderMissing(kb({ status: "ready", statistics: {} })), true);
+  assert.equal(
+    kbProviderMissing(
+      kb({ status: "ready", statistics: { rag_provider: "library_search" } }),
+    ),
+    false,
+  );
+  assert.equal(
+    kbProviderMissing(kb({ status: "unavailable", available: false, statistics: {} })),
+    false,
+  );
+  assert.equal(kbProviderMissing(kb({ status: "error", statistics: {} })), false);
 });
 
 test("resolveKnowledgeIndexFailure keeps the backend code, message and retry flag", () => {

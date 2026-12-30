@@ -339,6 +339,16 @@ export const kbDocCount = (kb: KnowledgeBase): number | null => {
 export const resolveKbStatus = (kb: KnowledgeBase): string =>
   kb.status ?? kb.statistics?.status ?? "unknown";
 
+/**
+ * A loaded KB that came back without its retrieval engine. Libraries the
+ * server could not open (unavailable, or failed to load) carry no statistics
+ * at all; their status already says what is wrong.
+ */
+export const kbProviderMissing = (kb: KnowledgeBase): boolean =>
+  kbProvider(kb) === null &&
+  kb.available !== false &&
+  !["unavailable", "error"].includes(resolveKbStatus(kb));
+
 export const resolveKnowledgeIndexFailure = (
   kb: KnowledgeBase,
 ): KnowledgeIndexFailure | null => {

@@ -30,6 +30,7 @@ import {
   formatKnowledgeTimestamp,
   isMarginNoteKb,
   kbProvider,
+  kbProviderMissing,
   kbDetailSections,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
@@ -242,14 +243,14 @@ export default function KnowledgeBaseDetail({
                 />
               </div>
               <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">
-                {providerLabel ?? (
+                {providerLabel ?? (kbProviderMissing(kb) ? (
                   <span
                     role="alert"
                     className="text-destructive-surface-foreground"
                   >
                     {t("Missing retrieval engine")}
                   </span>
-                )}
+                ) : "—")}
                 {!modelIndependentProvider ? ` · ${embeddingLabel}` : ""} ·{" "}
                 {t("Updated")} {updatedLabel}
                 {lastIndexedLabel

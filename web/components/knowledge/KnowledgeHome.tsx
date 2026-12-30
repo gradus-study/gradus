@@ -24,6 +24,7 @@ import {
   kbHasLiveProgress,
   kbNeedsReindex,
   kbProvider,
+  kbProviderMissing,
   providerConnectionStatus,
   resolveKbStatus,
   type ProviderConnectionStatus,
@@ -400,14 +401,14 @@ export default function KnowledgeHome({
                               <span className="rounded-full border border-[var(--border)] px-1.5 py-0.5">
                                 {providerName(provider)}
                               </span>
-                            ) : (
+                            ) : kbProviderMissing(kb) ? (
                               <span
                                 role="alert"
                                 className="rounded-full border border-destructive/40 bg-destructive-surface px-1.5 py-0.5 text-destructive-surface-foreground"
                               >
                                 {t("Missing retrieval engine")}
                               </span>
-                            )}
+                            ) : null}
                             {docs !== null && (
                               <span>
                                 {docs} {t("docs")}
