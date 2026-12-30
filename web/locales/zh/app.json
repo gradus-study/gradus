@@ -3182,7 +3182,6 @@
   "MCP services": "MCP 服务",
   "Account resource library. Manage resources here and assign them to workspaces in Settings.": "账户资源库：在此管理资源，在设置中将资源分配给 工作区。",
   "Skill library": "技能库",
-  "Shared skills can be assigned to multiple workspaces.": "共享技能可分配给多个 工作区 使用。",
   "Used by workspaces: {{names}}": "以下 工作区 正在使用：{{names}}",
   "account": "账户共享",
   "workspace": "专属技能",

@@ -10,7 +10,6 @@
   "Knowledge bases": "Knowledge bases",
   "Account resource library. Manage resources here and assign them to workspaces in Settings.": "Account resource library. Manage resources here and assign them to workspaces in Settings.",
   "Skill library": "Skill library",
-  "Shared skills can be assigned to multiple workspaces.": "Shared skills can be assigned to multiple workspaces.",
   "Used by workspaces: {{names}}": "Used by workspaces: {{names}}",
   "account": "account",
   "workspace": "workspace",

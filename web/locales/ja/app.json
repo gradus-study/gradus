@@ -3135,7 +3135,6 @@
   "MCP services": "MCPサービス",
   "Account resource library. Manage resources here and assign them to workspaces in Settings.": "アカウントのリソースライブラリです。ここでリソースを管理し、設定でワークスペースに割り当てます。",
   "Skill library": "スキルライブラリ",
-  "Shared skills can be assigned to multiple workspaces.": "共有スキルは複数のワークスペースに割り当てられます。",
   "Used by workspaces: {{names}}": "使用中のワークスペース：{{names}}",
   "account": "アカウント",
   "workspace": "ワークスペース",
