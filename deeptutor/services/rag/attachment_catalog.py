@@ -302,9 +302,20 @@ def resolve_attachment_original(
         return path if path.is_file() and not path.is_symlink() else None
 
 
+def require_conversation_library(db: sqlite3.Connection, label: str) -> None:
+    """Reject service deletion unless this account catalog owns a conversation label."""
+    row = db.execute(
+        "SELECT 1 FROM libraries WHERE library_id=? AND owner_id=? AND workspace_id=? "
+        "AND session_id IS NOT NULL AND session_id!=''",
+        (label, current_principal().user_id, current_workspace_id()),
+    ).fetchone()
+    if row is None:
+        raise ValueError("not a conversation attachment library")
+
+
 def delete_conversation_library(session_id: str) -> None:
     """Delete remote labels before originals and rows; failures leave a retryable catalog."""
-    from deeptutor.services.rag.library_search_client import LibrarySearchServiceError, from_env
+    from deeptutor.services.rag.library_search_client import from_env
 
     owner, workspace = current_principal().user_id, current_workspace_id()
     with catalog() as db:
@@ -313,20 +324,15 @@ def delete_conversation_library(session_id: str) -> None:
             (owner, session_id, workspace),
         ).fetchall()
         for (label,) in labels:
-            try:
-                _run_async(
-                    lambda: from_env().remove_document(
-                        {
-                            "schema_version": "lib.remove_document.v1",
-                            "library_id": label,
-                            "document_key": None,
-                        }
-                    )
+            require_conversation_library(db, label)
+            _run_async(
+                lambda: from_env().delete_library(
+                    {
+                        "schema_version": "lib.delete_library.v1",
+                        "library_id": label,
+                    }
                 )
-            except LibrarySearchServiceError as exc:
-                # Short attachments never create a service label.
-                if not str(exc).startswith("remove_document_http_404_library_not_found"):
-                    raise
+            )
             for row in db.execute(
                 "SELECT original_path FROM documents WHERE library_id=? AND saved_reference IS NULL",
                 (label,),

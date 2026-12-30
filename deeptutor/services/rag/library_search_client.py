@@ -147,6 +147,9 @@ class LibrarySearchClient:
     async def move_document(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("move_document", payload)
 
+    async def delete_library(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post("delete_library", payload)
+
     async def read(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("read", payload)
 

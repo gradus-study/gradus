@@ -162,7 +162,7 @@ async def search(client, label="shared"):
 
 async def delete_library(client, label):
     return await client.post(
-        "/internal/lib/libraries/delete",
+        "/internal/lib/delete_library",
         json={"schema_version": "lib.delete_library.v1", "library_id": label},
     )
 

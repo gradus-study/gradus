@@ -124,6 +124,7 @@ async def test_search_rejects_service_503() -> None:
     [
         ("add_document", "request.basic", "response.queued"),
         ("remove_document", "request.library", "response.removed"),
+        ("delete_library", "request.library", "response.deleted"),
     ],
 )
 async def test_document_writes_validate_requests_and_responses(

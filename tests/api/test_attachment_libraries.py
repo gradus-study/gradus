@@ -14,7 +14,7 @@ from deeptutor.access.knowledge import account_kb_manager
 from deeptutor.api.routers import attachments, file_preview, uploads
 from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.services.rag import owned_document, resolve_attachment_original, unsent_uploads
-from deeptutor.services.rag.attachment_catalog import catalog
+from deeptutor.services.rag.attachment_catalog import catalog, require_conversation_library
 from deeptutor.services.rag.library_search_client import from_env
 from tests._support.chat import RecordingTutor
 from tests._support.libraries import create_library
@@ -39,13 +39,24 @@ def students(make_user):
 
     make_user("owner")
     make_user("stranger")
-    save_grant("owner", {"models": {"llm": [{
-        "profile_id": DEFAULT_MODEL["profile_id"], "model_ids": [DEFAULT_MODEL["model_id"]],
-    }]}})
+    save_grant(
+        "owner",
+        {
+            "models": {
+                "llm": [
+                    {
+                        "profile_id": DEFAULT_MODEL["profile_id"],
+                        "model_ids": [DEFAULT_MODEL["model_id"]],
+                    }
+                ]
+            }
+        },
+    )
 
 
 async def send(api, open_chat):
     from deeptutor.services.session import get_session_store
+
     builder = PDFBuilder()
     builder.add_page().text((72, 72), "A synthetic lantern lights the synthetic harbor.")
     data = builder.to_bytes()
@@ -66,24 +77,46 @@ async def send(api, open_chat):
 
 async def index(row):
     document_id = row["document_id"]
-    await from_env().add_document({
-        "schema_version": "lib.add_document.v1",
-        "library_id": row["library_id"], "document_key": document_id, "vector_enabled": False,
-        "passages": [{
-            "chunk_id": document_id + "-page", "text": "Synthetic lantern harbor.",
-            "search_view": "Synthetic lantern harbor.", "page_index": 0,
-            "source_digest": row["sha256"], "file_name": row["filename"], "ordinal": 0,
-            "page": 1, "page_label": "1", "locator_kind": "page", "block_ids": [],
-            "page_source": None, "alignment_score": None, "alignment_method": None,
-            "reference_text": "", "section": None, "metadata": {},
-        }],
-    })
+    await from_env().add_document(
+        {
+            "schema_version": "lib.add_document.v1",
+            "library_id": row["library_id"],
+            "document_key": document_id,
+            "vector_enabled": False,
+            "passages": [
+                {
+                    "chunk_id": document_id + "-page",
+                    "text": "Synthetic lantern harbor.",
+                    "search_view": "Synthetic lantern harbor.",
+                    "page_index": 0,
+                    "source_digest": row["sha256"],
+                    "file_name": row["filename"],
+                    "ordinal": 0,
+                    "page": 1,
+                    "page_label": "1",
+                    "locator_kind": "page",
+                    "block_ids": [],
+                    "page_source": None,
+                    "alignment_score": None,
+                    "alignment_method": None,
+                    "reference_text": "",
+                    "section": None,
+                    "metadata": {},
+                }
+            ],
+        }
+    )
 
 
 async def inventory(label):
-    response = await from_env().read({
-        "schema_version": "lib.read.v1", "kind": "documents", "library_id": label, "limit": 500,
-    })
+    response = await from_env().read(
+        {
+            "schema_version": "lib.read.v1",
+            "kind": "documents",
+            "library_id": label,
+            "limit": 500,
+        }
+    )
     return response["documents"]
 
 
@@ -95,15 +128,19 @@ def target():
 
 
 async def test_saved_original_is_moved_and_survives_conversation_deletion(
-    api, open_chat, students, library_search,
+    api,
+    open_chat,
+    students,
+    library_search,
 ):
     with account_context("owner"):
         chat, turn, row, original, url, data = await send(api, open_chat)
         await index(row)
         folder, label = target()
         before = original.stat()
-        response = await api.post(url.rsplit("/", 1)[0] + "/save",
-                                  json={"target_kb": "account:kb:my-materials"})
+        response = await api.post(
+            url.rsplit("/", 1)[0] + "/save", json={"target_kb": "account:kb:my-materials"}
+        )
         assert response.status_code == 200, response.text
         moved = resolve_attachment_original(turn.session_id, row["document_id"], "notes.pdf")
         assert moved.is_relative_to(folder / "raw")
@@ -118,15 +155,20 @@ async def test_saved_original_is_moved_and_survives_conversation_deletion(
         assert moved.read_bytes() == data
         with catalog() as db:
             assert db.execute("SELECT * FROM libraries").fetchall() == []
-        status = await from_env().status({"schema_version": "lib.status.v1", "library_ids": []})
-        assert row["library_id"] in [it["library_id"] for it in status["libraries"]]
-        assert await inventory(row["library_id"]) == []
-        assert (await api.get(url.rsplit("/", 1)[0] + "/pages/1",
-                              params={"filename": "notes.pdf"})).content[:2] == b"\xff\xd8"
+        status = await from_env().status({"schema_version": "lib.status.v2", "library_ids": []})
+        assert row["library_id"] not in [it["library_id"] for it in status["libraries"]]
+        assert label in [it["library_id"] for it in status["libraries"]]
+        assert [item["document_key"] for item in await inventory(label)] == [row["document_id"]]
+        assert (
+            await api.get(url.rsplit("/", 1)[0] + "/pages/1", params={"filename": "notes.pdf"})
+        ).content[:2] == b"\xff\xd8"
 
 
 async def test_foreign_original_preview_and_save_are_indistinguishable_from_missing(
-    api, open_chat, students, library_search,
+    api,
+    open_chat,
+    students,
+    library_search,
 ):
     with account_context("owner"):
         _, _, row, _, url, data = await send(api, open_chat)
@@ -151,11 +193,15 @@ async def test_foreign_original_preview_and_save_are_indistinguishable_from_miss
 
 
 @pytest.mark.parametrize("offset,deleted", [(-0.001, False), (0, True), (0.001, True)])
-async def test_unsent_expiry_boundary_uses_the_upload_clock(api, students, monkeypatch, offset, deleted):
+async def test_unsent_expiry_boundary_uses_the_upload_clock(
+    api, students, monkeypatch, offset, deleted
+):
     clock = SimpleNamespace(now=1_700_000_000.0)
     monkeypatch.setattr(unsent_uploads, "time", SimpleNamespace(time=lambda: clock.now))
     with account_context("owner"):
-        response = await api.post("/files/uploads", params={"filename": "draft.txt"}, content=b"draft")
+        response = await api.post(
+            "/files/uploads", params={"filename": "draft.txt"}, content=b"draft"
+        )
         upload = response.json()
         clock.now = upload["expires_at"] + offset
         assert unsent_uploads.UnsentUploads.of_account().sweep() == int(deleted)
@@ -165,18 +211,30 @@ async def test_unsent_expiry_boundary_uses_the_upload_clock(api, students, monke
 
 
 async def test_sending_releases_the_account_upload_quota(
-    api, open_chat, students, library_search, monkeypatch,
+    api,
+    open_chat,
+    students,
+    library_search,
+    monkeypatch,
 ):
     monkeypatch.setattr(unsent_uploads, "MAX_UNSENT_FILES", 1)
     with account_context("owner"):
         await send(api, open_chat)
-        response = await api.post("/files/uploads", params={"filename": "next.txt"}, content=b"next")
+        response = await api.post(
+            "/files/uploads", params={"filename": "next.txt"}, content=b"next"
+        )
         assert response.status_code == 201, response.text
-        assert (await api.get(f"/files/uploads/{response.json()['upload_id']}/content")).content == b"next"
+        assert (
+            await api.get(f"/files/uploads/{response.json()['upload_id']}/content")
+        ).content == b"next"
 
 
 async def test_service_move_rejection_leaves_source_complete_and_target_empty(
-    api, open_chat, students, library_search, monkeypatch,
+    api,
+    open_chat,
+    students,
+    library_search,
+    monkeypatch,
 ):
     with account_context("owner"):
         _, turn, row, original, url, data = await send(api, open_chat)
@@ -192,20 +250,27 @@ async def test_service_move_rejection_leaves_source_complete_and_target_empty(
 
         with monkeypatch.context() as network:
             network.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse_move)
-            response = await api.post(url.rsplit("/", 1)[0] + "/save",
-                                      json={"target_kb": "account:kb:my-materials"})
+            response = await api.post(
+                url.rsplit("/", 1)[0] + "/save", json={"target_kb": "account:kb:my-materials"}
+            )
             assert response.status_code == 503, response.text
         assert original.read_bytes() == data
-        assert resolve_attachment_original(turn.session_id, row["document_id"], "notes.pdf") == original
+        assert (
+            resolve_attachment_original(turn.session_id, row["document_id"], "notes.pdf")
+            == original
+        )
         assert list((folder / "raw").rglob("*.pdf")) == []
         assert document_registry(folder / "metadata.json") == {}
         assert [it["document_key"] for it in await inventory(actual)] == [row["document_id"]]
-        status = await from_env().status({"schema_version": "lib.status.v1", "library_ids": []})
+        status = await from_env().status({"schema_version": "lib.status.v2", "library_ids": []})
         assert label not in [it["library_id"] for it in status["libraries"]]
 
 
 async def test_deleting_conversation_removes_backend_and_service_library(
-    api, open_chat, students, library_search,
+    api,
+    open_chat,
+    students,
+    library_search,
 ):
     with account_context("owner"):
         chat, turn, row, original, url, _ = await send(api, open_chat)
@@ -216,13 +281,60 @@ async def test_deleting_conversation_removes_backend_and_service_library(
         with catalog() as db:
             assert db.execute("SELECT * FROM libraries").fetchall() == []
             assert db.execute("SELECT * FROM documents").fetchall() == []
-        status = await from_env().status({"schema_version": "lib.status.v1", "library_ids": []})
-        assert row["library_id"] in [it["library_id"] for it in status["libraries"]]
-        assert await inventory(row["library_id"]) == []
+        status = await from_env().status({"schema_version": "lib.status.v2", "library_ids": []})
+        assert row["library_id"] not in [it["library_id"] for it in status["libraries"]]
+
+
+async def test_delete_guard_rejects_my_materials_library_and_leaves_it_in_service(
+    students,
+    library_search,
+):
+    from deeptutor.access.account import account_context
+
+    with account_context("owner"):
+        _, label = target()
+        await from_env().add_document(
+            {
+                "schema_version": "lib.add_document.v1",
+                "library_id": label,
+                "document_key": "saved-synthetic",
+                "vector_enabled": False,
+                "passages": [
+                    {
+                        "chunk_id": "saved-synthetic-page",
+                        "text": "Saved synthetic material.",
+                        "search_view": "Saved synthetic material.",
+                        "page_index": 0,
+                        "source_digest": "synthetic",
+                        "file_name": "saved.txt",
+                        "ordinal": 0,
+                        "page": 1,
+                        "page_label": "1",
+                        "locator_kind": "page",
+                        "block_ids": [],
+                        "page_source": None,
+                        "alignment_score": None,
+                        "alignment_method": None,
+                        "reference_text": "",
+                        "section": None,
+                        "metadata": {},
+                    }
+                ],
+            }
+        )
+        with catalog() as db:
+            with pytest.raises(ValueError, match="not a conversation attachment library"):
+                require_conversation_library(db, label)
+        assert [item["document_key"] for item in await inventory(label)] == ["saved-synthetic"]
+        status = await from_env().status({"schema_version": "lib.status.v2", "library_ids": []})
+        assert label in [it["library_id"] for it in status["libraries"]]
 
 
 async def test_failed_backend_rename_compensates_the_service_move(
-    api, open_chat, students, library_search,
+    api,
+    open_chat,
+    students,
+    library_search,
 ):
     with account_context("owner"):
         _, turn, row, original, url, data = await send(api, open_chat)
@@ -230,21 +342,29 @@ async def test_failed_backend_rename_compensates_the_service_move(
         folder, label = target()
         # A real filesystem conflict rejects the rename after the service accepted the move.
         (folder / "raw" / "conversation").write_bytes(b"synthetic path conflict")
-        response = await api.post(url.rsplit("/", 1)[0] + "/save",
-                                  json={"target_kb": "account:kb:my-materials"})
+        response = await api.post(
+            url.rsplit("/", 1)[0] + "/save", json={"target_kb": "account:kb:my-materials"}
+        )
         assert response.status_code == 500, response.text
         assert original.read_bytes() == data
         assert (await api.get(url)).content == data
-        assert [it["document_key"] for it in await inventory(row["library_id"])] == [row["document_id"]]
+        assert [it["document_key"] for it in await inventory(row["library_id"])] == [
+            row["document_id"]
+        ]
         assert await inventory(label) == []
         assert document_registry(folder / "metadata.json") == {}
-        assert owned_document(turn.session_id, row["document_id"])["library_id"] == row["library_id"]
+        assert (
+            owned_document(turn.session_id, row["document_id"])["library_id"] == row["library_id"]
+        )
         with catalog() as db:
             assert db.execute("SELECT * FROM move_intents").fetchall() == []
 
 
 async def test_reopening_catalog_recovers_an_interrupted_remote_and_raw_move(
-    api, open_chat, students, library_search,
+    api,
+    open_chat,
+    students,
+    library_search,
 ):
     import asyncio
 
@@ -259,12 +379,25 @@ async def test_reopening_catalog_recovers_an_interrupted_remote_and_raw_move(
         before = json.loads(metadata_path.read_text())
         destination = folder / "raw" / "recovered.pdf"
         with catalog() as db:
-            begin_move(db, row["document_id"], row["library_id"], label, original, destination,
-                       metadata_path, before, True)
-        await from_env().move_document({
-            "schema_version": "lib.move_document.v1", "document_key": row["document_id"],
-            "source_library_id": row["library_id"], "target_library_id": label,
-        })
+            begin_move(
+                db,
+                row["document_id"],
+                row["library_id"],
+                label,
+                original,
+                destination,
+                metadata_path,
+                before,
+                True,
+            )
+        await from_env().move_document(
+            {
+                "schema_version": "lib.move_document.v1",
+                "document_key": row["document_id"],
+                "source_library_id": row["library_id"],
+                "target_library_id": label,
+            }
+        )
         original.rename(destination)
         register_library_document(metadata_path, "recovered.pdf", document_id=row["document_id"])
         await asyncio.to_thread(recover_attachment_moves)
@@ -272,6 +405,8 @@ async def test_reopening_catalog_recovers_an_interrupted_remote_and_raw_move(
         assert not destination.exists()
         assert (await api.get(url)).content == data
         assert json.loads(metadata_path.read_text()) == before
-        assert [it["document_key"] for it in await inventory(row["library_id"])] == [row["document_id"]]
+        assert [it["document_key"] for it in await inventory(row["library_id"])] == [
+            row["document_id"]
+        ]
         assert await inventory(label) == []
         assert owned_document(turn.session_id, row["document_id"])["saved_reference"] is None

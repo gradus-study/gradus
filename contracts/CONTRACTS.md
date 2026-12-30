@@ -104,7 +104,7 @@
 | `/internal/lib/rerank` | `lib.rerank.v1` | 只精排后端给出的候选段；不执行召回 |
 | `/internal/lib/documents/add` | `lib.add_document.v1` | 原子替换文档的全文段落和图表定位；提交后新段向量异步补算 |
 | `/internal/lib/documents/remove` | `lib.remove_document.v1` | 删除一份资料；`document_key` 为空时原子删除带该标签的全部资料、段落和向量，空标签保留 |
-| `/internal/lib/libraries/delete` | `lib.delete_library.v1` | 删除整个库标签及其资料、段落、向量、图表定位和服务存储；可重复调用 |
+| `/internal/lib/delete_library` | `lib.delete_library.v1` | 删除整个库标签及其资料、段落、向量、图表定位和服务存储；可重复调用 |
 | `/internal/lib/documents/move` | `lib.move_document.v1` | 把资料及段、向量和资料级设置移到目标库标签；编号不变；两库量化参数不同时丢弃编码、向量待补 |
 | `/internal/lib/rebuild` | `lib.rebuild.v1` | 接受管理员发起的整库向量重建；检索在重建时继续使用现有可用向量 |
 | `/internal/lib/status` | `lib.status.v2` | 接口版本、载入状态；每库向量状态、原因、更新时间、截断比例，以及全文索引可用性、发布版本、表结构版本、书的数量 |

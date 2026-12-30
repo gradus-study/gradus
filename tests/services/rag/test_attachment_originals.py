@@ -466,7 +466,7 @@ async def test_failed_service_deletion_keeps_the_original_until_a_retry(world, m
 
     with monkeypatch.context() as patch:
         patch.setattr(httpx.AsyncClient, "post", disconnected)
-        with pytest.raises(LibrarySearchServiceError, match="remove_document_unavailable"):
+        with pytest.raises(LibrarySearchServiceError, match="delete_library_unavailable"):
             await world.store.delete_session("s")
     assert world.store.resolve_path(**ORIGINAL).read_bytes() == content
     assert world.store.session_references(after="", limit=10) == ("s",)
