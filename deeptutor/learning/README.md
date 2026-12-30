@@ -35,9 +35,25 @@ workspace 或原文。`TurnRecordRepository(connection).replace(...)` 必须在�
 或来源对话编号；编号类型固定为 `m=mastery`、`t=trait`、`c=conversation`，
 自述 `s` 只在摘要展示，不登记也不提供单独详情。
 `lookup(..., now=...)` 对未发、跨学生、跨对话、跨轮及到期编号都返回
-`None`；`purge_expired(now=...)` 在调用方事务中清理所有到期指针。时间使用 Unix 秒数，
+`None`；`purge_expired(now=...)` 在调用方事务中清理所有到期指针，`replace` 在验证输入后
+调用它，随下一次登记清理。时间使用 Unix 秒数，
 到期时刻本身已不可读。仓储不负责开关、grant 或来源授权；调用方只能在总开关打开时
 登记最终发出的条目，读取详情时仍须重查来源和删除状态。
+
+`POST /internal/tm/learning/record` 使用既有 Bearer 和签名 grant，正文遵循
+`dt.learner_record_detail.v1`。领域入口为
+`LearningService.read_learner_record_detail(session_id=..., turn_id=..., ref=..., page=1)`；
+调用方先安装学生作用域，读取器再核对当前会话、轮次及 `lookup` 返回的本轮有效指针。
+未发、到期、外人、不存在或已删除的对象均为 `not_found`；总开关关闭时不读会话、
+编号表或来源。未配置桥接凭据时不挂载路由。
+
+掌握度点开时重查路径归属、知识点及条件版本；特点重查归属和支持来源。
+会话存活状态只经不静默降级的 `get_session_summaries` 读取，异常或缺少删除状态时
+拒绝整个详情请求。依据原话必须仍在当前存活分支上；已删轮次或编辑掉的原话不从学务
+缓存补回。依据的 `conversation_ref` 只使用本轮已发的 `c` 编号，没有对应编号时不输出
+该段引文，也不新增授权。对话按当前分支的学生消息计轮，每页 20 轮，仅 `c` 可翻页；
+讲解摘要只取已有的 `point_learning_records.taught`，缺失时明确标为未记录，不调模型。
+详情读取不写库，不负责后续删除钩子，也不修改已定掌握档位。
 
 作答记录的 `created_at` 是记录构造时间，`occurred_at` 是作答发生时间，两者都是 Unix 秒数（`float`）。未传 `occurred_at` 的调用和缺少这个字段的旧记录取 `created_at`。会话库按 `occurred_at` 排序作答；恢复保留状态时也使用这个发生时间，不使用恢复时的时间。
 

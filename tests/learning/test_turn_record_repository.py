@@ -42,6 +42,19 @@ def lookup(database, ref="m1", *, owner=OWNER, now=101.0):
         return TurnRecordRepository(conn).lookup(**owner, ref=ref, now=now)
 
 
+def test_registration_cleans_expired_pointers_in_its_existing_transaction(database):
+    register(database)
+    other = {**OWNER, "user_id": "student-b"}
+    with database.transaction() as conn:
+        TurnRecordRepository(conn).replace(
+            **other, entries=[TRAIT], now=200.0, expires_at=300.0
+        )
+    assert lookup(database) is None
+    assert lookup(database, "t1", owner=other, now=200.0) == TRAIT
+    with database.connect(read_only=True) as conn:
+        assert conn.execute("SELECT count(*) FROM turn_record_refs").fetchone()[0] == 1
+
+
 def test_all_pointer_types_survive_reopening_without_workspace_or_source_text(database):
     register(database)
     reopened = LearningDatabase(database.db_path.parent)

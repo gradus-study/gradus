@@ -52,16 +52,16 @@ class TurnRecordRef(BaseModel):
         return self
 
 
-def _finite_time(value: float) -> None:
-    if not math.isfinite(value):
-        raise ValueError("time must be finite")
-
-
 class TurnRecordRepository:
     """Borrow a connection; callers own transactions and source authorization."""
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    @staticmethod
+    def _finite_time(value: float) -> None:
+        if not math.isfinite(value):
+            raise ValueError("time must be finite")
 
     def replace(
         self,
@@ -83,13 +83,14 @@ class TurnRecordRepository:
         self._require_transaction()
         if not all(value.strip() for value in (user_id, session_id, turn_id)):
             raise ValueError("turn identity must be nonempty")
-        _finite_time(now)
-        _finite_time(expires_at)
+        self._finite_time(now)
+        self._finite_time(expires_at)
         if expires_at <= now:
             raise ValueError("expiry must be later than now")
         final = [TurnRecordRef.model_validate(entry) for entry in entries]
         if len({entry.ref for entry in final}) != len(final):
             raise ValueError("record refs must be unique within the turn")
+        self.purge_expired(now=now)
         self._connection.execute(
             "DELETE FROM turn_record_refs WHERE user_id=? AND session_id=? AND turn_id=?",
             (user_id, session_id, turn_id),
@@ -126,7 +127,7 @@ class TurnRecordRepository:
         This is not source retrieval: the detail reader must recheck ownership,
         source existence, deletion and the current conditions version.
         """
-        _finite_time(now)
+        self._finite_time(now)
         row = self._connection.execute(
             """SELECT ref,kind,path_id,kp_id,conditions_version,condition_id,trait_id,
                       source_session_id
@@ -136,10 +137,24 @@ class TurnRecordRepository:
         ).fetchone()
         return None if row is None else TurnRecordRef.model_validate(dict(row))
 
+    def issued(
+        self, *, user_id: str, session_id: str, turn_id: str, now: float
+    ) -> list[TurnRecordRef]:
+        """Read the live whitelist, including conversation links for evidence."""
+        self._finite_time(now)
+        rows = self._connection.execute(
+            """SELECT ref,kind,path_id,kp_id,conditions_version,condition_id,trait_id,
+                      source_session_id FROM turn_record_refs
+               WHERE user_id=? AND session_id=? AND turn_id=? AND expires_at>?
+               ORDER BY ref""",
+            (user_id, session_id, turn_id, now),
+        )
+        return [TurnRecordRef.model_validate(dict(row)) for row in rows]
+
     def purge_expired(self, *, now: float) -> int:
         """Delete all expired pointers in the caller's transaction; return count."""
         self._require_transaction()
-        _finite_time(now)
+        self._finite_time(now)
         return self._connection.execute(
             "DELETE FROM turn_record_refs WHERE expires_at<=?", (now,)
         ).rowcount

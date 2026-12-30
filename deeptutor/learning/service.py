@@ -461,6 +461,40 @@ class LearningService:
         )
         return cls(store)
 
+    @staticmethod
+    def learner_record_enabled() -> bool:
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        return ObjectiveConditions.enabled()
+
+    async def read_learner_record_detail(
+        self, *, session_id: str, turn_id: str, ref: str, page: int = 1, now: float | None = None
+    ) -> dict[str, Any] | None:
+        """Read an issued pointer and reauthorize its live sources; never call a model."""
+        from deeptutor.learning.learner_record_detail import LearnerRecordDetailReader
+
+        return await LearnerRecordDetailReader(self).read(
+            session_id=session_id,
+            turn_id=turn_id,
+            ref=ref,
+            page=page,
+            now=time.time() if now is None else now,
+        )
+
+    def resolve_record_detail_ref(self, session_id: str, turn_id: str, ref: str, *, now: float):
+        return self._store._application.resolve_record_detail_ref(session_id, turn_id, ref, now=now)
+
+    def record_detail_point(self, path_id: str, kp_id: str):
+        return self._store._application.record_detail_point(path_id, kp_id)
+
+    def conversation_record_summaries(self, session_id: str) -> dict[str, str]:
+        return self._store._application.conversation_record_summaries(session_id)
+
+    def record_detail_trait(self, trait_id: str):
+        from deeptutor.learning.trait_store import TraitStore
+
+        return TraitStore(self._store._db, scope=self._store.scope).read(trait_id)
+
     def all_courses(self) -> list[Course]:
         """Every course of the student, archived ones included."""
         return self._store._application.list_courses(status="")

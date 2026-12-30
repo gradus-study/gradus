@@ -35,6 +35,22 @@ class TeachingRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
+    def conversation_summaries(
+        self, session_id: str, *, user_id: str, workspace_id: str
+    ) -> dict[str, str]:
+        """Return existing teaching summaries, never regenerate from tutor text."""
+        result: dict[str, list[str]] = {}
+        for row in self._connection.execute(
+            """SELECT turn_id,taught FROM point_learning_records
+               WHERE user_id=? AND workspace_id=? AND session_id=?
+                 AND entry_type='teaching_turn' ORDER BY occurred_at,id""",
+            (user_id, workspace_id, session_id),
+        ):
+            values = result.setdefault(row["turn_id"], [])
+            if row["taught"] not in values:
+                values.append(row["taught"])
+        return {key: "；".join(values)[:1000] for key, values in result.items()}
+
     def point_records(self, path_id: str, user_id: str, workspace_id: str) -> list[dict[str, Any]]:
         records = [
             dict(r)

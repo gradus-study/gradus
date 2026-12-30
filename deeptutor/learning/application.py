@@ -4218,6 +4218,49 @@ class LearningApplication(
     ) -> list[str]:
         return self._abandon(session_id, turn_ids, deleting=deleting)
 
+    def resolve_record_detail_ref(self, session_id: str, turn_id: str, ref: str, *, now: float):
+        """Authorize the requested ref first, then read already-issued evidence links."""
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        with self._point_read() as conn:
+            repository = TurnRecordRepository(conn)
+            pointer = repository.lookup(
+                user_id=self.scope.user_id,
+                session_id=session_id,
+                turn_id=turn_id,
+                ref=ref,
+                now=now,
+            )
+            if pointer is None:
+                return None, []
+            return pointer, repository.issued(
+                user_id=self.scope.user_id, session_id=session_id, turn_id=turn_id, now=now
+            )
+
+    def record_detail_point(self, path_id: str, kp_id: str):
+        """Recheck path ownership and return the current condition definition, if live."""
+        with self._read() as conn:
+            progress = PathRepository(conn).owned_record_path(
+                path_id, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id
+            )
+            if progress is None:
+                return None
+            return next(
+                (
+                    point
+                    for module in progress.modules
+                    for point in module.knowledge_points
+                    if point.id == kp_id
+                ),
+                None,
+            )
+
+    def conversation_record_summaries(self, session_id: str) -> dict[str, str]:
+        with self._read() as conn:
+            return TeachingRepository(conn).conversation_summaries(
+                session_id, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id
+            )
+
     def session_map(self) -> tuple[list[dict[str, Any]], dict[str, str]]:
         with self._read() as conn:
             return CourseRepository(conn).session_map()

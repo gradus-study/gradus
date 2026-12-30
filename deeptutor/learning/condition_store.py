@@ -407,13 +407,13 @@ class ConditionRecordStore:
         """
         evidence = self.records(knowledge_point_id, conditions_version)
         summary = self.evidence_summary(knowledge_point_id, conditions_version)
-        latest = self._latest_by_condition(evidence)
+        attainments = self.condition_attainments(evidence)
         definitions = self._condition_definitions(conditions, evidence)
         return [
             ConditionView(
                 condition_number=number,
                 condition_text=text,
-                attainment=self._attainment(latest.get(number)),
+                attainment=attainments.get(number, "no_evidence"),
                 evidence_count=summary.get(number, {}).get("count", 0),
                 last_date=max(summary[number]["dates"], default=None)
                 if number in summary
@@ -421,6 +421,14 @@ class ConditionRecordStore:
             )
             for number, text in definitions
         ]
+
+    @classmethod
+    def condition_attainments(cls, records: Iterable[ConditionRecord]) -> dict[str, str]:
+        """Project already-authorized surviving evidence using the shared precedence rules."""
+        return {
+            number: cls._attainment(record)
+            for number, record in cls._latest_by_condition(records).items()
+        }
 
     def read_mastery(
         self,

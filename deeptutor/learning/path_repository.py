@@ -72,6 +72,16 @@ class PathRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
+    def owned_record_path(self, path_id: str, *, user_id: str, workspace_id: str):
+        """Load a detail source only when its course or hidden path belongs to the caller."""
+        owned = self._connection.execute(
+            """SELECT 1 FROM tm_courses WHERE path_id=? AND user_id=?
+               UNION ALL SELECT 1 FROM mastery_off_course_paths
+               WHERE path_id=? AND user_id=? AND workspace_id=?""",
+            (path_id, user_id, path_id, user_id, workspace_id),
+        ).fetchone()
+        return self.load(path_id, project=False) if owned is not None else None
+
     def ensure_off_course(self, *, user_id: str, workspace_id: str, now: float) -> str:
         """Return the owner's hidden path inside the caller's write transaction."""
         row = self._connection.execute(
