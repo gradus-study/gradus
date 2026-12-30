@@ -20,7 +20,7 @@ from deeptutor.learning.db import LearningDatabase  # noqa: E402
 from deeptutor.learning.migration import mastery_v2_root  # noqa: E402
 from deeptutor.services.rag.student_storage import (  # noqa: E402
     account_storages,
-    workspace_storages,
+    cleanup_workspace_storages,
 )
 
 
@@ -35,7 +35,7 @@ class LegacyRegistryCleanup:
         seen: set[tuple[int, int]] = set()
         self.databases.clear()
         for account in account_storages():
-            for _, paths in workspace_storages(account):
+            for _, paths in cleanup_workspace_storages(account):
                 root = mastery_v2_root(paths.get_workspace_dir() / "learning")
                 path = LearningDatabase(root, initialize=False).db_path.resolve()
                 try:

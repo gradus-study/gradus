@@ -2,18 +2,18 @@
   "course_id": "crs-tm-service-math",
   "created_at": 1800000000.5,
   "event_type": "hint_given",
-  "move_subtype": "answer_shown",
+  "kp_id": "kp-synthetic",
+  "move": "give_hint",
   "move_vocab_version": "d44.v2",
   "payload": {
-    "exercise_ids": [
-      "item-synthetic-39-1",
-      "item-synthetic-39-4"
-    ],
-    "kind": "answer_shown",
-    "source": "answer_request"
+    "hint_level": 1,
+    "kind": "targeted_hint",
+    "question_id": "q-synthetic-1",
+    "reason": "open_first",
+    "source": "d167"
   },
   "phase": "performance",
-  "schema": "tm.learning_event.v4",
+  "schema": "tm.learning_event.v5",
   "seq": 0,
   "session_id": "session-1",
   "turn_id": "turn-1"

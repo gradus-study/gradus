@@ -52,7 +52,8 @@ from deeptutor.services.session.attachments import (
 from deeptutor.services.session.events import SessionDeleted, SessionScope
 from tests._support.pdf_fixtures import PDFBuilder
 from tests._support.timing import HANG_GUARD_S
-from tests.adapters.test_tm_own_materials import LECTURE, World, found, outcome
+from tests.adapters.test_tm_own_materials import LECTURE, NOW, World, found, outcome
+from tests.adapters.test_tm_own_materials import SECRET as SEARCH_SECRET
 from tests.adapters.test_tm_own_materials import world as world  # noqa: F401
 from tests.adapters.test_tm_source_attachment import scan
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
@@ -172,6 +173,9 @@ def chat(world, monkeypatch) -> Chat:  # noqa: F811
     monkeypatch.setattr(library_copies, "_locks", {})
     monkeypatch.setattr(library_copies, "_running", {})
     chat = Chat(world, knowledge, monkeypatch)
+    world.grant = lambda user="bob": RetrievalGrantSigner(SEARCH_SECRET, clock=lambda: NOW).issue(
+        user, "", [], "turn-1", 300, session_id="s"
+    )
 
     async def index(*args, **kwargs):
         chat.indexed.append((args, kwargs))
@@ -188,7 +192,16 @@ def chat(world, monkeypatch) -> Chat:  # noqa: F811
 
 
 def test_a_long_pdf_is_kept_in_a_new_library_and_can_be_used_at_once(chat):
+    from tests.services.rag.long_attachment import store_attachment
+
     chat.send(("a", NAME, BOOK))
+    with account_context("bob"):
+        store_attachment(
+            ["Hann window leakage in the sheet."],
+            session_id="s",
+            attachment_id="sheet",
+            name="sheet.pdf",
+        )
     ((library, files),) = chat.libraries().items()
     assert (library, len(files), len(chat.indexed)) == (MINE, 1, 1)
     # The library has not indexed it yet.
@@ -198,7 +211,60 @@ def test_a_long_pdf_is_kept_in_a_new_library_and_can_be_used_at_once(chat):
     response = chat.world.ask(material_kind="from_student", query="Hann window leakage")
     assert outcome(response) == ("results", "retrieved")
     assert {row[0] for row in found(response)} == {"from_student"}
+    assert {row["file_name"] for row in response["sources"]} == {NAME, "sheet.pdf"}
     assert all("library_ref" not in row for row in response["sources"])
+
+
+def test_a_moved_file_without_parse_records_stays_in_the_first_tier_with_stable_ids(
+    chat, monkeypatch
+):
+    from deeptutor.services.rag import attachments
+    from deeptutor.services.rag.attachment_catalog import owned_document
+    from deeptutor.services.rag.library_search_client import (
+        LibrarySearchClient,
+        read_documents_passages_batch,
+    )
+    from tests.services.rag.long_attachment import store_attachment
+
+    before = []
+    move = LibrarySearchClient.move_document
+
+    async def record_move(self, payload):
+        before.extend(await read_documents_passages_batch(payload["source_library_id"], ["a"]))
+        return await move(self, payload)
+
+    monkeypatch.setattr(LibrarySearchClient, "move_document", record_move)
+    chat.world.own("bob", "notes", {"lecture.md": LECTURE})
+    chat.send(("a", NAME, BOOK))
+    with account_context("bob"):
+        document = owned_document("s", "a")
+        assert document["saved_reference"]
+        after = asyncio.run(read_documents_passages_batch(document["library_id"], ["a"]))
+        assert before and after
+        assert {(row["document_key"], row["chunk_id"]) for row in before} == {
+            (row["document_key"], row["chunk_id"]) for row in after
+        }
+        with attachments._database() as db:
+            db.execute("DELETE FROM attachment_jobs WHERE session_id='s' AND attachment_id='a'")
+            db.execute("DELETE FROM attachment_parses WHERE session_id='s' AND attachment_id='a'")
+        store_attachment(
+            ["Hann window leakage in the sheet."],
+            session_id="s",
+            attachment_id="sheet",
+            name="sheet.pdf",
+        )
+        assert attachments.other_language_passages("s", "汉宁窗的频谱泄漏", attachment_ids={"a"})
+    response = chat.world.ask(material_kind="from_student", query="Hann window leakage")
+    assert outcome(response) == ("results", "retrieved")
+    assert {row["file_name"] for row in response["sources"]} == {NAME, "sheet.pdf"}
+    assert {row["source_identity"] for row in response["sources"]} == {"from_student"}
+    moved = [row for row in response["sources"] if row["file_name"] == NAME]
+    assert moved
+    assert {(row["document_key"], row["chunk_id"]) for row in moved} <= {
+        (row["document_key"], row["chunk_id"]) for row in before
+    }
+    assert all("library_ref" not in row for row in response["sources"])
+    chat.world.web.assert_not_awaited()
 
 
 @pytest.mark.parametrize("selected", [None, {"a"}, set(), {"b"}])

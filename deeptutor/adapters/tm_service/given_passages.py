@@ -2,7 +2,7 @@
 """The texts of the passages a request already has, so that no copy of them comes back.
 
 The request names them by id. The same text can lie in a sent file, in an own library and in the
-textbook, under another id in each, so all three places are read.
+textbook, under another id in each. Only the libraries allowed for this material kind are read.
 """
 
 from __future__ import annotations
@@ -29,17 +29,21 @@ class GivenTexts:
 
 
 async def read_given_texts(
-    turn_id: str, chunk_ids: Collection[str], folders: Collection[Path] = ()
+    session_id: str,
+    chunk_ids: Collection[str],
+    folders: Collection[Path] = (),
+    *,
+    held_hashes: Collection[str] = (),
 ) -> GivenTexts:
     """Look the passages up in the files of the conversation and in the libraries at ``folders``."""
     from deeptutor.services.rag.hybrid.search import library_passage_hashes
 
     if not chunk_ids:
         return GivenTexts()
-    hashes: frozenset[str] = frozenset()
+    hashes: frozenset[str] = frozenset(held_hashes)
     unread = False
     for found in await asyncio.gather(
-        _sent_passage_hashes(turn_id, chunk_ids),
+        _sent_passage_hashes(session_id, chunk_ids),
         library_passage_hashes(folders, chunk_ids),
         return_exceptions=True,
     ):
@@ -56,18 +60,15 @@ async def read_given_texts(
 
 
 async def _sent_passage_hashes(
-    turn_id: str, chunk_ids: Collection[str]
+    session_id: str, chunk_ids: Collection[str]
 ) -> tuple[frozenset[str], bool]:
     from deeptutor.services.rag import attachment_passage_texts, is_attachment_passage
     from deeptutor.services.rag.hybrid.search import HELD_TEXT_SECONDS
     from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
-    from deeptutor.services.session.ports import session_reader
 
     wanted = [value for value in chunk_ids if is_attachment_passage(value)]
     if not wanted:
         return frozenset(), False
     async with asyncio.timeout(HELD_TEXT_SECONDS):
-        turn = await session_reader().get_turn(turn_id)
-        session_id = str((turn or {}).get("session_id") or "")
         texts = await asyncio.to_thread(attachment_passage_texts, session_id, wanted)
     return frozenset(map(content_hash, texts)), False

@@ -107,7 +107,7 @@ def request(
         delivery_ref={"seq": 1},
         events=[
             {
-                "schema": "tm.learning_event.v4",
+                "schema": "tm.learning_event.v5",
                 "session_id": session,
                 "turn_id": turn,
                 "course_id": course.course_id,
@@ -535,9 +535,9 @@ def test_scoped_cleanup_ignores_ambient_identity(world, event, tmp_path):
 
     app, course, _ = world
     scope = prepare_foreign_cleanup(world)
-    # Both the signed-in account and the open workspace are someone else's.
+    # The signed-in account differs from the event's captured storage owner.
     assert get_current_user().id != scope.user_id
-    with workspace_context(WorkspaceScope("ambient", tmp_path, tmp_path / "ambient")):
+    with workspace_context(WorkspaceScope("", tmp_path, tmp_path / "ambient")):
         cleanup_foreign_scope(app, scope, event)
     with app._database.connect(initialize=False, read_only=True) as conn:
         assert conn.execute("SELECT COUNT(*) FROM point_learning_records").fetchone()[0] == 0
@@ -717,7 +717,7 @@ def test_schema_constraints_and_query_plan(world):
 def test_v3_move_vocabulary_controls_real_ingest(world):
     from deeptutor.learning.move_vocab import MoveVocabulary
 
-    assert MoveVocabulary.SCHEMA_PATH.name == "tm.learning_event.v4.json"
+    assert MoveVocabulary.SCHEMA_PATH.name == "tm.learning_event.v5.json"
     vocab = MoveVocabulary.vocabulary()
     assert vocab
     version, entry = next(iter(vocab.items()))
@@ -866,6 +866,8 @@ def test_concurrent_replay(world):
 
 
 def test_background_point_operations_carry_the_owner(world):
+    from contextvars import Context
+
     from deeptutor.access.account import get_current_user_or_none
     from deeptutor.learning.path_repository import PathRepository
     from deeptutor.learning.teaching_repository import TeachingRepository
@@ -909,4 +911,4 @@ def test_background_point_operations_carry_the_owner(world):
         return service.read_point_learning_record(course.course_id, "kp-0")
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        assert len(pool.submit(background).result(timeout=10).entries) == 1
+        assert len(pool.submit(Context().run, background).result(timeout=10).entries) == 1

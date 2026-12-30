@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +11,7 @@ import pytest
 from deeptutor.access.account import get_current_user
 from deeptutor.multi_user.paths import get_current_path_service, user_context
 from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
-from deeptutor.services.workspace import ContentWorkspaceService
+from deeptutor.services.workspace import WorkspaceError
 from deeptutor.services.workspace.context import workspace_context
 
 
@@ -33,28 +32,24 @@ def _found() -> set[tuple[str, Path]]:
     }
 
 
-def _make_workspace_kb(user: Any, display_name: str, kb_name: str) -> tuple[Path, Path]:
-    """Create a real content workspace and its private knowledge-base folder."""
+def _make_account_kb(user: Any, kb_name: str) -> Path:
+    """Create a library in the account's unchanged default storage."""
     with user_context(user):
-        row = ContentWorkspaceService().create_workspace(display_name)
-        with workspace_context(row["workspace_id"]):
+        with workspace_context():
             kb_root = get_current_path_service().get_knowledge_bases_root()
     (kb_root / kb_name).mkdir(parents=True)
-    return Path(row["path"]), kb_root
+    return kb_root
 
 
-def test_library_resources_follow_a_catalog_managed_root(admin_root, tmp_path) -> None:
-    """A catalog root override is resolved through the workspace service."""
-    managed_root = tmp_path / "managed-workspaces"
-    with ContentWorkspaceService()._catalog_connection() as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO metadata VALUES ('root', ?)",
-            (json.dumps(str(managed_root)),),
-        )
+def test_library_resources_use_default_root_without_registration(admin_root, monkeypatch) -> None:
+    from deeptutor.services.workspace import ContentWorkspaceService
 
-    path, kb_root = _make_workspace_kb(get_current_user(), "Catalog root books", "managed-root-kb")
+    def forbidden(*args, **kwargs):
+        pytest.fail("Default library enumeration must not consult workspace registration")
 
-    assert path.parent == managed_root
+    monkeypatch.setattr(ContentWorkspaceService, "_catalog_connection", forbidden)
+    kb_root = _make_account_kb(get_current_user(), "managed-root-kb")
+    assert kb_root == admin_root / "knowledge_bases"
     assert ("managed-root-kb", kb_root) in _found()
 
 
@@ -63,20 +58,17 @@ def test_library_resources_cover_account_user_workspace_libraries(admin_root, ma
     user = make_user("u1")
     (admin_root / "knowledge_bases" / "admin-kb").mkdir(parents=True)
     (admin_root / "users" / "u1" / "knowledge_bases" / "user-kb").mkdir(parents=True)
-    admin_workspace, admin_workspace_kb = _make_workspace_kb(
-        get_current_user(), "Admin books", "admin-workspace-kb"
-    )
-    user_workspace, user_workspace_kb = _make_workspace_kb(user, "User books", "user-workspace-kb")
-
-    # The service stores workspace data under the content root's private tree.
-    assert admin_workspace_kb.parent.name == "data"
-    assert admin_workspace_kb.parents[1].name == ".deeptutor"
-    assert admin_workspace_kb.parents[2] == admin_workspace
-    assert user_workspace_kb.parents[2] == user_workspace
+    admin_workspace_kb = _make_account_kb(get_current_user(), "admin-default-kb")
+    user_workspace_kb = _make_account_kb(user, "user-default-kb")
+    assert admin_workspace_kb == admin_root / "knowledge_bases"
+    assert user_workspace_kb == admin_root / "users" / "u1" / "knowledge_bases"
+    with pytest.raises(WorkspaceError, match="no longer supported"):
+        with workspace_context("legacy"):
+            pass
 
     assert _found() == {
         ("admin-kb", admin_root / "knowledge_bases"),
         ("user-kb", admin_root / "users" / "u1" / "knowledge_bases"),
-        ("admin-workspace-kb", admin_workspace_kb),
-        ("user-workspace-kb", user_workspace_kb),
+        ("admin-default-kb", admin_workspace_kb),
+        ("user-default-kb", user_workspace_kb),
     }

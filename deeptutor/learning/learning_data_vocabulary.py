@@ -6,13 +6,13 @@ from typing import ClassVar
 class LearningDataVocabulary:
     """Closed value sets shared by the DDL, the ingest validator and the DT-produced events.
 
-    ``ENVELOPE_SCHEMA``, ``TM_EVENT_TYPES`` and ``PHASES`` are a copy of the ``tm.learning_event.v4``
+    ``ENVELOPE_SCHEMA``, ``TM_EVENT_TYPES`` and ``PHASES`` are a copy of the ``tm.learning_event.v5``
     definition, whose source of truth is ``tutor/plugin/tm/services/academic_contracts.py``;
     ``tests/contracts`` fails when they differ from the published schema. The five never-emitted v1
     types and the dead envelope fields are not on the wire.
     """
 
-    ENVELOPE_SCHEMA = "tm.learning_event.v4"
+    ENVELOPE_SCHEMA = "tm.learning_event.v5"
     TM_EVENT_TYPES: ClassVar[tuple[str, ...]] = (
         "move_executed",
         "validator_result",

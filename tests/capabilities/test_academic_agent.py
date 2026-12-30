@@ -831,7 +831,7 @@ def _explain(
             delivery_ref={"seq": 1},
             events=[
                 {
-                    "schema": "tm.learning_event.v4",
+                    "schema": "tm.learning_event.v5",
                     "session_id": session,
                     "turn_id": turn,
                     "course_id": course.course_id,

@@ -777,7 +777,7 @@ def test_visual_source_renders_page_from_linked_kb(libraries, student, tmp_path)
     assert visual.image.startswith(b"RIFF")
     assert visual.image_url.startswith("/api/knowledge-bases/Visible%20KB/source-page?")
     assert visual.url == (
-        "/api/knowledge-bases/Visible%20KB/files/synthetic.pdf?dt_workspace=#page=1"
+        "/api/knowledge-bases/Visible%20KB/files/synthetic.pdf#page=1"
     )
     assert "Synthetic source page" in visual.source_text
     text_part, image_part = visual.model_content
@@ -834,8 +834,8 @@ def test_visual_source_returns_access_checked_asset(libraries, student):
         source_document_id=_digest(content),
         region=None,
         text="",
-        image_url=(f"/api/knowledge-bases/Visible%20KB/visual-assets/{figure}?dt_workspace="),
-        url="/api/knowledge-bases/Visible%20KB/files/chapter.pdf?dt_workspace=#page=4",
+        image_url=(f"/api/knowledge-bases/Visible%20KB/visual-assets/{figure}"),
+        url="/api/knowledge-bases/Visible%20KB/files/chapter.pdf#page=4",
         image=visual.image,
         mime_type="image/webp",
         input_sha256=_digest(_png()),

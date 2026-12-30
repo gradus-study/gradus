@@ -243,15 +243,18 @@ async def test_maintenance_removes_files_without_a_conversation(account):
 
 
 @pytest.mark.asyncio
-async def test_background_delivery_uses_captured_workspace_and_account(account, monkeypatch):
-    workspaces = [account.create_workspace(name)["workspace_id"] for name in ("one", "two")]
+async def test_background_delivery_uses_captured_default_scope_and_account(
+    account, monkeypatch, make_user
+):
+    make_user("other")
+    owners = ["scope-test", "other"]
     request_state = ContextVar("unrelated_request_state", default="worker-default")
     token = request_state.set("expired-request")
     removals = Removals(monkeypatch, request_state.get)
-    for workspace_id in workspaces:
-        with workspace_context(workspace_id):
+    for owner in owners:
+        with account_context(owner), workspace_context():
             await conversation("same")
-    with workspace_context(workspaces[0]):
+    with account_context(owners[0]), workspace_context():
         store = get_session_store()
     request_state.reset(token)
     # The worker knows nothing of the request, on Python versions whose threads inherit it too.
@@ -259,9 +262,9 @@ async def test_background_delivery_uses_captured_workspace_and_account(account, 
         deletion = executor.submit(Context().run, store._delete_session_sync, "same")
         assert deletion.result(timeout=10)
     assert removals.notes == []
-    with workspace_context(workspaces[0]):
+    with account_context(owners[0]), workspace_context():
         assert remains("same") == (False, False)
-    with workspace_context(workspaces[1]):
+    with account_context(owners[1]), workspace_context():
         assert remains("same") == (True, True)
         assert await get_session_store().get_session("same") is not None
 
@@ -289,21 +292,14 @@ def delivered(store: SQLiteSessionStore) -> dict[str, int]:
 @pytest.mark.asyncio
 async def test_startup_maintenance_delivers_pending_deletions(account, monkeypatch, make_user):
     from deeptutor.app.container import ApplicationContainer
-    from deeptutor.services.workspace import get_content_workspace_service
 
     make_user("second")
     assert {"scope-test", "second"} <= {user.id for user in registered_users()}
     crashed = []
     for user_id in ("scope-test", "second"):
-        with account_context(user_id):
-            other = get_content_workspace_service().create_workspace("other")["workspace_id"]
-            for workspace_id in ("", other):
-                with workspace_context(workspace_id):
-                    # Two administrators share their files, so the names must differ.
-                    session_id = f"{user_id}-s"
-                    crashed.append(
-                        (user_id, workspace_id, session_id, await crash_after_deletion(session_id))
-                    )
+        with account_context(user_id), workspace_context():
+            session_id = f"{user_id}-s"
+            crashed.append((user_id, "", session_id, await crash_after_deletion(session_id)))
     removals = Removals(monkeypatch, threading.get_ident)
 
     await ApplicationContainer.build().recover_once(deletions_only=True)

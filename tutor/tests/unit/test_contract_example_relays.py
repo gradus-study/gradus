@@ -11,17 +11,17 @@ import test_tm_service as svc
 def test_move_examples_match_published_bytes_through_the_real_relay():
     harness = svc.TmServiceTests()
     declared = harness._bound_course_block()
-    declared["learning_ingest"] = {"schema": "tm.learning_event.v4"}
+    declared["learning_ingest"] = {"schema": "tm.learning_event.v5"}
     request = harness._request(deeptutor=declared)
     events = examples._move_examples(request)
     assert [event["event_type"] for event in events] == ["validator_result", "move_executed"]
     root = Path(__file__).resolve().parents[3] / "contracts/examples"
     for event in events:
         event["created_at"] = 1800000000.5
-        path = root / f"tm.learning_event.v4/event.{event['event_type']}.json"
+        path = root / f"tm.learning_event.v5/event.{event['event_type']}.json"
         assert examples.render_example(event) == path.read_text(encoding="utf-8")
     stream = {"type": "learning_event", "data": events[-1]}
-    path = root / "tm.stream_event.v8/event.learning_event.json"
+    path = root / "tm.stream_event.v9/event.learning_event.json"
     assert examples.render_example(stream) == path.read_text(encoding="utf-8")
     assert json.loads(path.read_text(encoding="utf-8")) == stream
 
@@ -29,11 +29,11 @@ def test_move_examples_match_published_bytes_through_the_real_relay():
 def test_the_hint_example_matches_its_published_bytes():
     harness = svc.TmServiceTests()
     declared = harness._bound_course_block()
-    declared["learning_ingest"] = {"schema": "tm.learning_event.v4"}
+    declared["learning_ingest"] = {"schema": "tm.learning_event.v5"}
     request = harness._request(deeptutor=declared)
     event = examples._d167_hint_example(request)
     path = Path(__file__).resolve().parents[3] / (
-        "contracts/examples/tm.learning_event.v4/event.hint_given_d167.json")
+        "contracts/examples/tm.learning_event.v5/event.hint_given_d167.json")
     assert examples.render_example(event) == path.read_text(encoding="utf-8")
 
 
@@ -46,8 +46,8 @@ def test_the_hint_example_matches_its_published_bytes():
 def test_focus_examples_match_bytes_through_accepted_arc_and_real_relay(case, options):
     harness = svc.TmServiceTests()
     declared = harness._bound_course_block()
-    declared["learning_ingest"] = {"schema": "tm.learning_event.v4"}
+    declared["learning_ingest"] = {"schema": "tm.learning_event.v5"}
     event = examples._turn_focus_example(harness._request(deeptutor=declared), **options)
     path = Path(__file__).resolve().parents[3] / (
-        f"contracts/examples/tm.learning_event.v4/event.turn_focus_{case}.json")
+        f"contracts/examples/tm.learning_event.v5/event.turn_focus_{case}.json")
     assert examples.render_example(event) == path.read_text(encoding="utf-8")

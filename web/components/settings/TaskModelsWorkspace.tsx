@@ -80,6 +80,10 @@ export const TASK_TEXT: Record<string, { label: string; detail: string }> = {
     label: "Off-course knowledge points",
     detail: "Identifies the knowledge point learned outside the course outline.",
   },
+  learning_trait_summary: {
+    label: "Learning trait summary",
+    detail: "Summarizes learning traits from tutoring conversations.",
+  },
   exercise_rules: {
     label: "Exercise extraction rules",
     detail: "Works out how a registered question book prints its exercises, once per book.",
