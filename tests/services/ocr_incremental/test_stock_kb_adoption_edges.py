@@ -262,7 +262,6 @@ def test_valid_unadopted_propagates_read_errors(tmp_path, monkeypatch):
 def test_skeleton_doc_meta_entry_is_tolerated_by_its_consumers(tmp_path):
     from deeptutor.services.ocr_incremental.bib import derive_classification
     from deeptutor.services.ocr_incremental.translations import existing_documents
-    from deeptutor.services.rag import book_meta_publish
     from deeptutor.services.rag.book_meta_index import BookMetaIndex
     from deeptutor.services.rag.doc_weights import doc_multipliers
     from deeptutor.services.rag.pipelines.library_search.discipline_filter import (

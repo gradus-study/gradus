@@ -60,6 +60,7 @@ def _build_retrieval_search_v6_examples() -> dict[str, Any]:
         ["kb-a"],
         "turn-1",
         300,
+        session_id="s",
     )
     basic = {
         "schema_version": "dt.retrieval_search.v6",

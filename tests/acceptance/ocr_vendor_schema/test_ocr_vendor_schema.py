@@ -713,7 +713,10 @@ def test_v29_engine_order_from_file_with_fallbacks(tmp_path: Path, monkeypatch):
     assert OcrAdapterRegistry.engine_order() == ("mineru", "ovisocr", "paddlevl")
     cfg.write_text(json.dumps({"version": 1, "cache_preference": ["mineru", "bogus", "ovisocr"]}), encoding="utf-8")
     _touch_later(cfg)
-    assert OcrAdapterRegistry.engine_order() == ("mineru", "ovisocr", "paddlevl")
+    with pytest.raises(ValueError, match="bogus") as exc_info:
+        OcrAdapterRegistry.engine_order()
+    for engine in ("mineru", "ovisocr", "paddlevl"):
+        assert engine in str(exc_info.value)
     cfg.write_text("{not json", encoding="utf-8")
     _touch_later(cfg)
     assert OcrAdapterRegistry.engine_order() == ("ovisocr", "paddlevl", "mineru")

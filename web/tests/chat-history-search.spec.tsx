@@ -212,7 +212,7 @@ it("reports a failed transcript search and retries the same query", async () => 
   expect(screen.getByText("Older conversation")).toBeInTheDocument();
 });
 
-it("restores an archived search match in its own workspace", async () => {
+it("restores an archived search match in the default scope", async () => {
   renderSection();
   expect(await screen.findByText("Recent chat")).toBeInTheDocument();
 
@@ -261,5 +261,5 @@ it("restores an archived search match in its own workspace", async () => {
   );
   expect(restoreCall).toBeDefined();
   expect(restoreCall!.json()).toEqual({ archived: false });
-  expect(restoreCall!.searchParams.get("dt_workspace")).toBe("other-workspace");
+  expect(restoreCall!.searchParams.has("dt_workspace")).toBe(false);
 });

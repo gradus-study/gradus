@@ -19,21 +19,19 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 from typing import TYPE_CHECKING, Any
 
+from deeptutor.capabilities.academic.outline_parsing import (
+    _ALLOWED_KP_TYPES,
+    _KP_NAME_KEYS,
+    _MAX_POINTS_PER_MODULE,
+    _display_name,
+    _parse_modules_with_refs,
+)
 from deeptutor.capabilities.mastery.choices import (
     resolve_answer,
     resolve_choice_submission,
     resolve_pending_choice,
-)
-from deeptutor.capabilities.mastery.mode import (
-    MODES,
-    admission_error,
-    enforced_mode,
-    normalize_mode,
-    tool_is_allowed,
-    wrong_mode_message,
 )
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
 
@@ -54,7 +52,6 @@ from deeptutor.learning.models import (
 from deeptutor.learning.objective_conditions import ObjectiveConditions
 from deeptutor.learning.objective_relations import (
     ObjectiveRelationError,
-    RelationRefs,
     normalize_refs,
 )
 from deeptutor.learning.outline_classifier import OutlineClassifier
@@ -74,6 +71,7 @@ from deeptutor.learning.policy import (
 from deeptutor.learning.question_card import (
     build_grade_result,
 )
+from deeptutor.learning.session_mode import MODES, SessionMode
 
 if TYPE_CHECKING:
     from deeptutor.learning.models import LearningProgress
@@ -94,13 +92,6 @@ MASTERY_TOOL_NAMES: tuple[str, ...] = (
 )
 
 _QUESTION_TYPES = ("choice", "short", "open")
-_ALLOWED_KP_TYPES = {t.value for t in KnowledgeType}
-_BUILD_SHAPE_ERROR = (
-    "mastery_build could not read any objective. Send modules as "
-    '\'modules\': [{"name": "<module>", "knowledge_points": '
-    '[{"name": "<objective>", "type": "memory|procedure|concept|design"}]}] '
-    "— every knowledge point needs a name of at least two characters."
-)
 logger = logging.getLogger(__name__)
 
 
@@ -121,8 +112,6 @@ def _resolve_session_id(kwargs: dict[str, Any]) -> str:
 
 def _resolve_turn_id(kwargs: dict[str, Any]) -> str:
     return str(kwargs.get("_turn_id") or "").strip()
-
-
 
 
 async def _resolve_pending_choice(
@@ -264,7 +253,7 @@ def _mode_instructions(mode: str) -> str:
 
 def _mode_of(kwargs: dict[str, Any]) -> str:
     """The mode this turn is in, as the loop capability injected it."""
-    return normalize_mode(kwargs.get("_mastery_session_mode"))
+    return SessionMode.normalize_mode(kwargs.get("_mastery_session_mode"))
 
 
 def _wrong_mode_result(tool_name: str, kwargs: dict[str, Any]) -> ToolResult | None:
@@ -272,7 +261,7 @@ def _wrong_mode_result(tool_name: str, kwargs: dict[str, Any]) -> ToolResult | N
 
     Checked here rather than by withholding the tool at mount time, because a
     mode can change inside a turn and a turn's tool schemas cannot — see
-    :mod:`deeptutor.capabilities.mastery.mode`. The learner-facing guarantee is
+    :mod:`deeptutor.learning.session_mode`. The learner-facing guarantee is
     the same either way: the engine refuses, so an outline sitting cannot
     examine them and a lesson cannot replace their course.
     """
@@ -280,9 +269,9 @@ def _wrong_mode_result(tool_name: str, kwargs: dict[str, Any]) -> ToolResult | N
     # conversation never recorded a mode" into "study", and every pre-modes
     # conversation would lose ``mastery_build`` it has always been able to call.
     raw = kwargs.get("_mastery_session_mode")
-    if tool_is_allowed(tool_name, raw):
+    if SessionMode.tool_is_allowed(tool_name, raw):
         return None
-    return ToolResult(content=wrong_mode_message(tool_name, raw), success=False)
+    return ToolResult(content=SessionMode.wrong_mode_message(tool_name, raw), success=False)
 
 
 def _no_built_path_result(tool: str) -> ToolResult:
@@ -473,7 +462,10 @@ class MasteryStatusTool(BaseTool):
                 if source.kind != TopicSourceKind.GOAL
             ],
         }
-        if progress is not None and enforced_mode(kwargs.get("_mastery_session_mode")) == "outline":
+        if (
+            progress is not None
+            and SessionMode.enforced_mode(kwargs.get("_mastery_session_mode")) == "outline"
+        ):
             # The tutor reads the cached JEV recommendations; the rerank runs only on the
             # explicit POST /draft/rerank.
             identity.update(
@@ -501,7 +493,7 @@ class MasteryStatusTool(BaseTool):
             # inferring the sitting's purpose from what happens to be mounted.
             # What this conversation is doing right now. Reported so the tutor
             # reasons from the same fact its tool calls are checked against.
-            "mode": normalize_mode(kwargs.get("_mastery_session_mode")),
+            "mode": SessionMode.normalize_mode(kwargs.get("_mastery_session_mode")),
             "next": next_objective(progress).to_dict(),
             "map": map_summary(progress),
             **_profile_status(progress, include_teaching_history=include_history),
@@ -605,41 +597,6 @@ class MasteryGradeTool(BaseTool):
             ],
         )
 
-    async def _grade_routed_book_exercise(
-        self, service, scheduler, kwargs, path_id, interaction, answer
-    ):
-        """Grade a routed book exercise with its own grader, or leave it ungraded."""
-        from deeptutor.learning.turn_adapter import _book_exercise_outcome
-
-        computed = await _book_exercise_outcome(
-            path_id=path_id,
-            question_id=interaction.interaction_id,
-            text=answer,
-            answers=None,
-            turn_id=_resolve_turn_id(kwargs),
-        )
-        if computed is None:
-            return ToolResult(
-                content=(
-                    "This book-exercise answer could not be graded by its route, "
-                    "so it stays ungraded and nothing was counted. Give the "
-                    "learner feedback without a verdict."
-                ),
-                success=False,
-            )
-        return await asyncio.to_thread(
-            service.grade_book_exercise_interaction,
-            path_id,
-            question_id=interaction.interaction_id,
-            answer=answer,
-            outcome=computed,
-            scheduler=scheduler,
-            assessment_state=str(computed.get("_assessment_state") or ""),
-            objective_state=str(computed.get("_assessment_objective") or ""),
-            session_id=_resolve_session_id(kwargs),
-            turn_id=_resolve_turn_id(kwargs),
-        )
-
     async def execute(self, **kwargs: Any) -> ToolResult:
         refusal = _wrong_mode_result("mastery_grade", kwargs)
         if refusal is not None:
@@ -688,11 +645,7 @@ class MasteryGradeTool(BaseTool):
                 pending, _resolve_turn_id(kwargs)
             )
             answer_for_grading = resolve_choice_submission(answer, choice_options)
-            if (
-                not isinstance(kwargs.get("_grade_outcome"), dict)
-                and choice_options
-                and not resolve_answer(expected_answer, choice_options)
-            ):
+            if choice_options and not resolve_answer(expected_answer, choice_options):
                 # A legacy key that names an option body the card never
                 # persisted cannot be compared with a label. Refuse to turn
                 # that mismatch into a wrong answer.
@@ -710,67 +663,20 @@ class MasteryGradeTool(BaseTool):
                 # No options were persisted at all: the raw reply is the only
                 # thing there is to compare.
                 answer_for_grading = answer
-        from deeptutor.learning.grader import Grader
         from deeptutor.learning.service import MasteryInteractionError
 
-        grade_outcome = kwargs.get("_grade_outcome")
-        book_exercise = bool(pending is not None and Grader.is_routed_book_exercise(pending))
         try:
-            if book_exercise and isinstance(grade_outcome, dict) and interaction is not None:
-                # The book-exercise route already decided this answer.
-                # Commit that decision through the normal interaction fence
-                # instead of asking the semantic judge a second time.
-                # ``grade_book_exercise_interaction`` wants the stored
-                # interaction id, never the leaf contract's own question_id.
-                book_question_id = submitted_question_id or interaction.interaction_id
-                if not book_question_id:
-                    return ToolResult(
-                        content=(
-                            "The book-exercise answer could not be graded because "
-                            "no stored interaction matched it. Refresh mastery_status "
-                            "and ask the learner to answer again."
-                        ),
-                        success=False,
-                    )
-                progress, interaction, replayed = await asyncio.to_thread(
-                    service.grade_book_exercise_interaction,
-                    path_id,
-                    question_id=book_question_id,
-                    answer=answer,
-                    outcome=grade_outcome,
-                    scheduler=scheduler,
-                    assessment_state=str(grade_outcome.get("_assessment_state") or ""),
-                    objective_state=str(grade_outcome.get("_assessment_objective") or ""),
-                    session_id=_resolve_session_id(kwargs),
-                    turn_id=_resolve_turn_id(kwargs),
-                )
-            elif (
-                book_exercise
-                and interaction is not None
-                and not pending.questions
-                and interaction.status != InteractionStatus.GRADED
-            ):
-                # A routed book exercise never reaches the semantic judge:
-                # compute the route's own outcome (chat-typed answers and a
-                # later grade call on a non-final card included).
-                routed = await self._grade_routed_book_exercise(
-                    service, scheduler, kwargs, path_id, interaction, answer
-                )
-                if isinstance(routed, ToolResult):
-                    return routed
-                progress, interaction, replayed = routed
-            else:
-                progress, interaction, replayed = await service.grade_interaction_semantic(
-                    path_id,
-                    answer=answer,
-                    question_id=submitted_question_id,
-                    answer_for_grading=answer_for_grading,
-                    expected_answer=expected_answer if pending is not None else None,
-                    resolved_choice_options=choice_options or None,
-                    scheduler=scheduler,
-                    session_id=_resolve_session_id(kwargs),
-                    turn_id=_resolve_turn_id(kwargs),
-                )
+            progress, interaction, replayed = await service.grade_interaction_semantic(
+                path_id,
+                answer=answer,
+                question_id=submitted_question_id,
+                answer_for_grading=answer_for_grading,
+                expected_answer=expected_answer if pending is not None else None,
+                resolved_choice_options=choice_options or None,
+                scheduler=scheduler,
+                session_id=_resolve_session_id(kwargs),
+                turn_id=_resolve_turn_id(kwargs),
+            )
         except MasteryInteractionError as exc:
             # The common way to land here now is grading something the runtime
             # already ruled on: an answer sent from a card is graded before the
@@ -1360,7 +1266,7 @@ class MasteryModeTool(BaseTool):
         has_outline = progress is not None and any(
             module.knowledge_points for module in progress.modules
         )
-        refusal = admission_error(requested, has_outline=has_outline)
+        refusal = SessionMode.admission_error(requested, has_outline=has_outline)
         if refusal:
             return ToolResult(content=refusal, success=False)
 
@@ -2262,115 +2168,6 @@ class MasteryLeaveTool(BaseTool):
         )
 
 
-# Ordered by how well each key names the thing for a learner: a real name
-# first, a description only when there is nothing better, the raw id last.
-_KP_NAME_KEYS = ("name", "title", "label", "objective", "topic", "description", "id")
-_MODULE_NAME_KEYS = ("name", "title", "label", "module", "id")
-_KP_LIST_KEYS = ("knowledge_points", "objectives", "points", "items")
-#: Where a module's one-sentence purpose may arrive. ``objective`` is what the
-#: schema asks for; the rest are the substitutions models actually make. Kept
-#: in the same spirit as ``_MODULE_NAME_KEYS`` — read the meaning, not the key.
-_MODULE_OBJECTIVE_KEYS = ("objective", "goal", "purpose", "summary", "description")
-#: One sentence, matching ``topic_generation._MAX_MODULE_OBJECTIVE``.
-_MAX_MODULE_OBJECTIVE = 300
-
-
-def _humanized(value: str) -> str:
-    """Turn an identifier-shaped name into a readable one.
-
-    Models that answer with ``{"id": "concept_framework"}`` mean the words,
-    not the key. Only reshape when the value really looks like an ASCII
-    identifier — CJK names carry no separators and must survive untouched.
-    """
-    if " " in value or not value.isascii():
-        return value
-    if "_" not in value and "-" not in value:
-        return value
-    return re.sub(r"[_-]+", " ", value).strip().title()
-
-
-def _display_name(raw: Any, keys: tuple[str, ...]) -> str:
-    """First readable name *raw* offers under *keys*, or ``""``."""
-    if isinstance(raw, str):
-        return _humanized(raw.strip())[:200]
-    if not isinstance(raw, dict):
-        return ""
-    for key in keys:
-        value = raw.get(key)
-        if isinstance(value, str) and value.strip():
-            return _humanized(value.strip())[:200]
-    return ""
-
-
-def _module_objective(raw: Any) -> str:
-    """The module's stated purpose, or ``""`` when it declared none.
-
-    Optional by design: an outline built before objectives existed, or by a
-    model that ignored the field, must still produce a usable module.
-    """
-    if not isinstance(raw, dict):
-        return ""
-    for key in _MODULE_OBJECTIVE_KEYS:
-        value = raw.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()[:_MAX_MODULE_OBJECTIVE]
-    return ""
-
-
-def _raw_knowledge_points(raw: dict[str, Any]) -> list[Any] | None:
-    """The knowledge-point list *raw* declares, or ``None`` if it declares none."""
-    for key in _KP_LIST_KEYS:
-        value = raw.get(key)
-        if isinstance(value, list):
-            return value
-    return None
-
-
-def _normalized_module_tree(
-    raw_modules: Any, fallback_module_name: str
-) -> list[tuple[str, str, list[Any]]]:
-    """Reduce whatever the model emitted to ``[(name, objective, knowledge points)]``.
-
-    The tool schema asks for ``[{name, knowledge_points: [{name, type}]}]``, but
-    DeepTutor runs on whatever model the learner brings, and smaller ones
-    routinely answer with ``objectives`` instead of ``modules``, ``title``
-    instead of ``name``, bare strings instead of knowledge-point objects, or a
-    flat objective list with no module layer at all (#1019). Every one of those
-    used to be dropped silently, leaving an empty path and no error the learner
-    could see. Read the meaning instead of rejecting the shape.
-    """
-    if isinstance(raw_modules, dict):
-        for key in ("modules", *_KP_LIST_KEYS):
-            value = raw_modules.get(key)
-            if isinstance(value, list):
-                raw_modules = value
-                break
-    if not isinstance(raw_modules, list):
-        return []
-
-    entries: list[tuple[str, str, list[Any]]] = []
-    flat: list[Any] = []
-    for raw in raw_modules:
-        nested = _raw_knowledge_points(raw) if isinstance(raw, dict) else None
-        if nested:
-            entries.append((_display_name(raw, _MODULE_NAME_KEYS), _module_objective(raw), nested))
-        elif nested is None:
-            # No knowledge-point list at all: the model flattened the tree and
-            # this entry is itself an objective.
-            flat.append(raw)
-    if flat:
-        # A flattened tree states no module purpose — there was no module layer
-        # to state it on.
-        entries.append((fallback_module_name, "", flat))
-    return entries
-
-
-#: Waypoints one module may hold, matching
-#: ``topic_generation._MAX_OBJECTIVES_PER_MODULE``. A module the tutor keeps
-#: adding to stops being a module.
-_MAX_POINTS_PER_MODULE = 7
-
-
 def _revised_point_id(module_id: str, taken: set[str]) -> str:
     """A knowledge point id not already used anywhere on this path.
 
@@ -2724,121 +2521,6 @@ def _revise_points(
     return points, None, reset_names, rewrite_ids
 
 
-def _parse_modules_with_refs(
-    raw_modules: Any, path_id: str, offset: int, fallback_module_name: str = ""
-) -> tuple[list[LearningModule], dict[str, RelationRefs], str | None]:
-    """Validate the model-designed module tree into engine models.
-
-    Ids are generated server-side (``<path>_m<i>_kp<j>``) so the model never
-    controls storage keys; unknown knowledge types fall back to 'concept'.
-    """
-    entries = _normalized_module_tree(raw_modules, fallback_module_name or "Objectives")
-    if not entries:
-        return [], {}, _BUILD_SHAPE_ERROR
-    field_errors: list[str] = []
-    for _module_name, _objective, raw_points in entries:
-        for raw_point in raw_points:
-            point_name = _display_name(raw_point, _KP_NAME_KEYS)
-            if len(point_name) < 2:
-                continue
-            parsed = OutlineFields.parse(raw_point)
-            if not parsed.complete:
-                field_errors.append(f"Knowledge point {point_name!r}: {parsed.error()}.")
-    if field_errors:
-        return [], {}, "\n".join(field_errors)
-    modules: list[LearningModule] = []
-    relation_refs: dict[str, RelationRefs] = {}
-    for i, (raw_name, raw_objective, raw_kps) in enumerate(entries):
-        index = offset + len(modules)
-        module_id = f"{path_id}_m{index}"
-        name = raw_name or fallback_module_name or f"Module {index + 1}"
-        kps: list[KnowledgePoint] = []
-        for raw_kp in raw_kps:
-            kp_name = _display_name(raw_kp, _KP_NAME_KEYS)
-            if len(kp_name) < 2:
-                continue
-            kp_type = "concept"
-            prerequisite_refs: list[str] = []
-            topic_source_refs: list[str] = []
-            client_ref = ""
-            if isinstance(raw_kp, dict):
-                kp_type = str(raw_kp.get("type") or "concept").strip().lower()
-                if kp_type not in _ALLOWED_KP_TYPES:
-                    kp_type = "concept"
-                prerequisite_refs = normalize_refs(
-                    raw_kp.get("prerequisite_refs"), label="prerequisite"
-                )
-                topic_source_refs = normalize_refs(
-                    raw_kp.get("topic_source_refs"), label="topic source"
-                )
-                client_ref = str(raw_kp.get("client_ref") or "").strip()
-            fields = OutlineFields.parse(raw_kp)
-            if not fields.complete:
-                return [], {}, f"Knowledge point {kp_name!r}: {fields.error()}."
-            # A point the model designs states one learning objective and one idea.
-            objective_problem = PointObjective.problem(kp_name, raw_kp)
-            if objective_problem:
-                return [], {}, objective_problem
-            kps.append(
-                KnowledgePoint(
-                    id=f"{module_id}_kp{len(kps)}",
-                    name=kp_name,
-                    type=KnowledgeType(kp_type),
-                    module_id=module_id,
-                    learning_objective=PointObjective.stored(raw_kp),
-                    **fields.values,
-                )
-            )
-            relation_refs[kps[-1].id] = RelationRefs(
-                client_ref=client_ref,
-                prerequisite_refs=prerequisite_refs,
-                topic_source_refs=topic_source_refs,
-            )
-        if not kps:
-            continue
-        if len(kps) > _MAX_POINTS_PER_MODULE:
-            return (
-                [],
-                {},
-                f"Module {name!r} has {len(kps)} knowledge points; a module holds at most "
-                f"{_MAX_POINTS_PER_MODULE}. Split it into two modules.",
-            )
-        modules.append(
-            LearningModule(
-                id=module_id,
-                name=name,
-                order=index,
-                objective=raw_objective,
-                knowledge_points=kps,
-            )
-        )
-    if not modules:
-        return [], {}, _BUILD_SHAPE_ERROR
-    return modules, relation_refs, None
-
-
-def parse_outline(
-    sections: Any, path_id: str
-) -> tuple[list[LearningModule], dict[str, RelationRefs], str | None]:
-    """Read an outline another tool was given: its groups, their relations, and what is wrong."""
-    modules, relations, error = _parse_modules_with_refs(sections, path_id, 0)
-    if error == _BUILD_SHAPE_ERROR:
-        error = (
-            "Every group needs knowledge points, and each knowledge point a name of at least "
-            "two characters."
-        )
-    return modules, relations, error
-
-
-def _parse_modules(
-    raw_modules: Any, path_id: str, offset: int, fallback_module_name: str = ""
-) -> tuple[list[LearningModule], str | None]:
-    modules, _relation_refs, error = _parse_modules_with_refs(
-        raw_modules, path_id, offset, fallback_module_name
-    )
-    return modules, error
-
-
 MASTERY_TOOL_TYPES: tuple[type[BaseTool], ...] = (
     MasteryStatusTool,
     MasteryGradeTool,
@@ -2868,5 +2550,4 @@ __all__ = [
     "MasterySourcesTool",
     "MasteryStatusTool",
     "MasterySwitchTool",
-    "parse_outline",
 ]

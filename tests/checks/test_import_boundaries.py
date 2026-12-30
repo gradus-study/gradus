@@ -25,7 +25,7 @@ SESSION_RULE = next(
 )
 # Known edges: removals are allowed, new edges require boundary review.
 SESSION_BASELINE = {
-    "deeptutor.services.session.turns.request_preparer -> deeptutor.capabilities.mastery.mode",
+    "deeptutor.services.session.turns.request_preparer -> deeptutor.learning.session_mode",
     "deeptutor.learning.assessment -> deeptutor.services.session",
     "deeptutor.learning.topic_materials -> deeptutor.services.session",
     "deeptutor.learning.topic_materials -> deeptutor.services.session.source_inventory",
@@ -65,7 +65,6 @@ def graph_for_config():
         ("deeptutor.learning.new_module", "deeptutor.services.rag.new_internal", False),
         ("deeptutor.services.rag.new_module", "deeptutor.learning.new_internal", False),
         ("deeptutor.learning.qbank.new_module", "deeptutor.learning.new_internal", False),
-        ("deeptutor.learning.book_exercise", "deeptutor.learning.new_internal", False),
         (
             "deeptutor.capabilities.mastery.new_module",
             "deeptutor.services.session.new_internal",
@@ -73,11 +72,9 @@ def graph_for_config():
         ),
         ("deeptutor.services.rag.new_module", "deeptutor.services.session.new_internal", False),
         ("deeptutor.learning.new_module", "deeptutor.services.rag", True),
-        ("deeptutor.learning.new_module", "deeptutor.learning.qbank.service", True),
         ("deeptutor.learning.new_module", "deeptutor.services.kb_catalog.books", True),
         ("deeptutor.services.rag.new_module", "deeptutor.learning.service", True),
         ("deeptutor.learning.qbank.new_module", "deeptutor.services.rag.new_internal", True),
-        ("deeptutor.learning.book_exercise", "deeptutor.learning.qbank.new_internal", True),
         ("deeptutor.learning.new_module", "deeptutor.learning.new_internal", True),
         ("deeptutor.learning.new_module", "deeptutor.services.session", False),
         ("deeptutor.learning.new_module", "deeptutor.services.kb_catalog.books_private", False),
@@ -136,8 +133,8 @@ def test_config_covers_every_mapped_python_file():
 def test_baseline_is_exact_dated_and_within_limit():
     content = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     baseline = [edge for rule in RULES for edge in rule.get("ignore_imports", [])]
-    assert [len(rule.get("ignore_imports", [])) for rule in RULES] == [7, 16, 0]
-    assert len(baseline) == 23
+    assert [len(rule.get("ignore_imports", [])) for rule in RULES] == [6, 9, 0]
+    assert len(baseline) == 15
     assert len(baseline) <= 60
     assert not any("*" in edge for edge in baseline)
     for edge in baseline:
@@ -221,10 +218,7 @@ def test_session_baseline_is_exact_dated_and_shrink_only():
     content = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     for edge in baseline:
         assert not any(char in edge for char in "*?")
-        assert any(
-            f'"{edge}"' in line and "# missing " in line
-            for line in content.splitlines()
-        )
+        assert any(f'"{edge}"' in line and "# missing " in line for line in content.splitlines())
     # Old rule preserves all evidence sources and has no academic exemption.
     assert set(RULES[2]["source_modules"]) == set(RULES[1]["source_modules"])
     assert not RULES[2].get("excluded_sources")
@@ -293,7 +287,6 @@ def test_session_baseline_ignores_both_directions_and_reports_stale_edges():
         ("deeptutor.learning.course_draft", "deeptutor.services.rag.new_internal", False),
         ("deeptutor.learning.qbank.new_module", "deeptutor.services.rag.new_internal", True),
         ("deeptutor.learning.exercise_index", "deeptutor.services.rag.new_internal", True),
-        ("deeptutor.learning.book_exercise", "deeptutor.services.rag.new_internal", True),
         ("deeptutor.learning.lesson_evidence", "deeptutor.services.rag.new_internal", True),
     ],
 )

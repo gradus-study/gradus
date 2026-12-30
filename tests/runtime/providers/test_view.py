@@ -14,7 +14,7 @@ from deeptutor.runtime.providers.view import build_tool_view
 from deeptutor.runtime.registry.scoped_registry import ScopedToolRegistry
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 
-PAGEINDEX = "pageindex"
+DOCUMENT_PROVIDER = "document"
 
 
 class _McpTool(BaseTool):
@@ -57,7 +57,7 @@ class _FakeManager:
 def registry() -> ToolRegistry:
     reg = ToolRegistry()
     reg.register(_McpTool("mcp_gh_search", "gh"))
-    reg.register(_McpTool("mcp_pageindex_search", PAGEINDEX))
+    reg.register(_McpTool("mcp_document_search", DOCUMENT_PROVIDER))
     return reg
 
 
@@ -89,7 +89,7 @@ async def test_empty_pool_yields_an_empty_view() -> None:
 async def test_admin_sees_every_configured_mcp_provider(registry, monkeypatch) -> None:
     _grant(monkeypatch, None)
     view = await build_tool_view(base_registry=registry, scope=ToolScope(session_id="s"))
-    assert {t.name for t in view.pool} == {"mcp_gh_search", "mcp_pageindex_search"}
+    assert {t.name for t in view.pool} == {"mcp_gh_search", "mcp_document_search"}
     assert view.loader is not None
     assert "MCP server: gh" in view.manifest
 
@@ -147,10 +147,10 @@ async def test_attach_adds_loaded_schemas_and_binds_the_live_list(registry, monk
 
     # Bound: a later load_tools call reaches the same list the loop re-reads.
     assert view.loader is not None
-    view.loader.load(["mcp_pageindex_search"])
+    view.loader.load(["mcp_document_search"])
     assert [s["function"]["name"] for s in live] == [
         "mcp_gh_search",
-        "mcp_pageindex_search",
+        "mcp_document_search",
     ]
 
 
@@ -236,14 +236,14 @@ async def test_a_slow_personal_server_costs_only_its_own_tools(
 
     assert not any(t.name == "mcp_slow_thing" for t in view.pool)
     # The deployment's tools still made it — the turn is not degraded further.
-    assert {t.name for t in view.pool} == {"mcp_gh_search", "mcp_pageindex_search"}
+    assert {t.name for t in view.pool} == {"mcp_gh_search", "mcp_document_search"}
 
 
 @pytest.mark.asyncio
 async def test_workspace_selection_blocks_cached_loading_and_execution(registry, monkeypatch):
     monkeypatch.setattr(
         "deeptutor.services.mcp.load_loaded_tools",
-        lambda _: {"mcp_gh_search", "mcp_pageindex_search"},
+        lambda _: {"mcp_gh_search", "mcp_document_search"},
     )
     view = await build_tool_view(
         base_registry=registry,
@@ -251,8 +251,8 @@ async def test_workspace_selection_blocks_cached_loading_and_execution(registry,
     )
     assert {tool.name for tool in view.pool} == {"mcp_gh_search"}
     assert {s["function"]["name"] for s in view.loader.initial_schemas()} == {"mcp_gh_search"}
-    assert view.loader.load(["mcp_pageindex_search"])["unknown"] == ["mcp_pageindex_search"]
-    assert not (await view.registry.execute("mcp_pageindex_search")).success
+    assert view.loader.load(["mcp_document_search"])["unknown"] == ["mcp_document_search"]
+    assert not (await view.registry.execute("mcp_document_search")).success
     assert (await view.registry.execute("mcp_gh_search")).success
 
 

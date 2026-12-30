@@ -353,9 +353,9 @@ def test_writes_at_the_same_moment_leave_the_latest(catalog) -> None:
         assert positions.of(item).page == 60
 
 
-def test_a_moved_library_keeps_its_positions(catalog) -> None:
+def test_rejected_workspace_move_keeps_library_positions(catalog) -> None:
     from deeptutor.services.kb_catalog.reading import ReadingPositions
-    from deeptutor.services.workspace import ContentWorkspaceService
+    from deeptutor.services.workspace import WorkspaceError
     from deeptutor.services.workspace.context import workspace_context
     from deeptutor.services.workspace.kb_move import move_kb
 
@@ -363,26 +363,25 @@ def test_a_moved_library_keeps_its_positions(catalog) -> None:
     with account_context(catalog.alice.id), workspace_context():
         old = item_of(catalog.alice.id, ("user:kb:alice-private", "mine.pdf"))
         positions.save(old, page=3, read_at=NOW - 10)
-        target = ContentWorkspaceService().create_workspace("Research")["workspace_id"]
-        move_kb("account:kb:alice-private", target)
+        with pytest.raises(WorkspaceError, match="no longer supported"):
+            move_kb("account:kb:alice-private", "retired")
         assert [(r.item.document_key, r.position.page) for r in positions.recent(5)] == [
             ("mine.pdf", 3)
         ]
-        with workspace_context(target):
+        with workspace_context():
             inside = positions.recent(5)
             assert [r.position.page for r in inside] == [3]
             item = inside[0].item
-            assert item.kb_id != old.kb_id
+            assert item.kb_id == old.kb_id
             positions.save(item, page=4, read_at=NOW)
         assert [r.position.page for r in positions.recent(5)] == [4]
         positions.clear(item.kb_id, item.document_id)
         assert positions.recent(5) == []
 
 
-def test_libraries_of_one_name_in_two_workspaces_stay_apart(catalog) -> None:
+def test_libraries_of_one_name_in_two_accounts_stay_apart(catalog) -> None:
     from deeptutor.access.knowledge import current_kb_base_dir
     from deeptutor.services.kb_catalog.reading import ReadingPositions
-    from deeptutor.services.workspace import ContentWorkspaceService
     from deeptutor.services.workspace.context import workspace_context
 
     positions = ReadingPositions(user_id=catalog.alice.id, is_admin=False)
@@ -390,8 +389,7 @@ def test_libraries_of_one_name_in_two_workspaces_stay_apart(catalog) -> None:
         mine = ("user:kb:alice-private", "mine.pdf")
         item = item_of(catalog.alice.id, mine)
         positions.save(item, page=3, read_at=NOW)
-        other = ContentWorkspaceService().create_workspace("Research")["workspace_id"]
-        with workspace_context(other):
+        with account_context(catalog.bob.id), workspace_context():
             twin = (
                 make_kb(
                     current_kb_base_dir(),
@@ -403,7 +401,7 @@ def test_libraries_of_one_name_in_two_workspaces_stay_apart(catalog) -> None:
                 / "mine.pdf"
             )
             twin.write_bytes(b"%PDF-1.4 mine")
-            same = item_of(catalog.alice.id, mine)
+            same = item_of(catalog.bob.id, mine)
             assert same.size == item.size
             assert positions.of(same) is None
             assert positions.recent(5) == []

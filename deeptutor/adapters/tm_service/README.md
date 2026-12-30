@@ -6,9 +6,13 @@
 |---|---|
 | `capability.py`、`client.py` | `tm_mastery` 能力：组请求、读事件流、转给界面 |
 | `snapshot.py`、`practice.py`、`about_me.py` | 学生的情况，归学务 |
-| `retrieval_*.py`、`own_materials.py`、`student_content_search.py`、`source_text.py` | 找材料和读文件，归证据 |
+| `retrieval_*.py`、`own_materials.py`、`student_content_search.py`、`source_*.py` | 找材料和读文件，归证据 |
 | `session_source.py` | 读本对话较早的原文 |
 | `retrieval_grant.py` | 签发和核对每轮的授权 |
+
+`dt.source_text.v3` 只接收资料编号。后端组装层把对话编号写入版本为 2 的不透明检索授权；
+证据用授权里的账号、工作区和对话编号核对可读库，不查会话存储。可读范围为本对话的附件库、
+学生自己的资料库和授权允许的课本库。资料移动后仍按原编号读取，未发送的文件不能读。
 
 凭据见 [架构](../../../docs/architecture.md#4-一次请求怎么走)。没有配置检索凭据时，这组接口不会挂上。
 
@@ -16,7 +20,7 @@
 
 `POST /internal/tm/retrieval/search`，入口是 `retrieval_search_v6_runtime.py` 的 `handle_search_v6`。先核对授权，再按 `material_kind` 分开：
 
-- `from_student`：先找本对话发过的文件，没找到再找学生自己的资料库。不查课本，不上网。
+- `from_student`：先查本对话的附件库，以及从这个库移进“我的资料”的文件；没有匹配时再查学生自己的其他资料库。不查课本，不上网。库的归属和已移动文件由证据登记确定，对话编号取自授权，不翻会话消息。
 - `reference`：查标为课本的共享资料库；没有限定范围时，也查学生自己的资料库。学生在对话里发的文件不算在内。
 
 返回的结论有三种：

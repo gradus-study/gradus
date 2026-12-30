@@ -18,136 +18,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-async def _book_exercise_outcome(
-    *,
-    path_id: str,
-    question_id: str,
-    text: str,
-    answers: dict[str, str] | None,
-    turn_id: str = "",
-    sessions=None,
-) -> dict[str, Any] | None:
-    """Route a book-exercise card through the book-exercise grader.
-
-    A card for any other provenance keeps today's semantic path: returning
-    ``None`` here is the switch that leaves it untouched. The JEV client is
-    injected from this service layer, so ``deeptutor.learning.grader`` never
-    opens a connection of its own.
-    """
-    if answers is not None:
-        # Group cards stay on the existing group path: MasteryGradeTool
-        # grades each leaf there. Returning ``None`` here is the explicit
-        # fallback switch; the book-exercise grader owns single leaves only.
-        return None
-    from deeptutor.learning.service import LearningService
-
-    service = LearningService()
-
-    def _load():
-        return service.store.get_interaction(path_id, question_id), service.store.load(path_id)
-
-    try:
-        interaction, progress = await asyncio.to_thread(_load)
-    except Exception:
-        logger.warning(
-            "Failed to read book-exercise question %s on path %s",
-            question_id,
-            path_id,
-            exc_info=True,
-        )
-        return None
-    if interaction is None or progress is None or interaction.question.questions:
-        return None
-    from deeptutor.learning.models import InteractionStatus
-
-    if interaction.status == InteractionStatus.GRADED:
-        # A replay is the tool's job: the outcome is already stored and
-        # re-asking JEV would be both wasteful and non-idempotent.
-        return None
-    question = interaction.question
-    from deeptutor.learning.grader import Grader
-
-    if not Grader.is_routed_book_exercise(question):
-        return None
-    from deeptutor.learning.semantic_assessment import assessment_objective_fingerprint, fingerprint
-
-    # Sample the fence before any AI call. A repair arriving while JEV is
-    # thinking must invalidate this verdict, and re-reading the state
-    # after grading would only fingerprint the repaired contract.
-    assessment_state = fingerprint(interaction.model_dump())
-    try:
-        objective_state = assessment_objective_fingerprint(progress, question.knowledge_point_id)
-    except Exception:
-        # The outline can be edited while a card is on screen. A missing
-        # objective is not a reason to abort the turn; defer grading and
-        # let the normal mastery tools report the stale card.
-        logger.debug(
-            "Book-exercise objective unavailable on path %s; deferring grading",
-            path_id,
-        )
-        return None
-    # Grade the answer the fence holds. A duplicate or stale card event
-    # carries text that was never committed; grading it would let the
-    # verdict disagree with the answer MasteryGradeTool replays.
-    student_answer = service.select_answer_to_grade(interaction, text).strip()
-    if question.question_type == "choice":
-        # Typed option bodies reach the card as prose. Resolve them to the
-        # stored label before the exact route compares anything. When the
-        # stored map only has labels, reuse the mastery tool's turn-event
-        # recovery rather than comparing a body with a letter.
-        from deeptutor.learning.pending import (
-            has_option_bodies,
-            resolve_answer,
-            resolve_choice_submission,
-        )
-
-        options = question.choice_map
-        expected_answer = question.expected_answer
-        if not has_option_bodies(options) and turn_id:
-            from deeptutor.capabilities.mastery.choices import resolve_pending_choice
-
-            options, expected_answer = await resolve_pending_choice(
-                question, turn_id, sessions
-            )
-        elif options:
-            # Legacy cards can store the option body as the expected
-            # answer even when the options are structured. The exact
-            # route compares labels, so normalise the key the same way
-            # the mastery tool does or ``B`` is compared with "second
-            # body" and a right answer is recorded wrong.
-            expected_answer = resolve_answer(expected_answer, options) or expected_answer
-        resolved = resolve_choice_submission(student_answer, options)
-        if resolved:
-            student_answer = resolved
-        elif options:
-            # The mastery_grade contract is that an answer which cannot
-            # be mapped onto exactly one option is unreadable, never
-            # wrong. Defer to that contract rather than recording a
-            # counted incorrect against the learner's mastery. This also
-            # covers label-only legacy cards: a body typed by the learner
-            # cannot be compared with a label when the bodies were never
-            # persisted.
-            return None
-        if expected_answer != question.expected_answer:
-            question = question.model_copy(update={"expected_answer": expected_answer})
-    try:
-        from deeptutor.learning import fill_blank_jev as jev
-
-        outcome = await Grader(jev_client=jev.default_client()).grade(question, student_answer)
-    except Exception:
-        logger.warning(
-            "Failed to grade book-exercise question %s on path %s",
-            question_id,
-            path_id,
-            exc_info=True,
-        )
-        return None
-    result = outcome.to_dict()
-    result["_assessment_state"] = assessment_state
-    result["_assessment_objective"] = objective_state
-    return result
-
-
 class LearningTurnAdapter:
     def __init__(self, sessions=None, runtime=None, grade_tool=None, skip_tool=None):
         self.sessions = sessions
@@ -160,9 +30,6 @@ class LearningTurnAdapter:
             skip_tool = skip_tool or default_skip
         self.grade_tool = grade_tool
         self.skip_tool = skip_tool
-
-    async def _book_exercise_outcome(self, **kwargs):
-        return await _book_exercise_outcome(sessions=self.sessions, **kwargs)
 
     async def _grade_or_skip(
         self,
@@ -312,13 +179,6 @@ class LearningTurnAdapter:
         answers = (answer or {}).get("answers")
         if not path_id or not question_id or (not text and answers is None):
             return None
-        grade_outcome = await self._book_exercise_outcome(
-            path_id=path_id,
-            question_id=question_id,
-            text=text,
-            answers=answers,
-            turn_id=execution.turn_id,
-        )
         # Grading is one deterministic engine operation and this tool is its
         # only entry point; calling it here keeps that logic in one place
         # rather than growing a second copy on the runtime side.
@@ -329,7 +189,6 @@ class LearningTurnAdapter:
                 _turn_id=execution.turn_id,
                 question_id=question_id,
                 **({"answers": answers} if answers is not None else {"answer": text}),
-                **({"_grade_outcome": grade_outcome} if grade_outcome is not None else {}),
             )
         except Exception:
             logger.warning(

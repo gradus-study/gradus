@@ -30,6 +30,7 @@ import {
   formatKnowledgeTimestamp,
   isMarginNoteKb,
   kbProvider,
+  kbProviderMissing,
   kbDetailSections,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
@@ -77,7 +78,6 @@ interface KnowledgeBaseDetailProps {
   onRetry: (kbName: string) => Promise<void>;
   onSetDefault: (kbName: string) => Promise<void>;
   onDelete: (kbName: string) => Promise<void>;
-  onMove?: (kbName: string, targetWorkspaceId: string) => Promise<void>;
   onClearHistory: (kbName: string) => void;
   onBack?: () => void;
 }
@@ -113,7 +113,6 @@ export default function KnowledgeBaseDetail({
   onRetry,
   onSetDefault,
   onDelete,
-  onMove,
   onClearHistory,
   onBack,
 }: KnowledgeBaseDetailProps) {
@@ -155,13 +154,14 @@ export default function KnowledgeBaseDetail({
   const isMarginNote = isMarginNoteKb(kb);
   // A MarginNote library records no engine and no embedding: defaulting to
   // engine metadata here would describe a pipeline it never runs.
-  const provider = kb.metadata?.type === "kiwix"
+  const resolvedProvider = kbProvider(kb);
+  const providerLabel = kb.metadata?.type === "kiwix"
     ? t("Kiwix / ZIM")
     : isMarginNote
-    ? t("MarginNote 4")
-    : kb.statistics?.rag_provider || "library_search";
+      ? t("MarginNote 4")
+      : resolvedProvider;
   const modelIndependentProvider =
-    isMarginNote || kb.metadata?.type === "kiwix" || !providerUsesEmbeddingMetadata(provider);
+    isMarginNote || kb.metadata?.type === "kiwix" || !providerUsesEmbeddingMetadata(resolvedProvider);
   const embeddingLabel = meta.embedding_model
     ? typeof meta.embedding_dim === "number"
       ? `${meta.embedding_model} · ${meta.embedding_dim}${t("d")}`
@@ -203,7 +203,7 @@ export default function KnowledgeBaseDetail({
           <div className="flex min-w-0 flex-1 items-start gap-3">
             <KnowledgeEngineIcon
               engine={knowledgeSourceIconId({
-                provider: kbProvider(kb),
+                provider: resolvedProvider,
                 type: kb.metadata?.type,
               })}
               size={36}
@@ -241,7 +241,14 @@ export default function KnowledgeBaseDetail({
                 />
               </div>
               <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">
-                {provider}
+                {providerLabel ?? (kbProviderMissing(kb) ? (
+                  <span
+                    role="alert"
+                    className="text-destructive-surface-foreground"
+                  >
+                    {t("Missing retrieval engine")}
+                  </span>
+                ) : "—")}
                 {!modelIndependentProvider ? ` · ${embeddingLabel}` : ""} ·{" "}
                 {t("Updated")} {updatedLabel}
                 {lastIndexedLabel
@@ -361,7 +368,6 @@ export default function KnowledgeBaseDetail({
               {activeSection === "settings" && (
                 <KbSettingsSection
                   kb={kb}
-                  onMove={onMove ? (targetWorkspaceId) => onMove(knowledgeBaseRef(kb), targetWorkspaceId) : undefined}
                   onSetDefault={() =>
                     kb.read_only
                       ? Promise.resolve()

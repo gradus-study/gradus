@@ -250,7 +250,7 @@ def test_destination_claimed_during_the_copy_is_left_alone(lab, monkeypatch):
     assert not list(lab.allowed.glob(".new.migrate-*"))
 
 
-def test_old_overlapping_records_serve_only_the_first_account(owned):
+def test_old_overlapping_records_cannot_be_selected_as_content_scopes(owned):
     allowed = owned.allowed
     late = owned.old("bob", allowed / "alice", created_at="2999-01-01")
     archived = owned.old("bob", allowed / "alice" / "notes", created_at="2999-01-01", archived=True)
@@ -258,7 +258,8 @@ def test_old_overlapping_records_serve_only_the_first_account(owned):
     assert row["status"] == "invalid"
     scoped = {"X-DeepTutor-Workspace": late}
     opened = owned.call("bob", "GET", "/api/knowledge-bases", headers=scoped)
-    assert opened.status_code == 404 and "private" not in opened.text
+    assert opened.status_code == 400
+    assert opened.json()["detail"] == "Workspace selection headers and parameters are no longer supported."
     library = owned.call("bob", "GET", "/api/knowledge-bases?resource_library=true")
     assert library.status_code == 200 and "private" not in library.text
     _refusal(
@@ -273,18 +274,23 @@ def test_old_overlapping_records_serve_only_the_first_account(owned):
     # The record itself stays for an administrator to look at, and alice keeps working.
     assert set(owned.rows("bob")) == {str(allowed / "alice"), str(allowed / "alice" / "notes")}
     scoped = {"X-DeepTutor-Workspace": owned.alice_id}
-    assert "private" in owned.call("alice", "GET", "/api/knowledge-bases", headers=scoped).text
+    opened = owned.call("alice", "GET", "/api/knowledge-bases", headers=scoped)
+    assert opened.status_code == 400
+    assert opened.json()["detail"] == "Workspace selection headers and parameters are no longer supported."
 
 
-def test_registered_folder_replaced_by_a_link_is_closed(owned):
+def test_registered_folder_replaced_by_a_link_cannot_be_selected_as_content_scope(owned):
     mine = owned.create("bob", owned.allowed / "bob").json()["workspace"]["workspace_id"]
     owned.old("bob", owned.allowed / "bob", created_at="1999-01-01")
     scoped = {"X-DeepTutor-Workspace": mine}
-    assert owned.call("bob", "GET", "/api/knowledge-bases", headers=scoped).status_code == 200
+    opened = owned.call("bob", "GET", "/api/knowledge-bases", headers=scoped)
+    assert opened.status_code == 400
+    assert opened.json()["detail"] == "Workspace selection headers and parameters are no longer supported."
     shutil.rmtree(owned.allowed / "bob")
     (owned.allowed / "bob").symlink_to(owned.allowed / "alice", target_is_directory=True)
     opened = owned.call("bob", "GET", "/api/knowledge-bases", headers=scoped)
-    assert opened.status_code == 404 and "private" not in opened.text
+    assert opened.status_code == 400
+    assert opened.json()["detail"] == "Workspace selection headers and parameters are no longer supported."
 
 
 def test_two_accounts_racing_for_one_folder(lab, monkeypatch):
@@ -463,7 +469,7 @@ def test_students_cannot_newly_register_a_whole_opened_root(lab):
     assert lab.create("operator", lab.allowed).status_code == 200
 
 
-def test_old_registration_of_a_whole_root_blocks_nobody(lab):
+def test_old_registration_of_a_whole_root_cannot_be_selected_as_content_scope(lab):
     root = lab.old("alice", lab.allowed, created_at="2000-01-01")
     assert lab.rows("alice")[str(lab.allowed)]["status"] == "ready"
     lab.old("bob", lab.allowed / "bob", created_at="2020-01-01")
@@ -476,7 +482,9 @@ def test_old_registration_of_a_whole_root_blocks_nobody(lab):
     # ... and being first there does not let her read bob's folders.
     assert lab.rows("alice")[str(lab.allowed)]["status"] == "invalid"
     scoped = {"X-DeepTutor-Workspace": root}
-    assert lab.call("alice", "GET", "/api/knowledge-bases", headers=scoped).status_code == 404
+    opened = lab.call("alice", "GET", "/api/knowledge-bases", headers=scoped)
+    assert opened.status_code == 400
+    assert opened.json()["detail"] == "Workspace selection headers and parameters are no longer supported."
     assert lab.create("alice", lab.allowed / "alice").status_code == 200
 
 
@@ -537,11 +545,11 @@ def _open(lab, user, workspace_id):
 
 
 @pytest.mark.parametrize("restarted", [False, True])
-def test_unreadable_registry_never_reopens_an_overlapping_record(owned, caplog, restarted):
+def test_unreadable_registry_never_allows_an_explicit_content_scope(owned, caplog, restarted):
     mine = owned.create("bob", owned.allowed / "bob").json()["workspace"]["workspace_id"]
     private = owned.create("bob", None).json()["workspace"]["workspace_id"]
     late = owned.old("bob", owned.allowed / "alice", created_at="2999-01-01")
-    assert (_open(owned, "bob", mine), _open(owned, "bob", late)) == (200, 404)
+    assert (_open(owned, "bob", mine), _open(owned, "bob", late)) == (400, 400)
     with account_context("alice"):
         catalog = get_content_workspace_service()._catalog_file()
     catalog.write_bytes(b"not a database, long enough to be read as one" * 40)
@@ -549,23 +557,23 @@ def test_unreadable_registry_never_reopens_an_overlapping_record(owned, caplog, 
     assert owned.create("bob", None).status_code == 200
     forget_cached_registrations(restarted=restarted)
     _refusal(owned.create("bob", owned.allowed / "free"))
-    assert _open(owned, "bob", late) == 404
+    assert _open(owned, "bob", late) == 400
     # What was read before still holds; without it only the account's own directory is sure.
-    assert _open(owned, "bob", mine) == (404 if restarted else 200)
-    assert _open(owned, "bob", private) == 200
+    assert _open(owned, "bob", mine) == 400
+    assert _open(owned, "bob", private) == 400
     logged = [r.getMessage() for r in caplog.records if "could not be read" in r.getMessage()]
     assert logged and all("account alice " in message for message in logged)
     assert str(owned.tmp) not in "".join(logged) and str(owned.tmp) not in caplog.text
 
 
-def test_signing_in_does_not_read_every_registry_each_time(owned, monkeypatch):
+def test_explicit_content_scope_rejection_does_not_read_every_registry_each_time(owned, monkeypatch):
     mine = owned.create("bob", owned.allowed / "bob").json()["workspace"]["workspace_id"]
-    assert _open(owned, "bob", mine) == 200
+    assert _open(owned, "bob", mine) == 400
     stamps = []
     stamp = ownership._stamp
     monkeypatch.setattr(ownership, "_stamp", lambda path: stamps.append(path) or stamp(path))
     for _ in range(3):
-        assert _open(owned, "bob", mine) == 200
+        assert _open(owned, "bob", mine) == 400
     assert not [path for path in stamps if "alice" in path.parts]
     # A new registration does not rely on what is remembered: another process may have written.
     with closing(sqlite3.connect(owned.tmp / "data/users/alice/user/.runtime/workspaces.sqlite3")) as conn, conn:  # fmt: skip
@@ -662,7 +670,7 @@ def _catalog_of(user):
         return get_content_workspace_service()._catalog_file()
 
 
-def test_a_registry_left_half_written_is_repaired(owned):
+def test_a_registry_left_half_written_cannot_enable_an_explicit_content_scope(owned):
     mine = owned.create("bob", owned.allowed / "bob").json()["workspace"]["workspace_id"]
     late = owned.old("bob", owned.allowed / "alice", created_at="2999-01-01")
     catalog = _catalog_of("alice")
@@ -670,14 +678,14 @@ def test_a_registry_left_half_written_is_repaired(owned):
     journal = _interrupt_a_write(catalog)
     forget_cached_registrations(restarted=True)
     ownership._cached_registry.cache_clear()
-    assert (_open(owned, "bob", mine), _open(owned, "bob", late)) == (200, 404)
-    assert not journal.exists() and catalog.stat().st_mode == mode
+    assert (_open(owned, "bob", mine), _open(owned, "bob", late)) == (400, 400)
+    assert journal.exists() and catalog.stat().st_mode == mode
     assert owned.create("bob", owned.allowed / "free").status_code == 200
     # Alice's registration is the one from before the interrupted write.
     assert owned.rows("alice")[str(owned.allowed / "alice")]["status"] == "ready"
 
 
-def test_a_damaged_registry_is_never_written_to(owned):
+def test_a_damaged_registry_is_never_written_to_by_an_explicit_content_scope(owned):
     mine = owned.create("bob", owned.allowed / "bob").json()["workspace"]["workspace_id"]
     catalog = _catalog_of("alice")
     journal = _interrupt_a_write(catalog)
@@ -685,7 +693,7 @@ def test_a_damaged_registry_is_never_written_to(owned):
     before = catalog.read_bytes(), journal.read_bytes()
     forget_cached_registrations(restarted=True)
     ownership._cached_registry.cache_clear()
-    assert _open(owned, "bob", mine) == 404
+    assert _open(owned, "bob", mine) == 400
     _refusal(owned.create("bob", owned.allowed / "free"))
     assert (catalog.read_bytes(), journal.read_bytes()) == before
 

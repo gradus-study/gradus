@@ -8,6 +8,7 @@ import json
 import sqlite3
 import time
 from typing import Any
+import uuid
 
 from deeptutor.learning.models import (
     InteractionStatus,
@@ -71,6 +72,70 @@ class PathRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
+    def ensure_off_course(self, *, user_id: str, workspace_id: str, now: float) -> str:
+        """Return the owner's hidden path inside the caller's write transaction."""
+        row = self._connection.execute(
+            "SELECT path_id FROM mastery_off_course_paths WHERE user_id=? AND workspace_id=?",
+            (user_id, workspace_id),
+        ).fetchone()
+        if row is not None:
+            return str(row["path_id"])
+        progress = LearningProgress(
+            book_id=f"offcourse-{uuid.uuid4().hex}",
+            off_course=True,
+            created_at=now,
+            updated_at=now,
+        )
+        self.save(progress, expected_revision=0, now=now)
+        self._connection.execute(
+            "INSERT INTO mastery_off_course_paths(user_id,workspace_id,path_id) VALUES (?,?,?)",
+            (user_id, workspace_id, progress.book_id),
+        )
+        return progress.book_id
+
+    def prune_off_course(self, *, user_id: str, workspace_id: str, now: float) -> set[str]:
+        """Remove temporary points with no surviving source; return their identities."""
+        row = self._connection.execute(
+            "SELECT path_id FROM mastery_off_course_paths WHERE user_id=? AND workspace_id=?",
+            (user_id, workspace_id),
+        ).fetchone()
+        if row is None:
+            return set()
+        progress = self.load(row["path_id"], project=False)
+        surviving = {
+            r[0]
+            for r in self._connection.execute(
+                "SELECT DISTINCT kp_id FROM point_learning_records "
+                "WHERE user_id=? AND workspace_id=? AND path_id=?",
+                (user_id, workspace_id, progress.book_id),
+            )
+        }
+        removed = {
+            point.id
+            for module in progress.modules
+            for point in module.knowledge_points
+            if point.id not in surviving
+        }
+        if removed:
+            for module in progress.modules:
+                module.knowledge_points = [
+                    point for point in module.knowledge_points if point.id not in removed
+                ]
+            for field in (
+                "mastery_levels",
+                "theta_seed",
+                "mastery_theta",
+                "qualitative_mastery",
+                "knowledge_types",
+                "lesson_evidence",
+                "deferred_objectives",
+            ):
+                values = getattr(progress, field)
+                for point in removed:
+                    values.pop(point, None)
+            self.save(progress, expected_revision=progress.version, now=now)
+        return removed
+
     @staticmethod
     def _validate_id(book_id: str) -> str:
         value = str(book_id or "")
@@ -79,7 +144,7 @@ class PathRepository:
         return value
 
     @classmethod
-    def _progress_from_row(cls, row: sqlite3.Row) -> LearningProgress:
+    def _progress_from_row(cls, row: sqlite3.Row | dict[str, Any]) -> LearningProgress:
         state = json.loads(row["state_json"])
         legacy_cursor = {
             key: state.pop(key) for key in ("current_module_id", "current_kp_index") if key in state
@@ -535,7 +600,11 @@ class PathRepository:
         )
 
     def path_exists_select_paths(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute("SELECT 1 FROM mastery_paths WHERE path_id = ?", parameters)
+        return self._connection.execute(
+            "SELECT 1 FROM mastery_paths WHERE path_id = ? "
+            "AND COALESCE(json_extract(state_json,'$.off_course'),0)=0",
+            parameters,
+        )
 
     def path_bind_session_delete_path_sessions(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
@@ -631,7 +700,11 @@ class PathRepository:
         return self._connection.execute("SELECT 1 FROM mastery_paths WHERE path_id = ?", parameters)
 
     def path_list_all_select_paths(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute("SELECT path_id FROM mastery_paths", parameters)
+        return self._connection.execute(
+            "SELECT path_id FROM mastery_paths "
+            "WHERE COALESCE(json_extract(state_json,'$.off_course'),0)=0",
+            parameters,
+        )
 
     def path_bind_session_select_paths_2(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
@@ -785,6 +858,8 @@ class PathRepository:
         if row is None:
             return None
         progress = self._progress_from_row(row)
+        if project and progress.off_course:
+            return None
         return (
             self.project_progress(progress, user_id=user_id, workspace_id=workspace_id)
             if project
@@ -802,6 +877,8 @@ class PathRepository:
 
         if not user_id or workspace_id is None:
             raise ValueError("Point projection requires an explicit user_id and workspace_id")
+        if progress.off_course:
+            raise KeyError(progress.book_id)
         TeachingRepository(self._connection).project_points(
             progress, user_id=user_id, workspace_id=workspace_id
         )
@@ -878,7 +955,7 @@ class PathRepository:
             """
                 SELECT p.* FROM mastery_paths p
                 JOIN mastery_topic_meta m ON m.path_id = p.path_id
-                WHERE m.status = ?
+                WHERE m.status = ? AND COALESCE(json_extract(p.state_json,'$.off_course'),0)=0
                 ORDER BY p.updated_at DESC
                 """,
             (status,),
@@ -1117,6 +1194,8 @@ class PathRepository:
             "SELECT * FROM mastery_paths WHERE path_id = ?", (path_id,)
         ).fetchone()
         if row is None:
+            return (None, [], 0)
+        if json.loads(row["state_json"]).get("off_course", False):
             return (None, [], 0)
         evidence_rows = self._connection.execute(
             """

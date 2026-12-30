@@ -74,6 +74,8 @@ class TaskKind(StrEnum):
     OBJECTIVE_CONDITIONS_WRITE = "objective_conditions_write"
     OBJECTIVE_CONDITIONS_CHECK = "objective_conditions_check"
     MASTERY_JUDGEMENT = "mastery_judgement"
+    OFF_COURSE_POINT_EXTRACT = "off_course_point_extract"
+    LEARNING_TRAIT_SUMMARY = "learning_trait_summary"
     #: Writes the regex rules that cut a registered question source into exercises, once per book.
     EXERCISE_RULES = "exercise_rules"
     #: Writes library-search retrieval queries. Unconfigured, its call site keeps the legacy DeepSeek writer.
@@ -98,6 +100,8 @@ TASK_KINDS: tuple[TaskKindSpec, ...] = (
     TaskKindSpec(TaskKind.OBJECTIVE_CONDITIONS_WRITE, "mastery"),
     TaskKindSpec(TaskKind.OBJECTIVE_CONDITIONS_CHECK, "mastery"),
     TaskKindSpec(TaskKind.MASTERY_JUDGEMENT, "mastery"),
+    TaskKindSpec(TaskKind.OFF_COURSE_POINT_EXTRACT, "mastery"),
+    TaskKindSpec(TaskKind.LEARNING_TRAIT_SUMMARY, "mastery"),
     TaskKindSpec(TaskKind.EXERCISE_RULES, "mastery"),
     TaskKindSpec(TaskKind.RETRIEVAL_QUERY_WRITER, "mastery"),
 )

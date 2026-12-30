@@ -14,10 +14,6 @@ flavours exist today:
   engine index the user built elsewhere (library_search).
   Retrieval reads that index in place — the indexing step is skipped, and the
   KB is queried by its bound ``rag_provider`` exactly like an ordinary KB.
-* ``subagent`` — a pointer to a connected agent the capability drives live
-  through the ``consult_subagent`` tool. ``agent_kind`` names the backend: a
-  local CLI (Claude Code / Codex), keyed by an optional ``cwd``. It has
-  no path on disk and nothing to index or retrieve. See ``capabilities/subagent``.
 * ``lightrag_server`` — a pointer (``server_url`` + optional ``api_key``) to an
   external, standalone LightRAG server the user already runs and indexed. We
   never index or store anything locally: retrieval is offloaded to that server's
@@ -42,11 +38,9 @@ All connected flavours share the same lifecycle quirks: no on-disk folder under
 ``base_dir``, no embedding reconcile, and deletion must never touch the
 external resource. The :func:`is_connected_kb` / :func:`external_root_of` helpers
 let the manager treat them uniformly without sprinkling ``type`` literals
-across the codebase. ``subagent``, ``lightrag_server``, ``ima``, ``weknora`` and
-``kiwix`` are connected
-but point at no folder, so :func:`external_root_of` returns ``None`` for them — a
-subagent is driven by its capability and the two server-backed kinds are reached
-over HTTP; none resolves to a local path.
+across the codebase. ``lightrag_server``, ``ima``, ``weknora`` and ``kiwix`` are
+connected but point at no folder, so :func:`external_root_of` returns ``None`` for
+them — they are reached over HTTP; none resolves to a local path.
 
 Kept in its own low-level module so both :mod:`deeptutor.knowledge.manager`
 and the capability layer can import it without a cycle.
@@ -65,11 +59,6 @@ OBSIDIAN_KB_TYPE = "obsidian"
 # contains a self-contained index built by one of our local providers. We mount
 # it in place and retrieve via the bound provider — no copy, no re-index.
 LINKED_KB_TYPE = "linked"
-
-# A connected subagent: a pointer to a local agent CLI (Claude Code / Codex).
-# No path on disk — ``agent_kind`` names the backend, optional ``cwd`` is the
-# working directory. Driven live via ``consult_subagent``; never indexed.
-SUBAGENT_KB_TYPE = "subagent"
 
 # A connected external LightRAG server: a pointer (``server_url`` + optional
 # ``api_key``) to a standalone LightRAG instance the user runs. No path on disk
@@ -104,7 +93,6 @@ CONNECTED_KB_TYPES = frozenset(
     {
         OBSIDIAN_KB_TYPE,
         LINKED_KB_TYPE,
-        SUBAGENT_KB_TYPE,
         LIGHTRAG_SERVER_KB_TYPE,
         IMA_KB_TYPE,
         WEKNORA_KB_TYPE,
@@ -115,12 +103,12 @@ CONNECTED_KB_TYPES = frozenset(
 
 
 # Connected kinds the ``rag`` tool cannot retrieve from: an Obsidian vault has no
-# index at all (its capability navigates the live files) and a subagent is not a
-# document collection. The other connected kinds ARE retrievable — ``linked``
+# index at all (its capability navigates the live files), and neither has a
+# MarginNote library. The other connected kinds ARE retrievable — ``linked``
 # mounts an index built elsewhere, while ``lightrag_server`` and ``ima`` offload
 # retrieval over HTTP — so "connected" must never be used as a synonym for
 # "unsearchable" (it once cost Book generation every one of those sources).
-NON_RETRIEVABLE_KB_TYPES = frozenset({OBSIDIAN_KB_TYPE, SUBAGENT_KB_TYPE, MARGINNOTE4_KB_TYPE})
+NON_RETRIEVABLE_KB_TYPES = frozenset({OBSIDIAN_KB_TYPE, MARGINNOTE4_KB_TYPE})
 
 
 def is_connected_kb(entry: Any) -> bool:
@@ -130,11 +118,7 @@ def is_connected_kb(entry: Any) -> bool:
 
 def is_default_shared_library(entry: Any) -> bool:
     entry = entry or {}
-    return (
-        str(entry.get("type") or "").strip() != SUBAGENT_KB_TYPE
-        and not is_connected_kb(entry)
-        and entry.get("visible_to_students", True) is not False
-    )
+    return not is_connected_kb(entry) and entry.get("visible_to_students", True) is not False
 
 
 def supports_rag_retrieval(entry: Any) -> bool:
@@ -174,7 +158,6 @@ def external_root_of(entry: Any) -> str | None:
 __all__ = [
     "OBSIDIAN_KB_TYPE",
     "LINKED_KB_TYPE",
-    "SUBAGENT_KB_TYPE",
     "LIGHTRAG_SERVER_KB_TYPE",
     "IMA_KB_TYPE",
     "WEKNORA_KB_TYPE",
@@ -183,6 +166,7 @@ __all__ = [
     "CONNECTED_KB_TYPES",
     "NON_RETRIEVABLE_KB_TYPES",
     "is_connected_kb",
+    "is_default_shared_library",
     "supports_local_raw_files",
     "supports_rag_retrieval",
     "external_root_of",

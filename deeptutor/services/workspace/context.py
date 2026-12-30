@@ -1,11 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Immutable content scope, independent of authentication and account settings.
-
-The default scope deliberately keeps the historical paths. Explicit workspaces
-store application data inside their private directory. ContextVars propagate to
-async tasks and ``asyncio.to_thread``: a running job keeps the scope in which it
-was admitted, even when the browser subsequently selects another workspace.
-"""
+"""Default account content scope, preserving the existing data paths."""
 
 from __future__ import annotations
 
@@ -79,34 +73,28 @@ def current_workspace_id() -> str:
 
 
 def workspace_url(url: str) -> str:
-    """Pin a local resource URL to its originating data scope."""
+    """Return a local resource URL without retired workspace selectors."""
     from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
     parts = urlsplit(url)
     if parts.scheme or parts.netloc:
         return url
-    query = dict(parse_qsl(parts.query, keep_blank_values=True))
-    query["dt_workspace"] = current_workspace_id()
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key not in {"dt_workspace", "workspace"}
+    ]
     return urlunsplit(parts._replace(query=urlencode(query)))
 
 
 def resolve_workspace_scope(workspace_id: str | None = None) -> WorkspaceScope:
     from deeptutor.multi_user.paths import get_account_path_service
-    from deeptutor.services.workspace import get_content_workspace_service
 
     base = get_account_path_service()
-    service = get_content_workspace_service()
-    service.assert_available()
     workspace_id = str(workspace_id or "").strip()
-    if not workspace_id or workspace_id == service._builtin_id("general"):
-        return WorkspaceScope("", base.workspace_root, base.get_workspace_dir())
-    # Catalog resolution checks owner and kind. A session/system folder is
-    # never an application data scope, even if its id is known to the caller.
-    binding = service.validate_chat_binding(workspace_id, existing=True)
-    row = next(row for row in service._catalog() if row["workspace_id"] == workspace_id)
-    if row["kind"] != "workspace":
-        raise WorkspaceError("This workspace cannot contain learning data.")
-    return WorkspaceScope(workspace_id, base.workspace_root, binding.root, bool(row["archived"]))
+    if workspace_id:
+        raise WorkspaceError("Explicit content workspaces are no longer supported.")
+    return WorkspaceScope("", base.workspace_root, base.get_workspace_dir())
 
 
 def install_workspace_scope(workspace_id: str | None = None) -> WorkspaceScope:
@@ -117,11 +105,12 @@ def install_workspace_scope(workspace_id: str | None = None) -> WorkspaceScope:
 
 @contextmanager
 def workspace_context(workspace_id: str | WorkspaceScope | None = None) -> Iterator[WorkspaceScope]:
-    scope = (
-        workspace_id
-        if isinstance(workspace_id, WorkspaceScope)
-        else resolve_workspace_scope(workspace_id)
-    )
+    if isinstance(workspace_id, WorkspaceScope):
+        if workspace_id.workspace_id:
+            raise WorkspaceError("Explicit content workspaces are no longer supported.")
+        scope = workspace_id
+    else:
+        scope = resolve_workspace_scope(workspace_id)
     token = _scope.set(scope)
     try:
         yield scope
@@ -167,9 +156,4 @@ def scoped_path_service(account: PathService) -> PathService:
         # Nested explicit user contexts must not inherit the parent's data
         # scope. Never silently route a mismatched identity to another root.
         raise WorkspaceError("The workspace belongs to a different account context.")
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    current = get_content_workspace_service().binding_by_id(scope.workspace_id)
-    if current.root != scope.content_root:
-        raise WorkspaceError("Workspace storage moved. Reload before continuing.")
-    return WorkspacePathService(account, scope)
+    raise WorkspaceError("Explicit content workspaces are no longer supported.")

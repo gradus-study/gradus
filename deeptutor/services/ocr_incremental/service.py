@@ -205,9 +205,9 @@ def preview_deleted_materials():
 
 
 def _all_library_dirs() -> dict[Path, str]:
-    from deeptutor.services.rag.student_storage import library_directories
+    from deeptutor.services.rag.student_storage import cleanup_library_directories
 
-    return library_directories()
+    return cleanup_library_directories()
 
 
 def forget_deleted_materials(key: str) -> list[str]:

@@ -168,7 +168,6 @@ const RAIL_ORDER = [
   "Attachments",
   "Tools",
   "Capabilities",
-  "Connected agents",
   "Workspace",
   "Data migration",
   "Usage statistics",

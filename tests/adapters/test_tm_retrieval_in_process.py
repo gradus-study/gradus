@@ -57,7 +57,7 @@ def bridge(monkeypatch, libraries, library_search, make_user):
             jev=None,
         )
     grant = RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(
-        student.id, "", [book.ref], turn["id"], 300
+        student.id, "", [book.ref], turn["id"], 300, session_id="s"
     )
     request = RetrievalSearchV6Request.model_validate(
         _body(
@@ -125,7 +125,7 @@ def test_same_request_has_the_same_materials_and_conclusion(
 
 def test_wrong_signature_is_rejected_by_both_entries(bridge):
     wrong = RetrievalGrantSigner("synthetic-wrong-secret", clock=lambda: NOW).issue(
-        bridge.student.id, "", [bridge.book.ref], bridge.request.turn_id, 300
+        bridge.student.id, "", [bridge.book.ref], bridge.request.turn_id, 300, session_id="s"
     )
     request = bridge.request.model_copy(update={"grant": wrong})
     _same_error(bridge, request, 403, "grant_invalid", "retrieval grant is invalid")

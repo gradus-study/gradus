@@ -1,8 +1,7 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 """Publish merged bibliographic records into each KB's ``doc_meta.json``.
 
-``build_bib`` turns a merged document into the compact ``bib`` record, ``match_documents``
-joins merged documents to ``(kb, document_key)`` doc_meta entries, and ``publish`` writes the ``bib``
+``build_bib`` turns a merged document into the compact ``bib`` record, and ``publish`` writes the ``bib``
 key (backup once, atomic, idempotent, never creating entries). Offline: no network, no LLM.
 """
 
@@ -21,8 +20,6 @@ import stat
 import tempfile
 from typing import Any
 import unicodedata
-
-from .upload_refs import UploadRefs
 
 BIB_KEYS = (
     "display_label",

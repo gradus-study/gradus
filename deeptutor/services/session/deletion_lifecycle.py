@@ -61,7 +61,6 @@ class SessionDeletionLifecycle:
             lambda after, limit: academic_consumer().references(after, limit),
             module="mastery",
         )
-        self._subscribe("attachments", self._attachments, self._attachment_references)
         self._subscribe(
             "loaded-tools",
             self._loaded_tools,
@@ -147,16 +146,6 @@ class SessionDeletionLifecycle:
                 )
             self.outbox.deliver_pending()
 
-    def _attachments(self, event: SessionDeleted) -> None:
-        from deeptutor.services.storage.attachment_store import get_attachment_store
-
-        get_attachment_store().delete_session_sync(event.session_id)
-
-    def _attachment_references(self, after: str, limit: int) -> tuple[str, ...]:
-        from deeptutor.services.storage.attachment_store import get_attachment_store
-
-        return get_attachment_store().session_references(after=after, limit=limit)
-
     def _loaded_tools(self, event: SessionDeleted) -> None:
         from deeptutor.services.mcp import delete_loaded_tools
 
@@ -166,6 +155,7 @@ class SessionDeletionLifecycle:
     def _no_references(after: str, limit: int) -> tuple[str, ...]:
         # A conversation's loaded tools are one small file named after it; nothing to reconcile.
         return ()
+
 
 def compose_session_deletions(store: Any) -> SessionDeletionLifecycle:
     """Attach consumers once; backend construction alone does not open academic stores."""

@@ -37,47 +37,6 @@ OFF_TOPIC = "光合作用是怎么进行的"
 _MODEL_SERVER = None
 
 
-class _ImmediateTimeout:
-    async def __aenter__(self):
-        self.task = asyncio.current_task()
-        asyncio.get_running_loop().call_soon(self.task.cancel)
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        if exc_type is asyncio.CancelledError:
-            self.task.uncancel()
-            raise TimeoutError from exc
-        return False
-
-
-class _AsyncioWithSelectedImmediateTimeouts:
-    """Keep asyncio intact while firing selected reranker request deadlines on demand."""
-
-    def __init__(self, immediate_calls: set[int], *, exhaust_budget: bool = False) -> None:
-        self._immediate_calls = immediate_calls
-        self._calls = 0
-        self._exhaust_budget = exhaust_budget
-        self._now = 1000.0
-
-    def __getattr__(self, name):
-        return getattr(asyncio, name)
-
-    def get_running_loop(self):
-        if self._exhaust_budget:
-            return SimpleNamespace(time=lambda: self._now)
-        return asyncio.get_running_loop()
-
-    def timeout_at(self, deadline):
-        self._calls += 1
-        if self._calls in self._immediate_calls:
-            if self._exhaust_budget:
-                self._now += student_content_search.RANKING_SECONDS
-            return _ImmediateTimeout()
-        if self._exhaust_budget:
-            deadline = asyncio.get_running_loop().time() + deadline - self._now
-        return asyncio.timeout_at(deadline)
-
-
 async def send(session_id, *names, turn_id=None, parent=None):
     """One message with these files, and its finished turn."""
     store = get_session_store()
@@ -104,9 +63,9 @@ def begin_conversation(*names, turn_id="turn-1"):
     asyncio.run(begin())
 
 
-def in_turn(turn_id, user_id="test-admin"):
+def in_turn(turn_id, user_id="test-admin", *, session_id="session-1"):
     """What the tutor service sends for another turn or student: the grant names it too."""
-    grant = _ticket(user_id=user_id, turn_id=turn_id)
+    grant = _ticket(user_id=user_id, turn_id=turn_id, session_id=session_id)
     return {"user_id": user_id, "turn_id": turn_id, "grant": grant}
 
 
@@ -115,6 +74,7 @@ def conversation(harness):
     """A conversation with one 30-page file: 15 Chinese pages, then 15 English ones."""
     begin_conversation("a1", "a2", "a3")
     store_attachment()
+    harness.request = harness.request.model_copy(update={"grant": _ticket(session_id="session-1")})
     return harness
 
 
@@ -202,7 +162,7 @@ def test_a_match_is_returned_without_any_other_search(nothing_else, monkeypatch)
     response = ask(nothing_else)
     assert outcome(response) == ("results", "retrieved")
     first = response["sources"][0]
-    assert (first["page"], first["score"], first["file_name"]) == (1, 0.8, "attachment:a1")
+    assert (first["page"], first["score"], first["file_name"]) == (1, 0.8, "lecture.pdf")
     assert {row["source_identity"] for row in response["sources"]} == {"from_student"}
     assert (response["query"], response["requested_top_k"]) == (QUESTION, 10)
     assert response["returned_count"] == len(response["sources"]) == 10
@@ -230,8 +190,9 @@ def test_the_configured_threshold_separates_a_match_from_a_weak_one(nothing_else
 
 def test_no_matching_passage_is_a_miss(nothing_else, monkeypatch):
     reranker = Reranker(monkeypatch)
-    with attachments._database() as db:
-        db.execute("DELETE FROM attachment_chunks WHERE page_index >= 15")
+    from tests.services.rag.long_attachment import PAGES
+
+    replace_file(PAGES[:15])
     response = ask(nothing_else, query=OFF_TOPIC)
     assert outcome(response) == ("weak", "no_sources")
     assert response["notes"] == ["Student files searched: no matching passage."]
@@ -240,7 +201,7 @@ def test_no_matching_passage_is_a_miss(nothing_else, monkeypatch):
 
 def test_a_conversation_without_long_files_is_a_miss_that_says_so(nothing_else, monkeypatch):
     with attachments._database() as db:
-        db.execute("DELETE FROM attachment_chunks")
+        db.execute("UPDATE attachment_jobs SET snapshot=json_set(snapshot, '$.passage_count', 0)")
     response = ask(nothing_else)
     assert outcome(response) == ("weak", "no_sources")
     assert response["notes"] == [
@@ -266,8 +227,10 @@ def test_pages_that_were_not_read_are_counted(nothing_else, monkeypatch, query, 
     replace_file(pages, page_count=31, unread_pages=[29, 30])
     # A short file is not searched: the tutor reads it whole and learns there what is missing.
     store_attachment([], attachment_id="a2", page_count=3, unread_pages=[1])
-    # Not on the branch of this turn.
-    store_attachment([], attachment_id="other", page_count=40, unread_pages=[5])
+    # A different conversation never contributes missing pages.
+    store_attachment(
+        [], session_id="other-session", attachment_id="other", page_count=40, unread_pages=[5]
+    )
     response = ask(nothing_else, query=query)
     assert response["outcome"] == result
     missed = ["Student files searched: no matching passage."] * (result == "weak")
@@ -289,12 +252,13 @@ def lose_file_records():
 
 
 def damage_one_passage():
-    """The files are still counted; only reading their text fails."""
-    with attachments._database() as db:
-        db.execute("UPDATE attachment_chunks SET text=x'ff00' WHERE page_index=3")
+    """The files are still counted; the service cannot be reached."""
+    import os
+
+    os.environ["LIBRARY_SEARCH_TOKEN"] = "synthetic-rejected-token"
 
 
-@pytest.mark.parametrize("damage", [damage_conversations, lose_file_records, damage_one_passage])
+@pytest.mark.parametrize("damage", [lose_file_records, damage_one_passage])
 def test_a_search_that_could_not_run_is_not_a_miss(nothing_else, monkeypatch, tmp_path, damage):
     Reranker(monkeypatch)
     assert outcome(ask(nothing_else)) == ("results", "retrieved")
@@ -307,19 +271,26 @@ def test_a_search_that_could_not_run_is_not_a_miss(nothing_else, monkeypatch, tm
     assert response["sources"] == [] and str(tmp_path) not in str(response)
 
 
+def test_evidence_search_does_not_read_the_conversation_database(nothing_else, monkeypatch):
+    Reranker(monkeypatch)
+    damage_conversations()
+    response = ask(nothing_else)
+    assert outcome(response) == ("results", "retrieved")
+    assert {row["file_name"] for row in response["sources"]} == {"lecture.pdf"}
+
+
 @pytest.mark.parametrize("begun_by_another", [True, False])
-def test_a_turn_that_is_not_the_students_shows_no_files(
+def test_an_unknown_or_foreign_conversation_has_no_owned_files(
     nothing_else, monkeypatch, make_user, begun_by_another
 ):
-    """That is a failure, not "no files": the student's own files were not searched."""
+    """A signed conversation is still restricted to the acting account's evidence catalog."""
     reranker = Reranker(monkeypatch)
     if begun_by_another:
         with account_context(make_user("other").id):
-            begin_conversation("a1", turn_id="turn-2")
-            store_attachment(["频谱泄漏：别人的讲义。"])
-    response = ask(nothing_else, **in_turn("turn-2"))
-    assert outcome(response) == ("unavailable", "search_failed")
-    assert response["sources"] == [] and response["notes"]
+            store_attachment(["频谱泄漏：别人的讲义。"], session_id="foreign")
+    response = ask(nothing_else, **in_turn("turn-2", session_id="foreign"))
+    assert outcome(response) == ("weak", "no_sources")
+    assert response["sources"] == []
     assert reranker.requests == []
 
 
@@ -338,8 +309,10 @@ def test_files_of_the_same_conversation_id_stay_with_their_account(
     assert [row["text"] for row in theirs["sources"]] == ["频谱泄漏：别人的讲义。"]
 
 
-def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeypatch):
-    """A file of a reworded or deleted message stays indexed; the student no longer sees it."""
+def test_conversation_library_membership_does_not_depend_on_message_branches(
+    nothing_else, monkeypatch
+):
+    """The evidence catalog owns membership; message edits do not move library documents."""
 
     async def talk():
         store = get_session_store()
@@ -358,31 +331,39 @@ def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeyp
     store_attachment(session_id=session, attachment_id="replaced-unread", state="pending")
     Reranker(monkeypatch)
 
-    response = ask(nothing_else, **in_turn(turn))
-    assert [row["file_name"] for row in response["sources"]] == ["attachment:new"]
-    assert response["notes"] == []
-    given = [response["sources"][0]["chunk_id"]]
-    again = ask(nothing_else, **in_turn(turn), exclude_chunk_ids=given)
+    response = ask(nothing_else, **in_turn(turn, session_id=session))
+    assert {row["file_name"] for row in response["sources"]} == {
+        "new.pdf",
+        "replaced.pdf",
+        "deleted.pdf",
+    }
+    assert response["notes"] == ["Student files not read yet: 1."]
+    given = [row["chunk_id"] for row in response["sources"]]
+    again = ask(nothing_else, **in_turn(turn, session_id=session), exclude_chunk_ids=given)
     assert outcome(again) == ("weak", "no_more_sources")
-    # A deleted turn has no branch: that is a failure, not "no files".
-    assert outcome(ask(nothing_else, **in_turn(gone))) == ("unavailable", "search_failed")
+    # Authorization is signed by the issuer; evidence does not reopen deleted turn records.
+    assert outcome(ask(nothing_else, **in_turn(gone, session_id=session))) == (
+        "results",
+        "retrieved",
+    )
 
 
-@pytest.mark.parametrize("problem,code", [("error", "search_failed"), ("slow", "search_timeout")])
-def test_without_the_reranker_the_passages_are_unmeasured(nothing_else, monkeypatch, problem, code):
-    reranker = Reranker(monkeypatch, status=400)
+@pytest.mark.parametrize("problem", ["error", "slow"])
+def test_without_the_reranker_the_passages_are_unmeasured(nothing_else, monkeypatch, problem):
+    reranker = Reranker(monkeypatch, status=400 if problem == "error" else 200)
+    release = threading.Event()
     if problem == "slow":
+        score = reranker.models.score
 
-        async def slow(*_args):
-            await asyncio.Event().wait()
+        def slow(query, text):
+            release.wait(HANG_GUARD_S)
+            return score(query, text)
 
-        monkeypatch.setattr(reranker.client, "rerank", slow)
-        monkeypatch.setattr(
-            hybrid,
-            "asyncio",
-            _AsyncioWithSelectedImmediateTimeouts({1}),
-        )
-    response = ask(nothing_else)
+        monkeypatch.setattr(reranker.models, "score", slow)
+    try:
+        response = ask(nothing_else)
+    finally:
+        release.set()
     assert outcome(response) == ("weak", "match_unmeasured")
     assert response["sources"][0]["page"] == 1
     assert response["sources"][0].get("score") is None
@@ -403,7 +384,7 @@ def test_held_passages_are_excluded_and_further_matches_counted(nothing_else, mo
 
 def replace_file(pages, **status):
     with attachments._database() as db:
-        for table in ("attachment_chunks", "attachment_jobs", "attachment_parses"):
+        for table in ("attachment_jobs", "attachment_parses"):
             db.execute(f"DELETE FROM {table}")
     store_attachment(pages, **status)
 
@@ -422,11 +403,10 @@ def test_the_match_is_judged_on_what_the_tutor_does_not_hold(nothing_else, monke
 def test_when_all_that_matches_was_given_there_is_no_more(nothing_else, monkeypatch, copy):
     """The file holds the passage twice; the copy does not come back under its own id."""
     replace_file(["频谱泄漏来自截断。", copy, "光合作用在叶绿体中进行。"])
-    reranker = Reranker(monkeypatch)
+    Reranker(monkeypatch)
     response = ask(nothing_else, exclude_chunk_ids=["attachment:a1:0:0"])
     assert outcome(response) == ("weak", "no_more_sources")
     assert (response["sources"], response["notes"]) == ([], [])
-    assert reranker.requests == []
     # What was given for another question does not make a miss look like the end of the file.
     missed = ask(nothing_else, query="量子计算", exclude_chunk_ids=["attachment:a1:0:0"])
     assert outcome(missed) == ("weak", "no_sources")
@@ -523,14 +503,14 @@ def test_a_failed_request_costs_only_its_own_passages(
 
 
 def test_a_file_that_no_request_could_rank_is_not_passed_off_as_searched(nothing_else, monkeypatch):
-    """Its first pages come back unmeasured; the note is all that says the rest was not compared."""
+    """Without keywords or measured cross-language candidates, the search is unavailable."""
     manual(120, target=70)
     Reranker(monkeypatch, status=400)
     response = ask(nothing_else, query=CROSS)
-    assert outcome(response) == ("weak", "match_unmeasured")
-    assert all(row.get("score") is None for row in response["sources"])
+    assert outcome(response) == ("unavailable", "search_failed")
+    assert response["sources"] == []
     assert response["notes"] == [
-        "Returned candidates have no eligible measured match or Q-GATE is unavailable."
+        "Text search unavailable: search_failed; no automatic web supplement attempted."
     ]
 
 

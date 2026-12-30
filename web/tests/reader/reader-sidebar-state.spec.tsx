@@ -16,7 +16,7 @@ import {
 import { ReaderHandlerProbe } from "@/tests/helpers/reader-sidebar";
 
 beforeEach(() => {
-  window.history.replaceState(null, "", "/chat?dt_workspace=");
+  window.history.replaceState(null, "", "/chat?tab=notes");
 });
 
 describe("sidebar reader URL state", () => {
@@ -32,7 +32,8 @@ describe("sidebar reader URL state", () => {
     expect(window.location.search).toContain("readerPage=12");
     expect(window.location.search).toContain("readerCited=9");
     expect(window.location.search).toContain("readerSource=synth");
-    expect(new URLSearchParams(window.location.search).get("dt_workspace")).toBe("");
+    expect(new URLSearchParams(window.location.search).get("tab")).toBe("notes");
+    expect(new URLSearchParams(window.location.search).has("dt_workspace")).toBe(false);
     expect(readSidebarReaderState()).toEqual({
       bookId: "kb1.book.page",
       pageId: "12",
@@ -42,7 +43,7 @@ describe("sidebar reader URL state", () => {
 
     clearSidebarReaderState();
     expect(readSidebarReaderState()).toBeNull();
-    expect(window.location.search).toBe("?dt_workspace=");
+    expect(window.location.search).toBe("?tab=notes");
   });
 });
 

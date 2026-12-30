@@ -39,7 +39,7 @@ async def test_rejected_admission_releases_coordinator_lease(tmp_path, monkeypat
         "config": {},
     }
     if failure == "selection":
-        payload["config"] = {"selection_tutor_context": {"selected_text": " "}}
+        payload["selection_tutor_context"] = {"selected_text": " "}
         expected = "needs selected text or the conversation"
     else:
 

@@ -12,10 +12,13 @@ _LOCAL_URL = re.compile(
 
 
 def rebind_local_urls(text: str, workspace_id: str) -> str:
+    del workspace_id
+
     def replace(match):
         parts = urlsplit(match.group(0))
         query = dict(parse_qsl(parts.query, keep_blank_values=True))
-        query["dt_workspace"] = workspace_id
+        query.pop("dt_workspace", None)
+        query.pop("workspace", None)
         return urlunsplit(parts._replace(query=urlencode(query)))
 
     return _LOCAL_URL.sub(replace, text)

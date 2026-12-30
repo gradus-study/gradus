@@ -116,8 +116,6 @@ async def test_admission_freezes_binding_and_resume_ignores_global_folder(
 ):
     store = SQLiteSessionStore(tmp_path / "sessions.sqlite3")
     runtime = TurnRuntimeManager(store)
-    a = service.create_workspace("A", instructions="Original teaching style")
-    b = service.create_workspace("B", instructions="Other teaching style")
     captured = []
     ready = asyncio.Event()
 
@@ -138,31 +136,27 @@ async def test_admission_freezes_binding_and_resume_ignores_global_folder(
     session, turn = await runtime.start_turn(
         {
             "content": "first",
-            "workspace_id": a["workspace_id"],
             "language": "en",
             "auto_route": False,
         }
     )
-    service.set_workspace(b["path"])
-    service.update_workspace(a["workspace_id"], instructions="Updated teaching style")
     ready.set()
     await runtime._executions[turn["id"]].task
-    assert captured[-1].root == a["path"]
-    assert captured[-1].instructions == "Original teaching style"
+    assert Path(captured[-1].root) == service.general_binding().root
+    assert captured[-1].instructions == ""
     saved = await store.get_session(session["id"])
-    assert saved["preferences"]["workspace_id"] == a["workspace_id"]
+    assert saved["preferences"]["workspace_id"] is None
     _, next_turn = await runtime.start_turn(
         {"session_id": session["id"], "content": "continue", "language": "en", "auto_route": False}
     )
     await runtime._executions[next_turn["id"]].task
-    assert captured[-1].root == a["path"]
-    assert captured[-1].instructions == "Updated teaching style"
-    with pytest.raises(RuntimeError, match="workspace changed"):
+    assert Path(captured[-1].root) == service.general_binding().root
+    with pytest.raises((ValueError, RuntimeError), match="Explicit content workspaces"):
         await runtime.start_turn(
             {
                 "session_id": session["id"],
                 "content": "stale",
-                "workspace_id": b["workspace_id"],
+                "workspace_id": "retired",
                 "auto_route": False,
             }
         )
@@ -170,7 +164,7 @@ async def test_admission_freezes_binding_and_resume_ignores_global_folder(
         {"content": "private", "workspace_id": None, "language": "en", "auto_route": False}
     )
     await runtime._executions[private_turn["id"]].task
-    assert captured[-1].root not in {a["path"], b["path"]}
+    assert Path(captured[-1].root) == service.general_binding().root
     assert (await store.get_session(private["id"]))["preferences"]["workspace_id"] is None
     await runtime.close()
 
@@ -220,12 +214,12 @@ async def test_move_and_unbind_persist_and_running_turn_cannot_be_moved(
 
     store = SQLiteSessionStore(tmp_path / "moves.sqlite3")
     monkeypatch.setattr(router, "get_session_store", lambda: store)
-    workspace = service.create_workspace("A")
     session = await store.ensure_session("moving")
-    moved = await router.update_session_organization(
-        session["id"], router.SessionOrganizationRequest(workspace_id=workspace["workspace_id"])
-    )
-    assert moved["session"]["preferences"]["workspace_id"] == workspace["workspace_id"]
+    with pytest.raises(HTTPException) as error:
+        await router.update_session_organization(
+            session["id"], router.SessionOrganizationRequest(workspace_id="retired")
+        )
+    assert error.value.status_code == 400
     turn = await store.create_turn(session["id"], "chat")
     with pytest.raises(HTTPException) as error:
         await router.update_session_organization(

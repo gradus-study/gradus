@@ -132,9 +132,9 @@ class AcademicTurnService:
         A native mastery-path turn resolves its path from the hint and rejects a
         conversation held on another path instead of rebinding it.
         """
-        from deeptutor.capabilities.mastery.mode import enforced_mode
+        from deeptutor.learning.session_mode import SessionMode
 
-        mode = enforced_mode(request.mode) or ""
+        mode = SessionMode.enforced_mode(request.mode) or ""
         turns = await self.execution.sessions.list_active_turns(request.session_id)
         current = turns[0] if turns else {}
         if current.get("capability") == "mastery_path":
@@ -164,10 +164,10 @@ class AcademicTurnService:
 
     async def match_course(self, request: CourseMatchRequest) -> CourseContext:
         """Bind or attach candidate cards for the first turn; a repeat writes nothing."""
-        from deeptutor.capabilities.mastery.mode import enforced_mode
+        from deeptutor.learning.session_mode import SessionMode
 
         state = await self.coordinator.match_course(request)
-        mode = enforced_mode(request.requested_mode) or ""
+        mode = SessionMode.enforced_mode(request.requested_mode) or ""
         await self.coordinator.confirm_for_study(state, mode)
         return self._context(state, state.path_id, mode, first_turn=True)
 

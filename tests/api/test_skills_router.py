@@ -273,24 +273,15 @@ def test_builtin_skill_is_visible_but_ordinary_account_cannot_modify_it(client):
 
 def test_skill_workspace_stores_and_reads_only_from_the_selected_workspace(client):
     item, _isolated_root = client
-    from deeptutor.access.account import resolve_user
-    from deeptutor.multi_user.paths import user_context
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    with user_context(resolve_user("alice")):
-        workspace_id = get_content_workspace_service().create_workspace("Selected")["workspace_id"]
-
     created = item.post(
         "/api/skills/create",
         headers=_headers("alice"),
-        params={"skill_workspace": workspace_id},
         json=_skill(name="workspace-only", content="Workspace body"),
     )
     assert created.status_code == 200, created.text
     detail = item.get(
         "/api/skills/workspace-only",
         headers=_headers("alice"),
-        params={"skill_workspace": workspace_id},
     )
     assert "Workspace body" in detail.json()["content"]
 
@@ -298,40 +289,18 @@ def test_skill_workspace_stores_and_reads_only_from_the_selected_workspace(clien
         listed = item.get("/api/skills/list", headers=_headers("alice"), params=params)
         return {skill["name"] for skill in listed.json()["skills"]}
 
-    assert "workspace-only" in names(skill_workspace=workspace_id)
-    assert "workspace-only" not in names()
+    assert "workspace-only" in names()
 
 
 def test_skill_workspace_cannot_be_used_by_another_account(client):
     item, _isolated_root = client
-    from deeptutor.access.account import resolve_user
-    from deeptutor.multi_user.paths import user_context
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    with user_context(resolve_user("alice")):
-        workspace_id = get_content_workspace_service().create_workspace("Alice only")[
-            "workspace_id"
-        ]
     created = item.post(
         "/api/skills/create",
         headers=_headers("alice"),
-        params={"skill_workspace": workspace_id},
+        params={"skill_workspace": "retired"},
         json=_skill(name="private-workspace", content="Alice content"),
     )
-    assert created.status_code == 200
-
-    refused = item.get(
-        "/api/skills/private-workspace",
-        headers=_headers("bob"),
-        params={"skill_workspace": workspace_id},
-    )
-    assert refused.status_code == 404
-    detail = item.get(
-        "/api/skills/private-workspace",
-        headers=_headers("alice"),
-        params={"skill_workspace": workspace_id},
-    )
-    assert "Alice content" in detail.json()["content"]
+    assert created.status_code == 400
 
 
 def test_skill_create_and_rename_conflicts_keep_the_original_content(client):

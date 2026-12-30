@@ -19,6 +19,12 @@ if TYPE_CHECKING:
 #: Course books get this small lead among passages of the same layer.
 COURSE_LEAD = 0.02
 FAILED_NOTE = "Student's own materials could not be searched."
+
+# Library kinds determine the backend's search tiers, not the storage service's policy.
+SEARCH_TIERS = {
+    "from_student": (("conversation",), ("own",)),
+    "reference": (("own", "shared"),),
+}
 # ``rag/attachment_library.py`` once stored files saved from a conversation under such names.
 _SAVED_NAME = re.compile(r"^conversation/[0-9a-f]{32}_")
 
@@ -53,13 +59,17 @@ class OwnMaterials:
     def folders(self) -> dict[str, Path]:
         return {ref: library.folder for ref, library in self.libraries.items()}
 
-    def course_names(self, textbook: str | None) -> dict[str, set[str]]:
+    def course_names(
+        self, textbook: str | None, *, allow_bare_names: bool = True
+    ) -> dict[str, set[str]]:
         """The names by which a course means each library.
 
         A bare name that the textbook library (``textbook``) also has means that one.
+        Without textbook routing, callers must not treat bare names as own-library aliases.
         """
         return {
-            ref: library.aliases(self.user_id) | ({library.resource.name} - {textbook})
+            ref: library.aliases(self.user_id)
+            | (({library.resource.name} - {textbook}) if allow_bare_names else set())
             for ref, library in self.libraries.items()
         }
 

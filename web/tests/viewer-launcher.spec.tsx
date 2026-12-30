@@ -33,9 +33,6 @@ beforeEach(() => {
     if (request.pathname === "/api/auth/status") {
       return jsonResponse({ enabled: true, authenticated: true, user_id: "learner-1" });
     }
-    if (request.pathname === "/api/subagents/connections") {
-      return jsonResponse({ connections: [{ name: "Ada", agent_kind: "codex", cwd: "/w" }] });
-    }
     return undefined;
   });
 });
@@ -63,7 +60,6 @@ function renderPanel(props: Partial<SessionViewerPanelProps> = {}) {
     sessionId: "session-a",
     sessionKey: "session-a",
     activity: buildSessionActivity([]),
-    agents: [{ name: "Ada", kind: "codex" }],
     onClose: () => {},
     onAutoOpen: () => {},
     ...props,
@@ -105,16 +101,14 @@ it("names every tool on the launcher, and opening things lives there alone", asy
     );
   }
   // Nothing to talk about yet, and the side chat still opens: beside a draft
-  // it is a conversation of its own. Who answers is one click away.
+  // it is a conversation of its own.
   expect(screen.getByRole("button", { name: /Ask Dito/ })).not.toHaveAttribute(
     "aria-disabled",
     "true",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Ask someone else" }));
-  expect(screen.getByRole("menuitem", { name: /Ada/ })).toBeVisible();
-  fireEvent.click(screen.getByRole("menuitem", { name: /Ada/ }));
-  expect(await within(tabBar()).findByRole("button", { name: "Ada" })).toBeVisible();
-  expect(screen.getByText(/Ada answers here/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Ask Dito/ }));
+  expect(await within(tabBar()).findByRole("button", { name: "Dito" })).toBeVisible();
+  expect(screen.getByText(/Nothing asked here is added to it/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "New tab" }));
   expect(screen.getByText(/open here on their own/)).toBeVisible();
 });
@@ -140,20 +134,17 @@ it("opens a side chat on the conversation it was started from", async () => {
   expect(within(tabBar()).getAllByRole("button", { name: "Dito" })).toHaveLength(1);
 });
 
-it("asks about a passage in the side chat already talking to that responder", async () => {
+it("asks about a passage in the side chat already open", async () => {
   const { ref } = renderPanel({ conversation });
   await entered();
-  const ada = { kind: "subagent" as const, id: "ada", name: "Ada" };
 
-  act(() => ref.current!.openSideChatTab({ responder: ada, quote: "rc = fork()" }));
-  expect(await within(tabBar()).findByRole("button", { name: "Ada" })).toBeVisible();
-  expect(screen.getByText(/Ada answers here/)).toBeVisible();
-
-  // Another passage for Ada joins the thread already open with Ada; Dito gets one of its own.
-  act(() => ref.current!.openSideChatTab({ responder: ada, quote: "execve()" }));
-  expect(within(tabBar()).getAllByRole("button", { name: "Ada" })).toHaveLength(1);
-  act(() => ref.current!.openSideChatTab({ quote: "execve()" }));
+  act(() => ref.current!.openSideChatTab({ quote: "rc = fork()" }));
   expect(await within(tabBar()).findByRole("button", { name: "Dito" })).toBeVisible();
+  expect(screen.getByText(/Dito has read the whole conversation/)).toBeVisible();
+
+  // Another passage joins the thread already open.
+  act(() => ref.current!.openSideChatTab({ quote: "execve()" }));
+  expect(within(tabBar()).getAllByRole("button", { name: "Dito" })).toHaveLength(1);
 });
 
 it("keeps tabs with their conversation, and with a draft that becomes one", async () => {
@@ -191,7 +182,7 @@ it("offers a closed tab back from the launcher", async () => {
   expect(screen.queryByText("Recently closed")).toBeNull();
 });
 
-it("brings an earlier side chat back with its history and who answered it", async () => {
+it("brings an earlier side chat back with its history, with Dito", async () => {
   api.listSessionThreads.mockResolvedValue([
     {
       id: "thread-1",
@@ -204,7 +195,8 @@ it("brings an earlier side chat back with its history and who answered it", asyn
       preferences: {
         parent_session_id: "session-a",
         session_kind: "selection_tutor",
-        answer_by: "subagent:Ada",
+        // Left on a thread an outside agent once answered; it no longer means anything.
+        ...({ answer_by: "subagent:Ada" } as object),
       },
     },
   ]);
@@ -225,10 +217,10 @@ it("brings an earlier side chat back with its history and who answered it", asyn
   fireEvent.click(screen.getByRole("button", { name: "New tab" }));
   const row = await screen.findByRole("button", { name: /Why fork returns twice/ });
   expect(api.listSessionThreads).toHaveBeenCalledWith("session-a", "algebra", expect.anything());
-  expect(row).toHaveTextContent("With Ada");
+  expect(row).toHaveTextContent("With Dito");
   fireEvent.click(row);
 
-  expect(await within(tabBar()).findByRole("button", { name: "Ada" })).toBeVisible();
+  expect(await within(tabBar()).findByRole("button", { name: "Dito" })).toBeVisible();
   await waitFor(() => expect(screen.getByText("Once in each process.")).toBeVisible());
   expect(screen.getByText("rc = fork()")).toBeVisible();
   expect(api.getSession).toHaveBeenCalledWith("thread-1");

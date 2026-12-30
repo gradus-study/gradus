@@ -281,8 +281,7 @@ export default function SkillsSection() {
     async (name: string) => {
       setDeleting(name);
       try {
-        const scope = new URLSearchParams(window.location.search).get("skill_workspace") ?? "";
-        const workspaces = await resourceUsage("skills", name, scope);
+        const workspaces = await resourceUsage("skills", name);
         const impact = workspaces.length ? "\n\n" + t("Used by workspaces: {{names}}", { names: workspaces.join(", ") }) : "";
         if (!window.confirm(t('Delete skill "{{name}}"?', { name }) + impact)) return;
         await deleteSkill(name);

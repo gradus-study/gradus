@@ -1,4 +1,4 @@
-"""Evidence-owned conversation parsing and retrieval; originals remain session-owned."""
+"""Evidence-owned conversation originals, parsing and retrieval."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
@@ -21,8 +21,18 @@ from typing import Iterator, Literal, NamedTuple
 import uuid
 
 from deeptutor.services.path_service import PathService, get_path_service
-from deeptutor.services.session.events import SessionDeleted, SessionScope
-from deeptutor.services.session.ports import ATTACHMENT_KEY_PREFIX
+from deeptutor.services.rag.attachment_catalog import (
+    DeletedConversation,
+    DeletionScope,
+    _run_async,
+    catalog,
+    conversation_library,
+    conversation_library_references,
+    delete_conversation_library,
+    owned_document,
+)
+
+ATTACHMENT_KEY_PREFIX = "attachment:"
 
 logger = logging.getLogger(__name__)
 
@@ -58,9 +68,6 @@ def _database() -> Iterator[sqlite3.Connection]:
             db.execute("""CREATE TABLE IF NOT EXISTS attachment_jobs (
                 session_id TEXT, attachment_id TEXT, filename TEXT, request_id TEXT,
                 snapshot TEXT, PRIMARY KEY(session_id, attachment_id))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS attachment_chunks (
-                session_id TEXT, attachment_id TEXT, page_index INTEGER, ordinal INTEGER,
-                text TEXT, PRIMARY KEY(session_id, attachment_id, page_index, ordinal))""")
             db.execute("""CREATE TABLE IF NOT EXISTS attachment_copies (
                 session_id TEXT, attachment_id TEXT, library_ref TEXT NOT NULL,
                 PRIMARY KEY(session_id, attachment_id))""")
@@ -134,6 +141,10 @@ def attachment_parse_attempt(status: dict) -> dict:
 def attachment_parse_status(session_id: str, attachment_id: str) -> dict | None:
     """Detached durable state; called only inside an authorized conversation scope."""
     with _database() as db:
+        if db.execute(
+            "SELECT 1 FROM deleted_sessions WHERE session_id=?", (session_id,)
+        ).fetchone():
+            return None
         row = db.execute(
             "SELECT snapshot FROM attachment_jobs WHERE session_id=? AND attachment_id=?",
             (session_id, attachment_id),
@@ -233,7 +244,7 @@ async def submit_attachment_parse(
     """
     from deeptutor.services.ocr import discard_ocr_scopes, get_ocr_service
     from deeptutor.services.ocr.interface import OcrDocument, OcrError, OcrRequest
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_store import get_attachment_store
     from deeptutor.utils.document_extractor import CorruptDocumentError
 
     scope = _scope(session_id, attachment_id)
@@ -513,7 +524,7 @@ async def _keep_native_pages(
     session_id: str, attachment_id: str, status: dict, pages: Sequence[str]
 ) -> None:
     """Store the text found locally before OCR starts: OCR may end in another process, or fail."""
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     prefix = _product_prefix(status["request_id"])
     for index, text in enumerate(pages):
@@ -712,6 +723,16 @@ async def _record_failure(
         UnsupportedDocumentError,
     )
 
+    if await asyncio.to_thread(_is_deleted, session_id):
+        from deeptutor.services.ocr import discard_ocr_scopes
+        from deeptutor.services.rag.attachment_store import get_attachment_store
+
+        await asyncio.to_thread(discard_ocr_scopes, [_scope(session_id, attachment_id)])
+        await get_attachment_store().delete_parse_products(
+            session_id, attachment_id, original_filename=old["filename"]
+        )
+        return None
+
     # Never expose arbitrary exception text (which may contain document data or credentials).
     if isinstance(exc, OcrError):
         failure = exc.failure
@@ -740,6 +761,16 @@ async def _record_failure(
     await asyncio.to_thread(
         _record_task, session_id, attachment_id, old["filename"], task, retry_of=retry_of
     )
+    if await asyncio.to_thread(_is_deleted, session_id):
+        with _database() as db:
+            db.execute(
+                "DELETE FROM attachment_parses WHERE session_id=? AND attachment_id=?",
+                (session_id, attachment_id),
+            )
+            db.execute(
+                "DELETE FROM attachment_jobs WHERE session_id=? AND attachment_id=?",
+                (session_id, attachment_id),
+            )
     return await asyncio.to_thread(attachment_parse_status, session_id, attachment_id)
 
 
@@ -852,9 +883,9 @@ def _awaits_charge(scope: str, request_id: str) -> bool:
 async def _retain_products(
     session_id, attachment_id, old, task, service, attachment_store, *, retry_of=None
 ):
-    from deeptutor.adapters.tm_service.source_text_v2_contract import SHORT_MATERIAL_MAX_PAGES
+    from deeptutor.adapters.tm_service.source_text_v3_contract import SHORT_MATERIAL_MAX_PAGES
     from deeptutor.services.ocr import discard_ocr_scopes
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     store = attachment_store or get_attachment_store()
     prefix = _product_prefix(task.request_id)
@@ -930,7 +961,10 @@ async def _retain_products(
             )
 
     def retain() -> Literal["current", "superseded", "deleted"]:
-        with _database() as db:
+        from deeptutor.services.rag.library_search_client import from_env
+
+        # Serialize publication with moves and conversation deletion.
+        with catalog(), _database() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute(
                 "SELECT 1 FROM deleted_sessions WHERE session_id=?", (session_id,)
@@ -948,25 +982,7 @@ async def _retain_products(
                     return "superseded"
             elif current[0] not in {task.request_id, retry_of}:
                 return "superseded"
-            if task.state == "parsed" or not earlier:
-                db.execute(
-                    "DELETE FROM attachment_chunks WHERE session_id=? AND attachment_id=?",
-                    (session_id, attachment_id),
-                )
-            if task.state == "parsed" and task.result.page_count > SHORT_MATERIAL_MAX_PAGES:
-                for page_index, text in sorted(texts.items()):
-                    for ordinal, offset in enumerate(range(0, len(text), 1600)):
-                        db.execute(
-                            "INSERT INTO attachment_chunks VALUES (?, ?, ?, ?, ?)",
-                            (
-                                session_id,
-                                attachment_id,
-                                page_index,
-                                ordinal,
-                                text[offset : offset + 1800],
-                            ),
-                        )
-            if _record_task(
+            if not _record_task(
                 session_id,
                 attachment_id,
                 old["filename"],
@@ -975,10 +991,55 @@ async def _retain_products(
                 db=db,
                 unread_pages=unread,
             ):
-                return "current"
-            # This attempt already ended otherwise: keep that outcome and its search chunks.
-            db.rollback()
-            return "superseded"
+                db.rollback()
+                return "superseded"
+            passages = []
+            if task.state == "parsed" and task.result.page_count > SHORT_MATERIAL_MAX_PAGES:
+                for page_index, text in sorted(texts.items()):
+                    for part, offset in enumerate(range(0, len(text), 1600)):
+                        passages.append(
+                            {
+                                "chunk_id": f"{ATTACHMENT_KEY_PREFIX}{attachment_id}:{page_index}:{part}",
+                                "text": text[offset : offset + 1800],
+                                "search_view": text[offset : offset + 1800],
+                                "page_index": page_index,
+                                "page": page_index + 1,
+                                "page_label": str(page_index + 1),
+                                "ordinal": len(passages),
+                                "locator_kind": "page",
+                                "block_ids": [],
+                                "page_source": None,
+                                "alignment_score": None,
+                                "alignment_method": None,
+                                "reference_text": "",
+                                "section": None,
+                                "metadata": {},
+                            }
+                        )
+                document = owned_document(session_id, attachment_id)
+                if document is None or document["saved_reference"]:
+                    db.rollback()
+                    return "superseded"
+                for passage in passages:
+                    passage.update(source_digest=document["sha256"], file_name=old["filename"])
+                _run_async(
+                    lambda: from_env().add_document(
+                        {
+                            "schema_version": "lib.add_document.v1",
+                            "library_id": document["library_id"],
+                            "document_key": attachment_id,
+                            "vector_enabled": False,
+                            "passages": passages,
+                        }
+                    )
+                )
+            if task.state == "parsed" or not earlier:
+                db.execute(
+                    "UPDATE attachment_jobs SET snapshot=json_set(snapshot, '$.passage_count', ?) "
+                    "WHERE session_id=? AND attachment_id=?",
+                    (len(passages), session_id, attachment_id),
+                )
+            return "current"
 
     outcome = await asyncio.to_thread(retain)
     if outcome == "deleted":
@@ -1050,7 +1111,7 @@ _FUNCTION_WORDS = re.compile(
 )
 _HAN = re.compile(r"[\u3400-\u9fff]")
 
-#: One search indexes at most this many passages, about 1.6 MB of text; the newest files win.
+#: Bound other-language reads; keyword recall is handled by the service.
 MAX_SEARCHED_PASSAGES = 3000
 
 
@@ -1099,7 +1160,7 @@ def attachment_search_state(
 
     The records outlive a deleted or reworded message, so an answer for a student names the files.
     """
-    from deeptutor.adapters.tm_service.source_text_v2_contract import SHORT_MATERIAL_MAX_PAGES
+    from deeptutor.adapters.tm_service.source_text_v3_contract import SHORT_MATERIAL_MAX_PAGES
 
     if not session_id:
         return AttachmentSearchState()
@@ -1107,7 +1168,9 @@ def attachment_search_state(
     scope = (session_id, _json_ids(attachment_ids))
     with _database() as db:
         passages = db.execute(
-            f"SELECT count(*) FROM attachment_chunks WHERE session_id=?1 AND {among}", scope
+            "SELECT coalesce(sum(json_extract(snapshot, '$.passage_count')), 0) "
+            f"FROM attachment_jobs WHERE session_id=?1 AND {among}",
+            scope,
         ).fetchone()[0]
         states = dict(
             db.execute(
@@ -1128,30 +1191,77 @@ def attachment_search_state(
     return AttachmentSearchState(passages, sum(states.values()), unreadable, unread_pages)
 
 
-def _parsed_passages(session_id: str, attachment_ids: Collection[str] | None) -> list[dict]:
-    """Searchable passages of these files: newest file first, each from its first page."""
+def _passage_documents(session_id: str, attachment_ids: Collection[str] | None) -> dict[str, str]:
+    """Resolve conversation files to their current labels, including saved materials."""
+    from deeptutor.services.rag.attachment_catalog import conversation_documents
+    from deeptutor.services.rag.library_search_client import from_env
+
     with _database() as db:
         rows = db.execute(
-            "SELECT c.attachment_id, c.page_index, c.ordinal, c.text, j.filename "
-            "FROM attachment_chunks c JOIN attachment_jobs j "
-            "ON c.session_id=j.session_id AND c.attachment_id=j.attachment_id "
-            "WHERE c.session_id=?1 AND json_extract(j.snapshot, '$.state')='parsed' "
-            f"AND {_AMONG.format(column='c.attachment_id')} "
-            "ORDER BY j.rowid DESC, c.page_index, c.ordinal LIMIT ?3",
-            (session_id, _json_ids(attachment_ids), MAX_SEARCHED_PASSAGES),
+            "SELECT attachment_id, json_extract(snapshot, '$.state')='parsed' "
+            "AND json_extract(snapshot, '$.passage_count') > 0 FROM attachment_jobs "
+            "WHERE session_id=?1 "
+            f"AND {_AMONG.format(column='attachment_id')} ORDER BY rowid DESC",
+            (session_id, _json_ids(attachment_ids)),
         ).fetchall()
-    return [
-        {
-            "chunk_id": f"{ATTACHMENT_KEY_PREFIX}{aid}:{page}:{ordinal}",
-            "text": text,
-            "attachment_id": aid,
-            "page_index": page,
-            "page": page + 1,
-            "document_key": f"{ATTACHMENT_KEY_PREFIX}{aid}",
-            "title": filename,
-            "score": None,
+    parsed_ids = {aid for aid, parsed in rows if parsed}
+    documents = [
+        document
+        for document in conversation_documents(session_id)
+        if attachment_ids is None or document["document_id"] in attachment_ids
+    ]
+
+    async def indexed_saved_ids() -> set[str]:
+        client = from_env()
+        candidates = [
+            document
+            for document in documents
+            if document["saved_reference"] and document["document_id"] not in parsed_ids
+        ]
+        indexed = await asyncio.gather(
+            *(
+                client.contains_document(document["library_id"], document["document_id"])
+                for document in candidates
+            )
+        )
+        return {
+            document["document_id"]
+            for document, present in zip(candidates, indexed, strict=True)
+            if present
         }
-        for aid, page, ordinal, text, filename in rows
+
+    saved_ids = (
+        _run_async(indexed_saved_ids) if any(d["saved_reference"] for d in documents) else set()
+    )
+    return {
+        document["document_id"]: document["library_id"]
+        for document in documents
+        if document["document_id"] in parsed_ids or document["document_id"] in saved_ids
+    }
+
+
+def _parsed_passages(session_id: str, attachment_ids: Collection[str] | None) -> list[dict]:
+    """Read authorized service passages, newest file first and in page order."""
+    from deeptutor.services.rag.library_search_client import read_documents_passages_batch
+
+    if conversation_library(session_id) is None:
+        return []
+    documents = _passage_documents(session_id, attachment_ids)
+    passages = []
+    for label in dict.fromkeys(documents.values()):
+        keys = [aid for aid, library in documents.items() if library == label]
+        passages.extend(_run_async(lambda: read_documents_passages_batch(label, keys)))
+    order = {aid: index for index, aid in enumerate(documents)}
+    passages.sort(key=lambda row: (order[row["document_key"]], row["ordinal"]))
+    return [
+        dict(
+            row,
+            text=row["content"],
+            attachment_id=row["document_key"],
+            title=row["file_name"],
+            score=None,
+        )
+        for row in passages[:MAX_SEARCHED_PASSAGES]
     ]
 
 
@@ -1193,52 +1303,65 @@ def search_attachment_chunks(
     attachment_ids: Collection[str] | None = None,
     exclude_chunk_ids: Collection[str] = (),
     exclude_hashes: Collection[str] = (),
+    library_id: str | None = None,
+    additional_chunk_ids: Collection[str] = (),
 ) -> list[dict]:
     """Passages of this conversation's long attachments, best first.
 
     A search for a student names the files they still see (see ``attachment_search_state``).
 
-    Tokens and ranking are those of the library's text index, built here for this conversation
-    alone, so other students' files influence nothing. Several queries are fused by rank. The rows
-    carry no match score; only a reranker measures that. A conversation with more than
-    ``MAX_SEARCHED_PASSAGES`` is searched in its newest attachments only.
+    The backend resolves the library from ownership records before calling the service.
+    A supplied library label must belong to this exact conversation.
     """
-    from .hybrid.ranking import reciprocal_rank_fusion
-    from .pipelines.library_search.fulltext_index import storage
-
-    queries = [query] if isinstance(query, str) else list(query)
-    queries = [_search_text(text) for text in queries]
-    if not session_id or not any(queries):
-        return []
-    chunks = _not_held(
-        _parsed_passages(session_id, attachment_ids), exclude_chunk_ids, exclude_hashes
+    from deeptutor.services.rag.library_search_client import (
+        LibrarySearchServiceError,
+        from_env,
+        project_passage,
     )
-    if not chunks:
+
+    label = conversation_library(session_id, library_id)
+    documents = _passage_documents(session_id, attachment_ids) if label else {}
+    questions = [query] if isinstance(query, str) else list(query)
+    queries = [_search_text(text) for text in questions]
+    if not label or not any(queries) or not documents:
         return []
-    with closing(storage.create_memory_database()) as index:
-        # One document of rows, so an index row number is a position in ``chunks``.
-        storage.replace_document(
-            index,
-            document_key="attachments",
-            chunks=[
-                {
-                    "document_key": "attachments",
-                    "source_digest": "",
-                    "file_name": "",
-                    "locator_kind": "page",
-                    "content": chunk["text"],
-                }
-                for chunk in chunks
-            ],
+    response = _run_async(
+        lambda: from_env().search(
+            {
+                "schema_version": "lib.search.v2",
+                "library_ids": list(dict.fromkeys(documents.values())),
+                "required_document_keys": sorted(documents),
+                "exclude_chunk_ids": list(exclude_chunk_ids),
+                "exclude_content_hashes": list(exclude_hashes),
+                "plan": {
+                    "question": " ".join(questions),
+                    "keyword_queries": [
+                        {"query": text, "lane": "attachment"}
+                        for text in dict.fromkeys(queries)
+                        if text
+                    ],
+                    "vector_mode": "disabled",
+                    "merge_mode": "keyword_groups",
+                    "keyword_group_cap": min(top_k, 100),
+                    "candidate_cap": 300,
+                    "additional_chunk_ids": list(additional_chunk_ids)[:300],
+                },
+                "limit": min(top_k, 100),
+            }
         )
-        rankings = [
-            [
-                chunks[hit["chunk_id"] - 1]
-                for hit in storage.search_connection(index, text, top_k=max(top_k, 20))
-            ]
-            for text in dict.fromkeys(queries)
-        ]
-    return reciprocal_rank_fusion(rankings, limit=top_k)
+    )
+    if response["degradations"] and not response["results"]:
+        raise LibrarySearchServiceError("attachment_rerank_unavailable")
+    return [
+        dict(
+            project_passage(row),
+            attachment_id=row["document_key"],
+            title=row["passage"]["file_name"],
+            library_ref=None,
+            rerank_failed=bool(response["degradations"]),
+        )
+        for row in response["results"]
+    ]
 
 
 def other_language_passages(
@@ -1314,7 +1437,14 @@ def _reset_after_cleanup(
             return False
         snapshot = json.loads(row[1])
         if snapshot.get("state") == "parsed" and row[0] == request_id:
-            for key in ("ocr_pages", "unread_pages", "retry", "last_retry", "untaken"):
+            for key in (
+                "ocr_pages",
+                "unread_pages",
+                "retry",
+                "last_retry",
+                "untaken",
+                "passage_count",
+            ):
                 snapshot.pop(key, None)
             snapshot.update(
                 {
@@ -1335,10 +1465,6 @@ def _reset_after_cleanup(
             db.execute(
                 "UPDATE attachment_parses SET state='pending' "
                 "WHERE session_id=? AND attachment_id=?",
-                (session_id, attachment_id),
-            )
-            db.execute(
-                "DELETE FROM attachment_chunks WHERE session_id=? AND attachment_id=?",
                 (session_id, attachment_id),
             )
             return True
@@ -1382,14 +1508,46 @@ async def cleanup_inactive_attachment_products(
     The session module's activity query is the only source for last-active
     timestamps; evidence never opens or interprets session storage.
     """
-    from deeptutor.services.session import conversation_last_active_at
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_activity import attachment_last_active_at
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     now = time.time() if now is None else now
     days = _retention_days() if retention_days is None else max(0.0, float(retention_days))
     age_s = days * 86400
-    lookup = activity_lookup or conversation_last_active_at
+    lookup = activity_lookup or attachment_last_active_at
     store = attachment_store or get_attachment_store()
+
+    def remove(session_id, attachment_id, request_id):
+        from deeptutor.services.rag.library_search_client import from_env
+
+        with catalog():
+            document = owned_document(session_id, attachment_id)
+            if document and document["saved_reference"]:
+                return False
+            current = attachment_parse_status(session_id, attachment_id)
+            if not current or not (
+                current["request_id"] == request_id
+                or (
+                    current.get("needs_reparse") and current.get("cleanup_request_id") == request_id
+                )
+            ):
+                return False
+            if document and conversation_library(session_id) == document["library_id"]:
+                client = from_env()
+                if _run_async(
+                    lambda: client.contains_document(document["library_id"], attachment_id)
+                ):
+                    _run_async(
+                        lambda: client.remove_document(
+                            {
+                                "schema_version": "lib.remove_document.v1",
+                                "library_id": document["library_id"],
+                                "document_key": attachment_id,
+                            }
+                        )
+                    )
+            return _reset_after_cleanup(session_id, attachment_id, request_id=request_id, now=now)
+
     cleaned = 0
     candidates = await asyncio.to_thread(_cleanup_candidates)
     for session_id, attachment_id, filename, request_id in candidates:
@@ -1401,15 +1559,14 @@ async def cleanup_inactive_attachment_products(
                 session_id,
             )
             continue
-        if last_active is None or now - float(last_active) <= age_s:
+        if last_active is None or now - float(last_active) < age_s:
             continue
         try:
             reset = await asyncio.to_thread(
-                _reset_after_cleanup,
+                remove,
                 session_id,
                 attachment_id,
-                request_id=request_id,
-                now=now,
+                request_id,
             )
             if not reset:
                 continue
@@ -1435,17 +1592,19 @@ async def cleanup_inactive_attachment_products(
 class AttachmentSessionCleanup:
     """Idempotent consumer registered with session's durable deletion outbox."""
 
-    def __init__(self, scope: SessionScope) -> None:
+    def __init__(self, scope: DeletionScope) -> None:
         self.scope = scope
 
-    def __call__(self, event: SessionDeleted) -> None:
+    def __call__(self, event: DeletedConversation) -> None:
         if (event.user_id, event.workspace_id) != (self.scope.user_id, self.scope.workspace_id):
             raise ValueError("Foreign attachment deletion scope")
         from deeptutor.services.ocr import discard_ocr_scopes
 
         with _database() as db:
-            # A delayed upload request must not resurrect deleted parse state.
+            # Mark first: a parser finishing concurrently must not publish a new failure row.
             db.execute("INSERT OR IGNORE INTO deleted_sessions VALUES (?)", (event.session_id,))
+        delete_conversation_library(event.session_id)
+        with _database() as db:
             attachments = db.execute(
                 "SELECT attachment_id FROM attachment_jobs WHERE session_id=?", (event.session_id,)
             ).fetchall()
@@ -1455,14 +1614,13 @@ class AttachmentSessionCleanup:
         with _database() as db:
             db.execute("DELETE FROM attachment_parses WHERE session_id = ?", (event.session_id,))
             db.execute("DELETE FROM attachment_jobs WHERE session_id = ?", (event.session_id,))
-            db.execute("DELETE FROM attachment_chunks WHERE session_id = ?", (event.session_id,))
             db.execute("DELETE FROM attachment_copies WHERE session_id = ?", (event.session_id,))
             db.commit()
 
     def references(self, after: str, limit: int) -> tuple[str, ...]:
         """Bounded session references for the existing periodic reconciliation."""
         with _database() as db:
-            return tuple(
+            parses = tuple(
                 row[0]
                 for row in db.execute(
                     "SELECT DISTINCT session_id FROM attachment_parses "
@@ -1470,8 +1628,11 @@ class AttachmentSessionCleanup:
                     (after, limit),
                 )
             )
+        return tuple(
+            sorted(set(parses) | set(conversation_library_references(after, limit)))[:limit]
+        )
 
 
-def session_deletion_consumer(scope: SessionScope) -> AttachmentSessionCleanup:
+def session_deletion_consumer(scope: DeletionScope) -> AttachmentSessionCleanup:
     """Construct in the authorized scope; session restores that scope on delivery."""
     return AttachmentSessionCleanup(scope)

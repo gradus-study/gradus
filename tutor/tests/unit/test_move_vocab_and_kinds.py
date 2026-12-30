@@ -32,7 +32,7 @@ def test_the_two_new_moves_are_production_moves() -> None:
 
 
 def test_x_move_vocab_publishes_v1_and_v2() -> None:
-    document = json.loads((ROOT.parent / "contracts" / "tm.learning_event.v4.json").read_text(encoding="utf-8"))
+    document = json.loads((ROOT.parent / "contracts" / "tm.learning_event.v5.json").read_text(encoding="utf-8"))
     vocab = document["$defs"]["LearningEvent"]["x-move-vocab"]
     assert set(vocab) == {"d44.v1", "d44.v2"}
     assert vocab["d44.v1"]["moves"] == MOVES_D44_V1
@@ -42,10 +42,10 @@ def test_x_move_vocab_publishes_v1_and_v2() -> None:
 
 def test_a_v1_event_round_trips_unchanged() -> None:
     event = LearningEvent.model_validate({
-        "schema": "tm.learning_event.v4",
+        "schema": "tm.learning_event.v5",
         "session_id": "s1",
         "turn_id": "t1",
-        "course_id": "",
+        "course_id": "course-synthetic",
         "seq": 0,
         "event_type": "move_executed",
         "phase": "performance",
@@ -61,10 +61,10 @@ def test_a_v1_event_round_trips_unchanged() -> None:
 
 def test_a_legacy_event_vocab_alias_round_trips_unchanged() -> None:
     event = LearningEvent.model_validate({
-        "schema": "tm.learning_event.v4",
+        "schema": "tm.learning_event.v5",
         "session_id": "s1",
         "turn_id": "t1",
-        "course_id": "",
+        "course_id": "course-synthetic",
         "seq": 0,
         "event_type": "move_executed",
         "phase": "performance",

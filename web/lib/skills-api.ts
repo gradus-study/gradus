@@ -4,14 +4,8 @@ import { apiFetch, apiUrl as baseApiUrl } from "@/core/http/client";
 import { invalidateClientCache, withClientCache } from "@/core/client-cache";
 import { asJsonOrThrow as asJson } from "@/core/http/client";
 
-function skillWorkspace(): string {
-  return typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("skill_workspace") ?? "";
-}
-
 function apiUrl(path: string): string {
-  const url = baseApiUrl(path);
-  const scope = skillWorkspace();
-  return scope ? `${url}${url.includes("?") ? "&" : "?"}skill_workspace=${encodeURIComponent(scope)}` : url;
+  return baseApiUrl(path);
 }
 
 const SKILLS_CACHE_PREFIX = "skills:";
@@ -68,7 +62,7 @@ export async function listSkills(options?: {
   force?: boolean;
 }): Promise<SkillInfo[]> {
   return withClientCache<SkillInfo[]>(
-    `${SKILLS_CACHE_PREFIX}list:${skillWorkspace()}`,
+    `${SKILLS_CACHE_PREFIX}list`,
     async () => {
       const response = await fetchList(apiUrl("/api/skills/list"), {
         cache: "no-store",

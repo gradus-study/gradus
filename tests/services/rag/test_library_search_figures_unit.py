@@ -45,7 +45,6 @@ from deeptutor.services.rag.tm_blocks.visuals import (
     TmVisualAssetCandidateFactory,
     TmVisualBlockAssembler,
 )
-from scripts.visual_asset_counts_probe import FigureAssetProbe
 
 
 class TestFigures:
@@ -746,14 +745,3 @@ class TestFigures:
         assert ("figure", "1-1") not in reader.references
         assert ("figure", "2-2") in reader.references
         assert ("table", "3-3") in reader.references
-
-    def test_visual_probe_expected_minimum(self, tmp_path: Path) -> None:
-        minimums = tmp_path / "minimums.json"
-        minimums.write_text(
-            json.dumps({"book.pdf": 3}, ensure_ascii=False),
-            encoding="utf-8",
-        )
-        parsed = FigureAssetProbe._minimums(str(minimums))
-        assert parsed == {"book.pdf": 3}
-        assert FigureAssetProbe._book_ok(3, 3, 3, 3) is True
-        assert FigureAssetProbe._book_ok(2, 2, 2, 3) is False

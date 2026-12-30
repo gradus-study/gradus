@@ -304,12 +304,10 @@ async def test_edit_and_side_conversations_are_named_after_their_first_answer(
             "content": "Question about the parent answer",
             "capability": "chat",
             "tools": [],
-            "config": {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": parent["id"],
-                    "source_message_id": source,
-                }
+            "selection_tutor_context": {
+                "scope": "conversation",
+                "parent_session_id": parent["id"],
+                "source_message_id": source,
             },
         }
     )

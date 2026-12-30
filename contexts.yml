@@ -9,13 +9,10 @@ contexts:
       - deeptutor/adapters/tm_service/snapshot.py
       - deeptutor/adapters/tm_service/practice.py
       - deeptutor/adapters/tm_service/capability.py
-      - deeptutor/services/practice/**
-      - deeptutor/api/routers/practice.py
       - deeptutor/services/persona/**
       - tutor/plugin/tm/services/practice.py
     exclude:
       - deeptutor/learning/qbank/**
-      - deeptutor/learning/book_exercise.py
       - deeptutor/learning/exercise_index.py
       - deeptutor/learning/lesson_evidence.py
   证据:
@@ -23,6 +20,9 @@ contexts:
       - library_search_service/**
       - deeptutor/evidence/**
       - deeptutor/services/rag/**
+      - deeptutor/api/routers/uploads.py
+      - deeptutor/api/routers/attachments.py
+      - deeptutor/api/routers/file_preview.py
       - deeptutor/adapters/tm_service/retrieval_service.py
       - deeptutor/adapters/tm_service/retrieval_endpoint.py
       - deeptutor/adapters/tm_service/retrieval_grant.py
@@ -30,8 +30,8 @@ contexts:
       - deeptutor/adapters/tm_service/retrieval_settings.py
       - deeptutor/adapters/tm_service/retrieval_purpose.py
       - deeptutor/adapters/tm_service/citation_sources.py
+      - deeptutor/adapters/tm_service/source_*.py
       - deeptutor/learning/qbank/**
-      - deeptutor/learning/book_exercise.py
       - deeptutor/learning/exercise_index.py
       - deeptutor/learning/lesson_evidence.py
       - deeptutor/services/kb_catalog/**

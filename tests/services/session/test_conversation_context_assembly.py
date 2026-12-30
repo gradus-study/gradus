@@ -192,14 +192,14 @@ async def test_side_chat_keeps_its_own_prior_image_in_model_history(tmp_path) ->
         "parent_session_id": parent["id"],
     }
     session, turn = await runtime.start_turn(
-        {"content": "first side question", "config": {"selection_tutor_context": side_context}}
+        {"content": "first side question", "selection_tutor_context": side_context}
     )
     await read_turn(runtime, turn["id"])
     _session, second_turn = await runtime.start_turn(
         {
             "session_id": session["id"],
             "content": "follow up",
-            "config": {"selection_tutor_context": side_context},
+            "selection_tutor_context": side_context,
         }
     )
     await read_turn(runtime, second_turn["id"])

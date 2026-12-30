@@ -29,8 +29,8 @@ from deeptutor.services.rag import (
     submit_attachment_parse,
 )
 from deeptutor.services.rag.attachment_source import AttachmentParse, attachment_page_texts
-from deeptutor.services.rag.attachments import _database
-from deeptutor.services.storage import LocalDiskAttachmentStore
+from deeptutor.services.rag.attachment_store import LocalDiskAttachmentStore
+from deeptutor.services.rag.attachments import _parsed_passages
 from deeptutor.utils import pdf_backend
 from deeptutor.utils.document_extractor import extract_text_from_bytes
 
@@ -46,6 +46,7 @@ PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentatio
 needs_libreoffice = pytest.mark.skipif(
     shutil.which("soffice") is None, reason="needs LibreOffice, as in the production image"
 )
+pytestmark = pytest.mark.usefixtures("library_search")
 
 
 def deck() -> bytes:
@@ -69,7 +70,9 @@ def parse(tmp_path: Path, monkeypatch):
     paths = PathService(workspace_root=tmp_path / "data")
     store = LocalDiskAttachmentStore(tmp_path / "attachments")
     monkeypatch.setattr("deeptutor.services.rag.attachments.get_path_service", lambda: paths)
-    monkeypatch.setattr("deeptutor.services.storage.get_attachment_store", lambda: store)
+    monkeypatch.setattr(
+        "deeptutor.services.rag.attachment_store.get_attachment_store", lambda: store
+    )
     monkeypatch.setattr(
         "deeptutor.services.rag.attachment_source.get_attachment_store", lambda: store
     )
@@ -79,6 +82,13 @@ def parse(tmp_path: Path, monkeypatch):
     )
 
     async def run(content: bytes) -> dict:
+        await store.put(
+            session_id="s",
+            attachment_id="deck",
+            filename="deck.pptx",
+            data=content,
+            mime_type=PPTX,
+        )
         status = await submit_attachment_parse(
             "s", "deck", filename="deck.pptx", content=content, media_type=PPTX
         )
@@ -105,8 +115,7 @@ async def test_a_slide_without_text_is_an_empty_page_that_was_read(parse) -> Non
     assert [words_on(text or "") for text in texts] == [
         [number] if number in WORDS else [] for number in range(1, SLIDES + 1)
     ]
-    with _database() as db:
-        passages = db.execute("SELECT page_index, text FROM attachment_chunks").fetchall()
+    passages = [(row["page_index"], row["text"]) for row in _parsed_passages("s", None)]
     assert [page + 1 for page, _text in passages] == sorted(WORDS)
     assert all(text.strip() for _page, text in passages)
     assert attachment_parse_attempt(attachment_parse_status("s", "deck"))["state"] == "parsed"

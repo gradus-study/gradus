@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from deeptutor.capabilities.mastery.history import project_mastery_replay
-from deeptutor.capabilities.mastery.memory import MasteryContextBuilder
+from deeptutor.learning.explanation_memory import MasteryContextBuilder
+from deeptutor.learning.explanation_replay import ExplanationReplay
 from deeptutor.services.session.context_builder import (
     ContextBuilder,
     _ContextSummaryAgent,
@@ -112,7 +112,7 @@ def test_runtime_replacements_do_not_consume_learning_history_or_mutate_archive(
         {"role": "assistant", "content": "You struggled with A."},
     ]
     original = deepcopy(messages)
-    projected = project_mastery_replay(messages)
+    projected = ExplanationReplay.project_mastery_replay(messages)
     assert projected == [messages[0], messages[2]]
     assert messages == original
 
@@ -172,7 +172,9 @@ async def test_summary_cas_retry_refreshes_archive_validation_and_sources(sqlite
 
     await sqlite_store.create_session(session_id="s")
     for row in records(8):
-        await sqlite_store.add_message("s", row["role"], row["content"], metadata=row.get("metadata"))
+        await sqlite_store.add_message(
+            "s", row["role"], row["content"], metadata=row.get("metadata")
+        )
     ports = ports_for_store(sqlite_store)
     builder = MasteryContextBuilder(ports.reader, ports.history)
     fresh_id = None
@@ -186,7 +188,9 @@ async def test_summary_cas_retry_refreshes_archive_validation_and_sources(sqlite
             assert sqlite_store.save_summary_guarded("s", "concurrent summary", 2, None, None)
         else:
             assert f"hs-tutor-{fresh_id}" in builder._archive_ids
-        ids = [f"hs-tutor-{group[-1]['id']}" for group in ports.history.groups(builder._summary_rows)]
+        ids = [
+            f"hs-tutor-{group[-1]['id']}" for group in ports.history.groups(builder._summary_rows)
+        ]
         return memory(ids), []
 
     builder._summarize = summarize
@@ -322,12 +326,14 @@ async def test_complete_json_near_budget_is_not_cut_as_an_incomplete_sentence(mo
 
 @pytest.mark.asyncio
 async def test_provider_truncated_memory_never_advances_watermark_even_if_json_parses(monkeypatch):
-    from deeptutor.capabilities.mastery.memory import archive_id
+    from deeptutor.learning.explanation_memory import ExplanationArchive
     from deeptutor.services.session.model_history import history_groups
 
     async def stream(_self, **kwargs):
         kwargs["outcome"].finish_reason = "max_tokens"
-        yield memory([archive_id(g) for g in history_groups(builder._summary_rows)])
+        yield memory(
+            [ExplanationArchive.archive_id(g) for g in history_groups(builder._summary_rows)]
+        )
 
     monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
     store = store_for(records())
@@ -469,7 +475,7 @@ async def test_the_memory_output_limit_does_not_follow_the_chat_models_max_token
     monkeypatch, configured_limit
 ):
     """A 4k chat limit left a reasoning model no room for the JSON, so the memory never saved."""
-    from deeptutor.capabilities.mastery.memory import archive_id
+    from deeptutor.learning.explanation_memory import ExplanationArchive
     from deeptutor.services.session.model_history import history_groups
 
     seen = {}
@@ -477,7 +483,9 @@ async def test_the_memory_output_limit_does_not_follow_the_chat_models_max_token
     async def stream(_self, **kwargs):
         seen.update(kwargs)
         kwargs["outcome"].finish_reason = "stop" if kwargs["max_tokens"] >= 5000 else "max_tokens"
-        yield memory([archive_id(g) for g in history_groups(builder._summary_rows)])
+        yield memory(
+            [ExplanationArchive.archive_id(g) for g in history_groups(builder._summary_rows)]
+        )
 
     monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
     store = store_for(records())
@@ -511,13 +519,13 @@ def _tm_rows(focus=None):
 
 
 def test_a_learning_mode_reply_is_archived_with_its_question():
-    from deeptutor.capabilities.mastery.memory import archive_id
+    from deeptutor.learning.explanation_memory import ExplanationArchive
     from deeptutor.services.session.model_history import history_groups
 
     rows = [*_tm_rows(), {"id": 3, "role": "user", "content": "next", "metadata": {}}]
     groups = history_groups(rows)
     assert [[r["id"] for r in g] for g in groups] == [[1, 2], [3]]
-    assert archive_id(groups[0]) == "hs-tutor-2"
+    assert ExplanationArchive.archive_id(groups[0]) == "hs-tutor-2"
 
 
 def test_a_plain_reply_without_a_model_turn_still_gets_its_own_group():
@@ -537,7 +545,9 @@ async def test_the_turns_focus_facts_reach_the_summary_material(monkeypatch):
     async def stream(_self, **kwargs):
         captured.update(kwargs)
         data = json.loads(memory(["hs-tutor-2"]))
-        data["deferred"] = [{"note": "Polarization, offered for later.", "archive_ids": ["hs-tutor-2"]}]
+        data["deferred"] = [
+            {"note": "Polarization, offered for later.", "archive_ids": ["hs-tutor-2"]}
+        ]
         yield json.dumps(data)
 
     monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
@@ -552,8 +562,15 @@ async def test_the_turns_focus_facts_reach_the_summary_material(monkeypatch):
         replay_request={"rows": rows, "messages": [], "tools": []},
     )
     assert json.loads(text)["deferred"][0]["archive_ids"] == ["hs-tutor-2"]
-    assert '"_turn_focus":{"kp_id":"kp-sky","kp_name":"Sky colour","relation":"qa"' in captured["user_prompt"]
-    for phrase in ("still unanswered", "explicitly offered to cover later", "off-topic interjection"):
+    assert (
+        '"_turn_focus":{"kp_id":"kp-sky","kp_name":"Sky colour","relation":"qa"'
+        in captured["user_prompt"]
+    )
+    for phrase in (
+        "still unanswered",
+        "explicitly offered to cover later",
+        "off-topic interjection",
+    ):
         assert phrase in captured["system_prompt"]
 
 

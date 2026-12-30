@@ -57,7 +57,7 @@ def source_documents(source: TopicSource) -> list[str]:
     prompt payload and the coverage report, so "what the model was shown" and
     "what the route is measured against" are the same list.
     """
-    if source.kind in (TopicSourceKind.BOOK, TopicSourceKind.NOTEBOOK):
+    if source.kind == TopicSourceKind.NOTEBOOK:
         return []
     raw = (source.metadata or {}).get("documents")
     if not isinstance(raw, list):
@@ -69,7 +69,7 @@ def _source_payload(sources: list[TopicSource]) -> list[dict[str, Any]]:
     remaining = _MAX_SOURCE_TOTAL
     payload: list[dict[str, Any]] = []
     for source in sorted(sources, key=lambda item: item.position)[:_MAX_SOURCES]:
-        if source.kind in (TopicSourceKind.BOOK, TopicSourceKind.NOTEBOOK):
+        if source.kind == TopicSourceKind.NOTEBOOK:
             continue
         excerpt = str(source.excerpt or "")[: min(_MAX_SOURCE_EXCERPT, remaining)]
         remaining -= len(excerpt)
@@ -249,8 +249,6 @@ async def ground_topic_sources(
     query = f"{str(name or '').strip()}\n{str(goal or '').strip()}".strip()[:2_000]
 
     async def ground(source: TopicSource) -> TopicSource:
-        if source.kind == TopicSourceKind.BOOK:
-            return source
         from deeptutor.services.workspace.knowledge import learning_source_access
 
         refs = (
@@ -635,8 +633,8 @@ def module_limit_for(sources: list[TopicSource]) -> int:
 def _covered_documents(raw_modules: list[Any]) -> set[str]:
     """Which documents the model says its regions are built from.
 
-    Read off the optional per-region ``materials`` list. It is not persisted —
-    :class:`LearningModule` ignores unknown keys — because it answers a
+    Read off the optional per-region ``materials`` list. The draft parser does
+    not copy it into :class:`LearningModule`, because it answers a
     question that only exists while the draft is on screen: did this route
     account for everything the learner selected?
     """

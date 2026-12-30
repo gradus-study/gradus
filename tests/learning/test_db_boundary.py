@@ -23,6 +23,25 @@ from tests.learning.db_boundary import (
 ALLOWLIST = Path(__file__).with_name("db_boundary_allowlist.json")
 
 
+@pytest.mark.parametrize(
+    "table",
+    [
+        "learning_traits",
+        "learning_trait_evidence",
+        "learning_trait_evidence_turns",
+        "learning_trait_removals",
+        "learning_trait_removal_sessions",
+    ],
+)
+def test_trait_tables_are_written_only_by_trait_store(table):
+    source = f'conn.execute("DELETE FROM {table}")'
+    assert not scan(source, "deeptutor/learning/trait_store.py")
+    assert not scan(source, "deeptutor/learning/db.py")
+    assert f"writer:{table}" in {
+        violation.rule for violation in scan(source, "deeptutor/learning/condition_store.py")
+    }
+
+
 def test_connection_and_factory_surface_is_guarded():
     root = Path(__file__).resolve().parents[2]
     factories = set()
@@ -98,7 +117,7 @@ def test_generic_dispatch_cannot_cross_variables_or_reassignment(body):
 
 
 @pytest.mark.parametrize(
-    "path", ["deeptutor/api/routers/courses.py", "deeptutor/learning/qbank/service.py"]
+    "path", ["deeptutor/api/routers/courses.py", "deeptutor/learning/qbank/store.py"]
 )
 @pytest.mark.parametrize(
     "source,rule",
@@ -281,7 +300,7 @@ def test_review_bypasses_fail_outside_learning(source, rule):
         *[
             (
                 "from typing import Any\nimport sqlite3\ndef f(mastery_store: Any):\n    " + call,
-                "deeptutor/learning/qbank/service.py",
+                "deeptutor/learning/qbank/store.py",
                 rule,
             )
             for call, rule in [
@@ -634,7 +653,7 @@ def test_runtime_guard_workspace_scaffold_backup_rewrite_restore(tmp_path, monke
     data_migration._rebind_feature_urls(live, "new")
     with fixture_connect(database) as connection:
         assert (
-            connection.execute("SELECT url FROM sample").fetchone()[0].endswith("dt_workspace=new")
+            connection.execute("SELECT url FROM sample").fetchone()[0] == "/files/outputs/example"
         )
     data_migration._restore_database(backup, restored)
     with fixture_connect(restored) as connection:

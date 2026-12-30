@@ -7,7 +7,6 @@ import pytest
 from deeptutor.learning import fill_blank
 from deeptutor.learning.grader import GradeOutcome, Grader, GraderConfig
 from deeptutor.learning.models import PendingQuestion
-from deeptutor.learning.qbank.service import ItemView, to_pending_question
 from deeptutor.learning.semantic_assessment import route_questions
 from tests.learning.grading_support import (
     ScriptedJev,
@@ -518,92 +517,25 @@ async def test_jev_model_name_is_used_for_the_default_prompt_model(monkeypatch):
     assert client.calls[0]["model"] == "provider/jev-test"
 
 
-def test_question_bank_items_are_wired_to_a_grading_route():
-    item = ItemView(
-        item_id="ex-1",
-        source_id="src-1",
-        source_kind="textbook",
-        source_name="Synthetic book",
-        kb_name=None,
-        document_key="doc-1",
-        chapter_key="ch-1",
-        chapter_label="Chapter 1",
-        number_label="1.1",
-        ordinal=1,
-        stem="How far?",
-        options=[],
-        qtype="calculation",
-        is_proof=False,
-        verifiability="V1",
-        difficulty="easy",
-        answer_status="official",
-        gradable=True,
-    )
-    pending = to_pending_question(item, {"final_answer": "5 km"})
-    assert pending.provenance["source_type"] == "textbook"
-    assert pending.grading_profile["route"] == "numeric"
-    assert Grader.is_routed_book_exercise(pending) is True
-
-
-@pytest.mark.parametrize(
-    ("qtype", "is_proof", "route"),
-    [("essay", False, "essay"), ("proof", True, "proof")],
-)
-def test_question_bank_prose_uses_the_worked_solution_as_its_reference(qtype, is_proof, route):
-    item = ItemView(
-        item_id=f"ex-{qtype}",
-        source_id="src-1",
-        source_kind="textbook",
-        source_name="Synthetic book",
-        kb_name=None,
-        document_key="doc-1",
-        chapter_key="ch-1",
-        chapter_label="Chapter 1",
-        number_label="1.2",
-        ordinal=2,
-        stem="Explain.",
-        options=[],
-        qtype=qtype,
-        is_proof=is_proof,
-        verifiability="V1",
-        difficulty="easy",
-        answer_status="official",
-        gradable=True,
-    )
-    solution = {
-        "final_answer": "42",
-        "text": "1. First step of the worked solution。2. Second step of the worked solution。",
-    }
-    pending = to_pending_question(item, solution)
-    assert pending.expected_answer == solution["text"]
-    assert pending.grading_profile["route"] == route
-    assert "practice_only" not in pending.provenance
-
-
 @pytest.mark.asyncio
 async def test_question_bank_essay_is_graded_from_the_worked_solution_points():
-    item = ItemView(
-        item_id="ex-essay-grade",
-        source_id="src-1",
-        source_kind="textbook",
-        source_name="Synthetic book",
-        kb_name=None,
-        document_key="doc-1",
-        chapter_key="ch-1",
-        chapter_label="Chapter 1",
-        number_label="1.3",
-        ordinal=3,
-        stem="Explain.",
-        options=[],
-        qtype="essay",
-        is_proof=False,
-        verifiability="V1",
+    pending = PendingQuestion(
+        question_id="qb-essay-grade",
+        knowledge_point_id="",
+        prompt="Explain.",
+        question_type="open",
+        expected_answer="1. First point。2. Second point。",
+        accepted_answers=["42"],
+        explanation="1. First point。2. Second point。",
         difficulty="easy",
-        answer_status="official",
-        gradable=True,
-    )
-    pending = to_pending_question(
-        item, {"final_answer": "42", "text": "1. First point。2. Second point。"}
+        provenance={
+            "exercise_id": "ex-essay-grade",
+            "source_type": "textbook",
+            "book": "Synthetic book",
+            "chapter": "Chapter 1",
+            "number_label": "1.3",
+        },
+        grading_profile={"version": 1, "route": "essay"},
     )
     client = ScriptedJev(essay_response(0.95, 0.05))
     outcome = await Grader(jev_client=client).grade(pending, "First point only")

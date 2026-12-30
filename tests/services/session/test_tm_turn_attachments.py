@@ -23,7 +23,7 @@ import pytest
 from deeptutor.adapters.tm_service.capability import TmMasteryCapability
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
 from deeptutor.adapters.tm_service.turn_attachments import collect_turn_attachments
-from deeptutor.capabilities.mastery.memory import MasteryContextBuilder
+from deeptutor.learning.explanation_memory import MasteryContextBuilder
 from deeptutor.runtime.orchestrator import ChatOrchestrator
 from deeptutor.services.path_service import PathService
 from deeptutor.services.rag import (
@@ -31,12 +31,12 @@ from deeptutor.services.rag import (
     attachment_source,
     search_attachment_chunks,
 )
+from deeptutor.services.rag.attachment_store import LocalDiskAttachmentStore
 from deeptutor.services.session import attachments as session_attachments
 from deeptutor.services.session.context_builder import ContextBuilder
 from deeptutor.services.session.ports import adapt_session_store
 from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.storage.attachment_store import LocalDiskAttachmentStore
 from tests.acceptance.course_identity.harness import build_env, configure_tm_env
 from tests.acceptance.learning_data.harness import bound_turn
 from tests.adapters.test_tm_retrieval_grant import (
@@ -46,7 +46,7 @@ from tests.adapters.test_tm_retrieval_grant import (
 from tests.adapters.tm_service_stub import TmServiceStub
 from tests.uploads import as_sent, name_of, upload_id
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("library_search")]
 
 _PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -116,7 +116,9 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     )
     files = LocalDiskAttachmentStore(tmp_path / "attachments")
     monkeypatch.setattr(session_attachments, "get_attachment_store", lambda: files)
-    monkeypatch.setattr("deeptutor.services.storage.get_attachment_store", lambda: files)
+    monkeypatch.setattr(
+        "deeptutor.services.rag.attachment_store.get_attachment_store", lambda: files
+    )
     monkeypatch.setattr(attachment_source, "get_attachment_store", lambda: files)
     paths = PathService(workspace_root=tmp_path / "data")
     monkeypatch.setattr("deeptutor.services.rag.attachments.get_path_service", lambda: paths)
@@ -135,7 +137,7 @@ def lesson(env: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 async def test_a_turn_without_files_sends_an_empty_list(lesson: Lesson) -> None:
     body = await lesson.ask("什么是特征值？")
-    assert body["schema_version"] == "tm.turn_request.v9"
+    assert body["schema_version"] == "tm.turn_request.v10"
     assert body["attachments"] == []
 
 
@@ -339,7 +341,7 @@ async def test_a_file_lost_while_it_was_sent_is_still_listed(
 async def test_a_full_disk_refuses_the_message_and_keeps_its_files(
     lesson: Lesson, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from deeptutor.services.session import unsent_uploads
+    from deeptutor.services.rag import unsent_uploads
 
     def disk_full(*_args: Any) -> None:
         raise OSError(errno.ENOSPC, "No space left on device")
@@ -369,7 +371,7 @@ async def test_a_request_outside_the_contract_shows_the_general_sentence(
     assert error.content.startswith("Something went wrong on the server.")
     assert error.metadata["error_code"] == "tm_service_input"
     assert (await lesson.turns.store.get_turn(result.turn_id))["error"] == error.content
-    assert "does not satisfy tm.turn_request.v9" in caplog.text
+    assert "does not satisfy tm.turn_request.v10" in caplog.text
     assert lesson.stub.snapshot() == []
 
 
@@ -535,27 +537,26 @@ def _use_attachment_clock(patch: Any) -> None:
 
 
 async def _read_as_tutor(lesson: Lesson, body: dict[str, Any], patch: Any) -> dict[str, Any]:
-    from deeptutor.adapters.tm_service import source_attachment
-    from deeptutor.adapters.tm_service.source_text_v2_contract import SourceTextRequest
+    from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
+    from deeptutor.adapters.tm_service.retrieval_settings import TmRetrievalSettings
+    from deeptutor.adapters.tm_service.source_text import TmSourceTextService
+    from deeptutor.adapters.tm_service.source_text_v3_contract import SourceTextRequest
 
-    reader = adapt_session_store(lesson.turns.store).reader
-    patch.setattr(source_attachment, "session_reader", lambda: reader)
     [item] = body["attachments"]
     request = SourceTextRequest(
-        schema_version="dt.source_text.v2",
+        schema_version="dt.source_text.v3",
         turn_id=body["turn_id"],
         user_id=body["user"]["id"],
         grant=body["retrieval_grant"],
         material={
-            "kind": "attachment",
-            "session_id": lesson.sid,
-            "attachment_id": item["attachment_id"],
+            "document_id": item["attachment_id"],
         },
         range={"kind": "all"},
     )
-    return await source_attachment.AttachmentSourceReader(
-        request, lambda status, reason, **extra: {"status": status, "reason": reason, **extra}
-    ).read()
+    result = await TmSourceTextService(
+        RetrievalGrantVerifier(TmRetrievalSettings.from_env().secret)
+    ).handle(request)
+    return {**result, "status": result["outcome"], "reason": result["reason_code"]}
 
 
 async def _longest_stall(stop: asyncio.Event) -> float:

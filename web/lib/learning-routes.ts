@@ -1,7 +1,7 @@
 // Modified by the Gradus project, 2026.
 import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
 
-const inWorkspace = (path: string, id: string) => id ? scopedUrl(path, id) : path;
+const inWorkspace = (path: string, _id: string) => scopedUrl(path);
 
 /** Canonical browser routes for personalized learning. Never use these for API requests. */
 export const LEARNING_HUB = '/learning'

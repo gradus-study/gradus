@@ -33,7 +33,7 @@ from tests.services.rag.test_attachment_originals import (
 )
 from tests.services.test_ocr_attachment_provider import FakeGradusOcr, provider
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("library_search")]
 
 
 def mixed_pdf(pages: int, scanned: tuple[int, ...]) -> bytes:
@@ -45,7 +45,8 @@ def mixed_pdf(pages: int, scanned: tuple[int, ...]) -> bytes:
 
 
 async def send(world, content: bytes, **options) -> dict:  # noqa: F811
-    await world.store.put(session_id="s", attachment_id="d", filename="n.pdf", data=content)
+    if world.store.find(session_id="s", attachment_id="d") is None:
+        await world.store.put(session_id="s", attachment_id="d", filename="n.pdf", data=content)
     return await submit_attachment_parse(
         "s", "d", filename="n.pdf", content=content, media_type="application/pdf", **options
     )
@@ -260,7 +261,7 @@ async def test_the_page_sees_the_unread_pages_and_a_running_retry(world, monkeyp
     from deeptutor.api.routers.attachments import router
 
     monkeypatch.setattr(
-        "deeptutor.api.routers.attachments.attachments_open", lambda owner: owner == "s"
+        "deeptutor.services.session.ports.session_is_open", lambda owner: owner == "s"
     )
     monkeypatch.setattr(
         "deeptutor.services.session.ports.session_reader",

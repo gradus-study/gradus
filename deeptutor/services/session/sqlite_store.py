@@ -18,9 +18,16 @@ import sqlite3
 import threading
 import time
 from typing import Any
+from urllib.parse import unquote
 import uuid
 
 logger = logging.getLogger(__name__)
+
+
+def attachment_url_ids(url: str) -> tuple[str, str] | None:
+    match = re.search(r"/files/attachments/([^/?#]+)/([^/?#]+)/[^/?#]+(?:[?#]|$)", url or "")
+    return (unquote(match[1]), unquote(match[2])) if match else None
+
 
 try:  # POSIX is the supported production target; fallback keeps Windows dev usable.
     import fcntl
@@ -46,7 +53,6 @@ from deeptutor.services.session.protocol import (
     SUBMISSION_USER_FIELD,
     ActiveTurnConflict,
 )
-from deeptutor.services.storage.attachment_store import attachment_url_ids
 from deeptutor.utils.secret_files import ensure_private_directory, ensure_private_file
 
 from .ask_user_trace import select_ask_user_events
@@ -249,15 +255,17 @@ class QuestionBankQuery:
 
     def normalized(self) -> "QuestionBankQuery":
         """Clamp untrusted inputs into the ranges the SQL below assumes."""
+        raw_source = self.source or ""
+        source = raw_source.strip()
+        if source and source not in ASSESSMENT_SOURCES:
+            raise ValueError(f"Unsupported assessment source: {raw_source}")
         return QuestionBankQuery(
             category_id=self.category_id,
             mistakes_only=self.mistakes_only,
             uncategorized=self.uncategorized and self.category_id is None,
             bookmarked=self.bookmarked,
             is_correct=self.is_correct,
-            source=(self.source or "").strip()
-            if (self.source or "").strip() in ASSESSMENT_SOURCES
-            else "",
+            source=source,
             material_id=(self.material_id or "").strip(),
             section_id=(self.section_id or "").strip(),
             assessment_type=(self.assessment_type or "").strip()
@@ -320,12 +328,17 @@ class SQLiteSessionStore:
 
         try:
             with self._connect() as conn:
-                if conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='turn_change_intents'"
-                ).fetchone() is None:
+                if (
+                    conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='turn_change_intents'"
+                    ).fetchone()
+                    is None
+                ):
                     return
         except Exception:
-            logger.warning("Legacy turn intent drain failed reason_code=legacy_intent_storage_failed")
+            logger.warning(
+                "Legacy turn intent drain failed reason_code=legacy_intent_storage_failed"
+            )
             return
         last_sequence = 0
         while True:
@@ -338,8 +351,11 @@ class SQLiteSessionStore:
                         "SELECT sequence,event_id,payload,state FROM turn_change_intents "
                         "WHERE user_id=? AND workspace_id=? AND sequence>? "
                         "AND state NOT IN ('completed','aborted') ORDER BY sequence LIMIT 1",
-                        (self.deletions.scope.user_id, self.deletions.scope.workspace_id,
-                         last_sequence),
+                        (
+                            self.deletions.scope.user_id,
+                            self.deletions.scope.workspace_id,
+                            last_sequence,
+                        ),
                     ).fetchone()
                     if row is None:
                         return
@@ -348,21 +364,35 @@ class SQLiteSessionStore:
                     payload = json.loads(row["payload"])
                     old = payload["change"]
                     event = TurnVoided(
-                        old["event_id"], old["user_id"], old["workspace_id"], old["session_id"],
-                        old["occurred_at"], tuple(old["turn_ids"]), tuple(old["message_ids"]),
+                        old["event_id"],
+                        old["user_id"],
+                        old["workspace_id"],
+                        old["session_id"],
+                        old["occurred_at"],
+                        tuple(old["turn_ids"]),
+                        tuple(old["message_ids"]),
                         replacement_turn_id=old.get("replacement_turn_id"),
                     )
                     reason_code = "legacy_intent_invalid_scope"
                     self.turn_voids.validate(event)
                     reason_code = "legacy_intent_transcript_failed"
-                    if row["state"] == "prepared" and conn.execute(
-                        "SELECT 1 FROM sessions WHERE id=?", (event.session_id,)
-                    ).fetchone():
+                    if (
+                        row["state"] == "prepared"
+                        and conn.execute(
+                            "SELECT 1 FROM sessions WHERE id=?", (event.session_id,)
+                        ).fetchone()
+                    ):
                         mutation = payload["mutation"]
-                        self._apply_turn_mutation(conn, event, TranscriptMutation(
-                            mutation["kind"], mutation["target_message_id"],
-                            tuple(mutation["removed_message_ids"]), mutation["parent_message_id"],
-                        ))
+                        self._apply_turn_mutation(
+                            conn,
+                            event,
+                            TranscriptMutation(
+                                mutation["kind"],
+                                mutation["target_message_id"],
+                                tuple(mutation["removed_message_ids"]),
+                                mutation["parent_message_id"],
+                            ),
+                        )
                     reason_code = "legacy_intent_enqueue_failed"
                     self.turn_voids.record(conn, event)
                     reason_code = "legacy_intent_completion_failed"
@@ -386,7 +416,13 @@ class SQLiteSessionStore:
         return branch_message_id
 
     def complete_branch_message(
-        self, session_id: str, message_id: int, turn_id: str, *, attachments, metadata,
+        self,
+        session_id: str,
+        message_id: int,
+        turn_id: str,
+        *,
+        attachments,
+        metadata,
     ) -> None:
         """Attach resolved request data to the user row committed with an edit void."""
         with self._connect() as conn:
@@ -1239,10 +1275,13 @@ class SQLiteSessionStore:
             row = conn.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
             if row is None:
                 return False
-            rows = [dict(r) for r in conn.execute(
-                "SELECT id,parent_message_id FROM messages WHERE session_id=? ORDER BY id",
-                (session_id,),
-            )]
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id,parent_message_id FROM messages WHERE session_id=? ORDER BY id",
+                    (session_id,),
+                )
+            ]
             if not summary_allowed(dict(row), rows, summary, target, expected, leaf):
                 return False
             conn.execute(
@@ -1293,7 +1332,9 @@ class SQLiteSessionStore:
                 or row["compressed_summary"]
                 or row["summary_up_to_msg_id"] not in (None, 0, "", "0")
                 or prefs != expected
-                or conn.execute("SELECT 1 FROM messages WHERE session_id=?", (session_id,)).fetchone()
+                or conn.execute(
+                    "SELECT 1 FROM messages WHERE session_id=?", (session_id,)
+                ).fetchone()
                 or conn.execute("SELECT 1 FROM turns WHERE session_id=?", (session_id,)).fetchone()
             ):
                 raise ValueError("Conflicting session ID reuse")
@@ -2731,24 +2772,37 @@ class SQLiteSessionStore:
             raise ValueError("Cannot apply a turn change after session deletion")
         if mutation.kind == "select_branch" and mutation.branch_content is not None:
             parent = mutation.parent_message_id
-            if parent is not None and conn.execute(
-                "SELECT 1 FROM messages WHERE id=? AND session_id=?", (parent, session_id)
-            ).fetchone() is None:
+            if (
+                parent is not None
+                and conn.execute(
+                    "SELECT 1 FROM messages WHERE id=? AND session_id=?", (parent, session_id)
+                ).fetchone()
+                is None
+            ):
                 raise ValueError("Edit parent is no longer available")
             now = time.time()
             cursor = conn.execute(
                 "INSERT INTO messages (session_id,role,content,capability,events_json,"
                 "attachments_json,metadata_json,created_at,parent_message_id) "
                 "VALUES (?,'user',?,?,'[]',?,?,?,?)",
-                (session_id, mutation.branch_content, mutation.branch_capability,
-                 _json_dumps(list(mutation.branch_attachments)),
-                 _json_dumps({
-                     "turn_id": mutation.branch_turn_id,
-                     **(
-                         {"client_submission_id": mutation.branch_submission_id}
-                         if mutation.branch_submission_id else {}
-                     ),
-                 }), now, parent),
+                (
+                    session_id,
+                    mutation.branch_content,
+                    mutation.branch_capability,
+                    _json_dumps(list(mutation.branch_attachments)),
+                    _json_dumps(
+                        {
+                            "turn_id": mutation.branch_turn_id,
+                            **(
+                                {"client_submission_id": mutation.branch_submission_id}
+                                if mutation.branch_submission_id
+                                else {}
+                            ),
+                        }
+                    ),
+                    now,
+                    parent,
+                ),
             )
             conn.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))
             return int(cursor.lastrowid)
@@ -3102,9 +3156,7 @@ class SQLiteSessionStore:
     async def get_messages(self, session_id: str) -> list[dict[str, Any]]:
         return await self._run(self._get_messages_sync, session_id)
 
-    def _sent_attachments_sync(
-        self, session_id: str
-    ) -> dict[str, tuple[dict[str, Any], set[int]]]:
+    def _sent_attachments_sync(self, session_id: str) -> dict[str, tuple[dict[str, Any], set[int]]]:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, attachments_json FROM messages "
@@ -3118,9 +3170,7 @@ class SQLiteSessionStore:
                     files.setdefault(str(record["id"]), (record, set()))[1].add(row["id"])
         return files
 
-    async def sent_attachments(
-        self, session_id: str
-    ) -> dict[str, tuple[dict[str, Any], set[int]]]:
+    async def sent_attachments(self, session_id: str) -> dict[str, tuple[dict[str, Any], set[int]]]:
         """Files of the conversation on all its branches, by ID, with the messages they are in."""
         return await self._run(self._sent_attachments_sync, session_id)
 
@@ -3674,7 +3724,7 @@ class SQLiteSessionStore:
             images_json = _json_dumps(images_value) if isinstance(images_value, list) else None
             source = str(item.get("source") or "deep_question")
             if source not in ASSESSMENT_SOURCES:
-                source = "deep_question"
+                raise ValueError(f"Unsupported assessment source: {source}")
             is_correct = 1 if item.get("is_correct") else 0
             existing = conn.execute(
                 """

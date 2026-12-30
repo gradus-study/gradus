@@ -1,0 +1,22 @@
+{
+  "attachments": [],
+  "earlier_turns": [],
+  "handoff_allowed": true,
+  "messages": [
+    {
+      "content": "hello",
+      "role": "user"
+    }
+  ],
+  "metadata": {},
+  "schema_version": "tm.turn_request.v10",
+  "session_id": "session-1",
+  "style_card": {
+    "description": "",
+    "example": ""
+  },
+  "turn_id": "turn-1",
+  "user": {
+    "id": "u1"
+  }
+}

@@ -45,49 +45,40 @@ async def test_scoped_async_reader_batches_session_summaries(account, monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("explicit_workspace", [False, True])
 async def test_injected_reader_factory_restores_captured_user_and_workspace(
-    account, tmp_path, monkeypatch, explicit_workspace
+    account, tmp_path, monkeypatch
 ):
     from deeptutor.access.account import current_principal
     from deeptutor.multi_user.models import CurrentUser, UserScope
     from deeptutor.multi_user.paths import get_account_path_service, user_context
     from deeptutor.services.session.reader_factory import AccountSessionReaderFactory
-    from deeptutor.services.workspace.context import get_workspace_scope, workspace_context
+    from deeptutor.services.workspace.context import get_workspace_scope
 
-    workspace_id = (
-        account.create_workspace("Captured")["workspace_id"] if explicit_workspace else ""
-    )
-    sibling_id = account.create_workspace("Sibling")["workspace_id"]
-    with workspace_context(workspace_id):
-        factory = AccountSessionReaderFactory(account=get_account_path_service())
-        store = session_package.get_session_store()
-        await store.create_session(session_id="private", title="Captured session")
-    with workspace_context(sibling_id) as sibling_scope:
-        sync_reader = factory.sync_reader(workspace_id)
-        reader = factory.reader(workspace_id)
-        assert sync_reader.get_session("private")["title"] == "Captured session"
-        assert (await reader.get_session("private"))["title"] == "Captured session"
-        assert get_workspace_scope() == sibling_scope
+    factory = AccountSessionReaderFactory(account=get_account_path_service())
+    store = session_package.get_session_store()
+    await store.create_session(session_id="private", title="Captured session")
+    sync_reader = factory.sync_reader("")
+    reader = factory.reader("")
+    assert sync_reader.get_session("private")["title"] == "Captured session"
+    assert (await reader.get_session("private"))["title"] == "Captured session"
+    assert get_workspace_scope() is None
 
     other = stored_user("other", "other", "user", UserScope("user", "other", tmp_path / "other"))
-    with user_context(other), workspace_context() as other_scope:
+    with user_context(other):
         await session_package.get_session_store().create_session(
             session_id="private", title="Other account"
         )
         assert sync_reader.get_session("private")["title"] == "Captured session"
         assert (await reader.get_session("private"))["title"] == "Captured session"
         assert current_principal().user_id == other.id
-        assert get_workspace_scope() == other_scope
+        assert get_workspace_scope() is None
 
 
 def test_injected_reader_factory_rejects_missing_workspace_binding(account, monkeypatch):
     from deeptutor.multi_user.paths import get_account_path_service
     from deeptutor.services.session.reader_factory import AccountSessionReaderFactory
-    from deeptutor.services.workspace.models import WorkspaceError
-
     factory = AccountSessionReaderFactory(account=get_account_path_service())
-    with pytest.raises(WorkspaceError, match="Workspace is not registered: ws_missing"):
+    with pytest.raises(ValueError, match="Explicit content workspaces are no longer supported"):
         factory.reader("ws_missing")
 
 

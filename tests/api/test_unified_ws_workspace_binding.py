@@ -11,7 +11,7 @@ from deeptutor.api.routers.unified_ws import unified_websocket
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("binding", [{}, {"workspace_id": None}, {"workspace_id": "ws_test"}])
+@pytest.mark.parametrize("binding", [{}, {"workspace_id": None}, {"workspace_id": ""}])
 async def test_start_turn_preserves_workspace_and_parent_field_presence(monkeypatch, binding):
     captured = []
 

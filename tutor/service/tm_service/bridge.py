@@ -30,7 +30,7 @@ from tm.services.turn_model import (
 from .schemas import TurnRequest
 
 FIGURES_SCHEMA_VERSION = "dt.retrieval_figures.v4"
-SOURCE_TEXT_SCHEMA_VERSION = "dt.source_text.v2"
+SOURCE_TEXT_SCHEMA_VERSION = "dt.source_text.v3"
 
 @lru_cache
 def _validator(version: str, role: str) -> Draft202012Validator:
@@ -474,7 +474,7 @@ class DeepTutorBridgeClient(BridgeRetrievalPort):
             raise BridgeError("bridge_protocol")
         return page.model_dump()
 
-    async def source_text(self, *, attachment_id: str, page_index: int | None = None,
+    async def source_text(self, *, document_id: str, page_index: int | None = None,
                           pictures: int = 4, rotation: int = 0,
                           timeout_seconds: float = 15.0) -> Mapping[str, Any]:
         """Read one attachment of this conversation; every documented outcome is returned, not raised."""
@@ -483,8 +483,7 @@ class DeepTutorBridgeClient(BridgeRetrievalPort):
         body: dict[str, Any] = {
             "schema_version": SOURCE_TEXT_SCHEMA_VERSION, "grant": self.grant,
             "user_id": self.user_id, "turn_id": self.turn_id,
-            "material": {"kind": "attachment", "session_id": self.session_id,
-                         "attachment_id": attachment_id},
+            "material": {"document_id": document_id},
             "range": ({"kind": "all"} if page_index is None else
                       {"kind": "pages", "page_start": page_index, "page_end": page_index + 1}),
             "include_page_images": pictures > 0,
@@ -500,7 +499,7 @@ class DeepTutorBridgeClient(BridgeRetrievalPort):
             timeout_seconds=min(timeout_seconds, self.settings.timeout_seconds))
         material = payload.get("material")
         if (not _validator(SOURCE_TEXT_SCHEMA_VERSION, "response").is_valid(payload)
-                or isinstance(material, Mapping) and material.get("attachment_id") != attachment_id):
+                or isinstance(material, Mapping) and material.get("document_id") != document_id):
             raise BridgeError("bridge_protocol")
         return payload
 

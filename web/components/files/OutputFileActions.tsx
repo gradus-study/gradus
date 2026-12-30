@@ -36,7 +36,10 @@ export function OutputFileActions({ url }: { url: string; kind: 'generated' }) {
     ? new URL(url, 'http://workspace.local')
     : null
   const path = asset?.pathname ?? ''
-  const endpoint = (action: string) => `${path}/${action}${asset?.search ?? ''}`
+  const query = new URLSearchParams(asset?.search ?? '')
+  for (const key of ['dt_workspace', 'workspace', 'skill_workspace']) query.delete(key)
+  const suffix = query.size ? `?${query}` : ''
+  const endpoint = (action: string) => `${path}/${action}${suffix}`
   const supported =
     url.startsWith('/files/') &&
     /^\/files\/workspace-items\/ws_[0-9a-f]{32}\/wsi_[0-9a-f]{32}$/.test(path)

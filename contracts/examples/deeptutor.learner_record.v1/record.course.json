@@ -1,0 +1,94 @@
+{
+  "conversations": [
+    {
+      "course_name": "Synthetic Probability",
+      "date": "2026-12-20",
+      "ref": "c1",
+      "title": "条件概率的分母",
+      "turn_count": 4
+    }
+  ],
+  "mastery": [
+    {
+      "conditions": [
+        {
+          "attainment": "met_with_help",
+          "condition_id": "c-1",
+          "evidence_count": 2,
+          "last_date": "2026-12-20",
+          "text": "Count outcomes meeting both events."
+        }
+      ],
+      "course_name": "Synthetic Probability",
+      "is_reference_only": null,
+      "knowledge_point_name": "Conditional probability",
+      "ref": "m1",
+      "scope": "current",
+      "status": "partial",
+      "unresolved_misconceptions": [
+        {
+          "date": "2026-12-18",
+          "text": "The denominator counts every outcome."
+        }
+      ]
+    },
+    {
+      "conditions": [],
+      "course_name": "Synthetic Probability",
+      "is_reference_only": null,
+      "knowledge_point_name": "Sample space",
+      "ref": "m2",
+      "scope": "prerequisite",
+      "status": "mastered",
+      "unresolved_misconceptions": []
+    },
+    {
+      "conditions": [],
+      "course_name": "Synthetic Probability",
+      "is_reference_only": null,
+      "knowledge_point_name": "Events",
+      "ref": "m3",
+      "scope": "previous",
+      "status": "not_mastered",
+      "unresolved_misconceptions": []
+    },
+    {
+      "conditions": [
+        {
+          "attainment": "met_independently",
+          "condition_id": "c-9",
+          "evidence_count": 3,
+          "last_date": "2026-11-02",
+          "text": "Identify outcomes in both events."
+        }
+      ],
+      "course_name": "Synthetic Statistics",
+      "is_reference_only": true,
+      "knowledge_point_name": "Joint events",
+      "ref": "m4",
+      "scope": "related",
+      "status": "mastered",
+      "unresolved_misconceptions": []
+    }
+  ],
+  "schema": "deeptutor.learner_record.v1",
+  "self_reports": [
+    {
+      "date": "2026-12-01",
+      "is_evidence": false,
+      "provenance": "learner_self_report",
+      "ref": "s1",
+      "source": "关于我",
+      "text": "我以前学过样本空间。"
+    }
+  ],
+  "traits": [
+    {
+      "confidence": "confirmed",
+      "how_to_use": "先列出有限结果，再写集合条件。",
+      "ref": "t1",
+      "situation": "遇到抽象概率定义时。"
+    }
+  ],
+  "truncated": false
+}

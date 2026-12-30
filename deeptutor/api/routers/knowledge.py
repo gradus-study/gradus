@@ -107,7 +107,7 @@ from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     LIBRARY_SEARCH_PROVIDER,
     NEW_KB_DEFAULT_PROVIDER,
-    normalize_provider_name,
+    resolve_provider_name,
 )
 from deeptutor.services.rag.linked_kb import (
     LINKABLE_PROVIDERS,
@@ -831,15 +831,18 @@ def _exception_failure_metadata(exc: Exception) -> dict:
 
 
 def _validate_registered_provider(raw_provider: str | None) -> str:
-    """Resolve a requested provider to a known engine.
+    """Resolve a requested provider to a registered engine or raise HTTP 400.
 
-    Empty / legacy / unknown strings coerce to the default (so a stale config or
-    a removed engine never selects a missing pipeline). Returning the real,
-    canonical provider is what makes the per-KB lock meaningful: the upload route
-    compares the requested provider against the KB's bound provider, so asking to
-    add to a ``library_search`` KB with ``weknora`` (or vice versa) is rejected.
+    Trims whitespace and lowercases the requested name. Returning the
+    canonical provider makes the per-KB lock meaningful: the upload route
+    compares the requested provider against the KB's bound provider, so asking
+    to add to a ``library_search`` KB with ``weknora`` (or vice versa) is
+    rejected.
     """
-    return normalize_provider_name(raw_provider)
+    try:
+        return resolve_provider_name(raw_provider)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _resolve_embedding_form(value, provider: str, entry: dict | None = None):
@@ -938,6 +941,8 @@ async def run_initialization_task(
     storage_workspace_id: str | None = None,
 ):
     """Background task for knowledge base initialization"""
+    if storage_workspace_id is not None and str(storage_workspace_id).strip():
+        raise ValueError("Explicit content workspaces are no longer supported.")
     owner = getattr(initializer, "owner", None)
     from deeptutor.access.account import resolve_user
 
@@ -1229,6 +1234,9 @@ async def run_upload_processing_task(
             from a folder sync. Preserves each file's path relative to it
             instead of flattening to the bare filename.
     """
+    if storage_workspace_id is not None and str(storage_workspace_id).strip():
+        raise ValueError("Explicit content workspaces are no longer supported.")
+
     from deeptutor.access.account import resolve_user
 
     owner = resolve_user(owner.id if owner is not None else "")
@@ -1826,32 +1834,17 @@ async def get_rag_model_options(kinds: str = "llm,embedding"):
 
 @router.get("/knowledge-bases/embedding-usage")
 async def get_embedding_usage():
-    """References in this account's workspaces; no provider secrets or other users' KBs."""
+    """References in the account library; no provider secrets or other users' KBs."""
     from deeptutor.multi_user.paths import get_account_path_service
     from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
-    from deeptutor.services.path_service import get_path_service
     from deeptutor.services.rag.embedding_binding import (
         load_catalog,
         migrate_binding,
         uses_bound_embedding,
     )
-    from deeptutor.services.workspace import get_content_workspace_service
-    from deeptutor.services.workspace.context import workspace_context
 
     roots = {str(await asyncio.to_thread(_current_kb_base_dir)): ""}
     roots[str(get_account_path_service().get_knowledge_bases_root())] = ""
-    for workspace in get_content_workspace_service().list_workspaces():
-        # System folders hold configuration, not learning data, and cannot be
-        # entered as an application data scope. Archived content still counts.
-        if (
-            workspace.get("kind") not in {"general", "workspace"}
-            or workspace.get("status") != "ready"
-        ):
-            continue
-        with workspace_context(workspace["workspace_id"]):
-            roots[str(get_path_service().get_knowledge_bases_root())] = (
-                workspace.get("display_name") or ""
-            )
     catalog = load_catalog()
     usage = []
     for root, workspace_name in roots.items():
@@ -2309,8 +2302,9 @@ async def probe_linked_folder_route(payload: ProbeFolderRequest):
     folder_path = (payload.folder_path or "").strip()
     if not folder_path:
         raise HTTPException(status_code=400, detail="folder_path is required.")
+    rag_provider = _validate_registered_provider(payload.rag_provider)
     folder = await asyncio.to_thread(_linkable_folder_for_caller, folder_path)
-    result = probe_linked_folder(str(folder), payload.rag_provider)
+    result = probe_linked_folder(str(folder), rag_provider)
     view = KbRecordView(redact=not KbRecordView.is_admin_reader())
     return view.folder_probe(result.to_dict())
 
@@ -2327,10 +2321,11 @@ async def connect_linked_folder_route(payload: ConnectFolderRequest):
     folder_path = (payload.folder_path or "").strip()
     if not name or not folder_path:
         raise HTTPException(status_code=400, detail="Both name and folder_path are required.")
+    rag_provider = _validate_registered_provider(payload.rag_provider)
     folder = await asyncio.to_thread(_linkable_folder_for_caller, folder_path)
     view = KbRecordView(redact=not KbRecordView.is_admin_reader())
 
-    result = probe_linked_folder(str(folder), payload.rag_provider)
+    result = probe_linked_folder(str(folder), rag_provider)
     if not result.ok:
         detail = result.error or "Folder is not linkable."
         if view.redact:
@@ -4673,6 +4668,11 @@ async def create_knowledge_base(
     # field is omitted; only an actual submitted string selects a destination.
     if not isinstance(storage_workspace_id, str):
         storage_workspace_id = None
+    elif storage_workspace_id.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit content workspaces are no longer supported.",
+        )
     try:
         valid_name = validate_knowledge_base_name(name)
     except ValueError as exc:
@@ -4733,7 +4733,9 @@ async def _create_knowledge_base_owned(
         if name in manager.list_knowledge_bases():
             raise HTTPException(status_code=400, detail=f"Knowledge base '{name}' already exists")
 
-        rag_provider = _validate_registered_provider(rag_provider or NEW_KB_DEFAULT_PROVIDER)
+        rag_provider = _validate_registered_provider(
+            (rag_provider or "").strip() or NEW_KB_DEFAULT_PROVIDER
+        )
         embedding_selection, embedding_config = _resolve_embedding_form(
             embedding_model, rag_provider
         )
@@ -4904,6 +4906,9 @@ async def run_reindex_task(
     A successful build publishes the new binding; a failed build leaves the
     previous binding and index versions intact.
     """
+    if storage_workspace_id is not None and str(storage_workspace_id).strip():
+        raise ValueError("Explicit content workspaces are no longer supported.")
+
     from deeptutor.access.account import resolve_user
 
     owner = resolve_user(owner.id if owner is not None else "")

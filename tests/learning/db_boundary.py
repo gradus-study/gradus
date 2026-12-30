@@ -16,8 +16,19 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[2]
 DB = "deeptutor/learning/db.py"
 REPOSITORIES = {
+    **dict.fromkeys(
+        (
+            "learning_traits",
+            "learning_trait_evidence",
+            "learning_trait_evidence_turns",
+            "learning_trait_removals",
+            "learning_trait_removal_sessions",
+        ),
+        "trait",
+    ),
     "mastery_schema_migrations": "db",
     "mastery_paths": "path",
+    "mastery_off_course_paths": "path",
     "mastery_path_sessions": "path",
     "mastery_interactions": "path",
     "mastery_events": "path",
@@ -42,6 +53,7 @@ REPOSITORIES = {
     **dict.fromkeys(
         (
             "tm_turn_records",
+            "mastery_off_course_queue",
             "point_learning_records",
             "point_learning_navigation_facts",
             "point_learning_record_receipts",
@@ -82,6 +94,7 @@ DATABASE_USERS = {
     "deeptutor/learning/course_store.py",
     "deeptutor/learning/learning_data.py",
     "deeptutor/learning/condition_store.py",
+    "deeptutor/learning/trait_store.py",
 }
 CONNECTION_METHODS = {
     "LearningDatabase": {
@@ -589,16 +602,13 @@ def scan(source: str, path: str) -> list[Violation]:
                 re.I,
             ):
                 owner = REPOSITORIES.get(table)
+                owner_file = "trait_store" if owner == "trait" else f"{owner}_repository"
                 purge_writer = (
                     path == "deeptutor/learning/teaching_repository.py"
                     and scope_name(node) == "TeachingRepository.purge_session"
                     and table in PURGE_SESSION_WRITERS
                 )
-                if (
-                    owner
-                    and not purge_writer
-                    and path != f"deeptutor/learning/{owner}_repository.py"
-                ):
+                if owner and not purge_writer and path != f"deeptutor/learning/{owner_file}.py":
                     report(node, f"writer:{table}")
     return results
 

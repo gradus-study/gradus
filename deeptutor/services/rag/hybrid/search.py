@@ -17,7 +17,6 @@ from deeptutor.services.rag.kb_paths import resolve_kb_dir
 from deeptutor.services.rag.library_search_client import (
     LibrarySearchServiceError,
     project_passage,
-    rerank_rows,
 )
 from deeptutor.services.rag.library_search_client import from_env as library_search_client
 from deeptutor.services.rag.library_search_readers import (
@@ -188,34 +187,6 @@ def _held_test(
         )
 
     return is_held
-
-
-async def rank_passages(
-    query: str,
-    rows: list[dict[str, Any]],
-    *,
-    timeout: float,
-    stop: asyncio.Future[Any] | None = None,
-) -> tuple[list[dict[str, Any]], list[Exception]]:
-    """Score passages by their ``text``, best first, and return the failures of the requests.
-
-    Each request takes ``RERANK_POOL`` passages, and all share one time limit, which ``stop`` may
-    end earlier. They are sent one at a time: all students share the few places of the client.
-    The model judges every passage alone, so scores of different requests compare. Passages
-    without an answer follow the scored ones, unscored and in the order given.
-    """
-    scoring = asyncio.create_task(rerank_rows(rows, query, timeout=timeout))
-    if stop is not None:
-        done, _ = await asyncio.wait({scoring, stop}, return_when="FIRST_COMPLETED")
-        if scoring not in done:
-            scoring.cancel()
-            ranked = [dict(row, score=None) for row in rows]
-            failures = [TimeoutError()]
-        else:
-            ranked, failures = scoring.result()
-    else:
-        ranked, failures = await scoring
-    return ranked, failures
 
 
 def _query_languages(question: QueryText, config: Any, warnings: list[str]) -> list[str]:

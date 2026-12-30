@@ -2,7 +2,7 @@
 // Modified by the Gradus project, 2026.
 
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
-import { moveKnowledgeBase, resourceUsage } from "@/lib/workspaces-api";
+import { resourceUsage } from "@/lib/workspaces-api";
 import { apiFetch, apiUrl } from "@/core/http/client";
 
 import dynamic from "next/dynamic";
@@ -59,7 +59,7 @@ export default function KnowledgePage() {
       : "knowledge-bases";
 
   const {
-    kbs: allKbs,
+    kbs,
     providers,
     uploadPolicy,
     loading,
@@ -86,14 +86,6 @@ export default function KnowledgePage() {
     connectIma,
     connectKiwix,
   } = useKnowledgeBases();
-
-  // Connected subagents are stored as ``type: subagent`` KBs so the chat
-  // composer can select them, but they are agents, not knowledge bases — keep
-  // them out of the Knowledge Center entirely.
-  const kbs = useMemo(
-    () => allKbs.filter((kb) => kb.metadata?.type !== "subagent"),
-    [allKbs],
-  );
 
   const [explicitSelection, setExplicitSelection] = useState<string | null>(
     initialKb,
@@ -248,20 +240,6 @@ export default function KnowledgePage() {
       }
     },
     [createKb, openKb, setError],
-  );
-
-  const handleMove = useCallback(
-    async (sourceId: string, targetWorkspaceId: string) => {
-      try {
-        const result = await moveKnowledgeBase(sourceId, targetWorkspaceId);
-        await refresh({ force: true });
-        openKb(result.target_id);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-        throw err;
-      }
-    },
-    [openKb, refresh, setError],
   );
 
   const handleSetDefault = useCallback(
@@ -471,7 +449,6 @@ export default function KnowledgePage() {
               onRetry={handleRetry}
               onSetDefault={handleSetDefault}
               onDelete={handleDelete}
-              onMove={handleMove}
               onClearHistory={clearHistory}
               onBack={() => {
                 setHomeSection("knowledge-bases");

@@ -153,7 +153,7 @@ async def parse_attachment_records(
     ``earlier_ids`` are the files of earlier turns this turn may read. Parses outlive an edited or
     deleted question, so without it every file the conversation ever held counts.
     """
-    from deeptutor.adapters.tm_service.source_text_v2_contract import SHORT_MATERIAL_MAX_PAGES
+    from deeptutor.adapters.tm_service.source_text_v3_contract import SHORT_MATERIAL_MAX_PAGES
     from deeptutor.utils.file_types import FileTypeRouter
 
     # Session-owned policy and original lookup are supplied by the caller.

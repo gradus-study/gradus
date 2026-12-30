@@ -118,6 +118,28 @@ def test_a_result_stays_for_a_library_without_a_queue_row(world):
     assert world.rows == set() and world.results == {SHA[:16]}
 
 
+def test_a_result_stays_when_only_a_retired_workspace_still_references_it(world):
+    world.upload("a")
+    legacy_library = world.libraries / "retired-workspace" / "old-book"
+    raw = legacy_library / "raw"
+    raw.mkdir(parents=True)
+    (raw / "renamed.pdf").write_bytes(BOOK)
+    world.raw("a").unlink()
+    (world.libraries / "a" / "raw").rmdir()
+    (world.libraries / "a").rmdir()
+    world.cleanup = DeletedMaterialCleanup(
+        world.queue,
+        world.review,
+        world.state / "work",
+        lambda: {legacy_library: "workspace legacy of a student"},
+        world.clock.now,
+    )
+
+    world.cleanup.run()
+
+    assert world.rows == set() and world.results == {SHA[:16]}
+
+
 @pytest.mark.parametrize("state", ["queued", "ocr_running", "failed_or_manual"])
 def test_unfinished_uploads_keep_their_row_and_result(world, state):
     world.upload("a")

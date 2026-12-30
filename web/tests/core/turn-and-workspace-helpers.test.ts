@@ -1,9 +1,8 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// Direct tests for IDs, legacy files, request scope, cached reads, and answer metadata.
+// Direct tests for IDs, legacy files, request scope, cached reads, and usage.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { answererOf, parseAnswerBy } from "../../core/turn/answerer";
 import { readClientCache, withClientCache, invalidateClientCache } from "../../core/client-cache";
 import { inlineFile, inlineText } from "../../core/turn/inline-files";
 import { formulaCopyText } from "../../core/answer/formula-text";
@@ -60,27 +59,6 @@ test("tool metadata uses the nested tool payload when available", () => {
   assert.equal(toolResultScope([]), null);
 });
 
-test("handed-off answer cards are found in live tags or a settled result", () => {
-  assert.deepEqual(parseAnswerBy("subagent: geometry "), { kind: "subagent", id: "geometry" });
-  assert.equal(parseAnswerBy("academic: geometry"), null);
-  assert.equal(parseAnswerBy(null), null);
-  assert.deepEqual(answererOf([{
-    type: "content",
-    metadata: { delegate_kind: "subagent", delegate_name: "Geometry" },
-  } as never]), {
-    kind: "subagent", id: "Geometry", name: "Geometry",
-    emoji: undefined, color: undefined, agent: undefined,
-  });
-  assert.deepEqual(answererOf([{
-    type: "result",
-    metadata: { metadata: { answered_by: { kind: "subagent", id: "g", name: "Geometry" } } },
-  } as never]), {
-    kind: "subagent", id: "g", name: "Geometry",
-    emoji: undefined, color: undefined, agent: undefined,
-  });
-  assert.equal(answererOf(undefined), undefined);
-});
-
 test("usage combines completed turns and ignores a result without a completion", () => {
   const one = { total_tokens: 12, cache_read_input_tokens: 3, cache_input_tokens: 4,
     ttft_seconds: 0.5, ttft_calls: 1, duration_seconds: 2, timed_completion_tokens: 8,
@@ -113,7 +91,7 @@ test("formula copying removes wrappers and displayed equation labels without cha
   assert.equal(formulaCopyText(String.raw`x \tag{unfinished`), String.raw`x \tag{unfinished`);
 });
 
-test("workspace URLs retain their workspace and leave third-party addresses alone", () => {
+test("local URLs drop retired workspace selectors and leave third-party addresses alone", () => {
   const original = globalThis.window;
   try {
     globalThis.window = Object.assign(new EventTarget(), {
@@ -121,9 +99,11 @@ test("workspace URLs retain their workspace and leave third-party addresses alon
       localStorage: { getItem: () => null, setItem: () => undefined },
       sessionStorage: { getItem: () => null, setItem: () => undefined },
     }) as unknown as typeof globalThis.window;
-    assert.equal(workspaceIdOf(new URLSearchParams("workspace=history")), "history");
-    assert.equal(activeWorkspaceId(), "algebra");
-    assert.equal(scopedUrl("/books?page=2#text"), "/books?page=2&dt_workspace=algebra#text");
+    assert.equal(workspaceIdOf(new URLSearchParams("workspace=history")), null);
+    assert.equal(activeWorkspaceId(), "");
+    assert.equal(scopedUrl("/books?page=2#text"), "/books?page=2#text");
+    assert.equal(scopedUrl("/books?dt_workspace=old&workspace=old&page=2#text"),
+      "/books?page=2#text");
     assert.equal(scopedUrl("https://other.invalid/book"), "https://other.invalid/book");
     assert.equal(scopedUrl("//cdn.invalid/book"), "//cdn.invalid/book");
     assert.equal(scopedUrl("relative"), "relative");

@@ -16,6 +16,7 @@ from deeptutor.services.public_errors import error_text
 from deeptutor.services.session.artifact_attachments import (
     artifact_attachments,
     fill_preview_text,
+    store_generated_attachments,
 )
 from deeptutor.services.session.model_history import SOURCE_MESSAGE_METADATA_KEY
 from deeptutor.services.session.ports import TURN_POINTS_METADATA_KEY
@@ -425,21 +426,15 @@ class TurnExecutor:
 
             import uuid as _uuid
 
+            from deeptutor.services.rag.attachment_store import get_attachment_store
             from deeptutor.services.session.attachments import (
                 attachment_is_image,
                 resolve_attachment_original,
             )
-            from deeptutor.services.storage import get_attachment_store
 
             # Admission has put every file into the conversation.
             attachment_records = [dict(item) for item in payload.get("attachments") or []]
             attachment_store = get_attachment_store()
-            materialize_session = getattr(attachment_store, "materialize_session", None)
-            if callable(materialize_session):
-                try:
-                    await materialize_session(session_id)
-                except OSError as exc:
-                    logger.warning("could not move previous attachments into workspace: %s", exc)
             await self._read_new_files(
                 session_id, attachment_records, set(payload.get("_new_attachment_ids") or ())
             )
@@ -1027,8 +1022,6 @@ class TurnExecutor:
                     turn_id=turn_id,
                     wait_for_user_reply=_wait_for_user_reply,
                     drain_user_inputs=inbox.drain,
-                    subagent_consult_budget=payload.get("subagent_consult_budget"),
-                    answer_by=payload.get("answer_by"),
                     workspace=get_content_workspace_service().create_runtime_context(
                         capability=capability_name,
                         session_id=session_id,
@@ -1234,7 +1227,8 @@ class TurnExecutor:
             # out now, while the files are still on disk, or their preview card
             # opens empty. Skipped on the cancelled path below: that one is
             # already unwinding and must not start new blocking work.
-            await fill_preview_text(generated_attachments)
+            await store_generated_attachments(session_id, generated_attachments)
+            await fill_preview_text(generated_attachments, session_id=session_id)
 
             # Persist every published content segment. Apply the CJK Markdown
             # repair only after every streamed segment has

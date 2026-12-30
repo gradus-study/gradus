@@ -1,4 +1,4 @@
-"""Bib record, match, publish, CLI, index, projection.
+"""Bib record, publish, index, projection.
 
 Offline only. An autouse guard fails any test that touches a real socket or constructs an httpx
 client. Synthetic fixtures only (no book text, no real titles), no LLM, no network.
@@ -8,13 +8,8 @@ Required interface (fixed names):
 
 1. deeptutor/services/rag/book_meta_publish.py
    build_bib(merged_doc) -> dict                       # compact record, None-valued keys omitted
-   match_documents(book_meta_docs, plan_docs, doc_meta) -> (matches, unmatched)
-       plan_docs: flat list of kb_plan document entries, each carrying "kb"
-       doc_meta:  {kb: {document_key: entry}} (the parsed <kb>/doc_meta.json files)
-       matches:   {(kb, document_key): merged_doc}
    publish(kb_root, matches, *, dry_run=False) -> report   # report["written"] (int)
-   scripts/book_meta_publish.py --book-meta <json> --plan <json> --kb-root <dir> [--dry-run]
-       prints matched / unmatched / written counts; exit 0; exit 2 on unreadable inputs.
+       matches: {(kb, document_key): merged_doc}
 
 2. deeptutor/services/rag/book_meta_index.py
    BookMetaIndex(kb_root): get(kb, document_key) -> dict | None; title(kb, document_key) -> str
@@ -45,7 +40,6 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-PUBLISH_SCRIPT = ROOT / "scripts" / "book_meta_publish.py"
 BAK_NAME = "doc_meta.json.bak-book-meta"
 
 # Synthetic identifiers. ISBN-13 check digits verified. No real books.

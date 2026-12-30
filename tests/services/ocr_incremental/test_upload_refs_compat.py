@@ -74,15 +74,6 @@ def test_write_doc_meta_merges_legacy_refs_and_writes_only_the_new_key(tmp_path)
     assert "owui_refs" not in entry and entry["tags"] == ["t"]
 
 
-def test_book_meta_matching_by_file_id_works_on_both_spellings():
-    merged = [{"kb": "kb1", "source_path": "p/x.pdf", "sha256": "s1"}]
-    for key in ("owui_refs", "upload_refs"):
-        plan = [{"kb": "kb1", "source_path": "p/x.pdf", "sha256": "s1", key: [{"file_id": "f1"}]}]
-        meta = {"kb1": {"doc.pdf": {key: [{"file_id": "f1", "filename": "doc.pdf"}]}}}
-        matches, unmatched = match_documents(merged, plan, meta)
-        assert not unmatched and list(matches) == [("kb1", "doc.pdf")], key
-
-
 def test_bib_pending_entry_with_the_legacy_key_rebuilds_its_job():
     from deeptutor.services.ocr_incremental import bib
 

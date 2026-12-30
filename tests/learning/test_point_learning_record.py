@@ -107,7 +107,7 @@ def request(
         delivery_ref={"seq": 1},
         events=[
             {
-                "schema": "tm.learning_event.v4",
+                "schema": "tm.learning_event.v5",
                 "session_id": session,
                 "turn_id": turn,
                 "course_id": course.course_id,
@@ -121,7 +121,7 @@ def request(
 
 
 def state(world, kp="kp-0"):
-    return world[2].read_point_learning_states(world[1].course_id, [kp])[kp].state
+    return world[2].read_course_record(world[1].course_id)[0].point_learning_states[kp]
 
 
 @pytest.mark.parametrize(
@@ -137,9 +137,7 @@ def test_deleting_a_session_revokes_its_records_but_keeps_mastery(world, coverag
     progress.mastery_levels["kp-0"] = 0.75
     app.save(progress)
     before_mastery = app.load(course.path_id).mastery_levels.copy()
-    assert (
-        service.read_point_learning_states(course.course_id, ["kp-0"])["kp-0"].state == before_state
-    )
+    assert service.read_course_record(course.course_id)[0].point_learning_states["kp-0"] == before_state
     with app.transaction(course.path_id) as tx:
         tx.put_interaction(
             MasteryInteraction(
@@ -170,10 +168,9 @@ def test_deleting_a_session_revokes_its_records_but_keeps_mastery(world, coverag
         workspace_id=current_workspace_id(),
     )
 
-    assert (
-        service.read_point_learning_states(course.course_id, ["kp-0"])["kp-0"].state == "untaught"
-    )
-    assert service.read_point_learning_states(course.course_id, ["kp-1"])["kp-1"].state == "taught"
+    progress, _ = service.read_course_record(course.course_id)
+    assert progress.point_learning_states["kp-0"] == "untaught"
+    assert progress.point_learning_states["kp-1"] == "taught"
     assert app.load(course.path_id).mastery_levels == before_mastery
     with app._db.connect() as conn:
         records = conn.execute(
@@ -338,22 +335,8 @@ def prepare_cli_reader_scope(world, tmp_path, make_user):
     app, course, _ = world
     request(world)
     user, workspace = "cli-learner", "cli-workspace"
-    legacy = {
-        "kp-0": {
-            "session_id": "s1",
-            "turn_id": "t1",
-            "coverage": "partial",
-            "learner_said": "A question",
-            "explanation_quote": "An explanation",
-        }
-    }
     with app._database.connect(initialize=False) as conn:
         conn.execute("UPDATE tm_courses SET user_id=? WHERE course_id=?", (user, course.course_id))
-        conn.execute(
-            "UPDATE mastery_paths SET state_json=json_set(state_json, "
-            "'$.explained_objectives',json(?)) WHERE path_id=?",
-            (json.dumps(legacy), course.path_id),
-        )
     account = make_user(user)
     account_sessions(account)
     with user_context(account):
@@ -552,9 +535,9 @@ def test_scoped_cleanup_ignores_ambient_identity(world, event, tmp_path):
 
     app, course, _ = world
     scope = prepare_foreign_cleanup(world)
-    # Both the signed-in account and the open workspace are someone else's.
+    # The signed-in account differs from the event's captured storage owner.
     assert get_current_user().id != scope.user_id
-    with workspace_context(WorkspaceScope("ambient", tmp_path, tmp_path / "ambient")):
+    with workspace_context(WorkspaceScope("", tmp_path, tmp_path / "ambient")):
         cleanup_foreign_scope(app, scope, event)
     with app._database.connect(initialize=False, read_only=True) as conn:
         assert conn.execute("SELECT COUNT(*) FROM point_learning_records").fetchone()[0] == 0
@@ -734,7 +717,7 @@ def test_schema_constraints_and_query_plan(world):
 def test_v3_move_vocabulary_controls_real_ingest(world):
     from deeptutor.learning.move_vocab import MoveVocabulary
 
-    assert MoveVocabulary.SCHEMA_PATH.name == "tm.learning_event.v4.json"
+    assert MoveVocabulary.SCHEMA_PATH.name == "tm.learning_event.v5.json"
     vocab = MoveVocabulary.vocabulary()
     assert vocab
     version, entry = next(iter(vocab.items()))
@@ -861,8 +844,13 @@ def test_multi_point_and_current_candidate(world):
             ],
         )
     )
-    states = service.read_point_learning_states(world[1].course_id, [f"kp-{i}" for i in range(4)])
-    assert [s.state for s in states.values()] == ["taught_qa", "taught", "taught_qa", "taught"]
+    progress, _ = service.read_course_record(world[1].course_id)
+    assert [progress.point_learning_states[f"kp-{i}"] for i in range(4)] == [
+        "taught_qa",
+        "taught",
+        "taught_qa",
+        "taught",
+    ]
 
 
 def test_concurrent_replay(world):
@@ -878,6 +866,8 @@ def test_concurrent_replay(world):
 
 
 def test_background_point_operations_carry_the_owner(world):
+    from contextvars import Context
+
     from deeptutor.access.account import get_current_user_or_none
     from deeptutor.learning.path_repository import PathRepository
     from deeptutor.learning.teaching_repository import TeachingRepository
@@ -910,9 +900,9 @@ def test_background_point_operations_carry_the_owner(world):
         assert store.load(course.path_id).book_id == course.path_id
         assert app.ingest(req).status == "ok"
         assert (
-            LearningService(store)
-            .read_point_learning_states(course.course_id, ["kp-0"])["kp-0"]
-            .state
+            LearningService(store).read_course_record(course.course_id)[0].point_learning_states[
+                "kp-0"
+            ]
             == "in_progress"
         )
         assert app.load(course.path_id).book_id == course.path_id
@@ -921,4 +911,4 @@ def test_background_point_operations_carry_the_owner(world):
         return service.read_point_learning_record(course.course_id, "kp-0")
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        assert len(pool.submit(background).result(timeout=10).entries) == 1
+        assert len(pool.submit(Context().run, background).result(timeout=10).entries) == 1

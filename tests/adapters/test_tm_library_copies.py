@@ -15,13 +15,14 @@ from io import BytesIO
 import json
 from pathlib import Path
 import threading
-import time
 import tracemalloc
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import pikepdf
 import pytest
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 from deeptutor.access.account import account_context
 from deeptutor.access.knowledge import account_kb_manager
@@ -50,7 +51,9 @@ from deeptutor.services.session.attachments import (
 )
 from deeptutor.services.session.events import SessionDeleted, SessionScope
 from tests._support.pdf_fixtures import PDFBuilder
-from tests.adapters.test_tm_own_materials import LECTURE, World, found, outcome
+from tests._support.timing import HANG_GUARD_S
+from tests.adapters.test_tm_own_materials import LECTURE, NOW, World, found, outcome
+from tests.adapters.test_tm_own_materials import SECRET as SEARCH_SECRET
 from tests.adapters.test_tm_own_materials import world as world  # noqa: F401
 from tests.adapters.test_tm_source_attachment import scan
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
@@ -118,11 +121,13 @@ class Chat:
         env = {"TM_RETRIEVAL_SECRET": SECRET, "TM_RETRIEVAL_TOKEN": TOKEN}
         assert mount_tm_retrieval(app, env)
         body = {
-            "schema_version": "dt.source_text.v2",
+            "schema_version": "dt.source_text.v3",
             "turn_id": turn,
             "user_id": self.id(user),
-            "grant": RetrievalGrantSigner(SECRET).issue(self.id(user), "", [], turn, 300),
-            "material": {"kind": "attachment", "session_id": session, "attachment_id": attachment},
+            "grant": RetrievalGrantSigner(SECRET).issue(
+                self.id(user), "", [], turn, 300, session_id=session
+            ),
+            "material": {"document_id": attachment},
             "range": {"kind": "all"},
             "include_page_images": False,
         }
@@ -168,6 +173,9 @@ def chat(world, monkeypatch) -> Chat:  # noqa: F811
     monkeypatch.setattr(library_copies, "_locks", {})
     monkeypatch.setattr(library_copies, "_running", {})
     chat = Chat(world, knowledge, monkeypatch)
+    world.grant = lambda user="bob": RetrievalGrantSigner(SEARCH_SECRET, clock=lambda: NOW).issue(
+        user, "", [], "turn-1", 300, session_id="s"
+    )
 
     async def index(*args, **kwargs):
         chat.indexed.append((args, kwargs))
@@ -184,7 +192,16 @@ def chat(world, monkeypatch) -> Chat:  # noqa: F811
 
 
 def test_a_long_pdf_is_kept_in_a_new_library_and_can_be_used_at_once(chat):
+    from tests.services.rag.long_attachment import store_attachment
+
     chat.send(("a", NAME, BOOK))
+    with account_context("bob"):
+        store_attachment(
+            ["Hann window leakage in the sheet."],
+            session_id="s",
+            attachment_id="sheet",
+            name="sheet.pdf",
+        )
     ((library, files),) = chat.libraries().items()
     assert (library, len(files), len(chat.indexed)) == (MINE, 1, 1)
     # The library has not indexed it yet.
@@ -194,7 +211,88 @@ def test_a_long_pdf_is_kept_in_a_new_library_and_can_be_used_at_once(chat):
     response = chat.world.ask(material_kind="from_student", query="Hann window leakage")
     assert outcome(response) == ("results", "retrieved")
     assert {row[0] for row in found(response)} == {"from_student"}
+    assert {row["file_name"] for row in response["sources"]} == {NAME, "sheet.pdf"}
     assert all("library_ref" not in row for row in response["sources"])
+
+
+def test_a_moved_file_without_parse_records_stays_in_the_first_tier_with_stable_ids(
+    chat, monkeypatch
+):
+    from deeptutor.services.rag import attachments
+    from deeptutor.services.rag.attachment_catalog import owned_document
+    from deeptutor.services.rag.library_search_client import (
+        LibrarySearchClient,
+        read_documents_passages_batch,
+    )
+    from tests.services.rag.long_attachment import store_attachment
+
+    before = []
+    move = LibrarySearchClient.move_document
+
+    async def record_move(self, payload):
+        before.extend(await read_documents_passages_batch(payload["source_library_id"], ["a"]))
+        return await move(self, payload)
+
+    monkeypatch.setattr(LibrarySearchClient, "move_document", record_move)
+    chat.world.own("bob", "notes", {"lecture.md": LECTURE})
+    chat.send(("a", NAME, BOOK))
+    with account_context("bob"):
+        document = owned_document("s", "a")
+        assert document["saved_reference"]
+        after = asyncio.run(read_documents_passages_batch(document["library_id"], ["a"]))
+        assert before and after
+        assert {(row["document_key"], row["chunk_id"]) for row in before} == {
+            (row["document_key"], row["chunk_id"]) for row in after
+        }
+        with attachments._database() as db:
+            db.execute("DELETE FROM attachment_jobs WHERE session_id='s' AND attachment_id='a'")
+            db.execute("DELETE FROM attachment_parses WHERE session_id='s' AND attachment_id='a'")
+        store_attachment(
+            ["Hann window leakage in the sheet."],
+            session_id="s",
+            attachment_id="sheet",
+            name="sheet.pdf",
+        )
+        assert attachments.other_language_passages("s", "汉宁窗的频谱泄漏", attachment_ids={"a"})
+    response = chat.world.ask(material_kind="from_student", query="Hann window leakage")
+    assert outcome(response) == ("results", "retrieved")
+    assert {row["file_name"] for row in response["sources"]} == {NAME, "sheet.pdf"}
+    assert {row["source_identity"] for row in response["sources"]} == {"from_student"}
+    moved = [row for row in response["sources"] if row["file_name"] == NAME]
+    assert moved
+    assert {(row["document_key"], row["chunk_id"]) for row in moved} <= {
+        (row["document_key"], row["chunk_id"]) for row in before
+    }
+    assert all("library_ref" not in row for row in response["sources"])
+    chat.world.web.assert_not_awaited()
+
+
+@pytest.mark.parametrize("selected", [None, {"a"}, set(), {"b"}])
+def test_moved_files_are_searched_and_read_only_in_their_conversation(chat, selected):
+    from deeptutor.services.rag import attachments
+    from deeptutor.services.rag.attachment_catalog import conversation_library
+
+    chat.world.own("bob", "notes", {"lecture.md": LECTURE})
+    chat.send(("a", NAME, BOOK))
+    chat.send(("b", "other.pdf", BOOK), session="other", turn="other-turn")
+    with account_context("bob"):
+        rows = attachments.search_attachment_chunks(
+            "s", "Hann window leakage", attachment_ids=selected
+        )
+        others = attachments.other_language_passages(
+            "s", "汉宁窗的频谱泄漏", attachment_ids=selected
+        )
+        expected = {"a"} if selected is None or "a" in selected else set()
+        assert {row["attachment_id"] for row in rows} == expected
+        assert {row["attachment_id"] for row in others} == expected
+        if expected:
+            assert attachments.attachment_passage_texts(
+                "s", [rows[0]["chunk_id"], "not-a-passage"]
+            ) == [rows[0]["text"]]
+        with pytest.raises(ValueError, match="not this conversation attachment library"):
+            attachments.search_attachment_chunks(
+                "s", "Hann window leakage", library_id=conversation_library("other")
+            )
 
 
 def test_it_goes_to_the_library_the_student_has(chat):
@@ -247,14 +345,22 @@ def test_a_book_the_shared_library_has_is_not_saved_again(chat, same):
     assert chat.read()["reason_code"] == "too_long"
 
 
-def test_the_same_file_is_stored_once_however_it_is_sent(chat):
+def test_distinct_sent_documents_keep_their_ids_when_moved(chat):
     chat.send(("a", NAME, BOOK), ("b", "copy.pdf", BOOK))
     chat.send(("c", NAME, BOOK), turn="turn-2")
     chat.send(("d", NAME, BOOK), session="other", turn="turn-3")
-    assert [len(files) for files in chat.libraries().values()] == [1]
-    assert len(chat.indexed) == 1
+    assert [len(files) for files in chat.libraries().values()] == [4]
+    assert len(chat.indexed) == 4
     for name, session in (("a", "s"), ("b", "s"), ("c", "s"), ("d", "other")):
         assert chat.state(name, session=session) == "kept"
+        with account_context("bob"):
+            metadata = account_kb_manager().base_dir / MINE / "metadata.json"
+            material = json.loads(metadata.read_text())["attachment_saves"][name]
+            assert json.loads(metadata.read_text())["library_search_documents"][material] == {
+                "document_id": name,
+                "path": material,
+            }
+            assert resolve_attachment_original(session, name, "copy.pdf" if name == "b" else NAME)
 
 
 def test_different_files_sent_together_share_one_new_library(chat):
@@ -262,7 +368,7 @@ def test_different_files_sent_together_share_one_new_library(chat):
     assert [len(files) for files in chat.libraries().values()] == [2]
 
 
-def test_a_failed_save_leaves_nothing_and_the_next_use_tries_again(chat):
+def test_failed_dispatch_keeps_the_moved_file_and_the_next_use_tries_again(chat):
     with chat.monkeypatch.context() as patch:
 
         def refuse(*_args, **_kwargs):
@@ -270,7 +376,9 @@ def test_a_failed_save_leaves_nothing_and_the_next_use_tries_again(chat):
 
         patch.setattr(library_copies.UploadSubmission, "submit", refuse)
         chat.send(("a", NAME, BOOK))
-    assert (chat.libraries(), chat.state()) == ({MINE: []}, None)
+    ((library, (material,)),) = chat.libraries().items()
+    assert (library, chat.state(), chat.indexed) == (MINE, None, [])
+    assert opened(chat, material) == BOOK
     with account_context("bob"):
         assert not is_saved("s", "a")
 
@@ -289,6 +397,7 @@ def test_a_failed_save_leaves_nothing_and_the_next_use_tries_again(chat):
         assert asyncio.run(use()).page_count == 151
     assert [len(files) for files in chat.libraries().values()] == [1]
     assert chat.state() == "kept"
+    assert chat.libraries() == {MINE: [material]}
 
 
 def test_failed_indexing_is_not_started_again_by_reading(chat):
@@ -312,6 +421,8 @@ def test_deleting_the_conversation_keeps_the_copy(chat):
         )
     assert chat.libraries() == before
     assert chat.state() is None
+    with account_context("bob"):
+        assert resolve_attachment_original("s", "a", NAME).read_bytes() == BOOK
 
 
 def test_deleting_the_copy_deletes_it_for_old_conversations_too(chat):
@@ -384,8 +495,11 @@ def test_sending_a_deleted_file_again_saves_it_again(chat):
     chat.send(("a", NAME, BOOK))
     chat.delete_copy()
     chat.send(("b", NAME, BOOK), turn="turn-2")
-    # It is the same book, so what the old conversation holds can be opened again.
-    assert (chat.state("a"), chat.state("b")) == ("kept", "kept")
+    # A new upload has its own document id and cannot restore a deleted reference.
+    assert (chat.state("a"), chat.state("b")) == ("deleted", "kept")
+    with account_context("bob"):
+        assert resolve_attachment_original("s", "a", NAME) is None
+        assert resolve_attachment_original("s", "b", NAME).read_bytes() == BOOK
     assert opened(chat, chat.libraries()[MINE][0]) == BOOK
 
 
@@ -409,7 +523,18 @@ def opened(chat, name: str) -> bytes | None:
     return Path(response.path).read_bytes()
 
 
-def test_what_named_a_deleted_book_never_opens_another_one_of_its_name(chat):
+def opened_document(document_id: str) -> bytes | None:
+    """What a citation by document id shows; None if it says that the document was deleted."""
+    with account_context("bob"):
+        try:
+            response = asyncio.run(knowledge.serve_kb_raw_file(MINE, document_id, None))
+        except HTTPException as error:
+            assert error.status_code in {403, 404}
+            return None
+    return Path(response.path).read_bytes()
+
+
+def test_a_deleted_book_is_never_opened_through_another_one_of_its_name(chat):
     chat.send(("a", NAME, BOOK))
     (cited,) = chat.libraries()[MINE]
     assert opened(chat, cited) == BOOK
@@ -417,17 +542,20 @@ def test_what_named_a_deleted_book_never_opens_another_one_of_its_name(chat):
     others = [book(text=f"Another book {index}") for index in range(2)]
     chat.send(("b", NAME, others[0]), ("c", NAME, others[1]), turn="turn-2")
     names = chat.libraries()[MINE]
-    assert opened(chat, cited) is None and cited not in names
+    # Names may be reused; citations hold the document id, which never moves to another file.
+    assert opened_document("a") is None
     assert [chat.state(attachment) for attachment in "abc"] == ["deleted", "kept", "kept"]
     assert sorted(opened(chat, name) for name in names) == sorted(others)
-    # The first book comes back under its own name beside them.
+    # The same bytes sent again still have a new document id.
     chat.send(("d", NAME, BOOK), turn="turn-3")
-    assert opened(chat, cited) == BOOK
-    assert [chat.state(attachment) for attachment in "abcd"] == ["kept"] * 4
-    # Deleting everything once more changes nothing about who had which name.
+    assert opened_document("a") is None
+    assert [chat.state(attachment) for attachment in "abcd"] == ["deleted", "kept", "kept", "kept"]
+    assert sorted(opened(chat, name) for name in chat.libraries()[MINE]) == sorted([*others, BOOK])
+    # Deleting everything once more still leaves the first document deleted.
     chat.delete_copy()
     chat.send(("e", NAME, others[1]), turn="turn-4")
-    assert opened(chat, cited) is None and chat.libraries()[MINE][0] in names
+    assert opened_document("a") is None
+    assert opened(chat, chat.libraries()[MINE][0]) == others[1]
 
 
 def test_accounts_do_not_see_each_others_copies(chat):
@@ -549,37 +677,40 @@ def again(chat, attachment="a", name=NAME) -> None:
         asyncio.run(act())
 
 
-def test_editing_or_sending_a_message_again_saves_no_second_copy(chat):
+def test_editing_or_sending_a_message_again_does_not_move_the_same_document_twice(chat):
     chat.send(("a", NAME, BOOK))
     again(chat)
     chat.send(("b", NAME, BOOK), turn="turn-2")
     again(chat, "b")
-    assert [len(files) for files in chat.libraries().values()] == [1]
-    assert len(chat.indexed) == 1
+    assert [len(files) for files in chat.libraries().values()] == [2]
+    assert len(chat.indexed) == 2
+    assert (chat.state("a"), chat.state("b")) == ("kept", "kept")
 
 
-def test_stopping_the_turn_does_not_stop_or_repeat_the_copy(chat):
+def test_stopping_the_turn_does_not_stop_or_repeat_the_move(chat):
     from deeptutor.services.rag import attachment_library
 
     started, release = threading.Event(), threading.Event()
-    copy = attachment_library.shutil.copyfile
+    rename = attachment_library.os.rename
 
     def slow(source, target):
         started.set()
-        assert release.wait(10)
-        return copy(source, target)
+        assert release.wait(HANG_GUARD_S)
+        return rename(source, target)
 
-    chat.monkeypatch.setattr(attachment_library.shutil, "copyfile", slow)
+    chat.monkeypatch.setattr(attachment_library.os, "rename", slow)
     chat.send(("b", "short.pdf", book(1)))
 
     async def stopped():
-        path = tmp_book(chat)
+        path = await tmp_book()
         turn = asyncio.create_task(queue_attachment_parse("s", "a", NAME, "application/pdf", path))
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
         turn.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await turn
-        release.set()
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await turn
+        finally:
+            release.set()
         await asyncio.gather(*library_copies._running.values())
 
     with account_context("bob"):
@@ -589,59 +720,59 @@ def test_stopping_the_turn_does_not_stop_or_repeat_the_copy(chat):
     assert (len(chat.indexed), chat.state()) == (1, "kept")
 
 
-def tmp_book(chat) -> Path:
+async def tmp_book() -> Path:
     """The file as a sent message leaves it, before it is read."""
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
-    path, _url = get_attachment_store().place(session_id="s", attachment_id="a", filename=NAME)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(BOOK)
-    return path
+    await get_attachment_store().put(session_id="s", attachment_id="a", filename=NAME, data=BOOK)
+    return resolve_attachment_original("s", "a", NAME)
 
 
-@pytest.mark.parametrize("step", ["writing", "moving"])
-def test_a_copy_that_broke_off_is_not_a_material_and_is_made_again(chat, step):
+@pytest.mark.parametrize("step", ["moving", "metadata"])
+def test_an_interrupted_move_leaves_the_original_and_the_next_use_retries(chat, step):
     from deeptutor.services.rag import attachment_library
 
-    def full(source, target):
-        Path(target).write_bytes(b"%PDF- half of it")
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    replace_file = attachment_library.os.replace
+    rename = attachment_library.os.rename
 
     def killed(source, target):
         if "conversation" in Path(target).parts:
             raise OSError("stopped here")
-        return replace_file(source, target)
+        return rename(source, target)
+
+    def full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
 
     with chat.monkeypatch.context() as patch:
-        if step == "writing":
-            patch.setattr(attachment_library.shutil, "copyfile", full)
+        if step == "metadata":
+            patch.setattr(attachment_library, "atomic_write_json", full)
         else:
-            patch.setattr(attachment_library.os, "replace", killed)
+            patch.setattr(attachment_library.os, "rename", killed)
         chat.send(("a", NAME, BOOK))
     assert (chat.libraries(), chat.state(), chat.indexed) == ({MINE: []}, None, [])
+    with account_context("bob"):
+        assert resolve_attachment_original("s", "a", NAME).read_bytes() == BOOK
     again(chat)
     ((library, (file,)),) = chat.libraries().items()
     with account_context("bob"):
         folder = account_kb_manager().base_dir / library
     assert (folder / "raw" / file).read_bytes() == BOOK
-    assert not (folder / ".unfinished-copy").exists()
     assert (len(chat.indexed), chat.state()) == (1, "kept")
 
 
-def test_a_very_large_file_is_never_read_into_this_process(chat):
+def test_a_very_large_file_is_never_read_into_this_process(chat, tmp_path):
     pdf = pikepdf.open(BytesIO(book(2)))
     pdf.Root.Padding = pdf.make_stream(b"\0" * (120 * 1024 * 1024))
-    with account_context("bob"):
-        from deeptutor.services.storage import get_attachment_store
-
-        path, _url = get_attachment_store().place(session_id="s", attachment_id="a", filename=NAME)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        pdf.save(path, compress_streams=False)
+    path = tmp_path / NAME
+    pdf.save(path, compress_streams=False)
     del pdf
     chat.send(("b", "short.pdf", book(1)))
     assert path.stat().st_size > 120 * 1024 * 1024
+    with account_context("bob"):
+        asyncio.run(
+            library_copies.get_attachment_store().put(
+                session_id="s", attachment_id="a", filename=NAME, data=path.read_bytes()
+            )
+        )
     tracemalloc.start()
     try:
         again(chat)

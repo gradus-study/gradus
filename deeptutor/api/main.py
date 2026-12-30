@@ -164,11 +164,21 @@ async def lifespan(app: FastAPI):
 
 @asynccontextmanager
 async def _application_lifespan(app: FastAPI):
+    from deeptutor.services.session import conversation_last_active_at
+
+    if module_enabled("knowledge"):
+        from deeptutor.services.rag import install_attachment_activity_lookup
+
+        install_attachment_activity_lookup(conversation_last_active_at)
     """
     Application lifecycle management
     Gracefully handle startup and shutdown events, avoid CancelledError
     """
     _reject_retired_chat_engine_setting()
+    if module_enabled("knowledge"):
+        from deeptutor.services.rag import RAGService
+
+        RAGService.get_current_provider()
     # Execute on startup
     logger.info("Application startup")
     app.state.ready = False

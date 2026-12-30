@@ -198,7 +198,7 @@ def test_a_deletion_removes_the_credentials_and_keeps_the_rest(ids):
     assert after == before
 
 
-def test_a_library_key_in_a_workspace_is_removed_too(ids):
+def test_a_library_key_in_a_retired_workspace_stays_untouched(ids):
     from deeptutor.services.workspace import get_content_workspace_service
 
     with account_context(ids["alice"]):
@@ -207,7 +207,7 @@ def test_a_library_key_in_a_workspace_is_removed_too(ids):
     library_of(ids["alice"], "server", root, api_key="key")
     assert delete(ids)
     assert json.loads((root / "kb_config.json").read_text()) == {
-        "knowledge_bases": {"server": {"path": "server"}}
+        "knowledge_bases": {"server": {"path": "server", "api_key": "key"}}
     }
 
 
@@ -333,7 +333,7 @@ def test_a_linked_list_of_libraries_is_never_rewritten(ids, caplog):
     assert f"left alone user_id={ids['alice']}" in caplog.text
 
 
-def test_the_keys_in_a_workspace_registered_inside_another_account_stay(ids, caplog):
+def test_the_keys_in_a_retired_workspace_registered_inside_another_account_stay(ids):
     from deeptutor.services.workspace import get_content_workspace_service
 
     with account_context(ids["alice"]):
@@ -351,10 +351,9 @@ def test_the_keys_in_a_workspace_registered_inside_another_account_stay(ids, cap
     before = (root / "kb_config.json").read_text()
     assert delete(ids)
     assert (root / "kb_config.json").read_text() == before
-    assert f"left alone user_id={ids['alice']}" in caplog.text
 
 
-def test_the_keys_of_the_administrators_stay_behind_a_linked_workspace(ids, caplog):
+def test_the_keys_of_the_administrators_stay_behind_a_retired_workspace(ids):
     from deeptutor.services.workspace import get_content_workspace_service
 
     def workspace(user_id: str, key: str) -> tuple[Path, Path]:
@@ -376,7 +375,6 @@ def test_the_keys_of_the_administrators_stay_behind_a_linked_workspace(ids, capl
         "path": "server",
         "api_key": "their key",
     }
-    assert f"left alone user_id={ids['alice']}" in caplog.text
 
 
 def test_a_credential_saved_after_the_deletion_goes_with_the_next_check(ids):

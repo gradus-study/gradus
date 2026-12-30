@@ -82,6 +82,33 @@ def test_upload_task_marks_provider_failures_as_error(
     assert entry["progress"]["indexed_count"] == 0
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("task", "kwargs"),
+    [
+        ("run_initialization_task", {"initializer": object(), "task_id": "retired-init"}),
+        (
+            "run_upload_processing_task",
+            {"kb_name": "kb", "base_dir": "/tmp", "uploaded_file_paths": [], "task_id": "retired-upload"},
+        ),
+        (
+            "run_reindex_task",
+            {
+                "kb_name": "kb",
+                "base_dir": "/tmp",
+                "task_id": "retired-reindex",
+                "signature_hash": "hash",
+            },
+        ),
+    ],
+)
+async def test_background_kb_tasks_reject_retired_storage_scopes(task, kwargs) -> None:
+    with pytest.raises(ValueError, match="Explicit content workspaces are no longer supported"):
+        await getattr(knowledge_router_module, task)(
+            **kwargs, storage_workspace_id="retired-workspace"
+        )
+
+
 def test_upload_task_bootstraps_empty_library_search_kb(tmp_path: Path, library_search) -> None:
     """An empty LibrarySearch KB must accept its first upload."""
     base_dir = knowledge_router_module.current_kb_base_dir()

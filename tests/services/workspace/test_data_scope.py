@@ -3,14 +3,16 @@
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
 from deeptutor.multi_user.paths import get_account_path_service, user_context
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError
-from deeptutor.services.workspace.context import workspace_context
+from deeptutor.services.workspace import WorkspaceError
+from deeptutor.services.workspace.context import (
+    current_workspace_id,
+    resolve_workspace_scope,
+    workspace_context,
+)
 
 
 @pytest.fixture
@@ -19,131 +21,130 @@ def account(tmp_path, monkeypatch, make_user):
     user = make_user("scope-test", username="test", role="admin")
     with user_context(user):
         get_account_path_service().ensure_all_directories()
-        yield ContentWorkspaceService()
+        yield get_account_path_service()
 
 
-def test_feature_paths_and_cache_identity_are_isolated_but_settings_are_global(account):
+def test_explicit_workspace_scope_is_rejected(account):
+    from deeptutor.services.workspace.context import (
+        install_workspace_scope,
+        resolve_workspace_scope,
+    )
+
+    with pytest.raises(WorkspaceError, match="no longer supported"):
+        resolve_workspace_scope("ws_legacy")
+    with pytest.raises(WorkspaceError, match="no longer supported"):
+        install_workspace_scope("ws_legacy")
+    with pytest.raises(WorkspaceError, match="no longer supported"):
+        with workspace_context("ws_legacy"):
+            pass
+
+
+def test_default_scope_keeps_account_paths_and_empty_workspace_id(account):
     from deeptutor.learning.storage import LearningStore
 
     base = get_account_path_service()
-    a, b = account.create_workspace("A"), account.create_workspace("B")
-    seen = []
-    for wid in ("", a["workspace_id"], b["workspace_id"]):
-        with workspace_context(wid):
-            paths = get_path_service()
-            assert paths.get_settings_dir() == base.get_settings_dir()
-            assert account._catalog_file() == base.get_runtime_state_dir() / "workspaces.sqlite3"
-            seen.append(
-                (
-                    paths.get_chat_history_db(),
-                    LearningStore().event_scope,
-                )
-            )
-    assert len({row[0] for row in seen}) == 3
-    assert len({row[1] for row in seen}) == 3
-    assert seen[0][0] == base.get_chat_history_db()
-
-
-@pytest.mark.asyncio
-async def test_sessions_and_turns_are_not_accessible_from_other_workspaces(account):
-    from deeptutor.services.session import get_sqlite_session_store
-
-    a = account.create_workspace("A")["workspace_id"]
-    with workspace_context(a):
-        store = get_sqlite_session_store()
-        session = await store.create_session()
-        turn = await store.create_turn(session["id"])
-        await store.add_message(session["id"], "user", "private")
-        assert session["preferences"]["workspace_id"] == a
     with workspace_context():
-        other = get_sqlite_session_store()
-        assert await other.get_session(session["id"]) is None
-        assert await other.get_turn(turn["id"]) is None
-        assert await other.get_messages(session["id"]) == []
-
-
-@pytest.mark.asyncio
-async def test_chat_attachments_are_searchable_in_selected_workspace(account):
-    from deeptutor.services.storage.attachment_store import (
-        _legacy_attachment_root,
-        get_attachment_store,
-    )
-
-    selected = account.create_workspace("Selected")["workspace_id"]
-    for workspace_id in ("", selected):
-        binding = (
-            account.general_binding() if not workspace_id else account.binding_by_id(workspace_id)
+        assert current_workspace_id() == ""
+        assert get_path_service().get_settings_dir() == base.get_settings_dir()
+        assert get_path_service().get_chat_history_db() == base.get_chat_history_db()
+        assert str(LearningStore().event_scope).startswith(
+            str(base.get_workspace_dir() / "learning")
         )
-        with workspace_context(workspace_id):
-            store = get_attachment_store()
-            assert store.root == binding.root / "chat" / "attachments"
-            await store.put(
-                session_id="chat-one",
-                attachment_id="new",
-                filename="current-notes.txt",
-                data=b"current attachment",
-            )
-            assert account.search(binding, "current-notes.txt") == [
-                {
-                    "path": "chat/attachments/chat-one/new_current-notes.txt",
-                    "line": None,
-                    "preview": "new_current-notes.txt",
-                }
-            ]
 
-            legacy = _legacy_attachment_root() / "chat-one" / "old_previous-notes.txt"
-            legacy.parent.mkdir(parents=True, exist_ok=True)
-            legacy.write_bytes(b"previous attachment")
-            assert (
-                store.resolve_path(
-                    session_id="chat-one", attachment_id="old", filename="previous-notes.txt"
-                )
-                == legacy
-            )
-            await store.materialize_session("chat-one")
-            assert not legacy.exists()
-            assert (
-                store.resolve_path(
-                    session_id="chat-one", attachment_id="old", filename="previous-notes.txt"
-                )
-                == binding.root / "chat" / "attachments" / "chat-one" / "old_previous-notes.txt"
-            )
-            assert account.search(binding, "previous-notes.txt")[0]["path"].startswith(
-                "chat/attachments/chat-one/"
-            )
+
+def test_default_scope_is_the_only_resolvable_scope(account):
+    scope = resolve_workspace_scope()
+    assert scope.workspace_id == ""
+    assert scope.content_root == account.get_workspace_dir()
+    with pytest.raises(WorkspaceError, match="no longer supported"):
+        resolve_workspace_scope("ws_missing")
+
+
+def test_scoped_path_service_rejects_an_explicit_scope_after_account_validation(account):
+    from deeptutor.services.path_service import PathService
+    from deeptutor.services.workspace import context
+
+    scope = context.WorkspaceScope("retired", account.workspace_root, account.get_workspace_dir())
+    token = context._scope.set(scope)
+    try:
+        with pytest.raises(WorkspaceError, match="no longer supported"):
+            context.scoped_path_service(PathService(workspace_root=account.workspace_root))
+    finally:
+        context._scope.reset(token)
+
+
+def test_default_scope_does_not_consult_registration(account, monkeypatch):
+    from deeptutor.services.workspace import ContentWorkspaceService
+    from deeptutor.services.workspace.resources import current_resources, turn_resource_selection
+
+    def unavailable(*args, **kwargs):
+        raise AssertionError("Default scope must not consult workspace registration")
+
+    monkeypatch.setattr(ContentWorkspaceService, "_catalog", unavailable)
+    monkeypatch.setattr(ContentWorkspaceService, "assert_available", unavailable)
+    with workspace_context() as scope:
+        assert scope.content_root == account.get_workspace_dir()
+        with turn_resource_selection(skills=["selected"], mcp=["one-server"]):
+            resources = current_resources()
+            assert resources.skills == ["selected"]
+            assert resources.mcp == ["one-server"]
+            assert resources.knowledge_bases is None
 
 
 @pytest.mark.asyncio
-async def test_background_task_and_thread_keep_original_workspace(account):
-    a, b = account.create_workspace("A"), account.create_workspace("B")
-    ready = asyncio.Event()
+async def test_default_scope_preserves_attachment_conversation_and_account_isolation(
+    account, make_user
+):
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
-    async def work():
-        await ready.wait()
-        path = await asyncio.to_thread(lambda: get_path_service().get_co_writer_dir())
-        path.mkdir(parents=True, exist_ok=True)
-        (path / "finished.txt").write_text("A")
-        return path
-
-    with workspace_context(a["workspace_id"]):
-        task = asyncio.create_task(work())
-    with workspace_context(b["workspace_id"]):
-        ready.set()
-        original = await task
-        assert original != get_path_service().get_co_writer_dir()
-        assert not (get_path_service().get_co_writer_dir() / "finished.txt").exists()
-
-
-def test_invalid_scope_never_falls_back_to_default(account, make_user):
-    with pytest.raises(WorkspaceError):
-        with workspace_context("ws_missing"):
-            pass
-    with pytest.raises(WorkspaceError):
-        with workspace_context(account.system_binding().workspace_id):
-            pass
-    row = account.create_workspace("A")
-    with workspace_context(row["workspace_id"]):
-        other = make_user("other")
+    with workspace_context():
+        store = get_attachment_store()
+        await store.put(
+            session_id="chat-one", attachment_id="file-one", filename="notes.txt", data=b"private"
+        )
+        path = store.resolve_path(
+            session_id="chat-one", attachment_id="file-one", filename="notes.txt"
+        )
+        assert path is not None and path.read_bytes() == b"private"
+        assert store.resolve_path(
+            session_id="chat-two", attachment_id="file-one", filename="notes.txt"
+        ) is None
+        other = make_user("other-account")
         with user_context(other):
-            assert get_path_service().workspace_root == other.scope.root
-        assert get_path_service().scope.workspace_id == row["workspace_id"]
+            assert get_path_service().get_workspace_dir() != account.get_workspace_dir()
+            assert get_attachment_store().resolve_path(
+                session_id="chat-one", attachment_id="file-one", filename="notes.txt"
+            ) is None
+        assert get_path_service().get_workspace_dir() == account.get_workspace_dir()
+        assert path.read_bytes() == b"private"
+
+
+@pytest.mark.parametrize("value", [None, "", " "])
+def test_default_turn_request_is_allowed(value):
+    from deeptutor.core.turn_request import TurnRequest
+
+    assert TurnRequest(content="hello", workspace_id=value).workspace_id == value
+
+
+def test_explicit_turn_request_is_rejected():
+    from pydantic import ValidationError
+
+    from deeptutor.core.turn_request import TurnRequest
+
+    with pytest.raises(ValidationError, match="no longer supported"):
+        TurnRequest(content="hello", workspace_id="ws_legacy")
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("/files/a?dt_workspace=old&workspace=old&download=1#page=2",
+         "/files/a?download=1#page=2"),
+        ("/files/a?tag=one&tag=two", "/files/a?tag=one&tag=two"),
+        ("https://outside.invalid/a?workspace=signed", "https://outside.invalid/a?workspace=signed"),
+    ],
+)
+def test_file_urls_keep_other_parameters_without_workspace_selection(source, expected):
+    from deeptutor.services.workspace.context import workspace_url
+
+    assert workspace_url(source) == expected

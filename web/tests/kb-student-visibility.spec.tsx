@@ -14,7 +14,6 @@ const fixtures = vi.hoisted(() => ({
   auth: { isAdmin: true },
   getVisibility: vi.fn(),
   setVisibility: vi.fn(),
-  listWorkspaces: vi.fn(),
   t: (key: string) => key,
 }));
 
@@ -35,11 +34,6 @@ vi.mock("@/features/knowledge/api/client", () => ({
   }),
   triggerKnowledgeBaseVectorRebuild: vi.fn(),
 }));
-vi.mock("@/lib/workspaces-api", () => ({
-  listWorkspaces: fixtures.listWorkspaces,
-  previewKnowledgeMove: vi.fn(),
-}));
-
 const sharedKb = {
   name: "shared-x",
   source: "admin",
@@ -64,7 +58,6 @@ beforeEach(() => {
   );
   fixtures.getVisibility.mockReset().mockResolvedValue(true);
   fixtures.setVisibility.mockReset().mockImplementation(async (_name, value) => value);
-  fixtures.listWorkspaces.mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -111,10 +104,10 @@ it("hides the switch on a student's own library", async () => {
   expect(screen.queryByRole("switch", { name: "Visible to students" })).toBeNull();
 });
 
-it("hides the switch on connected/pointer and subagent libraries", async () => {
+it("hides the switch on connected/pointer libraries", async () => {
   // These kinds are never default-shared (DefaultSharedLibraries excludes them),
   // so the flag would have no effect and the switch must not appear.
-  for (const type of ["subagent", "obsidian", "linked", "kiwix", "marginnote4"]) {
+  for (const type of ["obsidian", "linked", "kiwix", "marginnote4"]) {
     const { unmount } = renderSection({
       ...sharedKb,
       metadata: { type },

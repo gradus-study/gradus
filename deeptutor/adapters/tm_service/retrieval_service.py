@@ -1194,6 +1194,8 @@ class TmRetrievalService:
         self._verifier = verifier
         self._searcher = searcher
         self._clock = clock
+        self._held_passages: OrderedDict[tuple[str, str, str, str], str] = OrderedDict()
+        self._held_passages_lock = threading.Lock()
         self._score_trace = score_trace or RetrievalScoreTrace()
         self._error_mapper = RetrievalErrorMapper()
         self._figure_searcher = figure_searcher or LibrarySearchFigureSearcher()
@@ -1434,7 +1436,33 @@ class TmRetrievalService:
     async def handle(self, request_body: RetrievalSearchV6Request) -> RetrievalSearchV6Response:
         from .retrieval_search_v6_runtime import handle_search_v6
 
-        return await handle_search_v6(self, request_body)
+        response = await handle_search_v6(self, request_body)
+        grant = self._verify_and_authorize(request_body)
+        from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
+
+        with self._held_passages_lock:
+            for source in response.sources:
+                key = (grant.user_id, grant.workspace, grant.session_id, source.chunk_id)
+                self._held_passages[key] = content_hash(source.text)
+                self._held_passages.move_to_end(key)
+            while len(self._held_passages) > 10_000:
+                self._held_passages.popitem(last=False)
+        return response
+
+    def held_passage_hashes(
+        self,
+        user_id: str,
+        workspace: str,
+        session_id: str,
+        chunk_ids: Collection[str],
+    ) -> frozenset[str]:
+        """Return hashes retained for this authorized conversation."""
+        with self._held_passages_lock:
+            return frozenset(
+                self._held_passages[(user_id, workspace, session_id, chunk_id)]
+                for chunk_id in chunk_ids
+                if (user_id, workspace, session_id, chunk_id) in self._held_passages
+            )
 
     def _verify_and_authorize(self, request_body: SearchRequestFields) -> RetrievalGrant:
         try:

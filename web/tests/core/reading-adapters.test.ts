@@ -61,7 +61,7 @@ test('catalogue adapter helpers normalize labels, pages, identities, and encoded
   assert.equal(isPdfDocumentKey('unit.docx'), false)
   assert.equal(
     rawFileUrl('课程 库', 'doc 1/a', 'v 1'),
-    '/api/knowledge-bases/%E8%AF%BE%E7%A8%8B%20%E5%BA%93/documents/doc%201%2Fa/file?opening_index=v+1&dt_workspace='
+    '/api/knowledge-bases/%E8%AF%BE%E7%A8%8B%20%E5%BA%93/documents/doc%201%2Fa/file?opening_index=v+1'
   )
   assert.match(sourcePageUrl('Course', 'doc-1', 4)!, /document_id=doc-1&page=4/)
   assert.equal(sourcePageUrl('', 'doc-1', 4), null)

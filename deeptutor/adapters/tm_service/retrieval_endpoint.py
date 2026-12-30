@@ -36,7 +36,7 @@ from .retrieval_service import (
 from .retrieval_settings import TmRetrievalSettings
 from .session_source import TmSessionSourceService
 from .source_text import TmSourceTextService
-from .source_text_v2_contract import SourceTextRequest
+from .source_text_v3_contract import SourceTextRequest
 
 logger = logging.getLogger(__name__)
 _ROUTE_PATH = "/internal/tm/retrieval/search"
@@ -228,7 +228,7 @@ class TmRetrievalEndpoint:
                     return self._error(401, "unauthorized", "Unauthorized")
                 try:
                     body = await request.json()
-                    WireContractVersion("dt.source_text.v2").accept(body)
+                    WireContractVersion("dt.source_text.v3").accept(body)
                     parsed = SourceTextRequest.model_validate(body)
                 except UnsupportedSchemaVersion as exc:
                     return self._error(exc.status, exc.code, exc.message)

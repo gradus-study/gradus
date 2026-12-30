@@ -6,7 +6,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useDevice } from "@/hooks/useDevice";
-import { settingsPageFamily } from "@/features/settings/navigation/settings-pages";
 import {
   ADMIN_PANEL_ID,
   ADMIN_PAGE_GROUPS,
@@ -54,9 +53,7 @@ export default function AdminPanelNav({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLAnchorElement>) => {
-    const index = entries.findIndex((entry) =>
-      settingsPageFamily(entry.key).includes(active),
-    );
+    const index = entries.findIndex((entry) => entry.key === active);
     let next: number | null = null;
     if (event.key === "ArrowDown" || event.key === "ArrowRight") {
       next = (index + 1) % entries.length;
@@ -76,7 +73,7 @@ export default function AdminPanelNav({
 
   const renderEntry = (entry: (typeof entries)[number]) => {
     const Icon = entry.icon;
-    const selected = settingsPageFamily(entry.key).includes(active);
+    const selected = entry.key === active;
     const link = (
       <a
         key={entry.key}

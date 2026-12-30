@@ -76,17 +76,14 @@ async def test_document_adder_captures_and_revalidates_its_owner(tmp_path, make_
     from deeptutor.access.account import account_context, get_current_user
     from deeptutor.knowledge.add_documents import DocumentIndexResult
     from deeptutor.multi_user.identity import delete_user
-    from deeptutor.services.workspace import get_content_workspace_service
-    from deeptutor.services.workspace.context import current_workspace_id, workspace_context
+    from deeptutor.services.workspace.context import current_workspace_id
 
     owner = make_user("index-owner")
     other = make_user("other-account")
     kb_dir = tmp_path / "owned-kb"
     kb_dir.mkdir()
     with account_context(owner.id):
-        workspace_id = get_content_workspace_service().create_workspace("Indexing")["workspace_id"]
-        with workspace_context(workspace_id):
-            adder = DocumentAdder("owned-kb", str(tmp_path), rag_provider="library_search")
+        adder = DocumentAdder("owned-kb", str(tmp_path), rag_provider="library_search")
     seen = []
 
     async def index(files):
@@ -94,14 +91,14 @@ async def test_document_adder_captures_and_revalidates_its_owner(tmp_path, make_
         return DocumentIndexResult(processed_files=files, failures=[])
 
     monkeypatch.setattr(adder, "_process_new_documents", index)
-    with account_context(other.id), workspace_context():
+    with account_context(other.id):
         await adder.process_new_documents([])
         assert get_current_user().id == other.id
         assert current_workspace_id() == ""
         delete_user(owner.username)
         with pytest.raises(Unauthenticated):
             await adder.process_new_documents([])
-    assert seen == [(owner.id, workspace_id)]
+    assert seen == [(owner.id, "")]
 
 
 def test_document_adder_allows_empty_library_search_kb_to_bootstrap(tmp_path: Path) -> None:

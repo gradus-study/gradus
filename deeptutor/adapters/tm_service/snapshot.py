@@ -2,7 +2,7 @@
 
 The academic context owns the learner's record: tm-service never writes it and reads it each
 turn only through this snapshot, attached as ``metadata.deeptutor.mastery_snapshot``. The snapshot follows
-``deeptutor.mastery_snapshot.v3``: it carries facts, never teaching tiers or thresholds, and
+``deeptutor.mastery_snapshot.v4``: it carries facts, never teaching tiers or thresholds, and
 no question text, answer key or explanation.
 
 The view is derived from the knowledge-point learning record:
@@ -30,8 +30,8 @@ import sqlite3
 from typing import Any
 
 from deeptutor.adapters.tm_service.learning_draft_contract import (
-    MASTERY_SNAPSHOT_V3,
-    MasterySnapshotV3,
+    MASTERY_SNAPSHOT_V4,
+    MasterySnapshotV4,
 )
 from deeptutor.learning.outline_graph import OutlineGraph
 
@@ -49,9 +49,7 @@ _EXPLANATION_STATE = {
 class MasterySnapshotBuilder:
     """Build the bounded, answer-free slim view of one mastery path."""
 
-    SCHEMA = MASTERY_SNAPSHOT_V3
-    #: Book exercises carry a stable identity for mastery dedupe, but they are not question-bank items.
-    BOOK_EXERCISE_SOURCE = "book_exercise"
+    SCHEMA = MASTERY_SNAPSHOT_V4
     MAX_PREREQUISITES = 8
     MAX_RECENT_TURNS = 5
     MAX_REVIEWS = 16
@@ -93,7 +91,7 @@ class MasterySnapshotBuilder:
     def build_strict(
         self, path_id: str, *, course_id: str = "", session_id: str = ""
     ) -> dict[str, Any]:
-        """Like ``build`` but a path that cannot be read, or a snapshot that fails the v3 shape, raises.
+        """Like ``build`` but a path that cannot be read, or a snapshot that fails the v4 shape, raises.
 
         A missing, empty or ``replan_required`` path is a normal ``unavailable`` answer, not an error.
         ``course_id``/``session_id`` scope the ``notation`` field: only the bound course's live items,
@@ -137,8 +135,8 @@ class MasterySnapshotBuilder:
         if notation:
             snapshot["notation"] = notation
         snapshot = self.bounded(snapshot)
-        # The producer's own last check: what leaves here satisfies the v3 shape.
-        MasterySnapshotV3.model_validate(snapshot)
+        # The producer's own last check: what leaves here satisfies the v4 shape.
+        MasterySnapshotV4.model_validate(snapshot)
         return snapshot
 
     def notation_items(self, *, course_id: str = "", session_id: str = "") -> list[dict[str, Any]]:
@@ -188,7 +186,7 @@ class MasterySnapshotBuilder:
         return snapshot
 
     def from_progress(self, progress: Any) -> dict[str, Any]:
-        """The ready v3 view of a loaded path whose point records are projected."""
+        """The ready v4 view of a loaded path whose point records are projected."""
         from deeptutor.learning.turn_focus import TurnFocusProjection
 
         located = {
@@ -208,6 +206,7 @@ class MasterySnapshotBuilder:
             module_id, module_title = module.id, str(module.name or "")[: self.MAX_NAME]
             current = {
                 **self._point(progress, kp, states),
+                "conditions": [],
                 "recent_turns": [
                     self._turn(record) for record in turns.get(kp.id, [])[-self.MAX_RECENT_TURNS :]
                 ],
@@ -219,7 +218,6 @@ class MasterySnapshotBuilder:
             ][: self.MAX_PREREQUISITES]
             previous = self._previous(turns, located, cursor)
         reviews = sorted(progress.review_queue, key=lambda task: task.due_at)
-        pending = progress.pending_question
         return {
             "schema": self.SCHEMA,
             "status": "ready",
@@ -239,15 +237,6 @@ class MasterySnapshotBuilder:
                 }
                 for task in reviews[: self.MAX_REVIEWS]
             ],
-            "open_question": None
-            if pending is None
-            else {
-                "question_id": pending.question_id,
-                "knowledge_point_id": pending.knowledge_point_id,
-                "question_type": pending.question_type,
-                "exercise_id": self._bank_item_id(pending),
-                "practice_only": bool(pending.provenance.get("practice_only")),
-            },
             "last_attempt": self._last_attempt(progress),
         }
 
@@ -296,6 +285,7 @@ class MasterySnapshotBuilder:
             "kp_id": kp.id,
             "name": str(kp.name or "")[: self.MAX_NAME],
             "learning_objective": kp.learning_objective or None,
+            "mastery": {"status": "unassessed"},
             "last_turn": self._turn(latest),
         }
 
@@ -310,24 +300,12 @@ class MasterySnapshotBuilder:
 
     @staticmethod
     def mastery_fact(progress: Any, kp: Any) -> dict[str, Any]:
-        """Measured mastery: ``untested`` until a counted (scored) attempt exists.
+        """Condition-level judgment is not connected yet, so the only honest status is unassessed.
 
         A seed or recomputed Elo rating alone is not a measurement (a voided only attempt leaves
         the seed behind), and neither is a learner's own claim of mastery.
         """
-        from deeptutor.learning.policy import display_mastery, is_assessed_mastered
-        from deeptutor.learning.service import LearningService
-
-        # The θ definition of a scored attempt: first independent, confident, non-voided per
-        # question; a retry of a voided question never stands in for it.
-        scored = bool(LearningService.counted_attempts(progress.quiz_attempts, kp.id))
-        if not scored:
-            return {"level": None, "status": "untested"}
-        level = min(1.0, max(0.0, float(display_mastery(progress, kp))))
-        return {
-            "level": level,
-            "status": "mastered" if is_assessed_mastered(progress, kp) else "learning",
-        }
+        return {"status": "unassessed"}
 
     @staticmethod
     def _turn(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -343,7 +321,7 @@ class MasterySnapshotBuilder:
 
     @staticmethod
     def point_names(snapshot: Mapping[str, Any] | None) -> dict[str, str]:
-        """``{kp_id: name}`` of every point a v3 snapshot names (current, prerequisites, previous)."""
+        """``{kp_id: name}`` of every point a v4 snapshot names (current, prerequisites, previous)."""
         names: dict[str, str] = {}
         if not isinstance(snapshot, Mapping):
             return names
@@ -359,10 +337,8 @@ class MasterySnapshotBuilder:
 
     @staticmethod
     def _bank_item_id(pending: Any) -> str | None:
-        """The question-bank item id, never a book exercise's internal identity."""
+        """The stored question-bank item id, if present."""
         provenance = pending.provenance or {}
-        if provenance.get("source_type") == MasterySnapshotBuilder.BOOK_EXERCISE_SOURCE:
-            return None
         return str(provenance.get("exercise_id") or "") or None
 
     @staticmethod

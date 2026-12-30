@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Workspace database helpers release handles before migration continues."""
 
 from contextlib import closing
@@ -23,7 +24,7 @@ def test_workspace_helpers_close_database_connections(tmp_path, monkeypatch, ope
         if operation != "scaffold":
             conn.execute("INSERT INTO sessions VALUES ('session-one', 'Title', '{}')")
             conn.execute("INSERT INTO notebook_entries VALUES ('question-one', 'session-one')")
-            conn.execute("INSERT INTO links VALUES ('/files/outputs/result.txt')")
+            conn.execute("INSERT INTO links VALUES ('/files/outputs/result.txt?dt_workspace=old')")
     connections = []
 
     def tracked_connect(*args, **kwargs):
@@ -42,9 +43,9 @@ def test_workspace_helpers_close_database_connections(tmp_path, monkeypatch, ope
     elif operation == "rebind":
         data_migration._rebind_feature_urls(source, "workspace-one")
         with closing(connect(source)) as conn:
-            assert (
-                conn.execute("SELECT url FROM links").fetchone()[0] != "/files/outputs/result.txt"
-            )
+            rebound_url = conn.execute("SELECT url FROM links").fetchone()[0]
+            assert rebound_url != "/files/outputs/result.txt?dt_workspace=old"
+            assert rebound_url == "/files/outputs/result.txt"
     elif operation == "scaffold":
         assert data_migration._empty_scaffold(source)
     elif operation == "sessions":

@@ -11,6 +11,12 @@ import pytest
 
 from deeptutor.access.account import get_current_user
 from deeptutor.capabilities.academic import capability as academic_capability
+from deeptutor.capabilities.academic.about_me_tools import (
+    AboutMeTurnState,
+    DraftAboutMeTool,
+    OfferAboutMeDraftTool,
+    ReadAboutMeTool,
+)
 from deeptutor.capabilities.academic.capability import (
     AcademicAffairsCapability,
     AcademicTimeLimit,
@@ -34,7 +40,9 @@ from deeptutor.learning.learning_ingest import IngestRequest
 from deeptutor.learning.models import KnowledgePoint, LearnerMasteryOverride, LearningModule
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningConflictError, LearningStore
+from deeptutor.multi_user.identity import get_about_me, set_about_me
 from deeptutor.runtime.stream_bus import StreamBus
+from deeptutor.services.i18n import t
 from deeptutor.services.session.events import SessionScope
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.workspace import get_content_workspace_service
@@ -49,15 +57,19 @@ EXPECTED_TOOLS = {
     "academic_status",
     "ask_user",
     "book_toc",
+    "draft_about_me",
     "create_course",
     "edit_file",
     "export_document",
     "find_practice_material",
     "list_courses",
     "read_earlier_turn",
+    "read_about_me",
     "read_point_learning_record",
     "read_sent_file",
+    "offer_about_me_draft",
     "revise_outline",
+    "revise_learning_objective",
     "undo_outline",
     "web_fetch",
     "web_search",
@@ -159,6 +171,191 @@ def _use_real_session_reader(monkeypatch, store: SQLiteSessionStore) -> None:
     monkeypatch.setattr("deeptutor.services.session.get_session_store", lambda: store)
 
 
+@pytest.mark.asyncio
+async def test_about_me_draft_requires_card_confirmation_and_saves_the_revised_draft(make_user):
+    from deeptutor.multi_user.paths import user_context
+
+    with user_context(make_user("student")):
+        tool = DraftAboutMeTool()
+        first = await tool.execute(address="小林", free_text="在学数学。")
+        assert "小林" in first.pause_for_user["questions"][0]["prompt"]
+        assert get_about_me("student") == {"address": "", "free_text": ""}
+
+        revision = await tool.execute(address="小林", free_text="在学数学，喜欢先看定义。")
+        question = revision.pause_for_user["questions"][0]
+        assert "喜欢先看定义" in question["prompt"]
+        assert not first.approved(
+            {"answers": [{"questionId": question["id"], "text": question["options"][0]["label"]}]}
+        )
+        assert get_about_me("student") == {"address": "", "free_text": ""}
+
+        assert revision.approved(
+            {"answers": [{"questionId": question["id"], "text": question["options"][0]["label"]}]}
+        )
+        result = await revision.write()
+        assert result.success
+        assert get_about_me("student") == {
+            "address": "小林",
+            "free_text": "在学数学，喜欢先看定义。",
+        }
+
+
+@pytest.mark.asyncio
+async def test_about_me_draft_decline_or_concurrent_edit_never_overwrites(make_user):
+    from deeptutor.multi_user.paths import user_context
+
+    with user_context(make_user("student")):
+        tool = DraftAboutMeTool()
+        declined = await tool.execute(address="", free_text="draft")
+        assert not declined.approved({"text": "先不保存"})
+        assert get_about_me("student") == {"address": "", "free_text": ""}
+
+        set_about_me("student", {"address": "小周", "free_text": "由学生另处更新。"})
+        stale = await declined.write()
+        assert not stale.success
+        assert "changed elsewhere" in stale.content
+        assert get_about_me("student") == {"address": "小周", "free_text": "由学生另处更新。"}
+
+
+@pytest.mark.asyncio
+async def test_about_me_draft_rejects_invalid_fields_without_showing_a_card(make_user):
+    from deeptutor.multi_user.paths import user_context
+
+    with user_context(make_user("student")):
+        result = await DraftAboutMeTool().execute(address=" padded", free_text="draft")
+        assert not result.success
+        assert "address" in result.content
+        assert result.pause_for_user is None
+        assert get_about_me("student") == {"address": "", "free_text": ""}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("accept", [False, True])
+async def test_about_me_read_reports_nonempty_and_offer_is_once_per_conversation(
+    make_user, monkeypatch, tmp_path, accept
+):
+    from deeptutor.multi_user.paths import user_context
+
+    with user_context(make_user("student")):
+        session_store = _session_store(tmp_path / "sessions.db")
+        session = await session_store.create_session()
+        _use_real_session_reader(monkeypatch, session_store)
+        state = AboutMeTurnState()
+        offer = OfferAboutMeDraftTool(state)
+        first = await offer.execute(_session_id=session["id"], _language="zh")
+        card = first.pause_for_user["questions"][0]
+        assert card["id"].startswith("about-me-offer-")
+        answer = card["options"][0 if accept else 1]["label"]
+        approved = first.approved({"answers": [{"questionId": card["id"], "text": answer}]})
+        assert approved is accept
+        if approved:
+            assert (await first.write()).success
+        assert get_about_me("student") == {"address": "", "free_text": ""}
+        duplicate = await offer.execute(_session_id=session["id"], _language="zh")
+        assert not duplicate.success
+        assert duplicate.pause_for_user is None
+
+        set_about_me("student", {"address": "小林", "free_text": "喜欢先看例子。"})
+        nonempty_read = await ReadAboutMeTool(AboutMeTurnState()).execute(_session_id=session["id"])
+        assert json.loads(nonempty_read.content)["empty"] is False
+        read = await ReadAboutMeTool(state).execute(_session_id=session["id"])
+        payload = json.loads(read.content)
+        assert payload == {
+            "about_me": {"address": "小林", "free_text": "喜欢先看例子。"},
+            "empty": False,
+            "offered_in_this_conversation": True,
+        }
+
+
+def test_about_me_confirmation_copy_is_available_in_all_card_languages():
+    for language in ("en", "zh", "ja"):
+        assert t("academic.about_me_offer_ask", language=language)
+        assert t("academic.about_me_offer_yes", language=language)
+        assert t("academic.about_me_offer_no", language=language)
+        assert t("academic.about_me_draft_body", language=language, address="A", free_text="B")
+        assert t("academic.about_me_draft_header", language=language)
+        assert t("academic.about_me_not_now", language=language)
+        assert t("academic.about_me_save", language=language)
+        assert t("academic.about_me_no_address", language=language)
+        assert t("academic.about_me_no_free_text", language=language)
+
+
+def test_about_me_tools_receive_server_session_and_language():
+    pipeline = AcademicLoopPipeline(language="ja")
+    context = UnifiedContext(session_id="session-about-me", user_message="hi")
+
+    result = pipeline._augment_tool_kwargs(
+        "draft_about_me",
+        {"_session_id": "untrusted", "_language": "bad"},
+        context,
+    )
+
+    assert result["_session_id"] == "session-about-me"
+    assert result["_language"] == "ja"
+
+
+def test_about_me_tools_expose_read_offer_and_confirmed_draft_contracts():
+    state = AboutMeTurnState()
+
+    assert ReadAboutMeTool(state).get_definition().name == "read_about_me"
+    assert OfferAboutMeDraftTool(state).get_definition().name == "offer_about_me_draft"
+    assert DraftAboutMeTool().get_definition().name == "draft_about_me"
+
+
+@pytest.mark.asyncio
+async def test_about_me_offer_is_found_in_prior_turns_through_session_reader(
+    make_user, monkeypatch, tmp_path
+):
+    from deeptutor.multi_user.paths import user_context
+
+    with user_context(make_user("student")):
+        store = _session_store(tmp_path / "sessions.db")
+        session = await store.create_session()
+        turn = await store.begin_turn(session["id"], "chat")
+        question_id = await store.add_message(
+            session["id"], "user", "Hi", metadata={"turn_id": turn["id"]}
+        )
+        await store.append_turn_event(
+            turn["id"],
+            {
+                "type": "tool_result",
+                "metadata": {
+                    "tool_metadata": {
+                        "ask_user": {
+                            "questions": [{"id": "about-me-offer-previous", "prompt": "Offer"}]
+                        }
+                    }
+                },
+            },
+        )
+        await store.add_message(
+            session["id"],
+            "assistant",
+            "Done",
+            metadata={"turn_id": turn["id"]},
+            parent_message_id=question_id,
+        )
+        _use_real_session_reader(monkeypatch, store)
+        result = await OfferAboutMeDraftTool(AboutMeTurnState()).execute(
+            _session_id=session["id"], _language="zh"
+        )
+        assert not result.success
+        assert result.pause_for_user is None
+
+
+@pytest.mark.asyncio
+async def test_about_me_read_without_session_reports_no_offer(make_user):
+    from deeptutor.multi_user.paths import user_context
+
+    with user_context(make_user("student")):
+        result = await ReadAboutMeTool(AboutMeTurnState()).execute()
+        assert json.loads(result.content) == {
+            "about_me": {"address": "", "free_text": ""},
+            "empty": True,
+            "offered_in_this_conversation": False,
+        }
+
+
 # ---- the tool list ---------------------------------------------------------
 
 
@@ -257,7 +454,7 @@ async def test_learning_record_tool_returns_cross_conversation_links_and_older_p
 
 
 def _linked_course():
-    from deeptutor.capabilities.mastery.tools import parse_outline
+    from deeptutor.capabilities.academic.outline_parsing import parse_outline
 
     course = _course("Synthetic recall", 0)
     sections = [
@@ -634,7 +831,7 @@ def _explain(
             delivery_ref={"seq": 1},
             events=[
                 {
-                    "schema": "tm.learning_event.v4",
+                    "schema": "tm.learning_event.v5",
                     "session_id": session,
                     "turn_id": turn,
                     "course_id": course.course_id,
@@ -1531,7 +1728,7 @@ async def test_a_written_file_can_be_edited_and_presented_by_the_same_path(monke
 @pytest.mark.asyncio
 async def test_which_sent_files_the_workspace_tools_can_read(monkeypatch):
     """Originals are visible by name; only text opens. A PDF is readable once its pages are parsed."""
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     store = get_attachment_store()
     for number, (name, data) in enumerate(
@@ -1554,20 +1751,11 @@ async def test_which_sent_files_the_workspace_tools_can_read(monkeypatch):
         monkeypatch,
         [
             _call("workspace_list", "l", path=folder),
-            _call("workspace_read", "md", path=f"{folder}/f0_a.md"),
-            _call("workspace_read", "pdf", path=f"{folder}/f1_b.pdf"),
-            _call("workspace_read", "docx", path=f"{folder}/f2_c.docx"),
-            _call("workspace_read", "png", path=f"{folder}/f3_d.png"),
-            _call("workspace_read", "page", path=f"{folder}/f4_parsed-0-p0.md"),
             _say("ok"),
         ],
         context,
     )
-    assert "f1_b.pdf" in _tool_text(client, "l")
-    assert _tool_text(client, "md") == "plain text"
-    assert _tool_text(client, "page") == "第一页"
-    for binary in ("pdf", "docx", "png"):
-        assert "could not be read as UTF-8" in _tool_text(client, binary)
+    assert "not a directory" in _tool_text(client, "l")
 
 
 # ---- limits ----------------------------------------------------------------

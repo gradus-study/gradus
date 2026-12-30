@@ -117,7 +117,7 @@ class LearningStage(str, Enum):
 
 
 class KnowledgePoint(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     id: str
     name: str
@@ -154,7 +154,7 @@ class KnowledgePoint(BaseModel):
 
 
 class LearningModule(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     id: str
     name: str
@@ -171,7 +171,7 @@ class LearningModule(BaseModel):
 
 
 class DiagnosticResult(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     total_questions: int = 0
     correct_count: int = 0
@@ -179,7 +179,7 @@ class DiagnosticResult(BaseModel):
 
 
 class QuizAttempt(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     question_id: str
     knowledge_point_id: str
@@ -220,7 +220,7 @@ class QuizAttempt(BaseModel):
 
 
 class RetryAttempt(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     timestamp: float
     is_correct: bool
@@ -228,7 +228,7 @@ class RetryAttempt(BaseModel):
 
 
 class ErrorRecord(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     id: str
     question_id: str
@@ -250,7 +250,7 @@ class LearningEvidence(BaseModel):
     another learning surface.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     evidence_id: str = ""
     question_id: str = ""
@@ -271,7 +271,7 @@ class LearningEvidence(BaseModel):
 
 
 class RepetitionState(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     interval_index: int = 0
     consecutive_correct: int = 0
@@ -295,7 +295,7 @@ class RepetitionState(BaseModel):
 
 
 class ReviewTask(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     id: str
     knowledge_point_id: str
@@ -354,7 +354,7 @@ class ReviewStrategyTemplate(BaseModel):
     with same-day repeats while another stretches rounds over months.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     template_id: str
     name: str = Field(..., min_length=1, max_length=120)
@@ -410,7 +410,7 @@ class ReviewStrategyBinding(BaseModel):
     strategies reads back — no migration needed.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     template_id: str
     name: str
@@ -437,7 +437,7 @@ class PendingOption(BaseModel):
     carry the split the tutor made.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     label: str
     body: str
@@ -452,7 +452,7 @@ class PendingQuestion(BaseModel):
     on a later turn, and ``mastery_grade`` scores the stored answer.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     question_id: str
     knowledge_point_id: str
@@ -561,7 +561,7 @@ class InteractionStatus(str, Enum):
 class MasteryInteraction(BaseModel):
     """A persisted question/answer transaction for a mastery path."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     interaction_id: str
     path_id: str
@@ -579,7 +579,7 @@ class MasteryInteraction(BaseModel):
 class MasteryEvent(BaseModel):
     """Committed path event consumed by recovery and future live UIs."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     id: int = 0
     path_id: str
@@ -595,13 +595,10 @@ class TopicSourceKind(str, Enum):
     """Source kinds stored with a mastery goal.
 
     Readable or searchable sources include notes, indexed corpora and their
-    documents, past conversations, answered questions, and Co-Writer drafts.
-    ``BOOK`` and ``PARTNER_GROUP`` remain valid for persisted sources but are
-    unavailable during tutoring.
+    documents, past conversations, and answered questions.
     """
 
     GOAL = "goal"
-    BOOK = "book"
     NOTEBOOK = "notebook"
     KNOWLEDGE_BASE = "knowledge_base"
     FILE = "file"
@@ -610,16 +607,12 @@ class TopicSourceKind(str, Enum):
     #: One question-bank entry — a question the learner has already answered.
     #: ``source_id`` is its numeric entry id.
     QUESTION_BANK = "question_bank"
-    #: Legacy note reference, retained only to read persisted sources.
-    COWRITER = "cowriter"
-    #: Retained for persisted sources; tutoring marks this material unavailable.
-    PARTNER_GROUP = "partner_group"
 
 
 class TopicSource(BaseModel):
     """One ordered source selected while designing a learning topic."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     id: str
     kind: TopicSourceKind
@@ -631,22 +624,11 @@ class TopicSource(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: float = Field(default_factory=time.time)
 
-    @model_validator(mode="after")
-    def mark_removed_material(self) -> TopicSource:
-        if self.kind in (
-            TopicSourceKind.BOOK,
-            TopicSourceKind.PARTNER_GROUP,
-            TopicSourceKind.COWRITER,
-        ):
-            self.available = False
-            self.excerpt = ""
-        return self
-
 
 class TopicMetadata(BaseModel):
     """Product-level identity around the deterministic learning aggregate."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     path_id: str
     goal: str = ""
@@ -659,7 +641,7 @@ class TopicMetadata(BaseModel):
 
 
 class MasteryTopic(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     metadata: TopicMetadata
     sources: list[TopicSource] = Field(default_factory=list)
@@ -668,7 +650,7 @@ class MasteryTopic(BaseModel):
 class LearnerMasteryOverride(BaseModel):
     """Explicit learner claim that bypasses, but never impersonates, evidence."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     knowledge_point_id: str
     note: str = ""
@@ -678,7 +660,7 @@ class LearnerMasteryOverride(BaseModel):
 class DeferredObjective(BaseModel):
     """Learner asked to leave this objective for now without claiming mastery."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     knowledge_point_id: str
     note: str = ""
@@ -727,7 +709,7 @@ class LearnerProfile(BaseModel):
     nothing in it, and the tutor simply asks.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     #: What they can already do — where the route should start, and where
     #: ``probe`` should aim.
@@ -764,9 +746,19 @@ class LearnerProfile(BaseModel):
 
 
 class LearningProgress(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     book_id: str
+    off_course: bool = False
+
+    @model_serializer(mode="wrap")
+    def serialize_visibility(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Keep ordinary paths' persisted and public fields unchanged."""
+        data = handler(self)
+        if not self.off_course:
+            data.pop("off_course", None)
+        return data
+
     # Who is learning this goal. Absent on every path created before intake
     # existed, and on any goal whose learner has not been asked yet — readers
     # treat both the same way, so no migration is needed.

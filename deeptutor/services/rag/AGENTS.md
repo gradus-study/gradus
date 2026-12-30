@@ -14,7 +14,7 @@
 
 以根目录的 [contexts.yml](../../../contexts.yml) 为准。容易弄错的几处：
 
-- 归证据，但不在本目录：`deeptutor/learning/` 里的 `qbank/`、`book_exercise.py`、`exercise_index.py`、`lesson_evidence.py`；`deeptutor/adapters/tm_service/` 里的 `retrieval_*.py` 和 `citation_sources.py`；资料库、书目、文档解析和 `ocr_incremental/`。
+- 归证据，但不在本目录：`deeptutor/learning/` 里的 `qbank/`、`exercise_index.py`、`lesson_evidence.py`；`deeptutor/adapters/tm_service/` 里的 `retrieval_*.py` 和 `citation_sources.py`；资料库、书目、文档解析和 `ocr_incremental/`。
 - 不归证据：`deeptutor/learning/` 里的判分代码归学务。
 - 文字识别本身是单独的服务，这里只管什么时候识别、结果怎么入库。
 - `library_search_service/` 是证据里单独运行的资料库检索服务（Python 3.14），后端只经 `lib.*` 接口调用它，不导入它的代码。它不管账号授权、文件路径和后端业务流程。目录和命令见它的 [README](../../../library_search_service/README.md)，要做的事见[任务单](../../../docs/tasks/library-search-service.md)。
@@ -27,10 +27,15 @@
 |---|---|
 | `/internal/tm/retrieval/search`、`/internal/tm/retrieval/figures`、`/internal/tm/source/text` | 讲解找材料、取图、取原文 |
 | `deeptutor/adapters/tm_service/retrieval_endpoint.py` 的 `search_in_process` | 给学务用，参数是完整的 `dt.retrieval_search.v6` 请求（含 grant），和 HTTP 路由走同一个 `handle`，包括验 grant 和授权；错误抛 `RetrievalSearchError`，带相同的 `status`、`code`、`message`，未配置时为 `404 retrieval_not_configured` |
+ | `UnsentUploads`、`claim_uploads`、`return_uploads` | 后端上传暂存、发送认领和拒绝后的归还，不调用检索服务 |
+ | `resolve_attachment_original(session_id, attachment_id, filename)`、`owned_document(session_id, attachment_id)` | 按证据登记核对当前账号与工作区，读取同编号原文件或归属；不存在与无权都返回 `None` |
+ | `install_attachment_activity_lookup(lookup)` | 程序组装时传入对话的活动查询；证据不导入会话代码 |
 | `deeptutor/services/rag/__init__.py` 导出的名字 | 后端其他代码。`read_source_text`、`source_text_image` 不查权限，调用方要先查 |
+| `UnsentUploads`、`claim_uploads`、`return_uploads` | 后端上传暂存、发送认领和拒绝后的归还，不调用检索服务 |
+| `resolve_attachment_original(session_id, attachment_id, filename)`、`owned_document(session_id, attachment_id)` | 按证据登记核对当前账号与工作区，读取同编号原文件或归属；不存在与无权都返回 `None` |
+| `install_attachment_activity_lookup(lookup)` | 程序组装时传入对话的活动查询；证据不导入会话代码 |
 | `deeptutor/evidence/catalog.py`、`deeptutor/services/kb_catalog/books.py` 的 `BookCatalog` | 书目 |
-| `deeptutor/learning/qbank/service.py` 的 `QuestionBankService` | 题库选题，结果不带答案。答案只由 `QuestionBankStore.get_solution` 取 |
-| `deeptutor/api/routers/` 的 `kb_catalog.py`、`knowledge.py`、`question_bank.py` | 管理页面；`kb_catalog.py` 还有书架用的阅读位置和最近在读 |
+| `deeptutor/api/routers/` 的 `kb_catalog.py`、`knowledge.py` | 管理页面；`kb_catalog.py` 还有书架用的阅读位置和最近在读 |
 
 接口文件是 [contracts/](../../../contracts/CONTRACTS.md) 里的 `dt.retrieval_search`、`dt.retrieval_figures`、`dt.source_text` 和 `dt.error`。`contracts/vendor/gradus-ocr/` 由识别服务提供，只同步，不手改。
 
@@ -82,11 +87,11 @@
 |---|---|---|
 | 资料 | 学生或管理员放进来的一份文件（PDF、图片、文档），是总称。每份资料都在一个资料库里，有自己的资料编号，引用和取原文都按资料编号，不按库。按它在哪种库里分成附件和书，不看它从哪里来 | 证据 |
 | 资料编号 | 一份资料的编号，不论它在哪个库里都不变；引用、取原文都用它。资料在库和库之间移动，编号和引用不变 | 证据 |
-| 资料库 | 一组资料，有一个所有者和一份访问名单（谁能读、谁能写）；名单本身是授权，归账号与授权。分我的资料、共享库、对话附件库、“未发送”库四种，种类决定库什么时候删、找材料时排在哪一档 | 证据 |
+| 资料库 | 一组资料，有一个所有者和一份访问名单（谁能读、谁能写）；名单本身是授权，归账号与授权。分我的资料、共享库、对话附件库三种，种类决定库什么时候删、找材料时排在哪一档 | 证据 |
 | 我的资料 | 所有者是学生本人的资料库 | 证据 |
 | 共享库 | 名单里给了其他人读权限的资料库，所有者是管理员或某位同学。课本放在一个共享库里，按学科标签分类，不按学科拆库 | 证据 |
 | 对话附件库 | 一个对话的附件组成的资料库。所有者是学生本人，名单里只有本人。生命周期挂在对话上：对话记录发出“对话删了”的通知，证据删掉这个库。对话 30 天没动时清掉读出的文字和索引，再用时重新读。只用关键词召回再精排，不算向量 | 证据 |
-| “未发送”库 | 每个账号一个，放传了还没发送的文件，按账号限量。发送时文件移进对话附件库，24 小时没发送就删掉。不参与找材料，讲解也读不到：文件还没发出去，学生还没有把它交给讲解 | 证据 |
+| 未发送 | 证据在后端按账号管理的上传暂存状态。只有上传登记、原文件、账号配额和 24 小时清理，不是资料库，不在服务里建库。发送时一次加锁登记归入对话附件库，不调服务；服务里还没有它的段落。不参与找材料，讲解也读不到 | 证据 |
 | 添加者 | 把某份资料放进库的人；只有添加者本人或管理员能删改这份资料 | 证据 |
 | 附件 | 对话附件库里的资料：随一句话发出的文件，或工作区里这一轮生成、交给学生的文件。只在这个对话里用，消息里只存它的引用 | 证据 |
 | 书 | 存进书架的资料，在我的资料或共享库里。超过 150 页的 PDF 或超过 80 MB 的文件，发出时自动存进“我的资料”，所以算书 | 证据 |
@@ -95,7 +100,7 @@
 | 解析状态 | 待解析、解析中、已解析、解析失败；失败可重试 | 证据 |
 | 原文件、解析产物 | 原文件一直保留；解析产物可以清理，需要时重新生成 | 证据 |
 | 短资料、长资料 | 按页数分，20 页为界。短资料不切段，按需整份或部分交回；长资料切段检索，取原文时只给几页或一节 | 证据 |
-| 取原文 | 讲解按资料编号提出的请求：要全文、几页或某一章节，可附页面图片。长资料只给几页或一节，不给全文；“未发送”库里的读不到。文件里的公式以识别出的文字为准；学生发的照片直接看原图 | 讲解提出，证据照办 |
+| 取原文 | 讲解按资料编号提出的请求：要全文、几页或某一章节，可附页面图片。长资料只给几页或一节，不给全文；未发送的文件读不到。文件里的公式以识别出的文字为准；学生发的照片直接看原图 | 讲解提出，证据照办 |
 | 资料库检索服务 | 证据里的一个独立服务，单独一个容器：全文检索、向量检索、精排、算向量、写索引、重建和状态。只认资料库的标识，不认账号和对话 | 证据 |
 | 课程资料 | 学生挂到自己课程上的资料；检索时只加权不限制 | 学务挂，证据加权 |
 

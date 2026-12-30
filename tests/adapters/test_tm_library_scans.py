@@ -23,6 +23,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 from deeptutor.access.account import account_context, get_current_user
 from deeptutor.access.knowledge import account_kb_manager
 from deeptutor.api.routers import attachments as attachment_router
@@ -160,6 +162,13 @@ def ocr(chat, tmp_path, monkeypatch) -> Recognition:  # noqa: F811
     return Recognition(chat, tmp_path, monkeypatch)
 
 
+def conversation_document_ids(session: str = "s") -> set[str]:
+    from deeptutor.services.rag.attachment_catalog import conversation_documents
+
+    with account_context("bob"):
+        return {row["document_id"] for row in conversation_documents(session)}
+
+
 def test_a_long_scan_that_was_sent_is_recognized_and_then_found(chat, ocr):
     chat.send(("a", "scan.pdf", SCAN))
     # Saved, but not looked at by the library yet.
@@ -202,6 +211,37 @@ def test_the_students_page_of_materials_shows_the_state_of_the_same_book(chat, o
     assert [row.name] == chat.libraries()[MINE]
 
 
+def test_a_pending_scan_does_not_hide_an_indexed_attachment_and_is_found_after_ocr(chat, ocr):
+    from tests.services.rag.long_attachment import store_attachment
+
+    chat.send(("a", "scan.pdf", SCAN))
+    with account_context("bob"):
+        store_attachment(
+            ["Hann window leakage in the sheet."],
+            session_id="s",
+            attachment_id="sheet",
+            name="sheet.pdf",
+        )
+    ocr.index()
+    response = ocr.ask()
+    assert outcome(response) == ("results", "retrieved")
+    assert {row["file_name"] for row in response["sources"]} == {"sheet.pdf"}
+    assert "Student files not read yet: 1." in response["notes"]
+    assert not any("unreadable" in note for note in response["notes"])
+    sheet_ids = {row["chunk_id"] for row in response["sources"]}
+
+    ocr.recognize()
+    response = ocr.ask()
+    assert outcome(response) == ("results", "retrieved")
+    assert {Path(row["file_name"]).name for row in response["sources"]} == {
+        "sheet.pdf",
+        "scan.pdf",
+    }
+    assert {row["source_identity"] for row in response["sources"]} == {"from_student"}
+    assert sheet_ids <= {row["chunk_id"] for row in response["sources"]}
+    assert not any("not read yet" in note or "unreadable" in note for note in response["notes"])
+
+
 @pytest.mark.parametrize("recognized", [False, True])
 def test_a_book_is_paid_for_once_however_often_it_is_sent(chat, ocr, recognized):
     chat.send(("a", "scan.pdf", SCAN))
@@ -215,7 +255,7 @@ def test_a_book_is_paid_for_once_however_often_it_is_sent(chat, ocr, recognized)
     for _ in range(3):
         ocr.recognize()
     assert (ocr.states(), ocr.engine.calls) == (["ingested"], [151])
-    assert [len(files) for files in chat.libraries().values()] == [1]
+    assert [len(files) for files in chat.libraries().values()] == [3]
 
 
 def test_another_students_copy_is_read_from_the_same_result(chat, ocr):
@@ -239,8 +279,8 @@ def test_failed_recognition_is_shown_and_not_tried_again_by_itself(chat, ocr):
     chat.send(("b", "scan.pdf", SCAN), turn="turn-2")
     ocr.index()
     ocr.recognize()
-    assert (len(ocr.engine.calls), ocr.states()) == (calls, ["failed_or_manual"])
-    # The book is still there, and the library works.
+    assert (len(ocr.engine.calls), ocr.states()) == (calls + 1, ["failed_or_manual"])
+    # Both independently numbered documents remain available in the library.
     assert (ocr.folder() / "raw" / chat.libraries()[MINE][0]).read_bytes() == SCAN
     ocr.upload("note.md", b"# Sampling\n\nThe Nyquist frequency.")
     with account_context("bob"):
@@ -381,7 +421,7 @@ def test_a_stopped_upload_is_not_shown_as_running_and_sending_again_resumes_it(
     ocr.index()
     assert ocr.states() == ["queued"]
     ocr.recognize()
-    assert (ocr.page_status()["state"], ocr.engine.calls) == ("parsed", [151])
+    assert (ocr.page_status("b")["state"], ocr.engine.calls) == ("parsed", [151])
 
 
 def use(chat, attachment="a", name="scan.pdf") -> None:

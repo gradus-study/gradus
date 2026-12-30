@@ -30,9 +30,12 @@ from tests.services.session.runtime_test_helpers import turn_application_service
 
 async def wait_for_conditions():
     jobs = ConditionJobs.shared()
-    with jobs._lock:
-        pending = tuple(jobs._pending)
-    await asyncio.gather(*(asyncio.wrap_future(future) for future in pending))
+    while True:
+        with jobs._lock:
+            pending = tuple(jobs._pending)
+        if not pending:
+            return
+        await asyncio.gather(*(asyncio.wrap_future(future) for future in pending))
 
 
 @pytest_asyncio.fixture
@@ -104,7 +107,14 @@ async def learning_turn(configured, explicit_account, monkeypatch, tmp_path):
                 else {
                     "points": [
                         {
-                            "kp_id": "loops",
+                            "kp_id": next(
+                                iter(
+                                    re.findall(
+                                        r'<point kp_id="([^"]+)"',
+                                        kwargs["messages"][1]["content"],
+                                    )
+                                ),
+                            ),
                             "criteria": [
                                 {
                                     "index": index,
@@ -192,7 +202,7 @@ async def learning_turn(configured, explicit_account, monkeypatch, tmp_path):
         yield {
             "type": "learning_event",
             "data": {
-                "schema": "tm.learning_event.v4",
+                "schema": "tm.learning_event.v5",
                 "session_id": sid,
                 "turn_id": tid,
                 "course_id": course.course_id,

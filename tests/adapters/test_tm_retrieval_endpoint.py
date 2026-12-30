@@ -133,6 +133,7 @@ def _ticket(
     kb_names: list[str] | None = None,
     turn_id: str = "turn-1",
     lifetime: int = 300,
+    session_id: str = "s",
 ) -> str:
     return _signer().issue(
         user_id,
@@ -140,6 +141,7 @@ def _ticket(
         kb_names if kb_names is not None else ["kb-a"],
         turn_id,
         lifetime,
+        session_id=session_id,
     )
 
 
@@ -195,6 +197,32 @@ def test_learning_record_path_is_no_longer_registered() -> None:
     )
 
     assert response.status_code == 404
+
+
+def test_held_passage_hashes_are_isolated_by_authorized_scope() -> None:
+    service = TmRetrievalService(
+        RetrievalGrantVerifier(SECRET, clock=lambda: NOW),
+        StubSearcher(),
+        clock=lambda: NOW,
+    )
+    with service._held_passages_lock:
+        service._held_passages[("alice", "workspace-a", "session-a", "same-chunk")] = "hash-a"
+        service._held_passages[("bob", "workspace-a", "session-a", "same-chunk")] = "hash-b"
+        service._held_passages[("alice", "workspace-b", "session-a", "same-chunk")] = "hash-c"
+        service._held_passages[("alice", "workspace-a", "session-b", "same-chunk")] = "hash-d"
+
+    assert service.held_passage_hashes("alice", "workspace-a", "session-a", ["same-chunk"]) == {
+        "hash-a"
+    }
+    assert service.held_passage_hashes("bob", "workspace-a", "session-a", ["same-chunk"]) == {
+        "hash-b"
+    }
+    assert service.held_passage_hashes("alice", "workspace-b", "session-a", ["same-chunk"]) == {
+        "hash-c"
+    }
+    assert service.held_passage_hashes("alice", "workspace-a", "session-b", ["same-chunk"]) == {
+        "hash-d"
+    }
 
 
 def test_valid_request_defaults_top_k_and_returns_closed_outcome() -> None:
@@ -293,7 +321,8 @@ def test_bad_bearer_wins_before_invalid_json(authorization: str | None) -> None:
 def test_invalid_ticket_is_forbidden(variant: str, expected_code: str) -> None:
     valid = _ticket()
     payload = {
-        "v": 1,
+        "v": 2,
+        "session_id": "s",
         "user_id": "test-admin",
         "workspace": "",
         "kb_names": ["kb-a"],
@@ -313,7 +342,7 @@ def test_invalid_ticket_is_forbidden(variant: str, expected_code: str) -> None:
     elif variant == "segments":
         grant = valid.split(".", 1)[0]
     elif variant == "version":
-        grant = _signed({**payload, "v": 2}, SECRET)
+        grant = _signed({**payload, "v": 1}, SECRET)
     else:
         grant = _signed({**payload, "exp": NOW}, SECRET)
 

@@ -52,12 +52,7 @@ class TurnApplicationService:
             or request.regenerate
         ):
             raise RuntimeError("An edited submission requires a new user message identity.")
-        from deeptutor.services.workspace.context import get_workspace_scope, workspace_context
-
         wire = request.to_payload()
-        if get_workspace_scope() is None and "workspace_id" in wire:
-            with workspace_context(wire.get("workspace_id")):
-                return await self.replace_submission(original_id, request, start=start)
         store, _ = self._resolve()
         replace = getattr(store, "replace_submission", None)
         if not callable(replace):
@@ -142,14 +137,6 @@ class TurnApplicationService:
 
         validate_supported_options(payload)
         validate_supported_options(payload.get("config") or {})
-        from deeptutor.services.workspace.context import get_workspace_scope, workspace_context
-
-        # SDK/CLI callers may specify the scope in the request instead of
-        # wrapping their application in workspace_context. Resolve it before
-        # the store/runtime, and let the spawned turn inherit this context.
-        if get_workspace_scope() is None and "workspace_id" in payload:
-            with workspace_context(payload.get("workspace_id")):
-                return await self.start_turn(payload)
         store, runtime = self._resolve()
         reserve = getattr(store, "reserve_submission", None)
         submission_turn = getattr(store, "submission_turn", None)

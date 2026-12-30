@@ -879,7 +879,7 @@
             }
           ],
           "default": null,
-          "description": "Whole material has at most 20 physical pages, as in dt.source_text.v2; null if unknown or web.",
+          "description": "Whole material has at most 20 physical pages, as in dt.source_text.v3; null if unknown or web.",
           "title": "Is Short"
         },
         "library_ref": {

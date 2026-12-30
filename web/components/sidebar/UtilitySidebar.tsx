@@ -114,13 +114,8 @@ export default function UtilitySidebar() {
   const handleOrganizeSession = useCallback(
     async (sessionId: string, patch: SessionOrganizationPatch) => {
       const updated = await updateSessionOrganization(sessionId, patch, sessionWorkspaceId(sessions.find(item => item.session_id === sessionId)));
-      // A conversation moved to another workspace has left this list.
-      const movedAway = "workspace_id" in patch &&
-        (updated.preferences?.workspace_id || "") !== activeWorkspaceId();
       setSessions((previous) =>
-        movedAway
-          ? previous.filter((session) => session.session_id !== sessionId)
-          : previous.map((session) =>
+        previous.map((session) =>
               session.session_id === sessionId
                 ? { ...session, updated_at: updated.updated_at, preferences: updated.preferences }
                 : session,

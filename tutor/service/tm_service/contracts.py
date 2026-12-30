@@ -122,12 +122,17 @@ class TurnEvents(RootModel[List[StreamEventEnvelope]]):
             "if": {"contains": _type_is("handoff")},
             "then": {
                 "allOf": [
-                    {"contains": _type_is(kind), "minContains": 1, "maxContains": 1} for kind in ("handoff", "done")
+                    {"contains": _type_is(kind), "minContains": 1, "maxContains": 1}
+                    for kind in ("handoff", "done")
                 ],
                 "items": {
                     "properties": {"type": {"enum": ["status", "handoff", "done"]}},
                     "if": _type_is("status"),
-                    "then": {"properties": {"data": {"properties": {"stage": {"enum": list(HANDOFF_STAGES)}}}}},
+                    "then": {
+                        "properties": {
+                            "data": {"properties": {"stage": {"enum": list(HANDOFF_STAGES)}}}
+                        }
+                    },
                 },
             },
         }
@@ -140,7 +145,10 @@ class TurnEvents(RootModel[List[StreamEventEnvelope]]):
             return self
         if types[-2:] != ["handoff", "done"] or set(types[:-2]) - {"status"}:
             raise ValueError("a handed-over turn is status lines, one handoff, then done")
-        if any(StatusData.model_validate(event.data).stage not in HANDOFF_STAGES for event in self.root[:-2]):
+        if any(
+            StatusData.model_validate(event.data).stage not in HANDOFF_STAGES
+            for event in self.root[:-2]
+        ):
             raise ValueError("a handed-over turn reports no stage of writing an explanation")
         HandoffData.model_validate(self.root[-2].data)
         DoneData.model_validate(self.root[-1].data)
@@ -152,7 +160,9 @@ def _schema_document(
 ) -> Dict[str, Any]:
     """``$defs`` document for ``models`` (``{role: model}``) and any ``extra_defs`` models."""
     members = list(models.values()) + list(extra_defs or [])
-    _, defs = models_json_schema([(m, "validation") for m in members], ref_template="#/$defs/{model}")
+    _, defs = models_json_schema(
+        [(m, "validation") for m in members], ref_template="#/$defs/{model}"
+    )
     document: Dict[str, Any] = {
         "$schema": JSON_SCHEMA_DIALECT,
         "$id": f"urn:gradus:contract:{name}",
@@ -162,9 +172,9 @@ def _schema_document(
     document.update(defs)
     # Annotations that schema keywords cannot express; status lives in CONTRACTS.md.
     comments = {
-        "tm.turn_request.v9": "Saved learner information is not in this request: the tutor reads it through dt.about_me.v1. Uniqueness and order of attachments and earlier_turns, and what reply_index names, require producer/receiver validation.",
-        "tm.learning_event.v4": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
-        "tm.stream_event.v8": "Embeds tm.learning_event.v4 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
+        "tm.turn_request.v10": "Saved learner information includes the per-turn learner_record summary; it is planner-only. Uniqueness and order of attachments and earlier_turns, and what reply_index names, require producer/receiver validation.",
+        "tm.learning_event.v5": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
+        "tm.stream_event.v9": "Embeds tm.learning_event.v5 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
     }
     if name in comments:
         document["$comment"] = comments[name]
@@ -174,20 +184,28 @@ def _schema_document(
 def build_schema_documents() -> Dict[str, Dict[str, Any]]:
     """``{file name: schema document}`` for every contract the tutor provides."""
     return {
-        "tm.turn_request.v9.json": _schema_document(
-            "tm.turn_request.v9", "Turn request", {"request": TurnRequest}
+        "tm.turn_request.v10.json": _schema_document(
+            "tm.turn_request.v10", "Turn request", {"request": TurnRequest}
         ),
         "tm.blueprint.v2.json": _schema_document(
             "tm.blueprint.v2", "Single-turn planner blueprint", {"blueprint": _BLUEPRINT.Blueprint}
         ),
-        "tm.stream_event.v8.json": _schema_document(
-            "tm.stream_event.v8",
+        "tm.stream_event.v9.json": _schema_document(
+            "tm.stream_event.v9",
             "Stream event envelope",
             {"event": StreamEventEnvelope, "turn": TurnEvents},
-            [StatusData, ContentData, ErrorData, DoneData, LearningEvent, SourcesEventData,
-             TurnPointsData, HandoffData],
+            [
+                StatusData,
+                ContentData,
+                ErrorData,
+                DoneData,
+                LearningEvent,
+                SourcesEventData,
+                TurnPointsData,
+                HandoffData,
+            ],
         ),
-        "tm.learning_event.v4.json": _schema_document(
+        "tm.learning_event.v5.json": _schema_document(
             LEARNING_EVENT_SCHEMA, "learning_event data", {"event": LearningEvent}
         ),
     }
@@ -199,7 +217,11 @@ def canonical_schema(value: Any) -> Any:
     JSON objects compare equal regardless of key order, so comparing the canonical values is enough.
     """
     if isinstance(value, dict):
-        return {k: canonical_schema(v) for k, v in value.items() if not (k == "title" and isinstance(v, str))}
+        return {
+            k: canonical_schema(v)
+            for k, v in value.items()
+            if not (k == "title" and isinstance(v, str))
+        }
     if isinstance(value, list):
         return [canonical_schema(v) for v in value]
     return value

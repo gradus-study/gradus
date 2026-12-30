@@ -42,29 +42,22 @@ def test_knowledge_library_lists_only_the_viewing_workspace(account, monkeypatch
 def test_dashboard_rows_name_the_request_workspace(account):
     from deeptutor.api.routers import dashboard
 
-    target = account.create_workspace("Named")["workspace_id"]
-
     async def read():
         return [{"id": 1}]
 
-    with workspace_context(target):
-        rows = asyncio.run(dashboard._workspace_rows(read))
-    assert rows == [{"id": 1, "content_workspace_id": target, "content_workspace_name": "Named"}]
+    rows = asyncio.run(dashboard._workspace_rows(read))
+    assert rows == [{"id": 1, "content_workspace_id": "", "content_workspace_name": ""}]
 
 
 def test_personas_are_shared_and_adopt_personas_written_in_a_workspace(account):
     from deeptutor.services.persona import service as persona_service
 
-    target = account.create_workspace("Personas")["workspace_id"]
-    with workspace_context(target):
-        legacy = get_current_path_service().get_workspace_dir() / "personas" / "coach"
+    legacy = get_current_path_service().get_workspace_dir() / "personas" / "coach"
     legacy.mkdir(parents=True)
     (legacy / "PERSONA.md").write_text(
         "---\nname: coach\ndescription: Brisk\n---\nBe brisk.\n", encoding="utf-8"
     )
     persona_service._instances.clear()
-    for scope in ("", target):
-        with workspace_context(scope):
-            names = [item.name for item in persona_service.get_persona_service().list_personas()]
-            assert "coach" in names
-    assert not legacy.exists()
+    names = [item.name for item in persona_service.get_persona_service().list_personas()]
+    assert "coach" in names
+    assert legacy.exists()

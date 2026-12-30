@@ -76,7 +76,17 @@ def _parse_modules(body_modules: list[dict]) -> list[LearningModule]:
     for i, m in enumerate(body_modules):
         kps_data = m.get("knowledge_points", [])
         try:
-            kps = [KnowledgePoint(**kp) for kp in kps_data]
+            # Request-local aliases are not fields of the persisted objective.
+            kps = [
+                KnowledgePoint(
+                    **{
+                        key: value
+                        for key, value in kp.items()
+                        if key not in {"client_ref", "prerequisite_refs", "topic_source_refs"}
+                    }
+                )
+                for kp in kps_data
+            ]
         except PydanticValidationError as exc:
             raise HTTPException(
                 status_code=422,
@@ -1367,7 +1377,7 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
     with the sentence the tutor would have said, rather than silently putting
     the conversation somewhere its tools will then refuse to work.
     """
-    from deeptutor.capabilities.mastery.mode import MODES, admission_error, normalize_mode
+    from deeptutor.learning.session_mode import MODES, SessionMode
 
     _validate_book_id(path_id)
     requested = str(body.mode or "").strip().lower()
@@ -1382,7 +1392,7 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
     has_outline = progress is not None and any(
         module.knowledge_points for module in progress.modules
     )
-    refusal = admission_error(requested, has_outline=has_outline)
+    refusal = SessionMode.admission_error(requested, has_outline=has_outline)
     if refusal:
         raise HTTPException(status_code=409, detail=refusal)
 
@@ -1398,7 +1408,7 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
     await session_commands().update_preferences(
         session_id, SessionPreferences({"mastery_session_mode": requested})
     )
-    return {"session_id": session_id, "mode": normalize_mode(requested)}
+    return {"session_id": session_id, "mode": SessionMode.normalize_mode(requested)}
 
 
 @ws_router.websocket("/mastery-paths")
@@ -1545,7 +1555,10 @@ async def get_progress_map(book_id: str):
     lives in ``learning.policy`` so the dashboard and the tutor agree."""
     _validate_book_id(book_id)
     service = get_learning_service()
-    progress = service.get_or_create(book_id)
+    try:
+        progress = service.get_or_create(book_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Mastery progress not found") from exc
     moment = time.time()
     progress = _read_projection(progress, now=moment)
     return {
@@ -1565,7 +1578,10 @@ async def get_progress_board(book_id: str):
     tutor and the map view use."""
     _validate_book_id(book_id)
     service = get_learning_service()
-    progress = service.get_or_create(book_id)
+    try:
+        progress = service.get_or_create(book_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Mastery progress not found") from exc
     moment = time.time()
     progress = _read_projection(progress, now=moment)
     summary = learning_policy.map_summary(progress, now=moment)

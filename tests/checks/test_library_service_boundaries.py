@@ -33,6 +33,25 @@ def test_backend_cannot_import_service(tmp_path: Path) -> None:
     assert "lib.* HTTP" in messages[0]
 
 
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "deeptutor/services/rag/bad.py",
+        "deeptutor/adapters/tm_service/source_text.py",
+        "deeptutor/adapters/tm_service/source_documents.py",
+    ],
+)
+def test_evidence_cannot_import_conversation_storage(tmp_path: Path, filename: str) -> None:
+    write(
+        tmp_path,
+        filename,
+        "from deeptutor.services.session import get_session_store",
+    )
+    messages = import_violations(tmp_path)
+    assert len(messages) == 1
+    assert "证据不得导入 services.session" in messages[0]
+
+
 def test_unapproved_script_cannot_import_service(tmp_path: Path) -> None:
     write(tmp_path, "scripts/bad.py", "from library_search_service import app")
     messages = import_violations(tmp_path)

@@ -21,7 +21,7 @@ from deeptutor.capabilities.academic.pipeline import AcademicLoopPipeline
 from deeptutor.capabilities.academic.sent_files import SentFilesUnavailable
 from deeptutor.core.context import Attachment, TurnRuntimeContext, UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
-from deeptutor.services.storage import get_attachment_store
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.adapters.test_tm_mastery_adapter import (
     _orchestrator,
@@ -129,6 +129,7 @@ def test_files_of_earlier_turns_can_be_read_and_those_of_another_branch_cannot(w
     assert MARKER not in _tool(client) and "No file" in _tool(client)
 
 
+@pytest.mark.usefixtures("library_search")
 def test_a_long_file_starts_within_the_budget_and_the_tool_reads_on_to_its_end(world, monkeypatch):
     monkeypatch.setattr(sent_files, "MAX_TEXT_TOKENS", 600)
     world.turn("s", "t", [("a", "book.pdf", PDF, pdf(60)), ("b", "late.pdf", PDF, pdf(1))])
@@ -379,7 +380,7 @@ def test_a_turn_that_teaching_passes_on_brings_new_and_earlier_files(world, monk
 
 def _history(world, client):
     """Save the turn as the executor does; return what teaching gets of the conversation next."""
-    from deeptutor.capabilities.mastery.memory import MasteryContextBuilder
+    from deeptutor.learning.explanation_memory import MasteryContextBuilder
     from deeptutor.services.session import get_session_store
     from deeptutor.services.session.ports import HistoryBudget
 

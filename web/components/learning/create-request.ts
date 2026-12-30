@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useRef } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -18,6 +19,7 @@ export function useCreateRequest(open: () => void) {
     openRef.current()
     const next = new URLSearchParams(query.toString())
     next.delete('create')
+    for (const key of ['dt_workspace', 'workspace', 'skill_workspace']) next.delete(key)
     router.replace(`${pathname}${next.size ? `?${next}` : ''}`, { scroll: false })
   }, [pathname, query, router])
 }

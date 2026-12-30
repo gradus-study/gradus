@@ -4,7 +4,7 @@
 One that is too long or too large for an attachment goes there by itself, any other when the
 student saves it.
 
-The conversation goes on using its own copy, so the file can be opened,
+The conversation keeps the same document reference, so the moved file can be opened,
 read and searched as something the student sent, before the library has indexed it. A long scan is
 not read here; the library has it recognized like any other upload, and then it is searched there.
 """
@@ -37,7 +37,7 @@ from deeptutor.knowledge.unfinished import unfinished_files
 from deeptutor.services.config.runtime_settings import get_chat_attachment_limits
 from deeptutor.services.ocr_incremental.kb_hashes import stream_sha256
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.storage import get_attachment_store
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from deeptutor.utils import pdf_backend
 from deeptutor.utils.file_types import FileTypeRouter
 
@@ -79,8 +79,8 @@ class LibraryPorts:
 _ports: LibraryPorts | None = None
 # Keyed by the student's parse store as well: session IDs are unique only within one.
 _running: dict[tuple[Path, str, str], asyncio.Task] = {}
-#: One per account and process, so that two files sent together neither create two libraries nor
-#: enter the same content twice.
+#: One per account and process, so concurrent saves share a library and resolve moved originals
+#: only after the preceding save has finished.
 _locks: dict[str, asyncio.Lock] = {}
 #: Where the shared catalog has a sent file, by its original; finding it reads whole books.
 _shared_books: dict[Path, tuple[str, str]] = {}
@@ -120,9 +120,9 @@ async def _belongs_in_library(status: dict, original: Path) -> bool:
 async def keep_in_library(
     session_id: str, attachment_id: str, status: dict | None, *, wait: float = KEEP_WAIT_S
 ) -> None:
-    """Copy the file into a library once, if it is one to keep.
+    """Move the file into a library once, if it is one to keep.
 
-    If that failed, or the server stopped before the library read the copy, the next use of the
+    If that failed, or the server stopped before the library read the file, the next use of the
     file tries again.
     """
     if _ports is None or status is None:
@@ -217,13 +217,13 @@ async def save_for_student(
 
     if target := (target_kb or "").strip():
         return await save(target)
-    # Asked first, so that a file no library takes does not leave a new, empty one.
-    _, original = await attachment_original(
-        session_id, attachment_id, submission=submission, resolve_original=resolve_original
-    )
-    if await asyncio.to_thread(_stores_shared_catalog):
-        raise ValueError("Choose the library; an administrator's libraries are shared")
     async with _account_lock():
+        # Resolve after waiting: a concurrent save may have moved the same original.
+        _, original = await attachment_original(
+            session_id, attachment_id, submission=submission, resolve_original=resolve_original
+        )
+        if await asyncio.to_thread(_stores_shared_catalog):
+            raise ValueError("Choose the library; an administrator's libraries are shared")
         reference = await asyncio.to_thread(_own_library_with, original)
         if reference is None:
             rows = await asyncio.to_thread(list_visible_knowledge_bases)

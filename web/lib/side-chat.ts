@@ -1,21 +1,9 @@
 // Modified by the Gradus project, 2026.
 /**
- * A side chat: a conversation opened next to the main one, about it, that
- * never writes back into it.
- *
- * Who answers is the side chat's own choice, made when it is opened — Dito by
- * default, or a connected agent. Dito reads the whole parent conversation;
- * an agent answers in its own session with whatever the learner sends
- * (a quoted passage rides along as an attachment).
+ * A side chat: a conversation with Dito opened next to the main one, about
+ * it, that never writes back into it. Dito reads the whole parent
+ * conversation; a quoted passage rides along as an attachment.
  */
-
-import type { SessionPreferences } from "@/lib/session-api";
-
-export type SideChatResponder =
-  | { kind: "dito" }
-  | { kind: "subagent"; id: string; name: string };
-
-export const DITO: SideChatResponder = { kind: "dito" };
 
 export interface SideChatContext {
   /** The conversation it is about; null when opened beside a draft, where
@@ -28,30 +16,12 @@ export interface SideChatContext {
   sourceMessageId?: number | string | null;
   /** Shown on the side chat's context card; never sent. */
   parentTitle?: string;
-  responder: SideChatResponder;
-}
-
-export function sameResponder(
-  a: SideChatResponder,
-  b: SideChatResponder,
-): boolean {
-  return (
-    a.kind === b.kind &&
-    (a.kind === "dito" || a.id === (b as { id: string }).id)
-  );
-}
-
-/** The ``answer_by`` value an agent answers through. */
-function answerBy(responder: SideChatResponder): string | null {
-  if (responder.kind === "subagent") return `subagent:${responder.id}`;
-  return null;
 }
 
 /** The turn fields that make a send a side-chat turn for ``context``. */
 export function sideChatTurnConfig(
   context: SideChatContext,
 ): Record<string, unknown> {
-  const { responder } = context;
   return {
     ...(context.parentSessionId
       ? {
@@ -66,19 +36,7 @@ export function sideChatTurnConfig(
           },
         }
       : {}),
-    answer_by: answerBy(responder) ?? "",
   };
-}
-
-/** Who answered a side chat before, read back from its stored preferences.
- *  Names fill in from the live rosters; the id is enough to keep answering. */
-export function responderFromPreferences(
-  preferences: SessionPreferences | undefined,
-): SideChatResponder {
-  const [kind, ...rest] = String(preferences?.answer_by ?? "").split(":");
-  const id = rest.join(":").trim();
-  if (id && kind === "subagent") return { kind: "subagent", id, name: id };
-  return DITO;
 }
 
 /** A fresh side chat each time one is started; its thread is found again by

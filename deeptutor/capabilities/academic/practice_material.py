@@ -95,7 +95,9 @@ class FindPracticeMaterialTool(BaseTool):
             return ToolResult(content="query must describe the material wanted.", success=False)
         try:
             fields = await asyncio.to_thread(
-                issue_academic_retrieval_grant, str(kwargs.get("_turn_id") or "")
+                issue_academic_retrieval_grant,
+                str(kwargs.get("_turn_id") or ""),
+                str(kwargs.get("_session_id") or ""),
             )
             request = RetrievalSearchV6Request(
                 schema_version="dt.retrieval_search.v6",

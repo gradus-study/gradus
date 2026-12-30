@@ -65,6 +65,18 @@ LIMIT_NOTE = "Student's own materials not searched: 2 libraries over the limit o
 SESSION, TURN = "session-1", "turn-1"
 
 
+@pytest.fixture
+def real_search_deadline():
+    """Keep the own-library search under its real limit, for tests of what a timeout does."""
+
+
+@pytest.fixture(autouse=True)
+def generous_search_deadline(request, monkeypatch):
+    """Other tests must not fail because a busy machine let the real limit pass."""
+    if "real_search_deadline" not in request.fixturenames:
+        monkeypatch.setattr(own_libraries, "WAIT_SECONDS", HANG_GUARD_S)
+
+
 class Writer:
     """Stands in for the model that writes the queries: the question, and ``extra``."""
 
@@ -175,7 +187,9 @@ class World:
             names = TurnGrantIssuer._expanded_kb_names([])
         if begun is None:
             self.converse(user)
-        return RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(user, "", names, TURN, 300)
+        return RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(
+            user, "", names, TURN, 300, session_id=SESSION
+        )
 
     def ask(self, user: str = "bob", query: str = QUESTION, **overrides) -> dict:
         request = RetrievalSearchV6Request.model_validate(
@@ -712,7 +726,7 @@ def test_libraries_without_a_searchable_file_take_no_place(world):
     assert "Student's own materials not searched yet: 1 files." in response["notes"]
 
 
-def test_a_library_that_is_not_selected_for_the_workspace_is_left_out(world):
+def test_default_scope_searches_all_account_libraries_despite_old_workspace_selection(world):
     world.own("bob", "a-notes", {"lecture.md": LECTURE})
     world.own("bob", "z-notes", {"other.md": LECTURE + " Again."})
     with account_context("bob"):
@@ -720,10 +734,12 @@ def test_a_library_that_is_not_selected_for_the_workspace_is_left_out(world):
         general = workspaces.general_binding().workspace_id
         workspaces.update_workspace(general, resources={"knowledge_bases": ["account:kb:a-notes"]})
     response = world.ask()
-    assert found(response) == [("own_material", "lecture.md")]
-    # The student took it out themselves, so there is nothing to report.
+    assert sorted(found(response)) == [
+        ("own_material", "lecture.md"),
+        ("own_material", "other.md"),
+    ]
     assert response["notes"] == ["Textbook routing completed without a selected knowledge base."]
-    assert not any("Again" in text for texts in world.reranker.requests for text in texts)
+    assert any("Again" in text for texts in world.reranker.requests for text in texts)
 
 
 # Another language ------------------------------------------------------------------------------

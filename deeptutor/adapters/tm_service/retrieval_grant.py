@@ -21,6 +21,7 @@ _TOKEN_SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 @dataclass(frozen=True, slots=True)
 class RetrievalGrant:
     user_id: str
+    session_id: str
     workspace: str
     kb_names: tuple[str, ...]
     turn_id: str
@@ -50,9 +51,12 @@ class RetrievalGrantSigner:
         kb_names: Sequence[str],
         turn_id: str,
         lifetime_seconds: float,
+        *,
+        session_id: str,
     ) -> str:
         payload = {
-            "v": 1,
+            "v": 2,
+            "session_id": session_id,
             "user_id": user_id,
             "workspace": workspace,
             "kb_names": list(kb_names),
@@ -131,27 +135,28 @@ class RetrievalGrantVerifier:
         turn_id: str,
         kb_names: Sequence[str],
     ) -> None:
-        if (
-            user_id != grant.user_id
-            or workspace != grant.workspace
-            or turn_id != grant.turn_id
-        ):
+        if user_id != grant.user_id or workspace != grant.workspace or turn_id != grant.turn_id:
             raise GrantError("grant_invalid", "retrieval grant does not match this request")
         if not set(kb_names).issubset(grant.kb_names):
-            raise GrantError("kb_forbidden", "retrieval grant does not cover the requested knowledge base")
+            raise GrantError(
+                "kb_forbidden", "retrieval grant does not cover the requested knowledge base"
+            )
 
     def _parse_payload(self, payload: object) -> RetrievalGrant:
         if not isinstance(payload, dict) or type(payload.get("v")) is not int:
             raise ValueError
-        if payload["v"] != 1:
+        if payload["v"] != 2:
             raise ValueError
 
         user_id = payload.get("user_id")
+        session_id = payload.get("session_id")
         workspace = payload.get("workspace")
         kb_names = payload.get("kb_names")
         turn_id = payload.get("turn_id")
         exp = payload.get("exp")
         if not isinstance(user_id, str) or not isinstance(workspace, str):
+            raise ValueError
+        if not isinstance(session_id, str) or not session_id:
             raise ValueError
         if not isinstance(turn_id, str) or type(exp) is not int:
             raise ValueError
@@ -159,6 +164,7 @@ class RetrievalGrantVerifier:
             raise ValueError
         return RetrievalGrant(
             user_id=user_id,
+            session_id=session_id,
             workspace=workspace,
             kb_names=tuple(kb_names),
             turn_id=turn_id,

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import nullcontext
 from pathlib import Path
 import re
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -24,7 +23,6 @@ from deeptutor.services.office_preview import (
     OfficePreviewUnavailable,
     render_office_pdf,
 )
-from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.models import WorkspaceError
 
 router = APIRouter()
@@ -39,66 +37,45 @@ def _source_path(source: str, request: Request) -> tuple[Path, str, Path]:
         raise HTTPException(status_code=400, detail="Preview source must be a local file URL")
     query = parse_qs(parsed.query, keep_blank_values=True)
     if any(
-        name not in {"dt_workspace", "workspace", "resource_library"} or len(values) != 1
+        name not in {"resource_library"} or len(values) != 1
         for name, values in query.items()
     ):
         raise HTTPException(status_code=400, detail="Invalid preview source query")
-    pinned_scope = query.get("dt_workspace", [None])[0]
-    legacy_scope = query.get("workspace", [None])[0]
-    if pinned_scope is not None and legacy_scope is not None and pinned_scope != legacy_scope:
-        raise HTTPException(status_code=400, detail="Conflicting workspace scopes")
-    inner_scope = pinned_scope if pinned_scope is not None else legacy_scope
-    outer_scopes = request.query_params.getlist("dt_workspace")
-    if len(outer_scopes) > 1:
-        raise HTTPException(status_code=400, detail="Conflicting workspace scopes")
-    outer_scope = outer_scopes[0] if outer_scopes else request.headers.get("x-deeptutor-workspace")
-    if inner_scope is not None and outer_scope is not None and inner_scope != outer_scope:
-        raise HTTPException(status_code=400, detail="Conflicting workspace scopes")
+    if (
+        request.headers.get("x-deeptutor-workspace") is not None
+        or request.query_params.get("dt_workspace") is not None
+        or request.query_params.get("workspace") is not None
+    ):
+        raise HTTPException(status_code=400, detail="Workspace selection is no longer supported")
     library = query.get("resource_library", ["false"])[0]
     if library not in {"true", "false"}:
         raise HTTPException(status_code=400, detail="Invalid preview source query")
     if library == "true" and not parsed.path.startswith("/api/knowledge-bases/"):
         raise HTTPException(status_code=400, detail="Invalid preview source query")
 
-    # The authentication dependency selects the outer request scope. Historic
-    # file URLs may carry only an inner scope, so restore that scope here after
-    # auth; workspace_context validates that it belongs to the caller.
-    if library == "true":
-        # The canonical knowledge-base route selects the account library,
-        # independent of the currently selected content workspace.
-        context = workspace_context("")
-    elif inner_scope is not None and outer_scope is None:
-        context = workspace_context(inner_scope)
-    else:
-        context = nullcontext()
     canonical_path = unquote(parsed.path)
     try:
-        with context:
-            target, filename = _resolve_authorized_file(canonical_path, query)
-            return target, filename, _cache_dir()
+        target, filename = _resolve_authorized_file(canonical_path, query)
+        return target, filename, _cache_dir()
     except WorkspaceError as exc:
         raise HTTPException(status_code=404, detail="Preview source not found") from exc
 
 
 def _resolve_authorized_file(path: str, query: dict[str, list[str]]) -> tuple[Path, str]:
     if match := re.fullmatch(r"/files/attachments/([^/]+)/([^/]+)/([^/]+)", path):
-        from deeptutor.services.session.attachments import attachments_open
-        from deeptutor.services.storage import LocalDiskAttachmentStore, get_attachment_store
+        from deeptutor.services.rag import resolve_attachment_original
+        from deeptutor.services.session.ports import session_is_open
 
-        store = get_attachment_store()
-        if not isinstance(store, LocalDiskAttachmentStore):
-            raise HTTPException(status_code=501, detail="Attachment backend not servable")
-        if not attachments_open(match.group(1)):
+        if not session_is_open(match[1]):
             raise HTTPException(status_code=404, detail="Preview source not found")
-        target = store.resolve_path(
-            session_id=match.group(1), attachment_id=match.group(2), filename=match.group(3)
-        )
+
+        target = resolve_attachment_original(*match.groups())
         if target is None:
             raise HTTPException(status_code=404, detail="Preview source not found")
         return target, match.group(3)
 
     if match := re.fullmatch(r"/files/uploads/([^/]+)/content", path):
-        from deeptutor.services.session.unsent_uploads import UnsentUploads
+        from deeptutor.services.rag.unsent_uploads import UnsentUploads
 
         found = UnsentUploads.of_account().get(match.group(1))
         if found is None:

@@ -74,7 +74,7 @@ const ADMIN_ONLY = new Set([
 ]);
 
 export function isAdminOnlySettingsKey(key: string): boolean {
-  return ADMIN_ONLY.has(key) || key.startsWith("agent-");
+  return ADMIN_ONLY.has(key);
 }
 
 /**

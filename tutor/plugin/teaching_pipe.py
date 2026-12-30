@@ -626,7 +626,7 @@ class Pipe:
             yield self.pipeline_error_reply(e)
         finally:
             # A handed-over turn is not done here: academic affairs goes on with it, and its stream may
-            # carry no `output` stage (tm.stream_event.v8).
+            # carry no `output` stage (tm.stream_event.v9).
             if state.get("err") or not state.get("handoff"):
                 await self._emit(__event_emitter__, f"完成（{time.time()-t0:.1f}s）", done=True, stage="output")
                 if self.valves.status_feedback and __event_emitter__:

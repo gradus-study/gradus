@@ -36,6 +36,12 @@ from tests.adapters.test_tm_own_materials import (
     outcome,
     scores,
 )
+from tests.adapters.test_tm_own_materials import (  # noqa: F401
+    generous_search_deadline as generous_search_deadline,
+)
+from tests.adapters.test_tm_own_materials import (  # noqa: F401
+    real_search_deadline as real_search_deadline,
+)
 from tests.adapters.test_tm_own_materials import world as world  # noqa: F401
 from tests.adapters.test_tm_retrieval_endpoint import NOW, SECRET
 from tests.adapters.test_tm_search_material_kind import Reranker
@@ -161,6 +167,42 @@ def test_a_file_saved_earlier_is_found_when_nothing_was_sent(chat):
     assert (outcome(response), found(response)) == (("results", "retrieved"), [SAVED])
     assert response["sources"][0]["library_ref"] == "account:kb:notes"
     assert response["notes"] == []
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_excluding_a_valid_textbook_passage_does_not_read_or_search_textbooks(
+    chat, monkeypatch, sent
+):
+    from deeptutor.services.rag.library_search_client import LibrarySearchClient
+
+    given = ids(chat.ask(material_kind="reference"))
+    assert given
+    if sent:
+        send(chat, SENT)
+    else:
+        chat.own("bob", "notes", {"lecture.md": LECTURE})
+    accesses = []
+    post = LibrarySearchClient._post
+
+    async def record(self, operation, payload):
+        if operation in {"read", "search"}:
+            accesses.append((operation, payload))
+        return await post(self, operation, payload)
+
+    monkeypatch.setattr(LibrarySearchClient, "_post", record)
+    response = ask(chat, exclude_chunk_ids=given)
+    assert outcome(response) == ("results", "retrieved")
+    assert {row["source_identity"] for row in response["sources"]} == {
+        "from_student" if sent else "own_material"
+    }
+    assert not set(given) & set(ids(response))
+    assert accesses
+    assert [
+        operation
+        for operation, payload in accesses
+        if payload.get("library_id") == chat.textbook_library.label
+        or chat.textbook_library.label in payload.get("library_ids", [])
+    ] == []
 
 
 def test_a_chinese_question_finds_a_saved_english_lecture(chat):
@@ -338,7 +380,7 @@ def test_nothing_more_is_said_only_after_every_page_was_ranked(chat, monkeypatch
 
 
 @pytest.mark.parametrize("kind", ["from_student", "reference"])
-def test_scores_that_arrived_in_time_are_kept(chat, monkeypatch, kind):
+def test_scores_that_arrived_in_time_are_kept(chat, monkeypatch, kind, real_search_deadline):
     """A slow batch hangs at the model boundary. Completed scores are kept and failure is noted."""
     chat.own("bob", "notes", handout(80, target=10))
     chat.reranker.scores = reads_both_languages
@@ -363,7 +405,9 @@ def test_scores_that_arrived_in_time_are_kept(chat, monkeypatch, kind):
     assert any(note.startswith("部分检索不可用:") for note in response["notes"])
 
 
-def test_a_request_that_hangs_leaves_the_next_ones_their_time(chat, monkeypatch):
+def test_a_request_that_hangs_leaves_the_next_ones_their_time(
+    chat, monkeypatch, real_search_deadline
+):
     chat.own("bob", "notes", handout(120, target=100))
     chat.reranker.scores = reads_both_languages
     score = chat.reranker.models.score
@@ -485,7 +529,7 @@ def test_given_passages_that_cannot_be_read_are_reported(chat, tmp_path, broken)
         chat.own("bob", "more", {"third.md": f"{LECTURE} Third."})
     if broken == "sent files":
         send(chat, SENT)
-    places = {"book.md"} if broken == "textbook" else {"lecture.md", "attachment:a1"}
+    places = {"book.md"} if broken == "textbook" else {"lecture.md", "a1"}
     initial = chat.ask(material_kind="reference") if broken == "textbook" else ask(chat)
     given = [row["chunk_id"] for row in initial["sources"] if row.get("file_name") in places]
     assert len(given) == 1
@@ -546,7 +590,9 @@ def test_what_cannot_be_reached_this_turn_does_not_keep_it_open(chat):
     assert LIMIT_NOTE in response["notes"]
 
 
-def test_slow_own_libraries_end_with_the_time_of_the_search(chat, monkeypatch):
+def test_slow_own_libraries_end_with_the_time_of_the_search(
+    chat, monkeypatch, real_search_deadline
+):
     from deeptutor.services.rag.library_search_client import LibrarySearchClient
 
     chat.own("bob", "notes", {"lecture.md": LECTURE})
@@ -563,7 +609,7 @@ def test_slow_own_libraries_end_with_the_time_of_the_search(chat, monkeypatch):
 
 @pytest.mark.parametrize("kind", ["from_student", "reference"])
 @pytest.mark.parametrize("slow", ["ranking", "queries"])
-def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow):
+def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow, real_search_deadline):
     """``reference`` without its textbook takes the same way."""
     chat.own("bob", "notes", {"lecture.md": LECTURE})
 
@@ -597,7 +643,9 @@ def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow):
         assert any(note.startswith("部分检索不可用:") for note in response["notes"])
 
 
-def test_a_slow_search_of_the_sent_files_leaves_time_for_the_saved_ones(chat, monkeypatch):
+def test_a_slow_search_of_the_sent_files_leaves_time_for_the_saved_ones(
+    chat, monkeypatch, real_search_deadline
+):
     chat.own("bob", "notes", {"lecture.md": LECTURE})
     send(chat, SENT)
     release = threading.Event()

@@ -28,10 +28,12 @@ from deeptutor.services.session.deletion_outbox import deleted_event
 from deeptutor.services.session.events import SessionDeleted, SessionEvent
 from deeptutor.services.session.ports import transfer_sessions
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.workspace.context import workspace_context
+from deeptutor.services.workspace.context import current_workspace_id, workspace_context
 from tests._support.conversation_files import Conversation, pdf_of
 from tests._support.lessons import Course, Pages
 from tests.services.workspace.test_data_scope import account as account
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 DAY = 86400
 
@@ -82,7 +84,10 @@ async def conversation(session_id: str, store: SQLiteSessionStore | None = None)
     """A conversation with a file, and with a scratch path that only it can see."""
     await (store or get_session_store()).create_session(session_id=session_id)
     await get_attachment_store().put(
-        session_id=session_id, attachment_id="doc", filename="notes.txt", data=b"notes"
+        session_id=session_id,
+        attachment_id=f"doc-{session_id}-{current_workspace_id() or 'general'}",
+        filename="notes.txt",
+        data=b"notes",
     )
     LearningStore().bind_session(f"scratch-{session_id}", session_id, owns_path=True)
 
@@ -91,7 +96,12 @@ def remains(session_id: str) -> tuple[bool, bool]:
     """Whether the learning records and the file of the conversation are still there."""
     return (
         LearningStore().exists(f"scratch-{session_id}"),
-        resolve_attachment_original(session_id, "doc", "notes.txt") is not None,
+        resolve_attachment_original(
+            session_id,
+            f"doc-{session_id}-{current_workspace_id() or 'general'}",
+            "notes.txt",
+        )
+        is not None,
     )
 
 
@@ -122,9 +132,7 @@ def test_store_access_only_binds_consumers(account, monkeypatch):
 
     monkeypatch.setattr(SessionDeletionLifecycle, "maintain", unexpected)
     monkeypatch.setattr("deeptutor.learning.service.session_deletion_consumer", unexpected)
-    monkeypatch.setattr(
-        "deeptutor.services.storage.attachment_store.get_attachment_store", unexpected
-    )
+    monkeypatch.setattr("deeptutor.services.rag.attachment_store.get_attachment_store", unexpected)
     store = get_session_store()
     monkeypatch.setattr(store.deletions, "reconcile", unexpected)
     assert get_session_store() is store
@@ -151,7 +159,7 @@ def test_maintenance_honours_persisted_per_consumer_reconciliation(account, monk
     initial = compose_session_deletions(SQLiteSessionStore(path))
     initial.outbox._clock = lambda: now[0]
     initial.maintain()
-    assert scans == ["academic", "attachments", "loaded-tools", "attachment-parses"]
+    assert scans == ["academic", "loaded-tools", "attachment-parses"]
     scans.clear()
     restarted = compose_session_deletions(SQLiteSessionStore(path))
     restarted.outbox._clock = lambda: now[0]
@@ -169,7 +177,7 @@ def test_maintenance_honours_persisted_per_consumer_reconciliation(account, monk
     scans.clear()
     now[0] += DAY + 1
     restarted.maintain()
-    assert scans == ["academic", "attachments", "loaded-tools", "attachment-parses"]
+    assert scans == ["academic", "loaded-tools", "attachment-parses"]
 
 
 @pytest.mark.asyncio
@@ -180,6 +188,7 @@ async def test_reenable_reconciliation_waits_for_maintenance(account, modules):
     assert await store.delete_session("deleted-while-disabled")
     assert remains("deleted-while-disabled") == (True, False)
     modules("enable", "mastery")
+    modules("enable", "knowledge")
     await conversation("next")
     assert await store.delete_session("next")
     # Delivery cannot run a full scan on a write either.
@@ -203,10 +212,11 @@ async def test_periodic_maintenance_reconciles_references_after_retention(accoun
     for module in ("mastery", "co-writer", "knowledge"):
         modules("disable", module)
     assert await store.delete_session("s")
-    assert remains("s") == (True, False)
+    assert remains("s") == (True, True)
     assert store.deletions.prune(before="9999") == 1
     assert recorded_deletions(store) == ()
     modules("enable", "mastery")
+    modules("enable", "knowledge")
     assert file.record("long") is not None
     store.deletion_lifecycle.maintain()
     assert remains("s") == (False, False)
@@ -218,7 +228,12 @@ async def test_periodic_maintenance_reconciles_references_after_retention(accoun
 async def test_maintenance_removes_files_without_a_conversation(account):
     files = get_attachment_store()
     for owner in ("lost", "question-notebook-1"):
-        await files.put(session_id=owner, attachment_id="doc", filename="notes.txt", data=b"notes")
+        await files.put(
+            session_id=owner,
+            attachment_id=f"doc-{owner}-{current_workspace_id() or 'general'}",
+            filename="notes.txt",
+            data=b"notes",
+        )
     await conversation("live")
     get_session_store().deletion_lifecycle.maintain()
     assert remains("lost") == (False, False)
@@ -228,25 +243,28 @@ async def test_maintenance_removes_files_without_a_conversation(account):
 
 
 @pytest.mark.asyncio
-async def test_background_delivery_uses_captured_workspace_and_account(account, monkeypatch):
-    workspaces = [account.create_workspace(name)["workspace_id"] for name in ("one", "two")]
+async def test_background_delivery_uses_captured_default_scope_and_account(
+    account, monkeypatch, make_user
+):
+    make_user("other")
+    owners = ["scope-test", "other"]
     request_state = ContextVar("unrelated_request_state", default="worker-default")
     token = request_state.set("expired-request")
     removals = Removals(monkeypatch, request_state.get)
-    for workspace_id in workspaces:
-        with workspace_context(workspace_id):
+    for owner in owners:
+        with account_context(owner), workspace_context():
             await conversation("same")
-    with workspace_context(workspaces[0]):
+    with account_context(owners[0]), workspace_context():
         store = get_session_store()
     request_state.reset(token)
     # The worker knows nothing of the request, on Python versions whose threads inherit it too.
     with ThreadPoolExecutor(max_workers=1) as executor:
         deletion = executor.submit(Context().run, store._delete_session_sync, "same")
         assert deletion.result(timeout=10)
-    assert removals.notes == ["worker-default"]
-    with workspace_context(workspaces[0]):
+    assert removals.notes == []
+    with account_context(owners[0]), workspace_context():
         assert remains("same") == (False, False)
-    with workspace_context(workspaces[1]):
+    with account_context(owners[1]), workspace_context():
         assert remains("same") == (True, True)
         assert await get_session_store().get_session("same") is not None
 
@@ -274,26 +292,19 @@ def delivered(store: SQLiteSessionStore) -> dict[str, int]:
 @pytest.mark.asyncio
 async def test_startup_maintenance_delivers_pending_deletions(account, monkeypatch, make_user):
     from deeptutor.app.container import ApplicationContainer
-    from deeptutor.services.workspace import get_content_workspace_service
 
     make_user("second")
     assert {"scope-test", "second"} <= {user.id for user in registered_users()}
     crashed = []
     for user_id in ("scope-test", "second"):
-        with account_context(user_id):
-            other = get_content_workspace_service().create_workspace("other")["workspace_id"]
-            for workspace_id in ("", other):
-                with workspace_context(workspace_id):
-                    # Two administrators share their files, so the names must differ.
-                    session_id = f"{user_id}-s"
-                    crashed.append(
-                        (user_id, workspace_id, session_id, await crash_after_deletion(session_id))
-                    )
+        with account_context(user_id), workspace_context():
+            session_id = f"{user_id}-s"
+            crashed.append((user_id, "", session_id, await crash_after_deletion(session_id)))
     removals = Removals(monkeypatch, threading.get_ident)
 
     await ApplicationContainer.build().recover_once(deletions_only=True)
 
-    assert len(removals.notes) == 4
+    assert len(removals.notes) == 0
     # The server answers other requests meanwhile.
     assert threading.get_ident() not in removals.notes
     for user_id, workspace_id, session_id, store in crashed:
@@ -301,7 +312,6 @@ async def test_startup_maintenance_delivers_pending_deletions(account, monkeypat
             assert remains(session_id) == (False, False)
         assert delivered(store) == {
             "academic": 1,
-            "attachments": 1,
             "attachment-parses": 1,
             "loaded-tools": 1,
         }
@@ -387,7 +397,6 @@ async def test_course_binding_rollback_uses_the_deletion_event(account, failure_
     assert await store.list_sessions() == []
     assert delivered(store) == {
         "academic": 1,
-        "attachments": 1,
         "attachment-parses": 1,
         "loaded-tools": 1,
     }

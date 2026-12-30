@@ -794,7 +794,8 @@ def test_owner_candidate_catalogs_read_each_callers_store(owner_files):
                         "profiles": [
                             {
                                 "id": "personal",
-                                "binding": "codebuddy",
+                                "binding": "custom",
+                                "owner_bound": True,
                                 "models": [{"id": "m", "model": "llm"}],
                             }
                         ],
@@ -944,6 +945,7 @@ def test_installed_admin_scope_requires_policy(owner_files, client, server):
 
 
 def test_owned_workspace_revalidated_and_ids_scoped(owner_files, client, server):
+    from deeptutor.services.workspace import WorkspaceError
     from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 
     root = owner_files / "users" / "d"
@@ -978,24 +980,25 @@ def test_owned_workspace_revalidated_and_ids_scoped(owner_files, client, server)
     selected = native_backend(client)
     candidates = listing_candidates(Principal("d", ""), ResourceType.knowledge_base)
     assert ("account:kb:own", "account:d:kb:own", True) in candidates
-    assert ("workspace:course:kb:own", "account:d:workspace:course:kb:own", True) in candidates
-    with workspace_context(WorkspaceScope("course", root.resolve(), content.resolve())):
+    assert ("workspace:course:kb:own", "account:d:workspace:course:kb:own", True) not in candidates
+    with workspace_context(WorkspaceScope("", root.resolve(), root / "user" / "workspace")):
         value = selected.resolve(
             Principal("d", ""), Action.read, Resource(ResourceType.knowledge_base, "own")
         )
-        assert value.id == "account:d:workspace:course:kb:own"
+        assert value.id == "account:d:kb:own"
         assert [operation for operation, _ in server.calls] == ["get-user"]
-        # Context inheritance cannot transfer this storage scope to another account.
-        assert not selected.check(
-            Principal("a", ""),
+        assert selected.check(
+            Principal("d", ""),
             Action.read,
-            Resource(ResourceType.knowledge_base, "own"),
+            Resource(ResourceType.knowledge_base, "account:d:kb:own"),
         ).allowed
     with sqlite3.connect(runtime / "workspaces.sqlite3") as conn:
         conn.execute("DELETE FROM workspaces")
-    with workspace_context(WorkspaceScope("course", root.resolve(), content.resolve())):
-        assert not selected.check(
-            Principal("d", ""),
-            Action.read,
-            Resource(ResourceType.knowledge_base, "own"),
-        ).allowed
+    with pytest.raises(WorkspaceError, match="no longer supported"):
+        with workspace_context(WorkspaceScope("course", root.resolve(), content.resolve())):
+            pytest.fail("A removed catalog entry must not become a request scope")
+    assert not selected.check(
+        Principal("d", ""),
+        Action.read,
+        Resource(ResourceType.knowledge_base, "workspace:course:kb:own"),
+    ).allowed

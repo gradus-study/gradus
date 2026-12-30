@@ -155,12 +155,84 @@ class TeachingRepository:
         return bool(cursor.rowcount)
 
     def project_points(self, progress: Any, *, user_id: str, workspace_id: str) -> None:
+        if progress.off_course:
+            return
         if not user_id or workspace_id is None:
             raise ValueError("Point projection requires an explicit user_id and workspace_id")
         progress._point_records = self.point_records(progress.book_id, user_id, workspace_id)
         from deeptutor.learning.turn_focus import TurnFocusProjection
 
         TurnFocusProjection.project_cursor(progress)
+
+    def enqueue_off_course(
+        self,
+        *,
+        user_id: str,
+        workspace_id: str,
+        session_id: str,
+        turn_id: str,
+        course_id: str,
+        source_path_id: str,
+        path_id: str,
+        now: float,
+    ) -> None:
+        """Persist recognition work in the accepted focus event's transaction."""
+        self._connection.execute(
+            "INSERT OR IGNORE INTO mastery_off_course_queue "
+            "(user_id,workspace_id,session_id,turn_id,course_id,source_path_id,path_id,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (user_id, workspace_id, session_id, turn_id, course_id, source_path_id, path_id, now),
+        )
+
+    def pending_off_course(
+        self, path_id: str, *, user_id: str, workspace_id: str
+    ) -> list[dict[str, Any]]:
+        return [
+            dict(row)
+            for row in self._connection.execute(
+                "SELECT * FROM mastery_off_course_queue WHERE user_id=? AND workspace_id=? "
+                "AND path_id=? AND status='pending' ORDER BY created_at,turn_id",
+                (user_id, workspace_id, path_id),
+            )
+        ]
+
+    def skip_off_course(
+        self, *, user_id: str, workspace_id: str, session_id: str, turn_id: str
+    ) -> None:
+        self._connection.execute(
+            "UPDATE mastery_off_course_queue SET status='skipped' WHERE user_id=? "
+            "AND workspace_id=? AND session_id=? AND turn_id=? AND status='pending'",
+            (user_id, workspace_id, session_id, turn_id),
+        )
+
+    def off_course_task(
+        self, *, user_id: str, workspace_id: str, session_id: str, turn_id: str
+    ) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM mastery_off_course_queue WHERE user_id=? AND workspace_id=? "
+            "AND session_id=? AND turn_id=? AND status='pending'",
+            (user_id, workspace_id, session_id, turn_id),
+        ).fetchone()
+
+    def finish_off_course(
+        self, *, user_id: str, workspace_id: str, session_id: str, turn_id: str, kp_id: str
+    ) -> None:
+        self._connection.execute(
+            "UPDATE mastery_off_course_queue SET status='done',kp_id=? WHERE user_id=? "
+            "AND workspace_id=? AND session_id=? AND turn_id=? AND status='pending'",
+            (kp_id, user_id, workspace_id, session_id, turn_id),
+        )
+
+    def off_course_candidates(self, *, user_id: str, workspace_id: str, path_id: str) -> list[dict]:
+        return [
+            dict(row)
+            for row in self._connection.execute(
+                "SELECT kp_id,MAX(occurred_at) AS updated_at FROM point_learning_records "
+                "WHERE user_id=? AND workspace_id=? AND path_id=? GROUP BY kp_id "
+                "ORDER BY updated_at DESC",
+                (user_id, workspace_id, path_id),
+            )
+        ]
 
     def point_turn_context(self, session_id: str, turn_id: str) -> sqlite3.Row | None:
         return self._connection.execute(
@@ -358,6 +430,12 @@ class TeachingRepository:
                     (*identity, kind, ref, now, change_event_id),
                 )
         affected = [r for r in rows if r["turn_id"] in turns or r["message_id"] in messages]
+        for turn_id in turns:
+            self._connection.execute(
+                "DELETE FROM mastery_off_course_queue WHERE user_id=? AND workspace_id=? "
+                "AND session_id=? AND turn_id=?",
+                (*identity, turn_id),
+            )
         for r in affected:
             self._connection.execute("DELETE FROM point_learning_records WHERE id=?", (r["id"],))
         affected_navigation = [r for r in navigation_rows if r["turn_id"] in turns]
@@ -892,18 +970,6 @@ class TeachingRepository:
             parameters,
         )
 
-    def teaching_skipped_exercise_ids_select_attempt_meta(
-        self, parameters: Any = ()
-    ) -> sqlite3.Cursor:
-        return self._connection.execute(
-            """
-            SELECT DISTINCT exercise_id FROM tm_attempt_meta
-            WHERE path_id = ? AND exercise_id IS NOT NULL AND exercise_id != ''
-              AND attempt_index IS NULL
-            """,
-            parameters,
-        )
-
     def teaching_hinted_select_events_effective(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
             """
@@ -968,18 +1034,6 @@ class TeachingRepository:
         self, parameters: Any = ()
     ) -> sqlite3.Cursor:
         return self._connection.execute("DELETE FROM tm_misconceptions WHERE id = ?", parameters)
-
-    def teaching_exercise_history_select_attempt_meta(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            """
-                SELECT exercise_id,
-                       MAX(CASE WHEN attempt_index IS NOT NULL THEN created_at END) AS last_attempt
-                FROM tm_attempt_meta
-                WHERE path_id = ? AND exercise_id IS NOT NULL AND exercise_id != ''
-                GROUP BY exercise_id
-                """,
-            parameters,
-        )
 
     def teaching_rekey_misconceptions_select_misconceptions_2(
         self, parameters: Any = ()
@@ -1364,47 +1418,6 @@ class TeachingRepository:
             (str(row[1]), str(row[2]))
             for row in self._exposure_rows("chapter_answers_seen", user_id)
             if row[1] and row[2]
-        }
-
-    def skipped_exercise_ids(self, *, path_id: str) -> set[str]:
-        """Exercise ids of cards this learner skipped on one path (``attempt_index IS NULL`` rows).
-
-        ``seen_exercise_ids`` unions these rows with graded attempts and answer exposures; this view keeps a
-        skip distinguishable from an attempt, because a skip is never a chapter-fallback candidate.
-        """
-        if not path_id:
-            return set()
-        rows = self.teaching_skipped_exercise_ids_select_attempt_meta((path_id,)).fetchall()
-        return {str(row[0]) for row in rows if row[0]}
-
-    def exercise_history(self, *, user_id: str = "", path_id: str = "") -> dict[str, Any]:
-        """What one learner already met, split for the book-exercise picker.
-
-        Answer exposures are per user and span every path (an answer shown is never unseen). Attempts and skips
-        are per ``path_id``: an attempt counts however it was later voided (an invalid question or a wrong key
-        must not be served as new), a skip row (``attempt_index IS NULL``) is not an attempt, and rows without
-        an ``exercise_id`` are ignored. ``attempted`` maps an id to its most recent attempt time.
-        """
-        answer_shown = self.answer_shown_exercise_ids(user_id=user_id)
-        chapters = self.answers_seen_chapters(user_id=user_id)
-        attempted: dict[str, float] = {}
-        skipped: set[str] = set()
-        if path_id:
-            rows = self.teaching_exercise_history_select_attempt_meta((path_id,)).fetchall()
-            for row in rows:
-                exercise_id = str(row[0] or "")
-                if not exercise_id:
-                    continue
-                last_attempt = row[1]
-                if last_attempt is None:
-                    skipped.add(exercise_id)
-                else:
-                    attempted[exercise_id] = float(last_attempt or 0.0)
-        return {
-            "answer_shown": frozenset(answer_shown),
-            "attempted": attempted,
-            "skipped": frozenset(skipped),
-            "answers_seen_chapters": frozenset(chapters),
         }
 
     def _hinted(self, session_id: str, kp_id: str) -> bool:

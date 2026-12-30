@@ -29,7 +29,7 @@ from deeptutor.services.config import resolve_llm_runtime_config
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.rag.doc_meta_page_count import DocMetaPageCount
 from deeptutor.services.rag.factory import (
-    normalize_provider_name,
+    resolve_provider_name,
 )
 from deeptutor.services.rag.provider_binding import resolve_bound_provider
 from deeptutor.services.rag.service import RAGService
@@ -271,8 +271,8 @@ class DocumentAdder:
         # Incremental adds must use the engine DeepTutor has bound to this KB. An
         # explicit rag_provider (from the API, already matched against the KB)
         # wins; otherwise use the shared binding resolver.
-        if rag_provider:
-            self.rag_provider = normalize_provider_name(rag_provider)
+        if rag_provider is not None and rag_provider.strip():
+            self.rag_provider = resolve_provider_name(rag_provider)
         else:
             self.rag_provider = self._provider_from_binding()
 

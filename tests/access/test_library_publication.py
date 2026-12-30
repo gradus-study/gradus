@@ -152,7 +152,7 @@ def test_failed_delete_revocation_leaves_a_retry_hint(publication):
 
 def test_connected_library_toggle_never_publishes(publication):
     manager, service, server = publication
-    connected = {"type": "subagent", "visible_to_students": True}
+    connected = {"type": "obsidian", "vault_path": "/unused", "visible_to_students": True}
     with library_publication(manager, "book", connected):
         service.set_kb_config("book", connected)
     assert not server.published

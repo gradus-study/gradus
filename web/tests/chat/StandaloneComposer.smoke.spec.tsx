@@ -130,9 +130,6 @@ describe("StandaloneComposer smoke", () => {
       if (request.pathname === "/api/settings/llm-options") {
         return jsonResponse({ options: [], active: null });
       }
-      if (request.pathname === "/api/subagents/settings") {
-        return jsonResponse({ consult_budget: 3, backends: {} });
-      }
       if (request.pathname === "/api/settings/chat-attachments") {
         return jsonResponse({
           effective: { max_file_bytes: 50 * 1024 * 1024 },
@@ -315,7 +312,6 @@ describe("StandaloneComposer smoke", () => {
         historyReferences: [],
         persona: null,
         llmSelection: null,
-        subagentBudget: null,
       }),
     );
     expect(lastSubmission().config).toMatchObject({

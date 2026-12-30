@@ -4,7 +4,7 @@ The pydantic models here (and ``RetrievalSearchV6Request`` /
 ``FigureRetrievalRequest`` in ``retrieval_service``) are the source of the JSON Schema files under
 ``contracts/``. ``tests/contracts`` fails when a file drifts from its model. The turn request is
 owned by the tutor service; ``TmTurnRequest`` is only the sender's typed view of it and is checked against
-``contracts/tm.turn_request.v9.json``.
+``contracts/tm.turn_request.v10.json``.
 
 A search must name its version; a figures request without one means the current version. Another
 string is ``400 unsupported_schema_version``; malformed versions are ``400 bad_request``.
@@ -22,7 +22,7 @@ from pydantic.json_schema import GenerateJsonSchema, models_json_schema
 
 SEARCH_SCHEMA_VERSION = "dt.retrieval_search.v6"
 FIGURES_SCHEMA_VERSION = "dt.retrieval_figures.v4"
-TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v9"
+TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v10"
 SESSION_SOURCE_SCHEMA_VERSION = "dt.session_source.v1"
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 ERROR_CODE_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
@@ -104,7 +104,7 @@ _UNPADDED = r"^(?:\S(?:[\s\S]*\S)?)?$"
 
 
 class TmStyleCard(BaseModel):
-    """``style_card`` of ``tm.turn_request.v9``: two required strings, empty while no role card exists."""
+    """``style_card`` of ``tm.turn_request.v10``: two required strings, empty while no role card exists."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -117,7 +117,7 @@ MAX_TURN_ATTACHMENTS = 20
 
 
 class TmChatAttachment(BaseModel):
-    """One ``attachments[]`` row: a reference only, read back through ``dt.source_text.v2``."""
+    """One ``attachments[]`` row: a reference only, read back through ``dt.source_text.v3``."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -156,11 +156,11 @@ class TmTurnMetadata(BaseModel):
 
 
 class TmTurnRequest(BaseModel):
-    """The body of ``POST /v1/turns`` as DeepTutor builds it; must satisfy ``tm.turn_request.v9``."""
+    """The body of ``POST /v1/turns`` as DeepTutor builds it; must satisfy ``tm.turn_request.v10``."""
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["tm.turn_request.v9"] = TURN_REQUEST_SCHEMA_VERSION
+    schema_version: Literal["tm.turn_request.v10"] = TURN_REQUEST_SCHEMA_VERSION
     handoff_allowed: StrictBool
     session_id: str = Field(min_length=1)
     turn_id: str = Field(min_length=1)
@@ -265,7 +265,7 @@ class RetrievalSourceItem(_Open):
     is_short: bool | None = Field(
         default=None,
         strict=True,
-        description="Whole material has at most 20 physical pages, as in dt.source_text.v2; null if unknown or web.",
+        description="Whole material has at most 20 physical pages, as in dt.source_text.v3; null if unknown or web.",
     )
     page_count: int | None = Field(
         default=None,
@@ -520,7 +520,13 @@ def build_schema_documents() -> dict[str, dict[str, Any]]:
         BOOK_BIBLIOGRAPHY_SCHEMA_VERSION,
         BookBibliography,
     )
-    from .learning_draft_contract import MASTERY_SNAPSHOT_V3, MasterySnapshotV3
+    from .learner_record_contract import LEARNER_RECORD_V1, LearnerRecordV1
+    from .learner_record_detail_contract import (
+        LEARNER_RECORD_DETAIL_V1,
+        LearnerRecordDetailRequest,
+        LearnerRecordDetailResponse,
+    )
+    from .learning_draft_contract import MASTERY_SNAPSHOT_V4, MasterySnapshotV4
     from .retrieval_search_v6_contract import (
         SEARCH_V6_SCHEMA_VERSION,
         RetrievalSearchV6Request,
@@ -532,7 +538,7 @@ def build_schema_documents() -> dict[str, dict[str, Any]]:
         RetrievalV3Request,
         RetrievalV3Response,
     )
-    from .source_text_v2_contract import (
+    from .source_text_v3_contract import (
         SOURCE_TEXT_SCHEMA_VERSION,
         SourceTextRequest,
         SourceTextResponse,
@@ -544,7 +550,7 @@ def build_schema_documents() -> dict[str, dict[str, Any]]:
             "About-me text, read-only query",
             {"request": AboutMeRequest, "response": AboutMeResponse},
         ),
-        "dt.source_text.v2.json": _schema_document(
+        "dt.source_text.v3.json": _schema_document(
             SOURCE_TEXT_SCHEMA_VERSION,
             "Source text",
             {"request": SourceTextRequest, "response": SourceTextResponse},
@@ -552,10 +558,20 @@ def build_schema_documents() -> dict[str, dict[str, Any]]:
         "deeptutor.course.v1.json": _schema_document(
             "deeptutor.course.v1", "Course identity block", {"block": CourseBlock}
         ),
-        "deeptutor.mastery_snapshot.v3.json": _schema_document(
-            MASTERY_SNAPSHOT_V3,
+        "deeptutor.mastery_snapshot.v4.json": _schema_document(
+            MASTERY_SNAPSHOT_V4,
             "Slim mastery snapshot",
-            {"snapshot": MasterySnapshotV3},
+            {"snapshot": MasterySnapshotV4},
+        ),
+        "deeptutor.learner_record.v1.json": _schema_document(
+            LEARNER_RECORD_V1,
+            "Per-turn learner record summary",
+            {"record": LearnerRecordV1},
+        ),
+        "dt.learner_record_detail.v1.json": _schema_document(
+            LEARNER_RECORD_DETAIL_V1,
+            "On-demand learner record detail",
+            {"request": LearnerRecordDetailRequest, "response": LearnerRecordDetailResponse},
         ),
         "dt.retrieval_search.v6.json": _schema_document(
             SEARCH_V6_SCHEMA_VERSION,

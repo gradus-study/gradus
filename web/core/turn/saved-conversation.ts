@@ -136,21 +136,17 @@ function hydrateRequestSnapshot(
     ...(attachments.length ? { attachments } : {}),
   };
 
-  const config: Record<string, unknown> = {
-    ...(asRecord(stored.config) ?? {}),
-    ...(typeof stored.answerBy === "string" ? { answer_by: stored.answerBy } : {}),
-  };
+  const config: Record<string, unknown> = { ...(asRecord(stored.config) ?? {}) };
   for (const key of [
     "note_document_id",
     "note_generation",
     "consult_partner_id",
     "partner_discussion_group_id",
     "partner_group_references",
+    "answer_by",
+    "subagent_consult_budget",
   ]) {
     delete config[key];
-  }
-  if (String(config.answer_by ?? "").trim().startsWith("partner:")) {
-    delete config.answer_by;
   }
   const historyReferences = asStringArray(stored.historyReferences).filter(
     (reference) => !reference.startsWith("partner:"),

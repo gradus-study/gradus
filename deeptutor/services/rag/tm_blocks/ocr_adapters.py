@@ -25,7 +25,6 @@ import math
 import os
 from pathlib import Path
 import re
-import threading
 from typing import Any
 
 from ..webp_images import WEBP_MAX_SIDE, WebpEncoder
@@ -888,29 +887,18 @@ class OcrAdapterRegistry:
     # The OvisOCR3 re-scan replaces MinerU artifacts; Paddle is newer.
     # Code default; the configured ``cache_preference`` (ocr_engines.json) overrides it.
     ENGINE_ORDER: tuple[str, ...] = ("ovisocr", "paddlevl", "mineru")
-    _warned_unknown: set[str] = set()
-    _warned_lock = threading.Lock()
 
     @classmethod
     def engine_order(cls, engine: str | None = None) -> tuple[str, ...]:
         """Engine names in preference order, ``engine`` (if known) first.
 
-        The configured ``cache_preference`` is the base; unknown names are
-        dropped (with a warning), known adapters it omits are appended so every
-        adapter stays findable, repeats are removed.
+        The configured ``cache_preference`` is the base; known adapters it omits
+        are appended so every adapter stays findable, repeats are removed.
         """
         from .engine_config import OcrEngineSettings
 
-        known = cls.classes()
         names: list[str] = []
         for name in OcrEngineSettings.load().cache_preference:
-            if name not in known:
-                with cls._warned_lock:
-                    first = name not in cls._warned_unknown
-                    cls._warned_unknown.add(name)
-                if first:
-                    logger.warning("Unknown engine %r in cache_preference ignored", name)
-                continue
             if name not in names:
                 names.append(name)
         for name in cls.ENGINE_ORDER:

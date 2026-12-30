@@ -5,7 +5,8 @@ import json
 import pytest
 
 from deeptutor.capabilities.academic.course_tools import WriteOutlineTool
-from deeptutor.capabilities.mastery.tools import MasteryBuildTool, MasteryReviseTool, parse_outline
+from deeptutor.capabilities.academic.outline_parsing import parse_outline
+from deeptutor.capabilities.mastery.tools import MasteryBuildTool, MasteryReviseTool
 from deeptutor.learning import topic_generation
 from deeptutor.learning.course_draft import CourseDraft
 from deeptutor.learning.models import LearningProgress

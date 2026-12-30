@@ -48,9 +48,15 @@ test("conversation configuration is copied into the stable server command", () =
   );
 });
 
-test("a workspace choice reaches the server, an explicit default is sent as null and a missing one is left out", () => {
-  assert.equal(buildStartTurnInput({ content: "hello", workspaceId: "ws_a" }).workspace_id, "ws_a");
-  assert.equal(buildStartTurnInput({ content: "hello", workspaceId: null }).workspace_id, null);
+test("the retired workspace choice never reaches the server", () => {
+  assert.equal(
+    Object.hasOwn(buildStartTurnInput({ content: "hello", workspaceId: "ws_a" }), "workspace_id"),
+    false,
+  );
+  assert.equal(
+    Object.hasOwn(buildStartTurnInput({ content: "hello", workspaceId: null }), "workspace_id"),
+    false,
+  );
   assert.equal(
     Object.hasOwn(buildStartTurnInput({ content: "continue", sessionId: "existing" }), "workspace_id"),
     false,

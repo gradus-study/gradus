@@ -168,13 +168,13 @@ async def test_turn_request_declares_handoff_permission_from_backend_setting(
 
     (payload,) = payloads
     assert payload["handoff_allowed"] is expected
-    assert validator(CONTRACTS / "tm.turn_request.v9.json", "request").is_valid(payload)
+    assert validator(CONTRACTS / "tm.turn_request.v10.json", "request").is_valid(payload)
     assert not _of(events, StreamEventType.ERROR)
 
 
 @pytest.mark.asyncio
 async def test_the_contract_example_is_accepted(monkeypatch):
-    lines = example("tm.stream_event.v8", "turn.handoff.json")
+    lines = example("tm.stream_event.v9", "turn.handoff.json")
     _teaching(monkeypatch, *lines)
     client = _academic(monkeypatch, "Done.")
     context = _context()

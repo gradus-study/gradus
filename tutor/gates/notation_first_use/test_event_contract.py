@@ -22,14 +22,14 @@ def _relay():
     from service.tm_service.schemas import TurnRequest
 
     turn = TurnRequest.model_validate({
-        "schema_version": "tm.turn_request.v9", "handoff_allowed": False, "attachments": [], "earlier_turns": [],
+        "schema_version": "tm.turn_request.v10", "handoff_allowed": False, "attachments": [], "earlier_turns": [],
         "style_card": {"description": "", "example": ""},
         "session_id": "s-notation",
         "turn_id": "t-notation",
         "user": {"id": "u-notation"},
         "messages": [{"role": "user", "content": "合成提问"}],
         "metadata": {
-            "deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v4"},
+            "deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v5"},
                           "course_id": "c-notation"},
         },
     })

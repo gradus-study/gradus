@@ -114,7 +114,7 @@ flowchart TB
 
 | 模块 | 负责什么 | 只有它能改的数据 | 别人从哪里用它 | 代码 |
 |---|---|---|---|---|
-| 对话记录 | 保存消息、附件原文件、每轮的事件和要点；开始、取消、回放一轮；删对话时通知别的模块 | `chat_history.db`，上传的文件 | 一轮的命令只经 `TurnApplicationService`（`deeptutor/app/service.py`）；别的模块只用 `deeptutor/services/session/ports.py` 和 `events.py`；讲解读较早的原文用 `/internal/tm/session/source` | `deeptutor/services/session/`；一轮的执行在 `deeptutor/app/`、`deeptutor/runtime/` |
+| 对话记录 | 保存消息、附件引用、每轮的事件和要点；开始、取消、回放一轮；删对话时通知别的模块 | `chat_history.db` | 一轮的命令只经 `TurnApplicationService`（`deeptutor/app/service.py`）；别的模块只用 `deeptutor/services/session/ports.py` 和 `events.py`；讲解读较早的原文用 `/internal/tm/session/source` | `deeptutor/services/session/`；一轮的执行在 `deeptutor/app/`、`deeptutor/runtime/` |
 | 账号与权限 | 你是谁、你能做什么。登录会话、“关于我”、笔记；判定转交 Casdoor | `data/system/` 下的账号资料、登录会话、审计和各人的凭据；笔记（工作区的 `co-writer/documents/`） | 业务代码只用 `deeptutor/access/` 的 `check`、`require`、`list_visible`，不看角色，不直接请求 Casdoor | `deeptutor/access/`、`deeptutor/multi_user/`，先读 [access](../deeptutor/access/README.md) |
 | 学务 | 课程、学到哪了、学习记录、掌握度；判断一轮属于哪门课；接手讲解转来的请求（学务 agent） | `mastery.sqlite3` | 后端代码用 `deeptutor/learning/service.py` 的 `LearningService`、`turn_hooks.py`；界面用 `/api/courses` 等；讲解用 `/internal/tm/learning/about_me` | `deeptutor/learning/`、`deeptutor/capabilities/academic/`、`deeptutor/capabilities/mastery/`，先读 [AGENTS.md](../deeptutor/learning/AGENTS.md) |
 | 证据 | 资料库、课本、题库；按请求找材料并注明出处；读出附件里的文字 | `knowledge_bases/`、`parse_cache/`、题库，各账号在每本书读到哪页（`system/reading/positions.sqlite3`） | 讲解用 `/internal/tm/retrieval/search`、`/internal/tm/source/text`，`/internal/tm/retrieval/figures` 接口已有，讲解还没调用；后端代码用 `deeptutor/services/rag/__init__.py` 导出的名字和 `deeptutor/evidence/catalog.py` | `deeptutor/services/rag/`、`kb_catalog/`、`parsing/`、`ocr_incremental/` 等，先读 [AGENTS.md](../deeptutor/services/rag/AGENTS.md) |
@@ -248,7 +248,8 @@ sequenceDiagram
 
 **还没做到：**
 
-- 规则里，附件放在证据的对话附件库里，原文件和读出的文字都归证据，消息只存引用；传了没发的文件放在账号的“未发送”库。现在原文件和没发的文件还在对话记录的上传目录里。见 [证据](rules/evidence.md#学生的文件)。
+- 附件归证据：账号根目录下的 `evidence/account-<账号>/attachments.sqlite` 登记库、主人、对话、工作区和资料编号，原文件在同目录的 `originals/<资料编号>/<文件名>`。未发送的原文件和 `<编号>.json` 仍按账号放在 `uploads/` 暂存，24 小时清理，不在服务建库。发送只改后端归属，保存到“我的资料”时 rename 到目标 `raw/`，编号不变；有服务段落时移动服务标签。小型 `move_intents` 表只恢复中断的跨服务移动，启动和访问登记前重放；删除失败交对话通知重试。见 [证据](rules/evidence.md#学生的文件)。
+- 长附件解析完成后，经加书接口把段落写入登记的对话附件库标签，关闭向量。后端的解析记录只存段落数量，关键词召回和精排在服务里完成；异语言候选也从服务读。对话满 30 天未活动时，按资料编号删除服务段落并清理后端解析文字，保留标签与原文件；再次解析时写回同一标签。
 
 ### 备份和升级
 
@@ -354,7 +355,7 @@ sequenceDiagram
 |---|---|---|
 | 模块 | 本页按职责分的一块代码，规则里写作“一块” | 学务里不用“模块”指课程的一部分 |
 | 资料 | 学生的文件和课本的总称 | 下面两行按它存在哪来分，不看它从哪里来 |
-| 附件 | 随一句话发出的资料，只在这个对话里用。放在证据的对话附件库里，消息只存引用；原文件现在还归对话记录，**还没做到** | **书**：存进书架的资料。超过 150 页的 PDF 或超过 80 MB 的文件，发出时会自动从对话附件库移进“我的资料”，所以算书，删对话时不跟着删 |
+| 附件 | 随一句话发出的资料，只在这个对话里用。原文件归证据的对话附件库，消息只存引用 | **书**：存进书架的资料。超过 150 页的 PDF 或超过 80 MB 的文件，发出时会自动从对话附件库移进“我的资料”，所以算书，删对话时不跟着删 |
 | 我的资料、共享库 | 都是资料库。前者归学生本人；后者给别人开了读权限，课本放在这里 | **课本**：用途是教材、手册的书 |
 | 出处 | 回答里标的来源：哪本书的哪一页，或哪个网页。学生能点开看原文 | **摘引**：学生从对话或书里选中、引用到问题里的一段，是学生给的内容。**引用编号**：正文里的 `[n]`，由讲解编号，说明对应哪个出处 |
 | 课程 | 学生课程列表里的一门，有大纲，归学务。不删除，只归档 | **科目**：笔记的分类，笔记功能还没做。**学科**：课本的属性，归证据，用来找材料 |
