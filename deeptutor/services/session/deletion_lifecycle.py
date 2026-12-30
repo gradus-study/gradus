@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 """Composition and maintenance of scoped session-deletion consumers.
 
 Entry-specific routing preserves purge-only task links. SQLite keeps permanent
