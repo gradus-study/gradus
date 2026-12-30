@@ -1,5 +1,8 @@
 # Modified by the Gradus project, 2026.
 
+from pydantic import ValidationError
+import pytest
+
 from deeptutor.learning.models import (
     DiagnosticResult,
     ErrorRecord,
@@ -109,11 +112,11 @@ class TestKnowledgePoint:
         assert kp.id == "kp1"
         assert kp.type == KnowledgeType.CONCEPT
 
-    def test_extra_ignored(self):
-        kp = KnowledgePoint(
-            id="kp1", name="x", type=KnowledgeType.MEMORY, module_id="m1", unknown=99
-        )
-        assert not hasattr(kp, "unknown") or kp.model_extra == {}
+    def test_unknown_field_is_rejected(self):
+        with pytest.raises(ValidationError, match="unknown"):
+            KnowledgePoint(
+                id="kp1", name="x", type=KnowledgeType.MEMORY, module_id="m1", unknown=99
+            )
 
 
 class TestLearningModule:
@@ -137,9 +140,7 @@ class TestDiagnosticResult:
         assert dr.correct_count == 0
 
     def test_no_legacy_phase2_field(self):
-        # phase2_results was removed with the multi-phase diagnostic; extra keys
-        # are ignored rather than retained.
-        dr = DiagnosticResult(total_questions=5, correct_count=3, phase2_results={"x": 1})
+        dr = DiagnosticResult(total_questions=5, correct_count=3)
         assert dr.total_questions == 5
         assert dr.correct_count == 3
         assert not hasattr(dr, "phase2_results")
@@ -263,16 +264,14 @@ class TestLearningProgress:
         assert isinstance(lp.created_at, float)
 
     def test_no_removed_fields(self):
-        # module_stage and learning_mode were removed; supplying them is ignored.
-        lp = LearningProgress(book_id="b1", learning_mode="mastery", module_stage="pretest")
+        lp = LearningProgress(book_id="b1")
         assert not hasattr(lp, "learning_mode")
         assert not hasattr(lp, "module_stage")
         assert lp.book_id == "b1"
 
-    def test_extra_ignored(self):
-        lp = LearningProgress(book_id="b1", custom_field="hello")
-        assert not hasattr(lp, "custom_field")
-        assert lp.book_id == "b1"
+    def test_unknown_field_is_rejected(self):
+        with pytest.raises(ValidationError, match="custom_field"):
+            LearningProgress(book_id="b1", custom_field="hello")
 
 
 # ── Serialization roundtrip ─────────────────────────────────────────────
@@ -339,13 +338,10 @@ class TestSerializationRoundtrip:
         assert restored.pending_question.expected_answer == "B"
 
     def test_legacy_progress_roundtrip(self):
-        # A payload persisted by the old engine (retired stage + dropped fields)
-        # must still deserialize, mapping the stage and ignoring removed keys.
+        # Retired stage values still map after unknown keys have been migrated away.
         data = {
             "book_id": "b1",
             "current_stage": "pretest",
-            "learning_mode": "mastery",
-            "module_stage": "phase1",
         }
         lp = LearningProgress.model_validate(data)
         assert lp.book_id == "b1"
@@ -369,15 +365,13 @@ class TestSerializationRoundtrip:
 # ── records written while visual practice existed ───────────────
 
 
-def test_records_with_removed_visual_fields_load_and_drop_them_on_save():
-    visual = {"page": 3, "input_sha256": "0" * 64}
+def test_records_without_removed_visual_fields_round_trip():
     point = KnowledgePoint.model_validate(
         {
             "id": "kp1",
             "name": "Cell",
             "type": "concept",
             "module_id": "m1",
-            "required_visual_tasks": ["comparison"],
         }
     )
     attempt = QuizAttempt.model_validate(
@@ -385,14 +379,11 @@ def test_records_with_removed_visual_fields_load_and_drop_them_on_save():
             "question_id": "q1",
             "knowledge_point_id": "kp1",
             "is_correct": True,
-            "visual_context": visual,
         }
     )
-    evidence = LearningEvidence.model_validate(
-        {"knowledge_point_id": "kp1", "visual_context": visual}
-    )
+    evidence = LearningEvidence.model_validate({"knowledge_point_id": "kp1"})
     pending = PendingQuestion.model_validate(
-        {"question_id": "q1", "knowledge_point_id": "kp1", "prompt": "?", "visual_context": visual}
+        {"question_id": "q1", "knowledge_point_id": "kp1", "prompt": "?"}
     )
     for record, removed in (
         (point, "required_visual_tasks"),
@@ -401,3 +392,4 @@ def test_records_with_removed_visual_fields_load_and_drop_them_on_save():
         (pending, "visual_context"),
     ):
         assert removed not in record.model_dump()
+        assert type(record).model_validate(record.model_dump()) == record

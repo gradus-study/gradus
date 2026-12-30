@@ -82,6 +82,7 @@ def _walk(value: Any, annotation: Any) -> Counter[str]:
     removed = Counter(key for key in value if key not in declared)
     for key in list(value):
         if key not in declared:
+            value.pop(key)
             continue
         field = annotation.model_fields.get(key)
         if field is None:
@@ -147,8 +148,8 @@ class LegacyLearningPathCleanup:
                             ("mastery_paths",),
                         ).fetchone() is not None
                         if exists:
-                            for path_id, raw in db.execute(
-                                "SELECT path_id, state_json FROM mastery_paths"
+                            for path_id, raw, revision in db.execute(
+                                "SELECT path_id, state_json, revision FROM mastery_paths"
                             ).fetchall():
                                 try:
                                     state = json.loads(raw)
@@ -161,11 +162,13 @@ class LegacyLearningPathCleanup:
                                     removed_keys += sum(removed.values())
                                     key_counts.update(removed)
                                     if self.apply:
-                                        progress = PathRepository(db).load(
-                                            str(path_id), project=False
+                                        # Validate the cleaned state before the repository writes it.
+                                        progress = PathRepository._progress_from_row(
+                                            {
+                                                "state_json": json.dumps(state, ensure_ascii=False),
+                                                "revision": revision,
+                                            }
                                         )
-                                        if progress is None:
-                                            raise ValueError("path disappeared during migration")
                                         PathRepository(db).save(
                                             progress,
                                             expected_revision=progress.version,

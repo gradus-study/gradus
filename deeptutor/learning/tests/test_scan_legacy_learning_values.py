@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -48,7 +49,7 @@ def test_scan_reports_extra_keys_and_legacy_sources_without_writing(tmp_path: Pa
             "kp-extra": {"next_review_at": 3, "invented_nested_key": True},
         },
     }
-    with sqlite3.connect(database.db_path) as db:
+    with closing(sqlite3.connect(database.db_path)) as db, db:
         db.execute(
             "INSERT INTO mastery_paths "
             "(path_id, state_json, revision, created_at, updated_at, owner_session_id) "
@@ -71,7 +72,7 @@ def test_scan_reports_extra_keys_and_legacy_sources_without_writing(tmp_path: Pa
         "occurred_at": 123,
         "invented_assessment_key": "synthetic-value",
     }
-    with sqlite3.connect(session_store.db_path) as db:
+    with closing(sqlite3.connect(session_store.db_path)) as db, db:
         db.execute(
             "INSERT INTO assessment_attempts "
             "(attempt_id, origin_ref, question_id, source, assessment_type, result, occurred_at, "
@@ -94,15 +95,19 @@ def test_scan_reports_extra_keys_and_legacy_sources_without_writing(tmp_path: Pa
             ("synthetic-session", "notebook-q", "Synthetic question", "partner_chat"),
         )
 
-    before = (_digest(database.db_path), _digest(session_store.db_path))
     second_learning = tmp_path / "learning-copy.db"
     second_session = tmp_path / "session-copy.db"
     for original, duplicate in (
         (database.db_path, second_learning),
         (session_store.db_path, second_session),
     ):
-        with sqlite3.connect(original) as source, sqlite3.connect(duplicate) as destination:
+        with (
+            closing(sqlite3.connect(original)) as source,
+            closing(sqlite3.connect(duplicate)) as destination,
+        ):
             source.backup(destination)
+    # Fixture connections must finish their WAL checkpoints before the read-only check.
+    before = (_digest(database.db_path), _digest(session_store.db_path))
     reports = scanner.scan_paths(
         [database.db_path, second_learning], [session_store.db_path, second_session]
     )
@@ -119,7 +124,6 @@ def test_scan_reports_extra_keys_and_legacy_sources_without_writing(tmp_path: Pa
         ("mastery_paths", "LearningProgress.pending_question.options", "invented_option_key"): 2,
         ("mastery_paths", "LearningProgress.repetition_states", "invented_nested_key"): 2,
         ("assessment_attempts", "AssessmentRecord", "invented_assessment_key"): 2,
-        ("assessment_attempts", "AssessmentRecord", "occurred_at"): 2,
     }
     assert {
         (row["table"], row["kind"]): row["count"]
