@@ -458,7 +458,7 @@ class TmServiceStub:
             # The rows behind the answer's [n] (synthetic), sent after the content and before done.
             rows = [
                 {"n": 1, "type": "rag", "title": "Synthetic Calculus", "kb_name": "kb-a",
-                 "document_key": "doc-synthetic-a", "page": 12, "chunk_id": "chunk-0001",
+                 "document_id": "doc-synthetic-a", "page": 12, "chunk_id": "chunk-0001",
                  "chunk_ids": ["chunk-0001", "chunk-0002"]},
                 {"n": 2, "type": "web", "title": "", "url": "https://example.com/a"},
             ]

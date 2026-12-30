@@ -14,7 +14,7 @@ test("a preview caps and dedupes long source rows inside its byte budget", () =>
       n: index + 1,
       type: "rag",
       kb_name: "math kb",
-      document_key: `unit/${index + 1}/${"d".repeat(400)}`,
+      document_id: `unit/${index + 1}/${"d".repeat(400)}`,
       page: index + 1,
       title: "t".repeat(400),
       content: "passage ".repeat(1_000),
@@ -116,7 +116,7 @@ test("a preview keeps a legacy turn's final source order", () => {
   const rowC = {
     type: "rag",
     kb_name: "math kb",
-    document_key: "unit/source.pdf",
+    document_id: "unit/source.pdf",
     page: 12,
   };
   const preview = compactTracePreview([
@@ -151,7 +151,7 @@ test("a preview keeps the seed rows of a disjoint legacy tool event", () => {
   const seedChunk = (page: number) => ({
     type: "rag",
     kb_name: "math kb",
-    document_key: "unit/source.pdf",
+    document_id: "unit/source.pdf",
     file_name: "source.pdf",
     page,
     chunk_id: `unit/source.pdf:${page}:1`,
@@ -198,7 +198,7 @@ test("legacy citations keep distinct blocks from the same page after a saved tur
   const first = {
     type: "rag",
     kb_name: "math kb",
-    document_key: "unit/source.pdf",
+    document_id: "unit/source.pdf",
     page: 12,
     block_ids: ["block-a"],
     title: "Block A",
@@ -320,7 +320,7 @@ test("a preview drops a whole legacy group when one row must go", () => {
           {
             type: "rag",
             kb_name: "math kb",
-            document_key: "unit/source.pdf",
+            document_id: "unit/source.pdf",
             page: 12,
           },
         ],

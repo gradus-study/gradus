@@ -330,7 +330,7 @@ class BridgeFigure:
         return cls(asset_id=asset_id, library_ref=library_ref, label=text("figure_label", "label"),
                    caption=text("caption"),
                    page=page if isinstance(page, (int, str)) and not isinstance(page, bool) else None,
-                   document_key=text("document_key", "source_document_key") or None,
+                   document_key=text("document_id", "source_document_id") or None,
                    source_identity=text("source_identity") or None, book_title=text("book_title"),
                    bib=BridgeSource._clean_bib(row.get("bib")))
 

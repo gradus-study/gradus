@@ -165,11 +165,7 @@ async function defaultCatalogLoader(
     let shared: CatalogBookRecord | null = null;
     for (const item of items) {
       const record = catalogRecord(item);
-      if (
-        !record ||
-        (record.documentKey !== ref.documentKey &&
-          record.documentId !== ref.documentKey)
-      ) {
+      if (!record || record.documentId !== ref.documentId) {
         continue;
       }
       const row = item as Record<string, unknown>;
@@ -233,7 +229,8 @@ export class ReaderBookCatalogApi {
     ref: ReaderBookRef,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    const query = new URLSearchParams({ document_key: ref.documentKey });
+    if (!ref.documentId) throw new Error("A reader book needs a document id");
+    const query = new URLSearchParams({ document_id: ref.documentId });
     const response = await apiFetch(
       apiUrl(
         `/api/knowledge-bases/${encodeURIComponent(ref.kbName)}/book-catalog?${query.toString()}`,

@@ -29,12 +29,12 @@ OUT_MARK = re.compile(r"\[(\d+(?:,\d+)*)(?:, [^\]]*)?\]")
 
 
 def _kb(cid: str, dk: str, page: Any, title: str = "合成教材", library: Any = "kb-x") -> dict[str, Any]:
-    return {"src": f"{title}, p.{page}", "chunk_id": cid, "document_key": dk, "page": page,
+    return {"src": f"{title}, p.{page}", "chunk_id": cid, "document_id": dk, "page": page,
             "library_ref": library, "title": title, "book_title": title, "bib": None}
 
 
 def _web(cid: str, url: str) -> dict[str, Any]:
-    return {"src": "web|" + url, "chunk_id": cid, "document_key": None, "page": None, "title": "网页"}
+    return {"src": "web|" + url, "chunk_id": cid, "document_id": None, "page": None, "title": "网页"}
 
 
 def _render(metas: dict[int, dict[str, Any]], text: str) -> tuple[str, Any]:
@@ -68,11 +68,11 @@ class RowsMatchTheRenderedNumbers(unittest.TestCase):
         self.assertEqual([r["n"] for r in rows], _reference_numbers(out))
         by_n = {r["n"]: r for r in rows}
         self.assertEqual(by_n[1], {"n": 1, "type": "rag", "title": "第二本", "kb_name": "kb-x",
-                                   "document_key": "dk-B", "page": 9, "chunk_id": "c-2", "chunk_ids": ["c-2"]})
+                                   "document_id": "dk-B", "page": 9, "chunk_id": "c-2", "chunk_ids": ["c-2"]})
         # [c:3] and [c:1] are the same book page: one number, both chunks.
         self.assertEqual(by_n[2]["page"], 3)
         self.assertEqual(by_n[2]["chunk_ids"], ["c-3", "c-1"])
-        self.assertEqual((by_n[3]["document_key"], by_n[3]["page"]), ("dk-A", 5))
+        self.assertEqual((by_n[3]["document_id"], by_n[3]["page"]), ("dk-A", 5))
         SourcesEventData(sources=rows)       # the wire model accepts what the builder makes
 
     def test_web_row_carries_the_url_and_no_book_fields(self) -> None:
@@ -128,7 +128,7 @@ class EmitAndRelay(unittest.IsolatedAsyncioTestCase):
 
     def test_relay_forwards_only_when_declared(self) -> None:
         event = {"type": "sources", "data": {"sources": [{"n": 1, "type": "rag", "kb_name": "kb", "page": 3,
-                                                          "document_key": "dk"}]}}
+                                                          "document_id": "dk"}]}}
         for declared in (None, False, "true", 1):
             relay = CitationSourcesRelay(self._turn(declared))
             self.assertTrue(relay.handles(event))
@@ -159,7 +159,7 @@ class EmitAndRelay(unittest.IsolatedAsyncioTestCase):
     async def test_service_streams_sources_before_done_only_when_declared(self) -> None:
         from service.tm_service.app import _iter_pipe_events
 
-        row = {"n": 1, "type": "rag", "kb_name": "kb", "document_key": "dk", "page": 3}
+        row = {"n": 1, "type": "rag", "kb_name": "kb", "document_id": "dk", "page": 3}
 
         class CitingPipe:
             async def pipe(self, *args: Any, __event_emitter__: Any = None, **kwargs: Any) -> AsyncIterator[str]:

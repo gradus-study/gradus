@@ -225,10 +225,7 @@ function identityOf(row: unknown): string | null {
       "kind",
       "source_type",
       "kb_name",
-      "document_key",
-      "documentKey",
-      "source",
-      "source_path",
+      "document_id",
       "file_name",
       "title",
       "label",
@@ -333,7 +330,7 @@ function fileSource(row: Record<string, unknown>): Source | null {
 
 /**
  * A RAG row shaped by the retrieval pipeline —
- * `{type: "rag", kb_name, document_key, page, file_name, …}` — opens the
+ * `{type: "rag", kb_name, document_id, page, file_name, …}` — opens the
  * reader at its page. Rows without a decodable book and page are ignored:
  * they cannot address the native source-page route, and opening the wrong
  * book would be worse than leaving the citation as a reference-list entry.
@@ -341,7 +338,7 @@ function fileSource(row: Record<string, unknown>): Source | null {
 function bookSource(row: Record<string, unknown>): Source | null {
   const library = citedLibraryName(text(row.kb_name)).trim();
   const document = documentOf(row);
-  const documentId = text(row.document_id) || text(row.documentId);
+  const documentId = text(row.document_id);
   const page =
     pageNumber(row.page ?? row.page_number) ?? indexPageNumber(row.page_index);
   if (row.attachment || !library || !document || !page) return null;
@@ -377,14 +374,7 @@ function text(value: unknown): string {
 
 /** The book a retrieval row belongs to, however the pipeline named it. */
 function documentOf(source: Record<string, unknown>): string {
-  return (
-    text(source.document_key) ||
-    text(source.documentKey) ||
-    text(source.source) ||
-    text(source.source_path) ||
-    // Visual-evidence rows name the same path as `file_name`.
-    text(source.file_name)
-  );
+  return text(source.document_id);
 }
 
 function pageNumber(value: unknown): number | null {

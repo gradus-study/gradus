@@ -171,7 +171,7 @@ SOURCES_MAX_CHUNK_IDS = 32
 class SourceRow(BaseModel):
     """One citation of the answer: ``n`` is the ``[n]`` in the text and in its 参考与引用 list.
 
-    ``rag`` rows name the book (``kb_name`` + ``document_key``) and the 1-based ``page`` the reader opens; a row
+    ``rag`` rows name the book (``kb_name`` + stored ``document_id``) and the 1-based ``page`` the reader opens; a row
     missing one of them still claims its number but cannot open the reader. ``web`` rows carry the ``url``.
     No passage text is sent."""
 
@@ -181,7 +181,7 @@ class SourceRow(BaseModel):
     type: Literal["rag", "web"]
     title: Annotated[StrictStr, Field(max_length=300)] = ""
     kb_name: Optional[Annotated[StrictStr, Field(min_length=1, max_length=200)]] = None
-    document_key: Optional[Annotated[StrictStr, Field(min_length=1, max_length=512)]] = None
+    document_id: Optional[Annotated[StrictStr, Field(min_length=1, max_length=512)]] = None
     page: Optional[Annotated[int, Field(strict=True, ge=1)]] = None
     chunk_id: Optional[Annotated[StrictStr, Field(min_length=1, max_length=200)]] = None
     chunk_ids: List[Annotated[StrictStr, Field(min_length=1, max_length=200)]] = Field(
@@ -190,7 +190,7 @@ class SourceRow(BaseModel):
 
     @model_validator(mode="after")
     def _kind_fields(self) -> "SourceRow":
-        if self.type == "web" and (self.kb_name or self.document_key or self.page or self.chunk_id or self.chunk_ids):
+        if self.type == "web" and (self.kb_name or self.document_id or self.page or self.chunk_id or self.chunk_ids):
             raise PydanticCustomError("web_row_book_fields", "a web row carries no book fields")
         if self.type == "rag" and self.url:
             raise PydanticCustomError("rag_row_url", "a rag row carries no url")

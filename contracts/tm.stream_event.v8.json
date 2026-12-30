@@ -520,7 +520,7 @@
           "default": null,
           "title": "Chapter Key"
         },
-        "document_key": {
+        "document_id": {
           "anyOf": [
             {
               "maxLength": 256,
@@ -963,7 +963,7 @@
     },
     "SourceRow": {
       "additionalProperties": false,
-      "description": "One citation of the answer: ``n`` is the ``[n]`` in the text and in its 参考与引用 list.\n\n``rag`` rows name the book (``kb_name`` + ``document_key``) and the 1-based ``page`` the reader opens; a row\nmissing one of them still claims its number but cannot open the reader. ``web`` rows carry the ``url``.\nNo passage text is sent.",
+      "description": "One citation of the answer: ``n`` is the ``[n]`` in the text and in its 参考与引用 list.\n\n``rag`` rows name the book (``kb_name`` + stored ``document_id``) and the 1-based ``page`` the reader opens; a row\nmissing one of them still claims its number but cannot open the reader. ``web`` rows carry the ``url``.\nNo passage text is sent.",
       "properties": {
         "chunk_id": {
           "anyOf": [
@@ -989,7 +989,7 @@
           "title": "Chunk Ids",
           "type": "array"
         },
-        "document_key": {
+          "document_id": {
           "anyOf": [
             {
               "maxLength": 512,

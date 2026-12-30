@@ -7,7 +7,7 @@
           "chunk-0002",
           "chunk-0001"
         ],
-        "document_key": "doc-synthetic-a",
+        "document_id": "doc-synthetic-a",
         "kb_name": "kb-a",
         "n": 1,
         "page": 12,
@@ -19,7 +19,7 @@
         "chunk_ids": [
           "chunk-0101"
         ],
-        "document_key": "doc-synthetic-b",
+        "document_id": "doc-synthetic-b",
         "kb_name": "kb-a",
         "n": 2,
         "page": 40,

@@ -122,7 +122,7 @@ async def test_sources_event_becomes_one_host_sources_event_with_the_same_number
             "type": "rag",
             "title": "Synthetic Calculus",
             "kb_name": "kb-a",
-            "document_key": "doc-synthetic-a",
+            "document_id": "doc-synthetic-a",
             "chunk_id": "chunk-0001",
             "page": 12,
             "chunk_ids": ["chunk-0001", "chunk-0002"],
@@ -168,7 +168,7 @@ def test_published_example_maps_to_resolvable_rows() -> None:
     rows = citation_sources.host_rows(example["data"])
     assert [row["n"] for row in rows] == [row["n"] for row in example["data"]["sources"]]
     for row in rows:
-        assert row["type"] == "rag" and row["kb_name"] and row["document_key"] and row["page"] >= 1
+        assert row["type"] == "rag" and row["kb_name"] and row["document_id"] and row["page"] >= 1
 
 
 @pytest.mark.parametrize(
@@ -178,8 +178,8 @@ def test_unusable_events_map_to_nothing(data: Any) -> None:
     assert citation_sources.host_rows(data) == []
 
 
-def test_a_rag_row_without_document_key_gets_no_file_name_and_stays_unopenable() -> None:
-    """The resolver and the trace preview read ``file_name`` as a document key; it must not appear."""
+def test_a_rag_row_without_document_id_gets_no_file_name_and_stays_unopenable() -> None:
+    """The resolver and the trace preview require a registered document id."""
     from deeptutor.services.session.event_preview import compact_trace_preview
 
     rows = citation_sources.host_rows(

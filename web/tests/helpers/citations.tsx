@@ -52,7 +52,7 @@ export function bookSourcesEvent() {
           {
             type: "rag",
             kb_name: "math kb",
-            document_key: "unit/source.pdf",
+            document_id: "unit/source.pdf",
             page: 12,
             file_name: "source.pdf",
           },
@@ -73,7 +73,7 @@ export function mixedSourcesEvent() {
           {
             type: "rag",
             kb_name: "math kb",
-            document_key: "unit/source.pdf",
+            document_id: "unit/source.pdf",
             page: 12,
             file_name: "source.pdf",
           },
@@ -84,7 +84,7 @@ export function mixedSourcesEvent() {
 }
 
 export const bookTarget: ReaderTabTarget = {
-  bookId: encodeReaderBookId("math kb", "unit/source.pdf"),
+  bookId: encodeReaderBookId("math kb", "unit/source.pdf", "unit/source.pdf"),
   pageId: "12",
   citedPageId: "12",
   label: "source.pdf",

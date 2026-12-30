@@ -588,6 +588,7 @@ export class LibraryPermissions {
     book: Pick<
       CatalogBook,
       | "documentKey"
+      | "documentId"
       | "ocr"
       | "pageCount"
       | "textless"
@@ -601,7 +602,8 @@ export class LibraryPermissions {
       readerLibraryName(book).trim() || this.library?.name.trim() || "";
     if (!kbName) return null;
     try {
-      return encodeReaderBookId(kbName, book.documentKey);
+      if (!book.documentId) return null;
+      return encodeReaderBookId(kbName, book.documentKey, book.documentId);
     } catch {
       return null;
     }
