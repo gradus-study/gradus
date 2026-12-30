@@ -11,9 +11,7 @@ from typing import TYPE_CHECKING, Any, Callable
 if TYPE_CHECKING:
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
-from deeptutor.access.account import get_current_user
 from deeptutor.core.errors import AccessError
-from deeptutor.knowledge.kb_types import SUBAGENT_KB_TYPE
 from deeptutor.knowledge.manifest import (
     MANIFEST_NOTE_LIMIT,
     KbManifest,
@@ -160,51 +158,16 @@ def list_visible_knowledge_bases(
             if (parsed := parse_kb_id(old_id)) is not None and parsed[0] == origin
         }
         if not moved_refs:
-            return _with_account_subagents(own, origin=origin)
+            return own
         catalog = {item["id"]: item for item in knowledge_catalog()}
         existing = {item["id"] for item in own}
-        return _with_account_subagents(
-            own + [catalog[rid] for rid in sorted(moved_refs - existing) if rid in catalog],
-            origin=origin,
-        )
+        return own + [catalog[rid] for rid in sorted(moved_refs - existing) if rid in catalog]
     catalog = {item["id"]: item for item in knowledge_catalog()}
     return [
         catalog[rid]
         for rid in dict.fromkeys(canonical_kb_id(ref) for ref in selected)
         if rid in catalog
     ]
-
-
-def _with_account_subagents(items: list[dict[str, Any]], *, origin: str) -> list[dict[str, Any]]:
-    """Add account-level agent connectors while preserving KB isolation.
-
-    Connected agents are live delegates rather than document catalogs. They are
-    shared with every workspace in inherit mode, while an explicit workspace KB
-    selection remains authoritative.
-    """
-    if not origin:
-        return items
-    existing = {item["id"] for item in items}
-    result = list(items)
-    manager = account_kb_manager()
-    for name in manager.list_knowledge_bases():
-        meta = manager.get_metadata(name)
-        if not isinstance(meta, dict) or meta.get("type") != SUBAGENT_KB_TYPE:
-            continue
-        rid = f"account:kb:{name}"
-        if rid in existing:
-            continue
-        result.append(
-            {
-                "id": rid,
-                "name": name,
-                "source": "admin" if get_current_user().is_admin else "user",
-                "assigned": False,
-                "read_only": False,
-                "provenance_label": "Account library",
-            }
-        )
-    return result
 
 
 def _list_visible_knowledge_bases() -> list[dict[str, Any]]:

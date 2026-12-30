@@ -550,9 +550,6 @@ def _request_snapshot_metadata(
     ):
         if payload_key in payload:
             snapshot[snapshot_key] = payload[payload_key]
-    for payload_key, snapshot_key in (("answer_by", "answerBy"),):
-        if payload_key in payload:
-            snapshot[snapshot_key] = payload[payload_key]
     workspace_mode = _workspace_mode(payload.get("workspace_mode"), capability=capability)
     snapshot["workspaceMode"] = workspace_mode
     if payload.get("capability_once"):

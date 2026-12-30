@@ -15,8 +15,6 @@ _LEGACY_RUNTIME_CONFIG_KEYS: dict[str, str] = {
     "_superseded_turn_id": "superseded_turn_id",
     "followup_question_context": "followup_question_context",
     "selection_tutor_context": "selection_tutor_context",
-    "subagent_consult_budget": "subagent_consult_budget",
-    "answer_by": "answer_by",
     "auto_route": "auto_route",
 }
 
@@ -194,19 +192,7 @@ class TurnRequest(BaseModel):
     superseded_turn_id: str | None = None
     followup_question_context: dict[str, Any] | None = None
     selection_tutor_context: dict[str, Any] | None = None
-    subagent_consult_budget: int | None = Field(default=None, ge=0)
-    # Who answers this turn: ``subagent:<connection>``.
-    answer_by: str | None = Field(default=None, pattern=r"^subagent:\S.*$")
     auto_route: bool | None = None
-
-    @field_validator("answer_by", mode="before")
-    @classmethod
-    def _blank_answer_by_hands_back(cls, value: Any) -> Any:
-        # Clients restate ``answer_by`` every turn and send "" to hand the
-        # thread back to DeepTutor; the field stays set, so that still clears it.
-        if isinstance(value, str) and not value.strip():
-            return None
-        return value
 
     @model_validator(mode="before")
     @classmethod

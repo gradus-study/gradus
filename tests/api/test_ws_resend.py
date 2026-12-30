@@ -104,7 +104,6 @@ async def test_a_resend_uses_the_choices_saved_with_the_question(changed_since) 
     assert told["mastery_mode"] is False
     assert told["mastery_path_id"] == ""
     assert told["mastery_session_mode"] == "study"
-    assert used.runtime.answer_by is None
     # The choices made since are those of the next question.
     preferences = (await chat.saved(turn.session_id))["preferences"]
     kept = {name: value for name, value in since.items() if name != "llm_selection"}
@@ -198,7 +197,6 @@ async def test_a_question_saved_with_retired_options_is_answered_without_them(
     [used] = tutor.contexts
     assert used.active_capability == "chat"
     assert used.config_overrides == {}
-    assert used.runtime.answer_by is None
     assert used.language == "en"
     question, answer = (await chat.saved(turn.session_id))["messages"]
     assert (question["id"], answer["content"]) == (turn.question_id, "ok")
