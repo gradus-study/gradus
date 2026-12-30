@@ -203,9 +203,12 @@ class MasteryJudge:
             ]
             records = store.records(kp_id, version)
             similarity_application = self._learning._store._application
-            evidenced_before = similarity_application.condition_evidence_numbers(
-                path_id, kp_id, version
-            )
+
+            def evidence_transaction():
+                return similarity_application.condition_evidence_transaction(
+                    path_id, kp_id, version
+                )
+
             calibration_before = self._condition_statuses(records, point.objective_conditions)
             raw_point = next(item for item in parsed["points"] if item["kp_id"] == kp_id)
             existing_ideas = {
@@ -234,6 +237,7 @@ class MasteryJudge:
                             conditions=condition_numbers,
                             now=now,
                             judgement_source=(session_id, turn_id),
+                            evidence_transaction=evidence_transaction,
                         )
                         revised = True
                     continue
@@ -273,6 +277,7 @@ class MasteryJudge:
                         conditions=condition_numbers,
                         now=now,
                         judgement_source=(session_id, turn_id),
+                        evidence_transaction=evidence_transaction,
                     )
                     revised = True
                 accepted[kp_id] += 1
@@ -285,15 +290,8 @@ class MasteryJudge:
                 conditions_version=version,
                 session_id=session_id,
                 turn_id=turn_id,
+                evidence_transaction=evidence_transaction,
             )
-            if evidenced_before is not None:
-                evidenced_after = similarity_application.condition_evidence_numbers(
-                    path_id, kp_id, version
-                )
-                if evidenced_after is not None:
-                    similarity_application.record_first_condition_evidence(
-                        path_id, kp_id, version, evidenced_after - evidenced_before
-                    )
             for report in parsed["self_reports"]:
                 if (
                     report["kp_id"] == kp_id

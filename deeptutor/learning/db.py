@@ -119,6 +119,7 @@ class LearningDatabase:
                         user_id TEXT NOT NULL,
                         target TEXT NOT NULL,
                         reference TEXT NOT NULL,
+                        finished_at_ns INTEGER NOT NULL DEFAULT 0,
                         PRIMARY KEY(user_id,target,reference)
                     );
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from typing import TYPE_CHECKING
 
 from deeptutor.learning import fill_blank_jev
@@ -28,26 +29,41 @@ class ConditionSimilarityJobs:
     def schedule(self) -> None:
         if not ObjectiveConditions.enabled():
             return
+        # Capture before querying candidates: a delayed query is still an overlapping wake.
+        scheduled_at = time.time_ns()
         for target, reference in self._application.pending_condition_similarity():
-            key = json.dumps(
-                [self._application.scope.user_id, target.model_dump(), reference.model_dump()],
-                sort_keys=True,
-            )
             ConditionJobs.shared().submit(
                 self._application._root,
-                "similarity:" + hashlib.sha256(key.encode()).hexdigest(),
-                lambda target=target, reference=reference: self.run(target, reference),
+                "similarity:" + self._pair_key(target, reference),
+                lambda target=target, reference=reference: self.run(
+                    target, reference, scheduled_at=scheduled_at
+                ),
+                coalesce=True,
             )
 
-    async def run(self, target: ConditionRef, reference: ConditionRef) -> None:
+    async def run(
+        self,
+        target: ConditionRef,
+        reference: ConditionRef,
+        *,
+        scheduled_at: int = 0,
+    ) -> None:
         if not ObjectiveConditions.enabled():
             return
         decision = None
         stale = False
+        generation = None
+        model_started = False
         try:
-            materials = self._application.condition_similarity_materials(target, reference)
+            generation, materials, finished_at = self._application.condition_similarity_materials(
+                target, reference
+            )
             stale = materials is None
             if materials is not None:
+                if generation is None or (
+                    scheduled_at and finished_at >= scheduled_at
+                ):
+                    return
                 client = fill_blank_jev.default_client()
                 if client is not None and ObjectiveConditions.enabled():
                     prompt = LearningPrompts.section("condition_similarity", "en")
@@ -68,6 +84,7 @@ class ConditionSimilarityJobs:
                         source=source_text, target=target_text
                     )
                     # A single choice keeps each request below the shared four-question cap.
+                    model_started = True
                     response = await fill_blank_jev.call(
                         client,
                         {
@@ -91,5 +108,19 @@ class ConditionSimilarityJobs:
         except Exception:
             # Similarity is optional context, not part of the mastery judgement.
             logger.warning("Could not compare learning conditions", exc_info=True)
-        if ObjectiveConditions.enabled() and (stale or decision is not None):
-            self._application.finish_condition_similarity(target, reference, decision)
+        if ObjectiveConditions.enabled() and (stale or model_started):
+            try:
+                # The lease remains held until the watermark and result commit together.
+                self._application.finish_condition_similarity(
+                    target, reference, decision, generation=generation,
+                    finished_at_ns=time.time_ns() if model_started else None,
+                )
+            except Exception:
+                logger.warning("Could not save learning condition comparison", exc_info=True)
+
+    def _pair_key(self, target: ConditionRef, reference: ConditionRef) -> str:
+        key = json.dumps(
+            [self._application.scope.user_id, target.model_dump(), reference.model_dump()],
+            sort_keys=True,
+        )
+        return hashlib.sha256(key.encode()).hexdigest()

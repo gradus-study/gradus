@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
 import json
 import sqlite3
@@ -218,12 +220,15 @@ class ConditionRecordStore:
         conditions_version: str | None = None,
         session_id: str | None = None,
         turn_id: str | None = None,
+        evidence_transaction: Callable[[], AbstractContextManager[sqlite3.Connection]]
+        | None = None,
     ) -> MasteryState:
         """Replace one judgment and synthesize the point's mastery.
 
         ``records`` must contain the model's evidence for one point, one
         conversation turn, and one conditions version.  A condition without
-        evidence is intentionally omitted.
+        evidence is intentionally omitted.  ``evidence_transaction`` lets the
+        caller register first-evidence work in this same write transaction.
         """
         rows = list(records)
         if rows:
@@ -240,7 +245,7 @@ class ConditionRecordStore:
             point, version = str(knowledge_point_id), str(conditions_version)
             target_session, target_turn = str(session_id), str(turn_id)
         current_time = rows[0].assessed_at if rows and now is None else float(now or 0.0)
-        with self._database.transaction() as conn:
+        with (evidence_transaction or self._database.transaction)() as conn:
             self._ensure_sources_live_in(conn, target_session, target_turn)
             source_identity = (*self._identity(), point, version, target_session, target_turn)
             removed = conn.execute(
@@ -315,8 +320,10 @@ class ConditionRecordStore:
         conditions: Iterable[str],
         now: float,
         judgement_source: tuple[str, str] | None = None,
+        evidence_transaction: Callable[[], AbstractContextManager[sqlite3.Connection]]
+        | None = None,
     ) -> MasteryState:
-        """Replace or clear one earlier turn's one condition in a single transaction."""
+        """Replace an earlier condition, sharing its transaction with first-evidence work."""
         if record is not None:
             self._validate_records([record])
             if (
@@ -327,7 +334,7 @@ class ConditionRecordStore:
                 or record.turn_id != turn_id
             ):
                 raise ValueError("Condition replacement identity does not match its record")
-        with self._database.transaction() as conn:
+        with (evidence_transaction or self._database.transaction)() as conn:
             self._ensure_sources_live_in(conn, session_id, turn_id, judgement_source)
             removed = conn.execute(
                 """

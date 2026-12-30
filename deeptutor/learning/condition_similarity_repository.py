@@ -50,9 +50,11 @@ class ConditionSimilarityRepository:
                     or self._pairs.has_decision(user_id=user_id, target=target, reference=reference)
                 ):
                     continue
+                # Automatic rowids can be reused after deletion of the last candidate.
+                # Keep the pointer's incarnation distinct without retaining event history.
                 self._connection.execute(
                     """INSERT OR IGNORE INTO condition_similarity_jobs
-                       (user_id,target,reference) VALUES (?,?,?)""",
+                       (rowid,user_id,target,reference) VALUES (random(),?,?,?)""",
                     (user_id, target.model_dump_json(), reference.model_dump_json()),
                 )
 
@@ -101,6 +103,17 @@ class ConditionSimilarityRepository:
             and self._pairs._evidence(user_id, ref)
         }
 
+    def attempt_state(
+        self, user_id: str, target: ConditionRef, reference: ConditionRef
+    ) -> tuple[int, int] | None:
+        """The completion watermark belongs only to this queue incarnation."""
+        row = self._connection.execute(
+            """SELECT rowid,finished_at_ns FROM condition_similarity_jobs
+               WHERE user_id=? AND target=? AND reference=?""",
+            (user_id, target.model_dump_json(), reference.model_dump_json()),
+        ).fetchone()
+        return (int(row[0]), int(row[1])) if row is not None else None
+
     def materials(
         self, user_id: str, target: ConditionRef, reference: ConditionRef
     ) -> tuple[tuple[str, str, str], tuple[str, str, str]] | None:
@@ -129,12 +142,27 @@ class ConditionSimilarityRepository:
         reference: ConditionRef,
         decision: bool | None,
         *,
+        generation: int | None,
         now: float,
+        finished_at_ns: int | None = None,
     ) -> None:
         """Remove completed or stale pointers; never fabricate a negative decision."""
         if not self._connection.in_transaction:
             raise RuntimeError("similarity results require a transaction")
-        if decision is not None and self.materials(user_id, target, reference) is not None:
+        state = self.attempt_state(user_id, target, reference)
+        if generation is None or state is None or state[0] != generation:
+            return
+        if finished_at_ns is not None:
+            self._connection.execute(
+                """UPDATE condition_similarity_jobs SET finished_at_ns=MAX(finished_at_ns,?)
+                   WHERE user_id=? AND rowid=?""",
+                (finished_at_ns, user_id, generation),
+            )
+        live = self.materials(user_id, target, reference) is not None
+        # An old worker may have read stale material before a new source recreated this key.
+        if decision is None and live:
+            return
+        if decision is not None and live:
             self._pairs.save_decision(
                 user_id=user_id,
                 target=target,

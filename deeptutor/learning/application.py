@@ -1860,6 +1860,42 @@ class _TeachingOperations:
         finally:
             conn.execute("RELEASE condition_similarity")
 
+    @contextmanager
+    def condition_evidence_transaction(
+        self, path_id: str, kp_id: str, version: str
+    ) -> Iterator[sqlite3.Connection]:
+        """Detect first evidence and register pairs in the evidence write transaction."""
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        numbers: set[str] = set()
+        with self._write() as conn:
+            before = None
+            repository = ConditionSimilarityRepository(conn)
+            if ObjectiveConditions.enabled() and not self.scope.workspace_id:
+                try:
+                    repository.discard_stale(self.scope.user_id)
+                    before = repository.evidenced_numbers(
+                        self.scope.user_id, path_id, kp_id, version
+                    )
+                except Exception:
+                    logger.warning("Could not read first condition evidence", exc_info=True)
+            yield conn
+            if before is not None:
+                try:
+                    numbers = (
+                        repository.evidenced_numbers(self.scope.user_id, path_id, kp_id, version)
+                        - before
+                    )
+                    if numbers:
+                        self._enqueue_condition_similarity(
+                            conn, path_id, kp_id, version, "evidence", numbers
+                        )
+                except Exception:
+                    logger.warning("Could not register first condition evidence", exc_info=True)
+        if numbers:
+            self._schedule_condition_similarity()
+
     def record_first_condition_evidence(
         self,
         path_id: str,
@@ -1921,19 +1957,30 @@ class _TeachingOperations:
         self,
         target: ConditionRef,
         reference: ConditionRef,
-    ) -> tuple[tuple[str, str, str], tuple[str, str, str]] | None:
+    ) -> tuple[int | None, tuple[tuple[str, str, str], tuple[str, str, str]] | None, int]:
+        """Capture the queue incarnation and all model inputs from one read snapshot."""
         from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
 
         with self._read() as conn:
-            return ConditionSimilarityRepository(conn).materials(
-                self.scope.user_id, target, reference
-            )
+            with self._database.transaction(
+                connection=conn, mode=None if conn.in_transaction else "DEFERRED"
+            ):
+                repository = ConditionSimilarityRepository(conn)
+                state = repository.attempt_state(self.scope.user_id, target, reference)
+                return (
+                    state[0] if state else None,
+                    repository.materials(self.scope.user_id, target, reference),
+                    state[1] if state else 0,
+                )
 
     def finish_condition_similarity(
         self,
         target: ConditionRef,
         reference: ConditionRef,
         decision: bool | None,
+        *,
+        generation: int | None,
+        finished_at_ns: int | None = None,
     ) -> None:
         from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
         from deeptutor.learning.objective_conditions import ObjectiveConditions
@@ -1942,7 +1989,8 @@ class _TeachingOperations:
             return
         with self._write() as conn:
             ConditionSimilarityRepository(conn).finish(
-                self.scope.user_id, target, reference, decision, now=time.time()
+                self.scope.user_id, target, reference, decision,
+                generation=generation, now=time.time(), finished_at_ns=finished_at_ns
             )
 
     async def rewrite_point_conditions(
@@ -2008,6 +2056,7 @@ class _TeachingOperations:
                 raise LearningConflictError(
                     path_id, expected_revision, current.version if current else -1
                 )
+            first_conditions = target.objective_conditions_status != "ok"
             target.objective_conditions = point.objective_conditions
             target.objective_conditions_status = point.objective_conditions_status
             target.objective_conditions_version = point.objective_conditions_version
@@ -2016,6 +2065,12 @@ class _TeachingOperations:
             )
             RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
             self._write_local.signals.append((path_id, revision, reason))
+            if first_conditions:
+                self._enqueue_condition_similarity(
+                    conn, path_id, kp_id, point.objective_conditions_version or "", "written"
+                )
+        if first_conditions:
+            self._schedule_condition_similarity()
         return {
             "status": "ok",
             "knowledge_point": point.name,
