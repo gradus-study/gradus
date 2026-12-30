@@ -21,7 +21,6 @@
   "Resource missing or access removed": "リソースが存在しないか、アクセス権が削除されました",
   "{{count}} resources selected": "{{count}} 件のリソースを選択済み",
   "None selected. This resource type is unavailable in this workspace.": "未選択です。このワークスペースではこの種類のリソースを利用できません。",
-  "Changes apply to subsequent turns. Existing conversations and files are kept.": "変更は次のターン以降に適用されます。既存の会話とファイルは保持されます。",
   "Account resource library. Manage resources here and assign them to workspaces in Settings.": "アカウントのリソースライブラリです。ここでリソースを管理し、設定でワークスペースに割り当てます。",
   "Skill library": "スキルライブラリ",
   "Account shared skills": "アカウント共有スキル",
