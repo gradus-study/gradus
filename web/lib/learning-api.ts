@@ -413,13 +413,10 @@ export async function importFromBook(
 // Mirrors deeptutor/learning/models.py TopicSourceKind.
 export type TopicSourceKind =
   | "goal"
-  | "book"
   | "notebook"
   | "knowledge_base"
   | "file"
-  | "chat"
-  | "cowriter"
-  | "partner_group";
+  | "chat";
 
 export interface TopicSource {
   id: string;
