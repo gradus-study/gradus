@@ -38,7 +38,7 @@ from deeptutor.learning.objective_relations import (
     resolve_relation_refs,
     validate_objective_relations,
 )
-from deeptutor.learning.point_learning import PointLearningRecordPage, PointLearningState
+from deeptutor.learning.point_learning import PointLearningRecordPage
 from deeptutor.learning.session_cleanup import AcademicSessionCleanup
 from deeptutor.learning.storage import LearningStore, LearningTransaction
 from deeptutor.services.session.events import SessionEventSubscriptions, SessionScope
@@ -546,32 +546,6 @@ class LearningService:
         )
         return cls(store)
 
-    def read_point_learning_states(
-        self, course_id: str, kp_ids: list[str]
-    ) -> dict[str, PointLearningState]:
-        from deeptutor.learning.point_learning import PointLearningState
-
-        if (
-            not isinstance(kp_ids, list)
-            or len(kp_ids) > 100
-            or any(not isinstance(k, str) for k in kp_ids)
-        ):
-            raise ValueError("Use at most 100 exact point IDs")
-        progress, _ = self._store._application.read_point_records(
-            course_id, kp_ids, user_id=self._point_scope[0], workspace_id=self._point_scope[1]
-        )
-        states = progress.point_learning_states
-        return {
-            kp: PointLearningState(
-                course_id,
-                kp,
-                progress.version,
-                state := states[kp],
-                state in ("taught", "taught_qa"),
-            )
-            for kp in kp_ids
-        }
-
     def all_courses(self) -> list[Course]:
         """Every course of the student, archived ones included."""
         return self._store._application.list_courses(status="")
@@ -1060,47 +1034,6 @@ class LearningService:
             return not (not judge and verdict.get("confidence") == 1.0)
         return True
 
-    def regrade_attempt(
-        self,
-        progress: LearningProgress,
-        kp_id: str,
-        attempt_index: int,
-        *,
-        score_fraction: float,
-        ai_graded: bool | None = None,
-        grade_confidence: float | None = None,
-        rationale: str | None = None,
-    ) -> float:
-        """Re-score one stored attempt and return the recomputed θ.
-
-        Only this attempt's delta changes. Later attempts keep the deltas they
-        were recorded with, exactly as the ticket requires: a correction does
-        not rewrite history that the learner has not been shown.
-        """
-        attempts = [
-            attempt for attempt in progress.quiz_attempts if attempt.knowledge_point_id == kp_id
-        ]
-        if attempt_index < 0:
-            attempt_index += len(attempts)
-        if not 0 <= attempt_index < len(attempts):
-            raise IndexError("attempt_index out of range")
-        attempt = attempts[attempt_index]
-        if attempt.theta_before is None:
-            raise ValueError("This attempt has no stored theta_before and cannot be re-graded")
-        attempt.score_fraction = max(0.0, min(1.0, float(score_fraction)))
-        if ai_graded is not None:
-            attempt.ai_graded = bool(ai_graded)
-        if grade_confidence is not None:
-            attempt.grade_confidence = float(grade_confidence)
-        if rationale is not None:
-            attempt.grade_rationale = str(rationale)
-        self._refresh_attempt_delta(progress, kp_id, attempt)
-        theta = self._theta_for(progress, kp_id)
-        progress.mastery_theta[kp_id] = theta
-        progress.mastery_levels[kp_id] = self._elo.theta_to_level01(theta)
-        progress.updated_at = time.time()
-        return theta
-
     def _refresh_attempt_delta(
         self,
         progress: LearningProgress,
@@ -1420,20 +1353,6 @@ class LearningService:
         return evidence
 
     # ── Loop-driven tutoring helpers ─────────────────────────────────────
-
-    def set_pending_question(self, progress: LearningProgress, pending: PendingQuestion) -> None:
-        """Store the question the tutor just posed so its expected answer can
-        be graded deterministically on a later turn (never via the model)."""
-        for question in pending.questions or [pending]:
-            _apply_source_assistance(progress, question)
-        progress.pending_question = pending
-        progress.updated_at = time.time()
-        self.save(progress)
-
-    def clear_pending_question(self, progress: LearningProgress) -> None:
-        progress.pending_question = None
-        progress.updated_at = time.time()
-        self.save(progress)
 
     def present_sources(
         self,

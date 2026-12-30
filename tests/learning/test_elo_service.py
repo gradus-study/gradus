@@ -244,57 +244,7 @@ class TestLegacySeed:
         assert level == pytest.approx(EloMastery().theta_to_level01(1000.0))
 
 
-class TestRegrade:
-    def test_regrade_changes_only_that_attempts_delta(self, tmp_path):
-        service = _service(tmp_path)
-        progress = _progress()
-        for index in range(3):
-            _record(service, progress, question_id=f"q{index}", correct=False)
-        before = [attempt.elo_delta for attempt in progress.quiz_attempts]
-        before_thetas = [attempt.theta_before for attempt in progress.quiz_attempts]
-        theta = service.regrade_attempt(
-            progress,
-            "kp1",
-            1,
-            score_fraction=1.0,
-            ai_graded=False,
-            rationale="SYNTH regrade",
-        )
-        after = [attempt.elo_delta for attempt in progress.quiz_attempts]
-        assert after[0] == before[0]
-        assert after[2] == before[2]
-        assert after[1] != before[1]
-        assert [attempt.theta_before for attempt in progress.quiz_attempts] == before_thetas
-        assert progress.quiz_attempts[1].grade_rationale == "SYNTH regrade"
-        assert theta == pytest.approx(
-            progress.theta_seed["kp1"] + sum(delta for delta in after if delta is not None)
-        )
-        assert progress.mastery_theta["kp1"] == pytest.approx(theta)
-
-
 class TestReviewRegressions:
-    def test_regrade_reuses_the_k_used_at_record_time(self, tmp_path):
-        service = _service(tmp_path)
-        progress = _progress()
-        for index in range(7):
-            _record(service, progress, question_id=f"q{index}", difficulty_level=5)
-        sixth = progress.quiz_attempts[5]
-        recorded = sixth.elo_delta
-        assert sixth.elo_k == 48.0
-        progress.quiz_attempts[0].voided = True
-        service.regrade_attempt(progress, "kp1", 5, score_fraction=1.0, ai_graded=False)
-        assert sixth.elo_delta == pytest.approx(recorded)
-        assert sixth.elo_delta == pytest.approx(34.74, abs=0.01)
-
-    def test_legacy_attempt_without_elo_k_falls_back_to_current_index(self, tmp_path):
-        service = _service(tmp_path)
-        progress = _progress()
-        _record(service, progress, question_id="q0", correct=False)
-        attempt = progress.quiz_attempts[0]
-        attempt.elo_k = None
-        service.regrade_attempt(progress, "kp1", 0, score_fraction=1.0, ai_graded=False)
-        assert attempt.elo_k == 96.0
-
     def test_assisted_first_attempt_claims_the_question(self, tmp_path):
         service = _service(tmp_path)
         progress = _progress()

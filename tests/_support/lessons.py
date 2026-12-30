@@ -161,8 +161,8 @@ class Course:
     def explained(self, *points: str) -> dict[str, str]:
         """How far each point got in the explanations and answers that are still kept."""
         with account_context(self.pages.account_id):
-            states = LearningService().read_point_learning_states(self.id, list(points))
-        return {point: states[point].state for point in points}
+            progress, _ = LearningService().read_course_record(self.id)
+        return {point: progress.point_learning_states[point] for point in points}
 
     def mastery(self) -> dict[str, float]:
         with account_context(self.pages.account_id):

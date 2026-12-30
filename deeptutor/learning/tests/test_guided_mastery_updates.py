@@ -241,33 +241,6 @@ def test_error_record_graduates_on_later_correct_answer(tmp_path):
     assert progress.mastery_levels["kp1"] == pytest.approx(0.3361562325351397)
 
 
-# ── Pending-question lifecycle + qualitative recording (loop-driven path) ──
-
-
-def test_pending_question_set_and_clear_round_trip(tmp_path):
-    from deeptutor.learning.models import PendingQuestion
-
-    store = LearningStore(root=tmp_path)
-    service = LearningService(store)
-    progress = _make_progress()
-
-    service.set_pending_question(
-        progress,
-        PendingQuestion(
-            question_id="q1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            prompt="Capital of France?",
-            expected_answer="paris",
-        ),
-    )
-    assert store.load("book1").pending_question.expected_answer == "paris"
-
-    service.clear_pending_question(progress)
-    assert progress.pending_question is None
-    assert store.load("book1").pending_question is None
-
-
 def test_grade_and_record_retry_correct_uses_weaker_quality(tmp_path):
     store = LearningStore(root=tmp_path)
     service = LearningService(store)
