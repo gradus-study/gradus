@@ -121,19 +121,6 @@ class EloMastery:
     def is_mastered(self, theta: float) -> bool:
         return float(theta) >= self.config.MASTERED_THETA
 
-    def target_level(self, theta: float) -> int:
-        """The level whose ``b`` is nearest ``θ − TARGET_OFFSET``; ties go to the lower level."""
-        target = float(theta) - self.config.TARGET_OFFSET
-        best_level = self.config.LEVEL_MIN
-        best_distance = float("inf")
-        for level in range(self.config.LEVEL_MIN, self.config.LEVEL_MAX + 1):
-            b = self.config.BASE_LEVEL_1 + self.config.LEVEL_STEP * (level - self.config.LEVEL_MIN)
-            distance = abs(b - target)
-            if distance < best_distance:
-                best_distance = distance
-                best_level = level
-        return best_level
-
     def legacy_theta(self, level01: float | None, has_attempts: bool) -> float:
         """Map one pre-Elo 0..1 mastery score to a starting rating."""
         if not has_attempts or level01 is None:

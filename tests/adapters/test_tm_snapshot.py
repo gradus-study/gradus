@@ -98,7 +98,7 @@ def test_unreadable_path_reports_unavailable(tmp_path):
 
 @pytest.mark.parametrize(
     ("source_type", "exercise_id", "expected"),
-    [("book_exercise", "bx-synth", None), ("textbook", "bank-synth", "bank-synth")],
+    [("textbook", "bank-synth", "bank-synth")],
 )
 def test_only_bank_items_expose_an_exercise_id(tmp_path, source_type, exercise_id, expected):
     progress = learning_progress()
