@@ -68,7 +68,7 @@ export interface ReaderAvailability {
 export interface ReaderAvailabilityLoader {
   (
     ref: ReaderBookRef,
-    documentId?: string,
+    documentId: string,
     documentKey?: string,
   ): Promise<ReaderAvailability>;
 }
@@ -380,12 +380,9 @@ export function rawFileUrl(kbName: string, documentId: string, openingIndex?: st
  */
 async function defaultAvailabilityLoader(
   ref: ReaderBookRef,
-  documentId?: string,
+  documentId: string,
   documentKey?: string,
 ): Promise<ReaderAvailability> {
-  if (!documentId) {
-    return { unavailable: "deleted" };
-  }
   try {
     // Inside the try: Safari before 16 does not have `AbortSignal.timeout`.
     const limit = AbortSignal.timeout(AVAILABILITY_TIMEOUT_MS);

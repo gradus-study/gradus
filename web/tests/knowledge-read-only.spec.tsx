@@ -142,6 +142,18 @@ it("moves and deletes a selected document by its stable id", async () => {
     ).toBe(true),
   );
 
+  fireEvent.click(await screen.findByRole("button", { name: "Move to…" }));
+  fireEvent.click(screen.getByRole("button", { name: "unit" }));
+  await waitFor(() =>
+    expect(
+      fetchCalls.some(
+        (call) =>
+          call.pathname.endsWith("/files/move") &&
+          (call.json() as { dest_folder: string }).dest_folder === "unit",
+      ),
+    ).toBe(true),
+  );
+
   fireEvent.click(screen.getByRole("button", { name: "Delete file" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
   await waitFor(() =>
@@ -154,6 +166,23 @@ it("moves and deletes a selected document by its stable id", async () => {
     ).toBe(true),
   );
   expect(onSelect).toHaveBeenCalledWith(null);
+});
+
+it("selects a document by its id from the collapsed list", async () => {
+  const onSelect = vi.fn();
+  render(
+    <KbDocumentList
+      kbName="account:u-2:kb:notes"
+      selectedFile={null}
+      onSelect={onSelect}
+      collapsed
+      onToggleCollapsed={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "old/notes.txt" }));
+  expect(onSelect).toHaveBeenCalledWith(
+    expect.objectContaining({ document_id: "doc-notes-1", name: "old/notes.txt" }),
+  );
 });
 
 it.each([
