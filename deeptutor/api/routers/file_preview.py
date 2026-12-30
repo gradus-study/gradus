@@ -82,23 +82,19 @@ def _source_path(source: str, request: Request) -> tuple[Path, str, Path]:
 
 def _resolve_authorized_file(path: str, query: dict[str, list[str]]) -> tuple[Path, str]:
     if match := re.fullmatch(r"/files/attachments/([^/]+)/([^/]+)/([^/]+)", path):
-        from deeptutor.services.session.attachments import attachments_open
-        from deeptutor.services.storage import LocalDiskAttachmentStore, get_attachment_store
+        from deeptutor.services.rag import resolve_attachment_original
+        from deeptutor.services.session.ports import session_is_open
 
-        store = get_attachment_store()
-        if not isinstance(store, LocalDiskAttachmentStore):
-            raise HTTPException(status_code=501, detail="Attachment backend not servable")
-        if not attachments_open(match.group(1)):
+        if not session_is_open(match[1]):
             raise HTTPException(status_code=404, detail="Preview source not found")
-        target = store.resolve_path(
-            session_id=match.group(1), attachment_id=match.group(2), filename=match.group(3)
-        )
+
+        target = resolve_attachment_original(*match.groups())
         if target is None:
             raise HTTPException(status_code=404, detail="Preview source not found")
         return target, match.group(3)
 
     if match := re.fullmatch(r"/files/uploads/([^/]+)/content", path):
-        from deeptutor.services.session.unsent_uploads import UnsentUploads
+        from deeptutor.services.rag.unsent_uploads import UnsentUploads
 
         found = UnsentUploads.of_account().get(match.group(1))
         if found is None:

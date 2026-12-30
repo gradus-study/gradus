@@ -39,6 +39,7 @@ _SCHEMAS = {
         "rerank",
         "add_document",
         "remove_document",
+        "move_document",
         "read",
         "status",
         "rebuild",
@@ -141,8 +142,35 @@ class LibrarySearchClient:
     async def remove_document(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("remove_document", payload)
 
+    async def move_document(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post("move_document", payload)
+
     async def read(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("read", payload)
+
+    async def contains_document(self, library_id: str, document_id: str) -> bool:
+        """Check the service inventory, including labels that have never had passages."""
+        cursor = None
+        while True:
+            try:
+                page = await self.read(
+                    {
+                        "schema_version": "lib.read.v1",
+                        "kind": "documents",
+                        "library_id": library_id,
+                        "limit": 500,
+                        "after_document_key": cursor,
+                    }
+                )
+            except LibrarySearchServiceError as exc:
+                if str(exc).startswith("read_http_404_library_not_found"):
+                    return False
+                raise
+            if any(item["document_key"] == document_id for item in page["documents"]):
+                return True
+            if not page["truncated"]:
+                return False
+            cursor = page["next_document_key"]
 
     async def status(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("status", payload)

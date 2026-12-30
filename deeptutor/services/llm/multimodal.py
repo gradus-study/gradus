@@ -103,7 +103,7 @@ def _resolve_local_attachment_url(url: str) -> tuple[str, str] | None:
     try:
         # Local import to avoid an import-time cycle: storage already imports
         # capabilities indirectly via path service.
-        from deeptutor.services.storage import get_attachment_store
+        from deeptutor.services.rag.attachment_store import get_attachment_store
 
         store = get_attachment_store()
         resolve = getattr(store, "resolve_path", None)

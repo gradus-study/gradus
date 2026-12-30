@@ -83,6 +83,14 @@ def violations(root: Path) -> list[str]:
         for path in sorted((root / directory).rglob("*.py")):
             relative = path.relative_to(root).as_posix()
             for line, imported in imported_packages(path.read_text(encoding="utf-8")):
+                if relative.startswith("deeptutor/services/rag/") and (
+                    imported == "deeptutor.services.session"
+                    or imported.startswith("deeptutor.services.session.")
+                ):
+                    failures.append(
+                        f"失败：{relative}:{line} 证据不得导入 services.session；"
+                        "附件归属请查证据登记，活动和删除通知由调用方传入。"
+                    )
                 package = imported.split(".")[0]
                 if package in forbidden:
                     failures.append(

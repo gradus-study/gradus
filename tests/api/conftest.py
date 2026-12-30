@@ -39,7 +39,7 @@ async def open_chat(monkeypatch, tmp_path, casdoor_models):
     """Opens conversations of the signed-in account through /ws; see ``tests/_support/chat.py``."""
     from deeptutor.services.auth import issue_session
     from deeptutor.services.llm.config import clear_llm_config_cache
-    from deeptutor.services.storage.attachment_store import reset_attachment_store
+    from deeptutor.services.rag.attachment_store import reset_attachment_store
     from tests._support.chat import Chat, model_catalog
     from tests._support.model_server import serve_models
     from tests.services.session.runtime_test_helpers import new_store

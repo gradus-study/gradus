@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("library_search")
+
 
 def test_delete_session_cleans_only_current_user_artifacts(as_user, monkeypatch) -> None:
     from deeptutor.api.routers import sessions as sessions_router
     from deeptutor.learning.models import LearningProgress
     from deeptutor.learning.storage import LearningStore
-    from deeptutor.services.storage.attachment_store import (
+    from deeptutor.services.rag.attachment_store import (
         get_attachment_store,
         reset_attachment_store,
     )

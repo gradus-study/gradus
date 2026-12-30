@@ -10,7 +10,7 @@ import sqlite3
 import pytest
 
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.storage import get_attachment_store
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from tests._support.chat import RecordingTutor
 from tests.uploads import upload
 

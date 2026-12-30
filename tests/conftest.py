@@ -149,7 +149,7 @@ def _fresh_jev_cooldowns(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _fake_upload_clock(monkeypatch):
-    from deeptutor.services.session import unsent_uploads
+    from deeptutor.services.rag import unsent_uploads
 
     clock = SimpleNamespace(now=1_700_000_000.0)
     monkeypatch.setattr(unsent_uploads, "time", SimpleNamespace(time=lambda: clock.now))

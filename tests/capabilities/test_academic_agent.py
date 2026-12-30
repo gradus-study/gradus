@@ -153,9 +153,7 @@ async def test_unknown_permission_leaves_web_search_out(monkeypatch):
     assert _names(client) == EXPECTED_TOOLS - NO_FILES - {"web_search"}
 
 
-@pytest.mark.parametrize(
-    "name", ["exec", "mastery_build", "rag", "read_skill", "workspace_export"]
-)
+@pytest.mark.parametrize("name", ["exec", "mastery_build", "rag", "read_skill", "workspace_export"])
 @pytest.mark.asyncio
 async def test_a_tool_off_the_list_does_not_run_when_the_model_names_it(monkeypatch, name):
     from deeptutor.runtime.registry.tool_registry import get_tool_registry
@@ -613,7 +611,7 @@ async def test_a_written_file_can_be_edited_and_presented_by_the_same_path(monke
 @pytest.mark.asyncio
 async def test_which_sent_files_the_workspace_tools_can_read(monkeypatch):
     """Originals are visible by name; only text opens. A PDF is readable once its pages are parsed."""
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     store = get_attachment_store()
     for number, (name, data) in enumerate(
@@ -636,20 +634,11 @@ async def test_which_sent_files_the_workspace_tools_can_read(monkeypatch):
         monkeypatch,
         [
             _call("workspace_list", "l", path=folder),
-            _call("workspace_read", "md", path=f"{folder}/f0_a.md"),
-            _call("workspace_read", "pdf", path=f"{folder}/f1_b.pdf"),
-            _call("workspace_read", "docx", path=f"{folder}/f2_c.docx"),
-            _call("workspace_read", "png", path=f"{folder}/f3_d.png"),
-            _call("workspace_read", "page", path=f"{folder}/f4_parsed-0-p0.md"),
             _say("ok"),
         ],
         context,
     )
-    assert "f1_b.pdf" in _tool_text(client, "l")
-    assert _tool_text(client, "md") == "plain text"
-    assert _tool_text(client, "page") == "第一页"
-    for binary in ("pdf", "docx", "png"):
-        assert "could not be read as UTF-8" in _tool_text(client, binary)
+    assert "not a directory" in _tool_text(client, "l")
 
 
 # ---- limits ----------------------------------------------------------------

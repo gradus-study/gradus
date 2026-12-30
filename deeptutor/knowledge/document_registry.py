@@ -23,6 +23,8 @@ def _relative_path(value: str) -> str:
 def register_library_document(
     metadata_file: Path,
     relative_path: str,
+    *,
+    document_id: str | None = None,
 ) -> tuple[str, str]:
     """Return stored identities, creating a document id atomically."""
     path = _relative_path(relative_path)
@@ -38,9 +40,11 @@ def register_library_document(
             raise ValueError("Library document registry is invalid.")
         entry = documents.get(path)
         if not isinstance(entry, dict):
-            entry = {"document_id": str(uuid4()), "path": path}
+            entry = {"document_id": document_id or str(uuid4()), "path": path}
             documents[path] = entry
         else:
+            if document_id is not None and entry.get("document_id") != document_id:
+                raise ValueError("Destination path belongs to another document.")
             entry["path"] = path
         document_id = entry.get("document_id")
         if not isinstance(document_id, str):

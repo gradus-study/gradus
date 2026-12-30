@@ -14,7 +14,7 @@ from starlette.types import Receive, Scope, Send
 
 from deeptutor.api.contracts.attachments import UploadedFile
 from deeptutor.api.utils.http_headers import content_disposition, inline_file_headers
-from deeptutor.services.session.unsent_uploads import UnsentUpload, UnsentUploads, UploadRefused
+from deeptutor.services.rag.unsent_uploads import UnsentUpload, UnsentUploads, UploadRefused
 
 router = APIRouter()
 

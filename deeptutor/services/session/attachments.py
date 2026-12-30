@@ -7,11 +7,21 @@ import asyncio
 import logging
 from pathlib import Path
 
-from deeptutor.services.storage import LocalDiskAttachmentStore, get_attachment_store
-from deeptutor.services.storage.attachment_store import NOTEBOOK_OWNER_PREFIX
 from deeptutor.utils.file_types import FileTypeRouter
 
 logger = logging.getLogger(__name__)
+
+
+def get_attachment_store():
+    from deeptutor.services.rag.attachment_store import get_attachment_store as get_store
+
+    return get_store()
+
+
+def _notebook_owner_prefix() -> str:
+    from deeptutor.services.rag.attachment_store import NOTEBOOK_OWNER_PREFIX
+
+    return NOTEBOOK_OWNER_PREFIX
 
 
 async def queue_attachment_parse(
@@ -51,11 +61,11 @@ def attachments_open(owner_id: str) -> bool:
     A conversation must exist in the account's own store and not be deleted; its files can stay
     on disk until cleanup runs. Question notebook pictures belong to no conversation.
     """
-    if owner_id.startswith(NOTEBOOK_OWNER_PREFIX):
+    if owner_id.startswith(_notebook_owner_prefix()):
         return True
-    from .sqlite_store import get_sqlite_session_store
+    from .ports import session_is_open
 
-    return get_sqlite_session_store().has_open_session(owner_id)
+    return session_is_open(owner_id)
 
 
 def resolve_attachment_original(
@@ -71,11 +81,18 @@ def resolve_attachment_original(
     )
 
 
+def __getattr__(name: str):
+    if name == "LocalDiskAttachmentStore":
+        from deeptutor.services.rag.attachment_store import LocalDiskAttachmentStore
+
+        return LocalDiskAttachmentStore
+    raise AttributeError(name)
+
+
 __all__ = [
     "queue_attachment_parse",
     "attachment_is_image",
     "attachments_open",
     "resolve_attachment_original",
-    "LocalDiskAttachmentStore",
     "get_attachment_store",
 ]

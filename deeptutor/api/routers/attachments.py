@@ -33,11 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from deeptutor.api.utils.http_headers import content_disposition, inline_file_headers
 from deeptutor.core.stream import StreamEvent, StreamEventType
-from deeptutor.services.session.attachments import (
-    LocalDiskAttachmentStore,
-    attachments_open,
-    get_attachment_store,
-)
+from deeptutor.services.rag import owned_document, resolve_attachment_original
 from deeptutor.utils.file_types import FileTypeRouter
 
 logger = logging.getLogger(__name__)
@@ -84,15 +80,12 @@ class AttachmentSaveResponse(BaseModel):
     material_id: str
 
 
-async def _require_open(session_id: str) -> None:
-    if not await asyncio.to_thread(attachments_open, session_id):
-        raise HTTPException(404, "Attachment not found")
-
-
 async def _parse_in_session(session_id: str, attachment_id: str) -> dict:
     from deeptutor.services.rag import attachment_parse_status
+    from deeptutor.services.session.ports import session_is_open
 
-    await _require_open(session_id)
+    if not await asyncio.to_thread(session_is_open, session_id):
+        raise HTTPException(404, "Attachment not found")
     status = await asyncio.to_thread(attachment_parse_status, session_id, attachment_id)
     if status is None:
         raise HTTPException(404, "Attachment not found")
@@ -130,7 +123,6 @@ async def retry_attachment_parse(
         refresh_attachment_parse,
         submit_attachment_parse,
     )
-    from deeptutor.services.session.attachments import resolve_attachment_original
     from deeptutor.services.session.ports import session_reader
 
     old = await _parse_in_session(session_id, attachment_id)
@@ -216,15 +208,16 @@ async def save_attachment(
     body: AttachmentSaveRequest | None = None,
     background_tasks: BackgroundTasks = None,
 ):
-    """Copy the file into a library: the one named, or else the student's own."""
+    """Move the file into a library: the one named, or else the student's own."""
     from deeptutor.access.casdoor_client import Denied, is_undecided
     from deeptutor.access.entry import Busy
     from deeptutor.api.routers.knowledge import _upload_submission, library_copy_ports
     from deeptutor.core.errors import AccessError
     from deeptutor.services.rag import save_for_student
-    from deeptutor.services.session.attachments import resolve_attachment_original
+    from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
 
-    await _require_open(session_id)
+    if await asyncio.to_thread(owned_document, session_id, attachment_id) is None:
+        raise HTTPException(404, "Attachment not found")
     submission = _upload_submission(background_tasks or BackgroundTasks())
     try:
         saved = await save_for_student(
@@ -234,6 +227,8 @@ async def save_attachment(
             ports=replace(library_copy_ports(), submission=lambda: submission),
             resolve_original=resolve_attachment_original,
         )
+    except LibrarySearchServiceError as exc:
+        raise HTTPException(503, "The file could not be saved") from exc
     except (Busy, Denied) as exc:
         if isinstance(exc, Denied) and not is_undecided(exc):
             raise
@@ -258,25 +253,18 @@ async def save_attachment(
 
 async def _stored_file(session_id: str, attachment_id: str, filename: str) -> Path:
     """The original, if the signed-in account may read it; every view of it asks here."""
-    from deeptutor.services.rag import library_copy_state
+    row = await asyncio.to_thread(owned_document, session_id, attachment_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    if row["saved_reference"] is None:
+        from deeptutor.services.session.ports import session_is_open
 
-    store = get_attachment_store()
-    if not isinstance(store, LocalDiskAttachmentStore):
-        # Future remote backends should issue a redirect to the signed URL
-        # here. Local-disk is the only backend today, so this branch just
-        # guards against an unexpected configuration.
-        raise HTTPException(status_code=501, detail="Attachment backend not servable")
-
-    await _require_open(session_id)
-    target = store.resolve_path(
-        session_id=session_id,
-        attachment_id=attachment_id,
-        filename=filename,
+        if not await asyncio.to_thread(session_is_open, session_id):
+            raise HTTPException(404, "Attachment not found")
+    target = await asyncio.to_thread(
+        resolve_attachment_original, session_id, attachment_id, filename
     )
-    if target is None or (
-        # The student deleted this long PDF from their library; a citation then says so.
-        await asyncio.to_thread(library_copy_state, session_id, attachment_id) == "deleted"
-    ):
+    if target is None:
         raise HTTPException(status_code=404, detail="Attachment not found")
     return target
 

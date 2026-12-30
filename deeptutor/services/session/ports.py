@@ -493,6 +493,15 @@ def session_reader() -> SessionReadPort:
     return adapt_session_store(get_session_store()).reader
 
 
+def session_is_open(session_id: str) -> bool:
+    """Return whether the current account may still open this conversation."""
+    if session_id.startswith("question-notebook-"):
+        return True
+    from .sqlite_store import get_sqlite_session_store
+
+    return get_sqlite_session_store().has_open_session(session_id)
+
+
 def session_commands() -> SessionCommandPort:
     """Resolve owner commands in the current authorized scope."""
     from .port_adapters import current_ports
@@ -554,8 +563,9 @@ async def shared_admin_migration_readers() -> dict[str, SessionReadPort]:
             reader = AsyncSessionReader(SQLiteSessionReader(paths.get_chat_history_db()))
             await reader.list_sessions(limit=1, include_deleted=True, include_imported=True)
         except Exception as exc:
-            raise ValueError(f"Workspace {scope.workspace_id!r} cannot produce a usable reader: "
-                             f"{exc}") from exc
+            raise ValueError(
+                f"Workspace {scope.workspace_id!r} cannot produce a usable reader: {exc}"
+            ) from exc
         readers[scope.workspace_id] = reader
     return readers
 

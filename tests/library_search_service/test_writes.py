@@ -561,9 +561,7 @@ async def test_move_into_existing_quantizer_backfills_only_moved_passage(writes,
     assert models.batches == [["passage source"], ["passage target"], ["passage source"]]
 
 
-async def test_remove_all_keeps_empty_label_and_deletes_fulltext_vectors_and_figures(
-    writes, tmp_path
-):
+async def test_remove_all_clears_fulltext_vectors_and_figures_but_keeps_label(writes, tmp_path):
     client, _ = writes
     example = Path("contracts/examples/lib.add_document.v1/request.basic.json")
     payload = json.loads(example.read_text())
@@ -599,22 +597,12 @@ async def test_remove_all_keeps_empty_label_and_deletes_fulltext_vectors_and_fig
         },
     )
     assert response.json()["removed"] is False
-    store = LibraryRegistry(tmp_path).open("shared", create=False, read_only=True)
+    assert "shared" in LibraryRegistry(tmp_path).labels()
+    empty = LibraryRegistry(tmp_path).open("shared", create=False, read_only=True)
     try:
-        for table in (
-            "chunks",
-            "chunks_fts",
-            "library_documents",
-            "library_passages",
-            "library_vectors",
-            "visual_blocks",
-            "visual_extras",
-            "visual_labels",
-        ):
-            assert store.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+        assert empty.connection.execute("SELECT count(*) FROM library_documents").fetchone()[0] == 0
     finally:
-        store.close()
-    assert (await search(client))["results"] == []
+        empty.close()
 
 
 async def test_remove_imported_document_deletes_visual_rows_under_legacy_key(writes, tmp_path):

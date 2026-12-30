@@ -12,10 +12,12 @@ import pytest
 from deeptutor.access.account import account_context
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import request_attachment_parse, session_deletion_consumer
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from deeptutor.services.session import conversation_last_active_at, get_session_store
 from deeptutor.services.session.events import SessionDeleted
-from deeptutor.services.storage import get_attachment_store
 from tests._support.lessons import Pages
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 
 @pytest.fixture
