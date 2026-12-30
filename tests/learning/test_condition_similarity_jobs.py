@@ -530,7 +530,9 @@ async def test_last_evidence_deleted_before_judgement_write_enqueues_in_transact
             (source["session_id"], source["id"]),
         )
     seed_evidence(db, ref, user=user, turn="old-last-evidence")
-    assert app.condition_evidence_numbers(ref.path_id, ref.kp_id, "v1") == {"1"}
+    assert {
+        row.condition_number for row in world.learning.condition_records.records(ref.kp_id, "v1")
+    } == {"1"}
     transactions = []
     read_numbers = ConditionSimilarityRepository.evidenced_numbers
     synthesize = ConditionRecordStore._synthesize
@@ -895,17 +897,6 @@ async def test_scheduler_failure_does_not_undo_first_condition_save(world, monke
     assert len(world.app.pending_condition_similarity()) == 2
 
 
-def test_optional_evidence_read_or_transaction_failure_is_isolated(world, monkeypatch):
-    def unavailable(*args, **kwargs):
-        raise RuntimeError("synthetic optional persistence failure")
-
-    monkeypatch.setattr(ConditionSimilarityRepository, "evidenced_numbers", unavailable)
-    assert world.app.condition_evidence_numbers(TARGET.path_id, TARGET.kp_id, "v1") is None
-    monkeypatch.setattr(world.app, "_write", unavailable)
-    world.app.record_first_condition_evidence(REFERENCE.path_id, REFERENCE.kp_id, "v1", {"1"})
-    assert world.calls == []
-
-
 def test_evidence_event_without_evidence_and_unaccepted_outlines_are_ignored(world):
     enqueue(world, TARGET, "evidence", {"2"})
     update_point(world, REFERENCE, objective_conditions_status="needs_rewrite")
@@ -961,19 +952,32 @@ def test_queue_persists_only_identity_pointers_without_event_tombstones(world):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("complete", [False, True])
 async def test_source_deleted_then_new_evidence_can_schedule_same_version_again(world, complete):
+    store = LearningService(world.store).condition_records
     enqueue(world)
     if complete:
         await drain(world)
         assert len(decisions(world)) == 2
-    LearningService(world.store).condition_records.delete_session("chat")
+    store.delete_session("chat")
     with world.db.transaction() as conn:
         # Source-deletion integration removes decisions; it does not know about this queue.
         conn.execute("DELETE FROM condition_pairs")
-    assert world.app.condition_evidence_numbers(REFERENCE.path_id, REFERENCE.kp_id, "v1") == set()
+    assert store.records(REFERENCE.kp_id, "v1") == []
+    assert world.app.pending_condition_similarity() == []
     with world.db.connect() as conn:
         assert conn.execute("SELECT count(*) FROM condition_similarity_jobs").fetchone()[0] == 0
     seed_evidence(world.db, turn="new-evidence")
-    world.app.record_first_condition_evidence(REFERENCE.path_id, REFERENCE.kp_id, "v1", {"1"})
+    record = store.records(REFERENCE.kp_id, "v1")[0]
+    with world.db.transaction() as conn:
+        # Keep the learning source; the real judgement write must create its first evidence.
+        conn.execute("DELETE FROM condition_records")
+    store.replace_turn(
+        [record],
+        conditions=["1", "2"],
+        evidence_transaction=lambda: world.app.condition_evidence_transaction(
+            REFERENCE.path_id, REFERENCE.kp_id, "v1"
+        ),
+    )
+    assert store.records(REFERENCE.kp_id, "v1") == [record]
     assert len(world.app.pending_condition_similarity()) == 2
     await drain(world)
     assert len(decisions(world)) == 2
@@ -982,18 +986,29 @@ async def test_source_deleted_then_new_evidence_can_schedule_same_version_again(
 
 @pytest.mark.asyncio
 async def test_each_condition_can_have_its_own_first_evidence_event(world):
+    store = LearningService(world.store).condition_records
     enqueue(world, REFERENCE, "evidence", {"1"})
     await drain(world)
-    before = world.app.condition_evidence_numbers(REFERENCE.path_id, REFERENCE.kp_id, "v1")
-    assert before == {"1"}
+    assert {row.condition_number for row in store.records(REFERENCE.kp_id, "v1")} == {"1"}
     second = REFERENCE.model_copy(update={"condition_id": "2"})
     seed_evidence(world.db, second, turn="another-condition")
-    after = world.app.condition_evidence_numbers(REFERENCE.path_id, REFERENCE.kp_id, "v1")
-    assert after == {"1", "2"}
-    world.app.record_first_condition_evidence(
-        REFERENCE.path_id, REFERENCE.kp_id, "v1", after - before
+    record = next(
+        row for row in store.records(REFERENCE.kp_id, "v1") if row.condition_number == "2"
     )
-    assert len(world.app.pending_condition_similarity()) == 2
+    with world.db.transaction() as conn:
+        # The other condition stays evidenced while this one awaits its first judgement.
+        conn.execute("DELETE FROM condition_records WHERE condition_number='2'")
+    store.replace_turn(
+        [record],
+        conditions=["1", "2"],
+        evidence_transaction=lambda: world.app.condition_evidence_transaction(
+            REFERENCE.path_id, REFERENCE.kp_id, "v1"
+        ),
+    )
+    assert {row.condition_number for row in store.records(REFERENCE.kp_id, "v1")} == {"1", "2"}
+    pending = world.app.pending_condition_similarity()
+    assert len(pending) == 2
+    assert {reference.condition_id for _, reference in pending} == {"2"}
     await drain(world)
     assert len(world.calls) == len(decisions(world)) == 4
     assert {row["reference_condition_id"] for row in decisions(world)} == {"1", "2"}

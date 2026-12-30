@@ -1896,47 +1896,6 @@ class _TeachingOperations:
         if numbers:
             self._schedule_condition_similarity()
 
-    def record_first_condition_evidence(
-        self,
-        path_id: str,
-        kp_id: str,
-        version: str,
-        numbers: set[str],
-    ) -> None:
-        """Register only newly evidenced conditions, after their judgement commits."""
-        from deeptutor.learning.objective_conditions import ObjectiveConditions
-
-        if not numbers or not ObjectiveConditions.enabled() or self.scope.workspace_id:
-            return
-        try:
-            with self._write() as conn:
-                self._enqueue_condition_similarity(
-                    conn, path_id, kp_id, version, "evidence", numbers
-                )
-            self._schedule_condition_similarity()
-        except Exception:
-            logger.warning("Could not schedule first condition evidence", exc_info=True)
-
-    def condition_evidence_numbers(
-        self,
-        path_id: str,
-        kp_id: str,
-        version: str,
-    ) -> set[str] | None:
-        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
-        from deeptutor.learning.objective_conditions import ObjectiveConditions
-
-        if not ObjectiveConditions.enabled() or self.scope.workspace_id:
-            return None
-        try:
-            with self._write() as conn:
-                repository = ConditionSimilarityRepository(conn)
-                repository.discard_stale(self.scope.user_id)
-                return repository.evidenced_numbers(self.scope.user_id, path_id, kp_id, version)
-        except Exception:
-            logger.warning("Could not read first condition evidence", exc_info=True)
-            return None
-
     def _schedule_condition_similarity(self) -> None:
         from deeptutor.learning.condition_similarity_jobs import ConditionSimilarityJobs
 
