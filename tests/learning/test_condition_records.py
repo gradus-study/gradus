@@ -535,6 +535,18 @@ def test_condition_view_projects_attainment_counts_dates_and_no_evidence(tmp_pat
         "Can correct it",
         "Can explain it",
     ]
+    state = conditions.read_mastery(
+        "kp-synthetic",
+        "v1",
+        conditions=(
+            "Can do it alone",
+            "Can do it with help",
+            "Can correct it",
+            "Can explain it",
+        ),
+    )
+    assert state.condition_views == tuple(view)
+    assert state.self_reports == ()
 
 
 def test_condition_view_isolated_by_version_and_self_reports_are_not_evidence(tmp_path):
@@ -571,7 +583,16 @@ def test_condition_view_isolated_by_version_and_self_reports_are_not_evidence(tm
     assert conditions._read_self_reports("kp-synthetic") == [
         SelfReport("kp-synthetic", "2", "I know this", "s3", "t3", 3)
     ]
-    assert conditions.read_mastery("kp-synthetic", "v1").mastery == "partially_mastered"
+    state = conditions.read_mastery(
+        "kp-synthetic",
+        "v1",
+        conditions={"1": "Old condition", "2": "New condition"},
+    )
+    assert state.mastery == "partially_mastered"
+    assert state.condition_views == tuple(old_view)
+    assert state.self_reports == (
+        SelfReport("kp-synthetic", "2", "I know this", "s3", "t3", 3),
+    )
 
 
 def test_replacing_a_turn_keeps_records_from_other_condition_versions(tmp_path):

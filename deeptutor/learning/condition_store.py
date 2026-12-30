@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 import sqlite3
 from typing import Any, Iterable, Mapping
@@ -43,14 +43,6 @@ class SelfReport:
 
 
 @dataclass(frozen=True)
-class MasteryState:
-    knowledge_point_id: str
-    conditions_version: str
-    mastery: str
-    updated_at: float
-
-
-@dataclass(frozen=True)
 class ConditionView:
     """The current, caller-facing state of one objective condition."""
 
@@ -59,6 +51,16 @@ class ConditionView:
     attainment: str
     evidence_count: int
     last_date: str | None
+
+
+@dataclass(frozen=True)
+class MasteryState:
+    knowledge_point_id: str
+    conditions_version: str
+    mastery: str
+    updated_at: float
+    condition_views: tuple[ConditionView, ...] = field(default_factory=tuple)
+    self_reports: tuple[SelfReport, ...] = field(default_factory=tuple)
 
 
 class ConditionRecordStore:
@@ -427,6 +429,10 @@ class ConditionRecordStore:
         *,
         conditions: Iterable[str] = (),
     ) -> MasteryState:
+        condition_views = tuple(
+            self._condition_view(knowledge_point_id, conditions_version, conditions)
+        )
+        self_reports = tuple(self._read_self_reports(knowledge_point_id))
         with self._database.connect() as conn:
             row = conn.execute(
                 """
@@ -438,9 +444,21 @@ class ConditionRecordStore:
             ).fetchone()
             if row is not None:
                 return MasteryState(
-                    knowledge_point_id, conditions_version, row["mastery"], row["updated_at"]
+                    knowledge_point_id,
+                    conditions_version,
+                    row["mastery"],
+                    row["updated_at"],
+                    condition_views,
+                    self_reports,
                 )
-            return MasteryState(knowledge_point_id, conditions_version, "unassessed", 0.0)
+            return MasteryState(
+                knowledge_point_id,
+                conditions_version,
+                "unassessed",
+                0.0,
+                condition_views,
+                self_reports,
+            )
 
     def evidence_summary(
         self, knowledge_point_id: str, conditions_version: str
