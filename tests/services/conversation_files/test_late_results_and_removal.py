@@ -135,13 +135,13 @@ async def test_a_late_result_does_not_restore_a_deleted_conversation(start, monk
         await disk.reached()
 
         async def failed_removal(*_args, **_kwargs):
-            raise LibrarySearchServiceError("remove_document_unavailable")
+            raise LibrarySearchServiceError("delete_library_unavailable")
 
         with monkeypatch.context() as patch:
             patch.setattr(
-                library_search_client.LibrarySearchClient, "remove_document", failed_removal
+                library_search_client.LibrarySearchClient, "delete_library", failed_removal
             )
-            with pytest.raises(LibrarySearchServiceError, match="remove_document_unavailable"):
+            with pytest.raises(LibrarySearchServiceError, match="delete_library_unavailable"):
                 chat.announce_deletion()
         assert chat.original("notes.pdf") is not None
     finally:
