@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Allowlist algebra: the unrestricted state must survive both operations."""
 
 from __future__ import annotations

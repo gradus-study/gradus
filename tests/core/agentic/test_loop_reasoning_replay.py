@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The shared agentic loop must echo a round's reasoning on the next request.
 
 DeepSeek's thinking models reject a continuation whose history has lost the
