@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 """Recognize pending off-course learning turns and attach their evidence."""
 
 from __future__ import annotations
