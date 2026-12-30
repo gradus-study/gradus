@@ -212,8 +212,6 @@ function answer(request: RecordedFetch): Answer | undefined {
     return jsonResponse({ skills: [], mcp: [], knowledge_bases: [] });
   }
   if (pathname === "/api/settings/llm-options") return jsonResponse({ options: [], active: null });
-  if (pathname === "/api/subagents/settings") return jsonResponse({ consult_budget: 3, backends: {} });
-  if (pathname === "/api/subagents/connections") return jsonResponse({ connections: [] });
   if (pathname === "/api/knowledge-bases/list") return server.knowledgeList();
   if (
     pathname.startsWith("/api/knowledge-bases/") &&

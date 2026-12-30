@@ -49,7 +49,7 @@ export default function KbSettingsSection({
   // The flag only governs the shared-by-default read set, so the switch is an
   // admin affordance on admin (shared) libraries — never on a student's own KB
   // or on a read-only shared library a student is merely reading. Connected /
-  // pointer and subagent kinds are never default-shared, so the switch would
+  // pointer kinds are never default-shared, so the switch would
   // have no effect on them and stays hidden (matches DefaultSharedLibraries).
   const canManageStudents =
     auth.statusAvailable &&

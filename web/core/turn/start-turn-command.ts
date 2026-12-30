@@ -18,8 +18,6 @@ const RUNTIME_ONLY_CONFIG_KEYS = new Set([
   "auto_route",
   "followup_question_context",
   "selection_tutor_context",
-  "subagent_consult_budget",
-  "answer_by",
   "consult_partner_id",
   "partner_discussion_group_id",
   "partner_group_references",
@@ -58,12 +56,6 @@ function capabilityConfig(input: StartTurnInput): Record<string, unknown> {
 export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
   if (!input.content.trim() && !input.attachments?.length) {
     invalid("Turn content must not be empty");
-  }
-  if (input.subagentConsultBudget != null && input.subagentConsultBudget < 0) {
-    invalid("Subagent consult budget must be non-negative");
-  }
-  if (input.answerBy && !/^subagent:\S.*$/.test(input.answerBy)) {
-    invalid("Answerer must name a connected subagent");
   }
   return buildStartTurn({
     ...(input.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
@@ -108,8 +100,6 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     superseded_turn_id: input.supersededTurnId ?? null,
     followup_question_context: input.followupQuestionContext ?? null,
     selection_tutor_context: input.selectionTutorContext ?? null,
-    subagent_consult_budget: input.subagentConsultBudget ?? null,
-    ...(input.answerBy ? { answer_by: input.answerBy } : {}),
     auto_route: input.autoRoute ?? null,
     ...(input.capabilityOnce ? { capability_once: true } : {}),
   });
