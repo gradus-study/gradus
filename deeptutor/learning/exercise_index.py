@@ -18,8 +18,7 @@ heading at all), so the block heading is **learned per book**, not taken from a 
    (:class:`SafePattern`); no model output is executed as code.
 3. **Self-check** (:class:`IndexAudit`): problems per chapter, zero problems where the signals show exercises,
    numbering continuity and the answer match rate. A failing chapter is ``needs_review`` and is never posed.
-4. **Difficulty** (:class:`ChapterDifficulty`): one JEV request labels a whole chapter's list.
-5. **Cache** (the question bank's exercise-index tables): rules per book OCR fingerprint; problems, answers and levels
+4. **Cache** (the question bank's exercise-index tables): rules per book OCR fingerprint; problems and answers
    per (source x chapter). A re-OCR or a source configuration change makes the entry stale.
 
 :class:`ExtractionPipeline` is steps 1-3 without any storage; :class:`ExerciseIndexBuilder` adds 4-5 for a source,
@@ -31,7 +30,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -115,8 +114,6 @@ class ExerciseIndexConfig:
     MIN_ANSWER_MATCH = 0.8
 
     #: One JEV request per chapter labels at most this many problems (a longer list takes more requests).
-    MAX_DIFFICULTY_PER_CALL = 60
-    DIFFICULTY_STEM_CHARS = 240
 
     #: Index states of one source.
     READY = "ready"
@@ -1257,8 +1254,6 @@ class ExtractedProblem:
     sub_questions: int = 0
     answer: str = ""
     answer_page: int | None = None
-    level: int | None = None
-    difficulty_source: str = ""
     needs_review: bool = False
 
     @property
@@ -1779,8 +1774,6 @@ class RuleRunner:
         Anything else (a lost block heading, a chapter-end block that kept one of two groups, numbered steps inside
         an answer) leaves the whole chapter unanswered with an alignment issue: a shifted key is worse than none.
         """
-        from deeptutor.learning.book_exercise import AnswerText
-
         groups = [group for group in groups if group.entries]
         if not groups or not run.problems:
             return
@@ -1828,7 +1821,7 @@ class RuleRunner:
                 entry = by_number.get(problem.number)
                 if entry is None:
                     continue
-                answer = AnswerText.normalize(entry.text)[: self._config.MAX_ANSWER_CHARS].strip()
+                answer = " ".join(entry.text.split())[: self._config.MAX_ANSWER_CHARS].strip()
                 if answer:
                     problem.answer = answer
                     problem.answer_page = entry.page_index
@@ -2496,118 +2489,6 @@ class ExtractionEvaluation:
 # --- difficulty ---------------------------------------------------------------------------------
 
 
-JevCaller = Callable[[dict[str, Any]], Awaitable[Mapping[str, Any]]]
-
-
-class ChapterDifficulty:
-    """One JEV request labels a whole chapter's problems with a 1-5 level."""
-
-    def __init__(
-        self,
-        jev: JevCaller | None,
-        *,
-        model: str,
-        config: type[ExerciseIndexConfig] = ExerciseIndexConfig,
-    ) -> None:
-        self._jev = jev
-        self._model = model
-        self._config = config
-
-    async def label(self, run: ChapterRun, *, title: str) -> None:
-        from deeptutor.learning.book_exercise import BookExerciseConfig
-
-        problems = [problem for problem in run.problems if problem.posable]
-        size = max(1, int(self._config.MAX_DIFFICULTY_PER_CALL))
-        for start in range(0, len(problems), size):
-            batch = problems[start : start + size]
-            levels = await self._ask(batch, title=title)
-            for index, problem in enumerate(batch):
-                level = (levels or {}).get(index)
-                if level is None:
-                    problem.level = BookExerciseConfig.FALLBACK_LEVEL
-                    problem.difficulty_source = "fallback"
-                else:
-                    problem.level = level
-                    problem.difficulty_source = "jev"
-
-    async def _ask(self, batch: Sequence[ExtractedProblem], *, title: str) -> dict[int, int] | None:
-        from deeptutor.learning import fill_blank_jev
-        from deeptutor.learning.book_exercise import BookExerciseConfig
-
-        jev = self._jev
-        if jev is None:
-            return None
-        body = self._difficulty_body(batch, title=title)
-        try:
-            response = await fill_blank_jev.call(jev, body)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - an unlabelled chapter is still a usable chapter
-            logger.warning("exercise difficulty: JEV unavailable (%s)", type(exc).__name__)
-            return None
-        answers = response.get("answers") if isinstance(response, Mapping) else None
-        if not isinstance(answers, Mapping):
-            return None
-        out: dict[int, int] = {}
-        span = BookExerciseConfig.MAX_LEVEL - BookExerciseConfig.MIN_LEVEL
-        for index in range(len(batch)):
-            answer = answers.get(f"d{index + 1}")
-            score = answer.get("score") if isinstance(answer, Mapping) else None
-            if isinstance(score, bool) or not isinstance(score, (int, float)) or score != score:
-                continue
-            out[index] = BookExerciseConfig.MIN_LEVEL + min(span, max(0, round(float(score))))
-        return out
-
-    def _difficulty_body(
-        self,
-        batch: Sequence[ExtractedProblem],
-        *,
-        title: str,
-    ) -> dict[str, Any]:
-        from deeptutor.learning import fill_blank_jev
-        from deeptutor.learning.book_exercise import BookExerciseConfig
-
-        prompts = LearningPrompts.section("exercise_index_difficulty")
-        limit = int(fill_blank_jev.JevPrompts.state_limit())
-        stems = [" ".join(problem.stem.split()) for problem in batch]
-        stem_cap = int(self._config.DIFFICULTY_STEM_CHARS)
-        while True:
-            lines = [
-                prompts["note"],
-                LearningPrompts.render(prompts["chapter"], title=title),
-                "",
-            ]
-            for index, problem in enumerate(batch, 1):
-                lines.append(
-                    LearningPrompts.render(
-                        prompts["problem"],
-                        index=index,
-                        number=problem.number,
-                        stem=stems[index - 1][:stem_cap],
-                    )
-                )
-            state = "\n".join(lines)
-            if len(state) <= limit or stem_cap == 0:
-                break
-            # A full batch times DIFFICULTY_STEM_CHARS can exceed the wire budget.
-            # Shrink every stem together so all problems stay in the one request.
-            overflow = len(state) - limit
-            stem_cap = max(0, stem_cap - max(1, overflow // max(1, len(batch)) + 1))
-        state = state[:limit]
-        questions = {
-            f"d{index}": {
-                "type": "score",
-                "instructions": LearningPrompts.render(
-                    prompts["question"],
-                    index=index,
-                ),
-                "criteria": list(BookExerciseConfig.difficulty_anchors()),
-            }
-            for index in range(1, len(batch) + 1)
-        }
-        return {"model": self._model, "state": state, "questions": questions}
-
-
 # --- reading books ------------------------------------------------------------------------------
 
 
@@ -2811,8 +2692,6 @@ class ExerciseIndexBuilder:
         store: Any,
         books: BookTextReader,
         writer: RuleWriter | None,
-        jev: JevCaller | None = None,
-        jev_model: str = "",
         config: type[ExerciseIndexConfig] = ExerciseIndexConfig,
     ) -> None:
         self.store = store
@@ -2820,8 +2699,6 @@ class ExerciseIndexBuilder:
         self._pipeline = ExtractionPipeline(writer, config)
         #: This builder's claim on a source while it builds (host, process, instance).
         self._owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
-        self._jev = jev
-        self._jev_model = jev_model
         self._config = config
 
     async def build(self, target: IndexTarget, *, force: bool = False) -> dict[str, Any]:
@@ -2915,10 +2792,6 @@ class ExerciseIndexBuilder:
                 rules=outcome.spec.to_json(),
             )
         runs = outcome.runs
-        difficulty = ChapterDifficulty(self._jev, model=self._jev_model, config=self._config)
-        for run in runs:
-            if run.status == self._config.OK:
-                await difficulty.label(run, title=run.chapter.title)
         authoring = outcome.authoring
         summary = {
             **ExerciseIndexReport.summary(runs),
@@ -2966,8 +2839,6 @@ class ExerciseIndexBuilder:
                     "stem": problem.stem,
                     "answer": problem.answer,
                     "answer_page": problem.answer_page,
-                    "level": problem.level,
-                    "difficulty_source": problem.difficulty_source,
                     "posable": problem.posable,
                 }
                 for run in runs
@@ -3105,19 +2976,12 @@ class ExerciseIndexJobs:
 
     @staticmethod
     def _production_builder() -> ExerciseIndexBuilder:
-        from deeptutor.learning import fill_blank_jev
         from deeptutor.learning.qbank.store import QuestionBankStore
 
-        try:
-            jev = fill_blank_jev.default_client()
-        except Exception:  # noqa: BLE001 - difficulty then falls back to the middle level
-            jev = None
         return ExerciseIndexBuilder(
             store=QuestionBankStore(),
             books=FulltextIndexBookText(),
             writer=TaskModelRuleWriter(),
-            jev=jev,
-            jev_model=fill_blank_jev.model_name(),
         )
 
 
@@ -3130,7 +2994,6 @@ __all__ = [
     "BookTextReader",
     "CandidateFinder",
     "AnswerChapters",
-    "ChapterDifficulty",
     "ChapterLayout",
     "ChapterNumber",
     "ChapterRun",
