@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 class _SessionReadUnavailable(Exception):
-    """A source's deletion state cannot be established; do not emit any detail."""
+    """A source's live state or timestamp is unavailable; do not emit any detail."""
 
 
 class LearnerRecordDetailReader:
@@ -65,6 +65,7 @@ class LearnerRecordDetailReader:
             or session.get("deleted_at") is not None
             or turn is None
             or turn.get("session_id") != session_id
+            or turn.get("status") not in {"queued", "running", "waiting_input"}
         ):
             return None
         try:
@@ -95,27 +96,57 @@ class LearnerRecordDetailReader:
             self.sources[session_id] = None
             return None
         messages = await self.reader.get_messages_for_context(session_id)
+        owner_messages = {
+            str(message["id"]): message for message in await self.reader.get_messages(session_id)
+        }
         rows = []
         ordinal = 0
         for message in messages:
             if message["role"] == "user":
                 ordinal += 1
+                owner_message = owner_messages.get(str(message["id"]))
+                if owner_message is None or owner_message.get("created_at") is None:
+                    raise _SessionReadUnavailable
                 rows.append(
                     {
                         "turn": ordinal,
-                        "date": self._date(float(message.get("created_at") or 0)),
+                        "date": self._date(float(owner_message["created_at"])),
                         "learner_quote": str(message.get("content") or ""),
                         "turn_ids": set(),
                         "has_turn_identity": False,
+                        "messages": [],
                     }
                 )
             if rows:
+                rows[-1]["messages"].append(message)
+        for row in rows:
+            group = row.pop("messages")
+            # A regenerated answer reuses the user message's old turn ID.
+            answers = [
+                message
+                for message in group
+                if message["role"] == "assistant" and (message.get("metadata") or {}).get("turn_id")
+            ]
+            identities = answers or group
+            messages_by_turn = {}
+            row["has_turn_identity"] = any(
+                (message.get("metadata") or {}).get("turn_id") for message in group
+            )
+            for message in identities:
                 tid = str((message.get("metadata") or {}).get("turn_id") or "")
-                if tid:
-                    rows[-1]["has_turn_identity"] = True
+                if tid and not message.get("_metadata_error"):
                     turn = await self.reader.get_turn(tid)
-                    if turn is not None and turn.get("session_id") == session_id:
-                        rows[-1]["turn_ids"].add(tid)
+                    if (
+                        turn is not None
+                        and turn.get("session_id") == session_id
+                        and turn.get("status") not in {"failed", "cancelled"}
+                    ):
+                        messages_by_turn.setdefault(tid, [str(group[0]["id"])]).append(
+                            str(message["id"])
+                        )
+            row["turn_ids"] = await asyncio.to_thread(
+                self.learning.record_detail_live_turns, session_id, messages_by_turn
+            )
         result = (
             session,
             [
@@ -193,18 +224,22 @@ class LearnerRecordDetailReader:
         for item in trait["evidence"]:
             if item.get("excluded"):
                 continue
-            source = await self._evidence(
-                item["session_id"], item["quote_turn_id"], item["learner_quote"]
-            )
             # All named support turns must survive, not just the quoted turn.
             transcript = await self._source(item["session_id"])
             live_ids = (
                 set().union(*(row["turn_ids"] for row in transcript[1])) if transcript else set()
             )
-            if source is None or not set(item["turn_ids"]) <= live_ids:
+            if not item["turn_ids"] or not set(item["turn_ids"]) <= live_ids:
                 continue
+            source = None
+            if item["learner_quote"]:
+                source = await self._evidence(
+                    item["session_id"], item["quote_turn_id"], item["learner_quote"]
+                )
+                if source is None:
+                    continue
             has_live_support = has_live_support or item["role"] != "counterexample"
-            if source["conversation_ref"] is not None:
+            if source is not None and source["conversation_ref"] is not None:
                 evidence.append({**source, "date": self._date(item["occurred_at"])})
         if not has_live_support:
             return None

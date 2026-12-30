@@ -4223,6 +4223,10 @@ class LearningApplication(
         from deeptutor.learning.turn_record_repository import TurnRecordRepository
 
         with self._point_read() as conn:
+            if TeachingRepository(conn).point_revoked(
+                self.scope.user_id, self.scope.workspace_id, session_id, turn_id
+            ):
+                return None, []
             repository = TurnRecordRepository(conn)
             pointer = repository.lookup(
                 user_id=self.scope.user_id,
@@ -4236,6 +4240,23 @@ class LearningApplication(
             return pointer, repository.issued(
                 user_id=self.scope.user_id, session_id=session_id, turn_id=turn_id, now=now
             )
+
+    def record_detail_live_turns(
+        self, session_id: str, messages_by_turn: dict[str, list[str]]
+    ) -> set[str]:
+        """Exclude revoked turns/messages even while source cleanup is pending."""
+        with self._point_read() as conn:
+            repository = TeachingRepository(conn)
+            return {
+                turn_id
+                for turn_id, message_ids in messages_by_turn.items()
+                if not any(
+                    repository.point_revoked(
+                        self.scope.user_id, self.scope.workspace_id, session_id, turn_id, message_id
+                    )
+                    for message_id in message_ids
+                )
+            }
 
     def record_detail_point(self, path_id: str, kp_id: str):
         """Recheck path ownership and return the current condition definition, if live."""

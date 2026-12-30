@@ -487,6 +487,12 @@ class LearningService:
     def record_detail_point(self, path_id: str, kp_id: str):
         return self._store._application.record_detail_point(path_id, kp_id)
 
+    def record_detail_live_turns(
+        self, session_id: str, messages_by_turn: dict[str, list[str]]
+    ) -> set[str]:
+        """Filter candidate source identities against this scope's revocation receipts."""
+        return self._store._application.record_detail_live_turns(session_id, messages_by_turn)
+
     def conversation_record_summaries(self, session_id: str) -> dict[str, str]:
         return self._store._application.conversation_record_summaries(session_id)
 

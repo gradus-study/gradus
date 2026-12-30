@@ -44,14 +44,20 @@ workspace 或原文。`TurnRecordRepository(connection).replace(...)` 必须在�
 `dt.learner_record_detail.v1`。领域入口为
 `LearningService.read_learner_record_detail(session_id=..., turn_id=..., ref=..., page=1)`；
 调用方先安装学生作用域，读取器再核对当前会话、轮次及 `lookup` 返回的本轮有效指针。
+请求轮次必须仍为 queued、running 或 waiting_input；即使 grant 和编号未到期，
+completed、failed、cancelled 或已撤销的轮次也不能继续访问。
 未发、到期、外人、不存在或已删除的对象均为 `not_found`；总开关关闭时不读会话、
 编号表或来源。未配置桥接凭据时不挂载路由。
 
 掌握度点开时重查路径归属、知识点及条件版本；特点重查归属和支持来源。
 会话存活状态只经不静默降级的 `get_session_summaries` 读取，异常或缺少删除状态时
-拒绝整个详情请求。依据原话必须仍在当前存活分支上；已删轮次或编辑掉的原话不从学务
+拒绝整个详情请求。来源轮次还须核对轮次及消息的撤销凭据。重新生成复用学生消息时，
+按当前分支上的助手回答识别新轮次，不认可学生消息中残留的旧轮次编号。
+依据原话必须仍在当前存活分支上；已删轮次或编辑掉的原话不从学务
 缓存补回。依据的 `conversation_ref` 只使用本轮已发的 `c` 编号，没有对应编号时不输出
 该段引文，也不新增授权。对话按当前分支的学生消息计轮，每页 20 轮，仅 `c` 可翻页；
+日期经 owner 的 `get_messages` 按消息编号取得真实时间，不从缺少时间的上下文投影推断。
+特点没有可选引文时仍核对全部支持轮次的存活状态，来源有效即可返回特点，证据列表留空。
 讲解摘要只取已有的 `point_learning_records.taught`，缺失时明确标为未记录，不调模型。
 详情读取不写库，不负责后续删除钩子，也不修改已定掌握档位。
 

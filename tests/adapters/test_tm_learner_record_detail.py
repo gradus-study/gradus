@@ -24,6 +24,7 @@ from deeptutor.learning.models import KnowledgePoint, LearningModule
 from deeptutor.learning.path_repository import PathRepository
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
+from deeptutor.learning.teaching_repository import TeachingRepository
 from deeptutor.learning.trait_store import TraitStore
 from deeptutor.learning.turn_record_repository import TurnRecordRef, TurnRecordRepository
 from deeptutor.multi_user import identity, paths
@@ -214,6 +215,195 @@ async def test_real_reads_all_three_kinds_and_conversation_pagination(harness):
     assert len(page["turns"]) == 1 and not page["has_more"]
     assert page["turns"][0]["turn"] == 21
     assert (await request(harness, "c1", page=3))["detail"]["turns"] == []
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
+@pytest.mark.asyncio
+async def test_terminal_turn_refuses_unexpired_grant(harness, status):
+    assert (await request(harness, "t1"))["outcome"] == "ok"
+    with InternalUserScope("student-a", ""):
+        assert await get_session_store().transition_turn("current-turn", status)
+    for ref in ("m1", "t1", "c1"):
+        assert await request(harness, ref) == NOT_FOUND
+
+
+@pytest.mark.parametrize("status", ["queued", "running", "waiting_input"])
+@pytest.mark.asyncio
+async def test_active_turn_can_read_issued_refs(harness, status):
+    with InternalUserScope("student-a", ""):
+        sessions = get_session_store()
+        if status != "queued":
+            assert await sessions.transition_turn("current-turn", "running")
+        if status == "waiting_input":
+            assert await sessions.transition_turn("current-turn", status)
+    assert (await request(harness, "t1"))["outcome"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_conversation_date_comes_from_owner_message_timestamp(harness):
+    with InternalUserScope("student-a", ""):
+        sessions = get_session_store()
+        with sessions._connect() as conn:
+            conn.execute(
+                "UPDATE messages SET created_at=1767355199 WHERE session_id='old' AND role='user'"
+            )
+    rows = (await request(harness, "c1"))["detail"]["turns"]
+    assert {row["date"] for row in rows} == {"2026-01-02"}
+
+
+@pytest.mark.parametrize("missing", ["message", "timestamp"])
+@pytest.mark.asyncio
+async def test_missing_owner_timestamp_refuses_detail_instead_of_inventing_date(
+    harness, monkeypatch, missing
+):
+    original = SQLiteSessionReader.get_messages
+
+    def messages(reader, session_id):
+        rows = original(reader, session_id)
+        if missing == "message":
+            return tuple(row for row in rows if row["role"] != "user")
+        return tuple(
+            {key: value for key, value in row.items() if key != "created_at"} for row in rows
+        )
+
+    monkeypatch.setattr(SQLiteSessionReader, "get_messages", messages)
+    for ref in ("m1", "t1", "c1"):
+        assert await request(harness, ref) == NOT_FOUND
+
+
+@pytest.mark.parametrize("quote_fields", [{}, {"quote_turn_id": "old-1"}])
+@pytest.mark.asyncio
+async def test_unquoted_trait_checks_support_without_requiring_citation(harness, quote_fields):
+    trait = harness.traits.create(
+        draft(
+            observation(
+                "old",
+                turn_ids=["old-1"],
+                learner_quote=None,
+                quote_turn_id=None,
+            )
+            | quote_fields
+        ),
+        now=NOW,
+    )
+    register(
+        harness.store,
+        [
+            harness.entries[1].model_copy(update={"trait_id": trait["id"]}),
+            harness.entries[2],
+        ],
+    )
+    detail = (await request(harness, "t1"))["detail"]
+    assert detail["situation"] == trait["situation"] and detail["evidence"] == []
+    with harness.store._db.transaction() as conn:
+        TeachingRepository(conn).revoke_points(
+            user_id="student-a",
+            workspace_id="",
+            session_id="old",
+            turn_ids=["old-1"],
+            now=NOW,
+        )
+    assert await request(harness, "t1") == NOT_FOUND
+
+
+@pytest.mark.parametrize("revoked_kind", ["turn", "message", "off_branch"])
+@pytest.mark.asyncio
+async def test_regenerated_answer_keeps_new_turn_not_reused_user_turn(harness, revoked_kind):
+    with InternalUserScope("student-a", ""):
+        sessions = get_session_store()
+        messages = await sessions.get_messages("old")
+        original_user = messages[0]["id"]
+        await sessions.begin_turn("old", "tm_mastery", turn_id="replacement-b")
+        await sessions.add_message(
+            "old",
+            "assistant",
+            "New synthetic reply",
+            metadata={"turn_id": "replacement-b"},
+            parent_message_id=original_user,
+        )
+        await sessions.transition_turn("replacement-b", "completed")
+    if revoked_kind != "off_branch":
+        with harness.store._db.transaction() as conn:
+            TeachingRepository(conn).revoke_points(
+                user_id="student-a",
+                workspace_id="",
+                session_id="old",
+                turn_ids=["old-1"] if revoked_kind == "turn" else [],
+                message_ids=[str(messages[1]["id"])] if revoked_kind == "message" else [],
+                now=NOW,
+            )
+    # Leave stale condition/trait evidence deliberately, as when cleanup is pending.
+    LearningService(harness.store).condition_records.replace_turn(
+        [
+            replace(
+                record(
+                    "2", session="old", turn="replacement-b", date="2026-01-01", assessed_at=NOW
+                ),
+                learner_quote=QUOTE,
+            ),
+        ],
+        conditions=("1", "2"),
+    )
+    conditions = (await request(harness))["detail"]["conditions"]
+    assert conditions[0]["attainment"] == "no_evidence" and conditions[0]["evidence"] == []
+    assert conditions[1]["attainment"] == "met_independently"
+    assert conditions[1]["evidence"][0]["learner_quote"] == QUOTE
+    assert await request(harness, "t1") == NOT_FOUND
+    rows = (await request(harness, "c1"))["detail"]["turns"]
+    assert len(rows) == 1 and rows[0]["learner_quote"] == QUOTE
+    replacement_trait = harness.traits.create(
+        draft(
+            observation(
+                "old",
+                turn_ids=["replacement-b"],
+                quote_turn_id="replacement-b",
+                learner_quote=QUOTE,
+            )
+        ),
+        now=NOW,
+    )
+    register(
+        harness.store,
+        [
+            harness.entries[1].model_copy(update={"trait_id": replacement_trait["id"]}),
+            harness.entries[2],
+        ],
+    )
+    evidence = (await request(harness, "t1"))["detail"]["evidence"]
+    assert len(evidence) == 1 and evidence[0]["learner_quote"] == QUOTE
+
+
+@pytest.mark.asyncio
+async def test_revoked_requesting_turn_cannot_use_unexpired_refs(harness):
+    with harness.store._db.transaction() as conn:
+        TeachingRepository(conn).revoke_points(
+            user_id="student-a",
+            workspace_id="",
+            session_id="current",
+            turn_ids=["current-turn"],
+            now=NOW,
+        )
+    for ref in ("m1", "t1", "c1"):
+        assert await request(harness, ref) == NOT_FOUND
+
+
+@pytest.mark.parametrize("revoked_kind", ["turn", "message"])
+@pytest.mark.asyncio
+async def test_revoked_source_on_selected_branch_is_not_evidence(harness, revoked_kind):
+    with InternalUserScope("student-a", ""):
+        messages = await get_session_store().get_messages("old")
+    with harness.store._db.transaction() as conn:
+        TeachingRepository(conn).revoke_points(
+            user_id="student-a",
+            workspace_id="",
+            session_id="old",
+            turn_ids=["old-1"] if revoked_kind == "turn" else [],
+            message_ids=[str(messages[0]["id"])] if revoked_kind == "message" else [],
+            now=NOW,
+        )
+    condition = (await request(harness))["detail"]["conditions"][0]
+    assert condition["attainment"] == "no_evidence" and condition["evidence"] == []
+    assert await request(harness, "t1") == NOT_FOUND
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}])
