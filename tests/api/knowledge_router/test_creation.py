@@ -79,29 +79,29 @@ def test_create_kb_does_not_require_llm_precheck(
     assert status["document_count"] == 1
 
 
-def test_create_coerces_legacy_provider_to_library_search(
-    monkeypatch, tmp_path: Path, library_search
-) -> None:
-    """Unknown/removed provider strings silently normalize to library_search."""
+def test_create_rejects_unknown_provider(monkeypatch, tmp_path: Path) -> None:
+    """Unknown provider strings fail creation with HTTP 400 instead of defaulting."""
     manager = knowledge_router_module.current_kb_manager()
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases",
-            data={"name": "kb-legacy", "rag_provider": "raganything"},
+            data={"name": "kb-unknown", "rag_provider": "no_such_engine"},
             files=_upload_payload(),
         )
 
-    assert response.status_code == 200
-    assert manager.config["knowledge_bases"]["kb-legacy"]["rag_provider"] == "library_search"
-    assert manager.config["knowledge_bases"]["kb-legacy"]["status"] == "ready"
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "Unknown RAG provider" in detail
+    assert "library_search" in detail
+    assert "kb-unknown" not in manager.config["knowledge_bases"]
 
 
 @pytest.mark.parametrize("form", [{}, {"rag_provider": ""}])
 def test_create_defaults_new_kb_to_library_search(
     monkeypatch, tmp_path: Path, form, library_search
 ) -> None:
-    """A new KB with no provider named gets library_search, not the legacy default."""
+    """A new KB with no provider named gets library_search."""
     manager = knowledge_router_module.current_kb_manager()
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -214,6 +214,33 @@ def test_upload_returns_409_when_kb_needs_reindex(monkeypatch, tmp_path: Path) -
 
     assert response.status_code == 409
     assert "needs reindex" in response.json()["detail"].lower()
+
+
+def test_upload_rejects_unknown_provider(monkeypatch, tmp_path: Path) -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(
+        manager,
+        "ready-kb",
+        {
+            "path": "ready-kb",
+            "rag_provider": "library_search",
+            "needs_reindex": False,
+            "status": "ready",
+        },
+    )
+    (manager.base_dir / "ready-kb").mkdir(parents=True, exist_ok=True)
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post(
+            "/api/knowledge-bases/ready-kb/upload",
+            data={"rag_provider": "no_such_engine"},
+            files=_upload_payload(),
+        )
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "Unknown RAG provider" in detail
+    assert "library_search" in detail
 
 
 def test_upload_ready_kb_returns_task_id(monkeypatch, tmp_path: Path, library_search) -> None:

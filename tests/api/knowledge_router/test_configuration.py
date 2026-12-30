@@ -39,14 +39,32 @@ from tests.api.knowledge_router.support import (
 )
 
 
-@pytest.mark.parametrize("legacy", ["raganything", "pageindex"])
-def test_update_config_normalizes_retired_provider(monkeypatch, tmp_path: Path, legacy) -> None:
-    """Retired `rag_provider` values are accepted and stored as library_search."""
+@pytest.mark.parametrize("invalid", ["no_such_engine", ""])
+def test_update_config_rejects_unknown_provider(monkeypatch, tmp_path: Path, invalid) -> None:
+    """Unknown or blank `rag_provider` values are rejected with HTTP 400."""
     catalog = _config_library(monkeypatch, tmp_path)
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.put(
             "/api/knowledge-bases/demo/config",
-            json={"rag_provider": legacy, "description": "changed"},
+            json={"rag_provider": invalid, "description": "changed"},
+        )
+
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert "Unknown RAG provider" in detail
+    assert "library_search" in detail
+    entry = json.loads(catalog.read_text())["knowledge_bases"]["demo"]
+    assert entry["rag_provider"] == "library_search"
+    assert entry.get("description") != "changed"
+
+
+def test_update_config_normalizes_provider_case_and_whitespace(monkeypatch, tmp_path: Path) -> None:
+    """Case and surrounding whitespace on a known provider are normalized."""
+    catalog = _config_library(monkeypatch, tmp_path)
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.put(
+            "/api/knowledge-bases/demo/config",
+            json={"rag_provider": "  LIBRARY_SEARCH  ", "description": "changed"},
         )
 
     assert response.status_code == 200, response.text
@@ -103,6 +121,27 @@ def test_probe_folder_endpoint_finds_ready_index(tmp_path: Path, library_search)
     payload = response.json()
     assert payload["ok"] is True
     assert payload["doc_count"] == 1
+
+
+def test_probe_and_connect_folder_reject_unknown_provider(tmp_path: Path) -> None:
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        probed = client.post(
+            "/api/knowledge-bases/probe-folder",
+            json={"folder_path": str(tmp_path), "rag_provider": "no_such_engine"},
+        )
+        connected = client.post(
+            "/api/knowledge-bases/connect-folder",
+            json={
+                "name": "linked-notes",
+                "folder_path": str(tmp_path),
+                "rag_provider": "no_such_engine",
+            },
+        )
+
+    assert probed.status_code == 400
+    assert "Unknown RAG provider" in probed.json()["detail"]
+    assert connected.status_code == 400
+    assert "Unknown RAG provider" in connected.json()["detail"]
 
 
 def test_an_admin_connects_a_folder_with_a_ready_index(tmp_path: Path, library_search) -> None:
