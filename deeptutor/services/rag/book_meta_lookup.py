@@ -472,7 +472,7 @@ def _plan_isbns(doc: dict[str, Any]) -> tuple[list[str], int]:
 
 
 class _Resolver:
-    """Resolves identifiers through the cache and the clients; keeps run statistics."""
+    """Resolves identifiers for a single document through the cache and the clients."""
 
     def __init__(
         self,
@@ -481,52 +481,21 @@ class _Resolver:
         cr: CrossrefClient | None,
         *,
         refresh: bool = False,
-        limit: int | None = None,
-        dry: bool = False,
     ) -> None:
         self.cache, self.ol, self.cr = cache, ol, cr
-        self.refresh, self.limit, self.dry = refresh, limit, dry
-        self.done: dict[tuple[str, str], str] = {}
-        self.alt_possible: set[str] = set()
-        self.stats: dict[str, Any] = {
-            "documents": 0, "fetched": 0, "would_fetch": 0, "cached": 0, "hit": 0, "miss": 0, "error": 0,
-            "invalid": 0, "invalid_id": 0, "kept_on_error": 0, "kept_on_refresh_miss": 0, "skipped_limit": 0, "skipped_breaker": 0,
-            "alternates_possible": 0, "breaker_open": [], "isbn_resolved_docs": 0, "doi_resolved_docs": 0,
-        }
-
-    def _note_breaker(self, client: Any) -> None:
-        if client is not None and client.breaker_open and client.service not in self.stats["breaker_open"]:
-            self.stats["breaker_open"].append(client.service)
+        self.refresh = refresh
 
     def resolve(self, kind: str, key: str) -> str:
-        """hit | miss | invalid | error | skipped | unknown (dry run only) for one identifier."""
-        st = self.stats
-        k = (kind, key)
-        if k in self.done:
-            return self.done[k]
+        """hit | miss | invalid | error | skipped for one identifier."""
         cached = self.cache.get(kind, key)
         if cached and cached.get("status") in CACHED_STATUSES and not self.refresh:
-            st["cached"] += 1
-            self.done[k] = cached["status"]
-            return self.done[k]
+            return cached["status"]
         client = self.ol if kind == "isbn" else self.cr
-        if not self.dry and client is not None and client.breaker_open:
-            st["skipped_breaker"] += 1
-            self._note_breaker(client)
+        if client is not None and client.breaker_open:
             return "skipped"
-        used = st["would_fetch"] if self.dry else st["fetched"]
-        if self.limit is not None and used >= self.limit:
-            st["skipped_limit"] += 1
-            return "skipped"
-        if self.dry:
-            st["would_fetch"] += 1
-            self.done[k] = "unknown"
-            return "unknown"
-        st["fetched"] += 1
         try:
             rec = client.lookup_isbn(key) if kind == "isbn" else client.lookup_doi(key)  # type: ignore[union-attr]
         except Exception as exc:  # noqa: BLE001 - failures are recorded, never cached as a miss
-            self._note_breaker(client)
             permanent = isinstance(exc, PermanentFailure)
             msg = f"{type(exc).__name__}: {str(exc)[:120]}"
             prior = cached if cached and cached.get("status") in CACHED_STATUSES else None
@@ -535,17 +504,11 @@ class _Resolver:
                     kind, key,
                     {**prior, "last_error": msg, "last_error_at": datetime.now(timezone.utc).isoformat(timespec="seconds")},
                 )
-                st["kept_on_error"] += 1
-                self.done[k] = prior["status"]
-                return self.done[k]
+                return prior["status"]
             if permanent:
                 self.cache.put(kind, key, {"status": "invalid", "http_status": exc.status_code, "error": msg})
-                st["invalid"] += 1
-                self.done[k] = "invalid"
                 return "invalid"
             self.cache.put(kind, key, {"status": "error", "error": msg})
-            st["error"] += 1
-            self.done[k] = "error"
             return "error"
         if rec is None and self.refresh and cached and cached.get("status") == "hit":
             # a refresh must not downgrade a prior hit to a miss
@@ -553,36 +516,26 @@ class _Resolver:
                 kind, key,
                 {**cached, "last_refresh_miss_at": datetime.now(timezone.utc).isoformat(timespec="seconds")},
             )
-            st["kept_on_refresh_miss"] += 1
-            self.done[k] = "hit"
             return "hit"
         if rec is None:
             self.cache.put(kind, key, {"status": "miss", "source": "openlibrary" if kind == "isbn" else "crossref", "query_key": key})
-            st["miss"] += 1
-            self.done[k] = "miss"
-        else:
-            self.cache.put(kind, key, {"status": "hit", **rec})
-            st["hit"] += 1
-            self.done[k] = "hit"
-        return self.done[k]
+            return "miss"
+        self.cache.put(kind, key, {"status": "hit", **rec})
+        return "hit"
 
     def isbn_chain(self, doc: dict[str, Any]) -> dict[str, Any]:
-        chain, bad = _plan_isbns(doc)
-        self.stats["invalid_id"] += bad
+        chain, _ = _plan_isbns(doc)
         info: dict[str, Any] = {"resolved": None, "status": None, "chain": []}
-        for pos, key in enumerate(chain):
+        for key in chain:
             status = self.resolve("isbn", key)
             info["chain"].append({"isbn": key, "status": status})
             info["status"] = status
             if status == "hit":
                 info["resolved"] = key
-                self.stats["isbn_resolved_docs"] += 1
                 break
             if status in ("miss", "invalid"):
                 continue
-            if status == "unknown":
-                self.alt_possible.update(chain[pos + 1 :])
-            break  # error, skipped or unknown: do not spend requests on alternates
+            break  # error or skipped: do not spend requests on alternates
         return info
 
     def doi(self, doc: dict[str, Any]) -> dict[str, Any]:
@@ -591,12 +544,8 @@ class _Resolver:
             return {"doi": None, "status": None}
         d = str(raw).strip().lower()
         if not valid_doi(d):
-            self.stats["invalid_id"] += 1
             return {"doi": d[:80], "status": "invalid_id"}
-        status = self.resolve("doi", d)
-        if status == "hit":
-            self.stats["doi_resolved_docs"] += 1
-        return {"doi": d, "status": status}
+        return {"doi": d, "status": self.resolve("doi", d)}
 
 
 def resolve_isbn_chain(
