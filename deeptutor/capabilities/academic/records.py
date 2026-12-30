@@ -162,6 +162,17 @@ class CourseRecords:
         entry["outline"] = (
             "none" if not points else "confirmed" if course.path_status == "final" else "draft"
         )
+        entry["outline_groups"] = [
+            {
+                "id": module.id,
+                "name": module.name,
+                "order": module.order,
+                "knowledge_points": [
+                    {"id": point.id, "name": point.name} for point in module.knowledge_points
+                ],
+            }
+            for module in sorted(progress.modules, key=lambda item: item.order)
+        ]
         explained = [kp for kp in points if states[kp.id] in _EXTENT]
         others = [kp for kp in points if states[kp.id] not in _EXTENT]
         # Too long an outline keeps what was explained last and what comes next in it.

@@ -9,6 +9,7 @@ from deeptutor.learning.course_draft import (
     CourseDraft,
 )
 from deeptutor.learning.course_store import CourseStore
+from deeptutor.learning.models import LearnerMasteryOverride
 from deeptutor.learning.storage import LearningStore
 from tests.api.course_draft.conftest import (
     CourseEnv,
@@ -153,6 +154,92 @@ async def test_restore_appends_a_new_version_and_restores_outline_and_sources(
     assert payload["versions"][-1]["summary"] == "Restored from v1"
     assert payload["versions"][-1]["version"] == len(payload["versions"])
     assert source["source_id"] in {item["source_id"] for item in payload["attached"]}
+
+
+@pytest.mark.asyncio
+async def test_course_page_restore_keeps_learner_identity_behavior(env: CourseEnv) -> None:
+    path_id = await create_course(env)
+    await build(path_id, modules=two_modules())
+    before = CourseDraft.build_draft(LearningStore(), path_id)
+    point_id = before["outline"][0]["knowledge_points"][0]["id"]
+    topic = (await env.api.get(f"/api/mastery-paths/topics/{path_id}")).json()
+
+    edited = await env.api.put(
+        f"/api/mastery-paths/topics/{path_id}/map",
+        json=map_body(topic, rename={point_id: "Page renamed point"}),
+    )
+    assert edited.status_code == 200, edited.text
+
+    restored = await env.api.post(f"/api/mastery-paths/topics/{path_id}/draft/versions/1/restore")
+
+    assert restored.status_code == 200, restored.text
+    restored_point = restored.json()["outline"][0]["knowledge_points"][0]
+    assert restored_point["id"] == point_id
+    assert restored_point["name"] == before["outline"][0]["knowledge_points"][0]["name"]
+
+
+@pytest.mark.asyncio
+async def test_course_page_restore_of_deleted_group_keeps_learner_identity_behavior(
+    env: CourseEnv,
+) -> None:
+    path_id = await create_course(env)
+    await build(path_id, modules=two_modules())
+    before = CourseDraft.build_draft(LearningStore(), path_id)
+    deleted_module = before["outline"][1]
+    deleted_point = deleted_module["knowledge_points"][0]
+    topic = (await env.api.get(f"/api/mastery-paths/topics/{path_id}")).json()
+    edited = await env.api.put(
+        f"/api/mastery-paths/topics/{path_id}/map", json=map_body(topic, keep=1)
+    )
+    assert edited.status_code == 200, edited.text
+
+    restored = await env.api.post(f"/api/mastery-paths/topics/{path_id}/draft/versions/1/restore")
+
+    assert restored.status_code == 200, restored.text
+    restored_module = restored.json()["outline"][1]
+    assert restored_module["name"] == deleted_module["name"]
+    assert restored_module["id"] != deleted_module["id"]
+    assert restored_module["knowledge_points"][0]["id"] != deleted_point["id"]
+
+
+@pytest.mark.asyncio
+async def test_course_page_restore_still_refuses_a_confirmed_course(env: CourseEnv) -> None:
+    path_id = await create_course(env)
+    await build(path_id, modules=two_modules())
+    course = CourseDraft.build_draft(LearningStore(), path_id)["course"]
+    confirmed = await env.api.post(f"/api/courses/{course['course_id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    before = CourseDraft.build_draft(LearningStore(), path_id)
+
+    refused = await env.api.post(f"/api/mastery-paths/topics/{path_id}/draft/versions/1/restore")
+
+    assert refused.status_code == 409, refused.text
+    assert "confirmed course cannot be restored" in refused.json()["detail"]
+    after = CourseDraft.build_draft(LearningStore(), path_id)
+    assert after["outline"] == before["outline"]
+    assert after["versions"] == before["versions"]
+
+
+@pytest.mark.asyncio
+async def test_course_page_edit_keeps_its_existing_mastered_point_behavior(env: CourseEnv) -> None:
+    path_id = await create_course(env)
+    await build(path_id, modules=two_modules())
+    progress = LearningStore().load(path_id)
+    point = progress.modules[0].knowledge_points[0]
+    progress.learner_mastery_overrides[point.id] = LearnerMasteryOverride(
+        knowledge_point_id=point.id
+    )
+    LearningStore().save(progress)
+    topic = (await env.api.get(f"/api/mastery-paths/topics/{path_id}")).json()
+
+    response = await env.api.put(
+        f"/api/mastery-paths/topics/{path_id}/map",
+        json=map_body(topic, rename={point.id: "Page changed mastered point"}),
+    )
+
+    assert response.status_code == 200, response.text
+    updated = LearningStore().load(path_id)
+    assert updated.modules[0].knowledge_points[0].name == point.name
 
 
 @pytest.mark.asyncio
