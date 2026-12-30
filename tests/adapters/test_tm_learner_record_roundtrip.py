@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime
 import json
 import threading
@@ -17,6 +18,7 @@ from deeptutor.adapters.tm_service.capability import TmMasteryCapability
 from deeptutor.adapters.tm_service.retrieval_endpoint import mount_tm_retrieval
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
 from deeptutor.core.stream import StreamEventType
+from deeptutor.learning.condition_pair_repository import ConditionPairRepository, ConditionRef
 from deeptutor.learning.course_models import CourseWireBlock
 from deeptutor.learning.course_store import CourseStore
 from deeptutor.learning.service import LearningService
@@ -41,6 +43,8 @@ NOT_FOUND = {"schema_version": VERSION, "outcome": "not_found"}
 QUOTE = "Synthetic quote 1"
 ANSWER = "Synthetic assistant answer: compare the two collections."
 COURSE = "Synthetic counting course"
+RELATED_COURSE = "Synthetic reference course"
+RELATED_QUOTE = "Synthetic quote 2"
 
 
 class PausedTutor(TmServiceStub):
@@ -71,9 +75,84 @@ async def read_ref(harness, ref):
     return value
 
 
+async def seed_related_source(store, sessions, courses, target_course, *, date, now):
+    point = _kp("kp-reference", name="Synthetic reference point")
+    point.objective_conditions = ["Reference condition 1", "Reference condition 2"]
+    point.objective_conditions_status = "ok"
+    point.objective_conditions_version = "reference-v1"
+    store.save(_progress(point, path_id="reference-path"))
+    await sessions.create_session(session_id="related-source", title="Synthetic related source")
+    course, _, _ = courses.create_course(
+        canonical_name=RELATED_COURSE,
+        discipline="math",
+        adopt_path_id="reference-path",
+        session_id="related-source",
+        user_id=store.scope.user_id,
+    )
+    await sessions.begin_turn("related-source", "tm_mastery", turn_id="related-turn")
+    await sessions.add_message(
+        "related-source", "user", RELATED_QUOTE, metadata={"turn_id": "related-turn"}
+    )
+    answer = await sessions.add_message(
+        "related-source",
+        "assistant",
+        "Synthetic reference reply.",
+        metadata={"turn_id": "related-turn"},
+    )
+    await sessions.link_turn_message("related-turn", answer)
+    assert await sessions.transition_turn("related-turn", "completed")
+    LearningService(store).condition_records.replace_turn(
+        [
+            replace(
+                record(
+                    "2",
+                    session="related-source",
+                    turn="related-turn",
+                    date=date,
+                    assessed_at=now,
+                    version="reference-v1",
+                ),
+                knowledge_point_id=point.id,
+                condition_text=point.objective_conditions[1],
+            )
+        ],
+        conditions=("1", "2"),
+    )
+    with store._db.transaction() as conn:
+        conn.execute(
+            """INSERT INTO point_learning_records
+               (entry_key,user_id,workspace_id,course_id,path_id,kp_id,entry_type,
+                session_id,turn_id,source_ref,answer_ref,origin,occurred_at,created_at)
+               VALUES ('related-source',?,'',?,'reference-path',?,'answer',
+                       'related-source','related-turn','related-turn','answer','grading',?,?)""",
+            (store.scope.user_id, course.course_id, point.id, now, now),
+        )
+        assert ConditionPairRepository(conn).save_decision(
+            user_id=store.scope.user_id,
+            target=ConditionRef(
+                course_id=target_course.course_id,
+                path_id="p1",
+                kp_id="kp-synthetic",
+                conditions_version="v1",
+                condition_id="2",
+            ),
+            reference=ConditionRef(
+                course_id=course.course_id,
+                path_id="reference-path",
+                kp_id=point.id,
+                conditions_version="reference-v1",
+                condition_id="2",
+            ),
+            is_similar=True,
+            now=now,
+        )
+    return course
+
+
 @pytest_asyncio.fixture
 async def roundtrip(make_user, monkeypatch, request):
-    bulky = getattr(request, "param", False)
+    variant = getattr(request, "param", False)
+    bulky = variant is True
     monkeypatch.setenv("DEEPTUTOR_STUDENT_MODEL_ENABLED", "true")
     with user_context(make_user("roundtrip-student")), workspace_context():
         sessions = get_session_store()
@@ -127,6 +206,14 @@ async def roundtrip(make_user, monkeypatch, request):
                     tutor_use="用" * 200 if bulky else "Start with a small counting case.",
                 ),
                 now=now + index,
+            )
+        current_mastery = LearningService(store).condition_records.read_mastery(
+            "kp-synthetic", "v1"
+        )
+        related_course = None
+        if variant == "related":
+            related_course = await seed_related_source(
+                store, sessions, courses, course, date=date, now=now
             )
         await sessions.begin_turn("current", "tm_mastery", turn_id="current-turn")
         await sessions.add_message(
@@ -188,6 +275,9 @@ async def roundtrip(make_user, monkeypatch, request):
                         tutor=tutor,
                         stream=stream,
                         date=date,
+                        course=course,
+                        related_course=related_course,
+                        current_mastery=current_mastery,
                     )
             finally:
                 tutor.release.set()
@@ -295,3 +385,74 @@ async def test_deleting_sources_revokes_old_issued_refs_before_teaching_finishes
     roundtrip.store.save(progress)
     assert await read_ref(roundtrip, "m1") == NOT_FOUND
     assert not roundtrip.task.done()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("roundtrip", ["related"], indirect=True)
+async def test_related_single_condition_ref_opens_then_last_source_loss_revokes_it(roundtrip):
+    summary = roundtrip.payload["metadata"]["deeptutor"]["learner_record"]
+    assert errors(CONTRACTS / "deeptutor.learner_record.v1.json", "record", summary) == []
+    current = next(row for row in summary["mastery"] if row["scope"] == "current")
+    (related,) = [row for row in summary["mastery"] if row["scope"] == "related"]
+    assert roundtrip.related_course.course_id != roundtrip.course.course_id
+    assert related == {
+        "ref": related["ref"],
+        "scope": "related",
+        "course_name": RELATED_COURSE,
+        "knowledge_point_name": "Synthetic reference point",
+        "status": "partial",
+        "conditions": [
+            {
+                "condition_id": "2",
+                "text": "Reference condition 2",
+                "attainment": "met_independently",
+                "evidence_count": 1,
+                "last_date": roundtrip.date,
+            }
+        ],
+        "unresolved_misconceptions": [],
+        "is_reference_only": True,
+    }
+    assert current["status"] == "partial"
+    assert current["conditions"][1]["attainment"] == "no_evidence"
+    records = LearningService(roundtrip.store).condition_records
+    reference_mastery = records.read_mastery("kp-reference", "reference-v1").mastery
+    assert reference_mastery == "partially_mastered"
+    assert records.read_mastery("kp-synthetic", "v1") == roundtrip.current_mastery
+    current_detail = await read_ref(roundtrip, current["ref"])
+    assert current_detail["outcome"] == "ok"
+    detail = await read_ref(roundtrip, related["ref"])
+    assert detail["outcome"] == "ok"
+    conversation_ref = next(
+        row["ref"] for row in summary["conversations"] if row["title"] == "Synthetic related source"
+    )
+    assert detail["detail"] == {
+        "kind": "mastery",
+        "ref": related["ref"],
+        "conditions": [
+            {
+                "condition_id": "2",
+                "text": "Reference condition 2",
+                "attainment": "met_independently",
+                "evidence": [
+                    {
+                        "conversation_ref": conversation_ref,
+                        "conversation_title": "Synthetic related source",
+                        "turn": 1,
+                        "learner_quote": RELATED_QUOTE,
+                        "judged_at": roundtrip.date,
+                    }
+                ],
+            }
+        ],
+    }
+    assert records.read_mastery("kp-synthetic", "v1") == roundtrip.current_mastery
+    assert await roundtrip.sessions.delete_session("related-source")
+    RetrievalGrantVerifier(SECRET).verify(roundtrip.payload["retrieval_grant"])
+    assert not roundtrip.task.done()
+    assert (await roundtrip.sessions.get_active_turn("current"))["id"] == "current-turn"
+    assert await read_ref(roundtrip, related["ref"]) == NOT_FOUND
+    assert await read_ref(roundtrip, conversation_ref) == NOT_FOUND
+    assert await read_ref(roundtrip, current["ref"]) == current_detail
+    assert records.read_mastery("kp-synthetic", "v1") == roundtrip.current_mastery
+    assert records.read_mastery("kp-reference", "reference-v1").mastery == reference_mastery
