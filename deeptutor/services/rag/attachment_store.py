@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 """Evidence-owned originals keyed by document id, with separate parse products."""
 
 from __future__ import annotations
