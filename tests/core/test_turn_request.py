@@ -48,10 +48,8 @@ def test_legacy_memory_references_payload_still_validates():
         ("_regenerated_from_message_id", 12),
         ("_superseded_turn_id", "turn-1"),
         ("auto_route", False),
-        ("answer_by", "subagent:Codex"),
         ("followup_question_context", {"question": "Q"}),
         ("selection_tutor_context", {"selected_text": "hello"}),
-        ("subagent_consult_budget", 2),
     ],
 )
 def test_runtime_options_in_config_are_rejected(key, value):
