@@ -7,11 +7,8 @@ the files of a conversation and the libraries a student owns.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 import re
-from typing import TypeVar
-
-Row = TypeVar("Row")
 
 #: Passages one search may have ranked, in six requests. A question about what the student has is
 #: two searches: the files they sent, then their own libraries. They do not share the number,
@@ -30,9 +27,3 @@ def other_language_test(question: str) -> Callable[[str], bool]:
     """Whether a text is not in the question's language."""
     chinese = in_chinese(question)
     return lambda text: in_chinese(text) != chinese
-
-
-def with_other_language(matched: Sequence[Row], others: Sequence[Row]) -> tuple[list[Row], int]:
-    """The passages to rank, and how many of ``others`` there is no room for."""
-    room = max(0, MAX_RANKED_PASSAGES - len(matched))
-    return [*matched, *others[:room]], len(others[room:])

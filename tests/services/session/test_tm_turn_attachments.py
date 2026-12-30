@@ -46,7 +46,7 @@ from tests.adapters.test_tm_retrieval_grant import (
 from tests.adapters.tm_service_stub import TmServiceStub
 from tests.uploads import as_sent, name_of, upload_id
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("library_search")]
 
 _PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="

@@ -493,7 +493,7 @@ def test_given_passages_that_cannot_be_read_are_reported(chat, tmp_path, broken)
         chat.own("bob", "more", {"third.md": f"{LECTURE} Third."})
     if broken == "sent files":
         send(chat, SENT)
-    places = {"book.md"} if broken == "textbook" else {"lecture.md", "attachment:a1"}
+    places = {"book.md"} if broken == "textbook" else {"lecture.md", "a1"}
     initial = chat.ask(material_kind="reference") if broken == "textbook" else ask(chat)
     given = [row["chunk_id"] for row in initial["sources"] if row["document_key"] in places]
     assert len(given) == 1

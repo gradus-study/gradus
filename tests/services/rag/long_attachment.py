@@ -6,6 +6,14 @@ from __future__ import annotations
 import json
 
 from deeptutor.services.rag import attachments
+from deeptutor.services.rag.attachment_catalog import (
+    _run_async,
+    catalog,
+    owned_document,
+    register_original,
+)
+from deeptutor.services.rag.library_search_client import from_env
+from tests._support.library_seed import _passage
 
 ZH_PAGES = [
     "频谱泄漏来自对信号的有限长截断。截断相当于乘以矩形窗，能量会从真实频率扩散到旁边的频点。",
@@ -116,16 +124,53 @@ def store_attachment(
     **status,
 ) -> None:
     """Write the rows a finished parse of a long file leaves behind; ``status`` adds to its record."""
+    # Register the same ownership and opaque service label as sent files.
+    with catalog() as db:
+        original = attachments.get_path_service().get_parse_cache_root() / f"{attachment_id}.pdf"
+        original.parent.mkdir(parents=True, exist_ok=True)
+        original.write_bytes(b"synthetic original")
+        if owned_document(session_id, attachment_id) is None:
+            register_original(
+                db, session_id, attachment_id, name, "application/pdf", 18, "synthetic", original
+            )
+    document = owned_document(session_id, attachment_id)
+    label = document["library_id"]
+    passages = [
+        {
+            **_passage({"text": text}, label, name, "synthetic", index),
+            "chunk_id": f"attachment:{attachment_id}:{index}:0",
+            "metadata": {"attachment_id": attachment_id, "title": name},
+        }
+        for index, text in enumerate(pages)
+    ]
+    if state == "parsed" and passages:
+        _run_async(
+            lambda: from_env().add_document(
+                {
+                    "schema_version": "lib.add_document.v1",
+                    "library_id": label,
+                    "document_key": attachment_id,
+                    "vector_enabled": False,
+                    "passages": passages,
+                }
+            )
+        )
     with attachments._database() as db:
         db.execute(
             "INSERT INTO attachment_parses VALUES (?, ?, ?)", (session_id, attachment_id, state)
         )
         db.execute(
             "INSERT INTO attachment_jobs VALUES (?, ?, ?, 'r', ?)",
-            (session_id, attachment_id, name, json.dumps({"state": state, **status})),
+            (
+                session_id,
+                attachment_id,
+                name,
+                json.dumps(
+                    {
+                        "state": state,
+                        "passage_count": len(passages) if state == "parsed" else 0,
+                        **status,
+                    }
+                ),
+            ),
         )
-        if state == "parsed":
-            db.executemany(
-                "INSERT INTO attachment_chunks VALUES (?, ?, ?, 0, ?)",
-                [(session_id, attachment_id, index, text) for index, text in enumerate(pages)],
-            )
