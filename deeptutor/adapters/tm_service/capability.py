@@ -328,10 +328,10 @@ def build_turn_request(
             )
         )
     try:
-        # The body is a validated tm.turn_request.v9 (schema_version is always sent).
+        # The body is a validated tm.turn_request.v10 (schema_version is always sent).
         payload = TmTurnRequest(**fields).to_wire()
     except ValidationError:
-        raise _input_error("turn request does not satisfy tm.turn_request.v9") from None
+        raise _input_error("turn request does not satisfy tm.turn_request.v10") from None
     try:
         json.dumps(payload, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError, OverflowError):

@@ -9,7 +9,7 @@
     }
   ],
   "metadata": {},
-  "schema_version": "tm.turn_request.v9",
+  "schema_version": "tm.turn_request.v10",
   "session_id": "session-1",
   "style_card": {
     "description": "",

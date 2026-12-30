@@ -2,7 +2,7 @@
 
 import unittest
 
-import snapshot_v3 as V3
+import snapshot_v4 as V3
 
 from tm.services.snapshot_view import MasterySnapshotView
 

@@ -232,8 +232,8 @@ def test_course_block_samples_match_schema() -> None:
 
 
 def test_mastery_snapshot_samples_match_schema() -> None:
-    """The producer's v3 view passes the published schema; wrong versions and states fail."""
-    path = CONTRACTS / "deeptutor.mastery_snapshot.v3.json"
+    """The producer's v4 view passes the published schema; wrong versions and states fail."""
+    path = CONTRACTS / "deeptutor.mastery_snapshot.v4.json"
     builder = MasterySnapshotBuilder()
     progress = _progress()
     progress.mastery_levels["kp1"] = 0.5
@@ -241,9 +241,9 @@ def test_mastery_snapshot_samples_match_schema() -> None:
     unavailable = builder.unavailable("p")
     for sample in (ready, unavailable):
         assert errors(path, "snapshot", sample) == [], sample
-    assert errors(path, "snapshot", {**ready, "schema": "deeptutor.mastery_snapshot.v2"})
+    assert errors(path, "snapshot", {**ready, "schema": "deeptutor.mastery_snapshot.v3"})
     assert errors(path, "snapshot", {**ready, "status": "weird"})
-    # The retired v2 outline list is refused by the closed v3 envelope.
+    # The retired outline list is refused by the closed v4 envelope.
     assert errors(path, "snapshot", {**ready, "knowledge_points": []})
     assert errors(path, "snapshot", {k: v for k, v in ready.items() if k != "current"})
 

@@ -51,7 +51,7 @@ Interfaces the gate relies on (G1-G10). A failing assertion names the one that b
       ``last_used_at`` sorts last (L11). The tie-break fixture deliberately makes ``tm_events.created_at``
       and insertion order disagree with the turn record time, so only the right source passes.
 
-  G9  Contract. ``deeptutor.adapters.tm_service.learning_draft_contract.MasterySnapshotV3`` validates the snapshot and
+  G9  Contract. ``deeptutor.adapters.tm_service.learning_draft_contract.MasterySnapshotV4`` validates the snapshot and
       bounds ``notation`` at 60 items.
 
   G10 Capability wiring. ``TmMasteryCapability._gate_snapshot`` passes the bound course's ``course_id``
@@ -175,7 +175,9 @@ def build_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> NotationEnv:
         "deeptutor.learning.storage.get_path_service",
         lambda: SimpleNamespace(get_workspace_dir=lambda: workspace),
     )
-    monkeypatch.setattr("deeptutor.learning.migration.prepare_mastery_v2_root", lambda root: Path(root))
+    monkeypatch.setattr(
+        "deeptutor.learning.migration.prepare_mastery_v2_root", lambda root: Path(root)
+    )
 
     from deeptutor.learning.course_store import CourseStore
     from deeptutor.learning.storage import LearningStore
@@ -192,7 +194,9 @@ def new_conversation(env: NotationEnv, name: str, *, discipline: str = "math") -
     course, binding, _backfilled = env.courses.create_course(
         discipline=discipline, canonical_name=name, session_id=session_id
     )
-    assert binding is not None and binding.state == "bound", f"course {name} did not bind: {binding}"
+    assert binding is not None and binding.state == "bound", (
+        f"course {name} did not bind: {binding}"
+    )
     return Conversation(
         session_id=session_id,
         course_id=course.course_id,
@@ -296,7 +300,9 @@ def notation_rows(env: NotationEnv, course_id: str) -> list[dict[str, Any]]:
 
 def live_notation_rows(env: NotationEnv, course_id: str) -> list[dict[str, Any]]:
     return q(
-        env, "SELECT * FROM tm_notation WHERE course_id = ? AND voided = 0 ORDER BY id", (course_id,)
+        env,
+        "SELECT * FROM tm_notation WHERE course_id = ? AND voided = 0 ORDER BY id",
+        (course_id,),
     )
 
 
@@ -572,7 +578,9 @@ def snapshot_notation(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
     items = snapshot.get("notation")
     if items is None:
         return []
-    assert isinstance(items, list), f"snapshot.notation must be an array, got {type(items).__name__}"
+    assert isinstance(items, list), (
+        f"snapshot.notation must be an array, got {type(items).__name__}"
+    )
     return list(items)
 
 
@@ -631,7 +639,9 @@ def gate_snapshot(
     monkeypatch.setattr(builder_cls, "build_for_turn", fake_build_for_turn)
     monkeypatch.setattr(asyncio, "to_thread", inline_to_thread)
 
-    context = SimpleNamespace(session_id=session_id, language="zh", runtime=SimpleNamespace(turn_id=""))
+    context = SimpleNamespace(
+        session_id=session_id, language="zh", runtime=SimpleNamespace(turn_id="")
+    )
     payload: dict[str, Any] = {"metadata": {"deeptutor": {}}}
     metadata = {
         "mastery_mode": True,

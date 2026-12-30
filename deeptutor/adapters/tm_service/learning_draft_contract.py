@@ -1,18 +1,18 @@
 """Academic fact contracts served to the tutor.
 
-``deeptutor.mastery_snapshot.v3`` is attached to every mastery turn (``MasterySnapshotBuilder``). Model docstrings
+``deeptutor.mastery_snapshot.v4`` is attached to every mastery turn (``MasterySnapshotBuilder``). Model docstrings
 and titles are part of the published schemas.
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .contracts import MasteryOpenQuestion, NotationItem
+from .contracts import NotationItem
 
-MASTERY_SNAPSHOT_V3 = "deeptutor.mastery_snapshot.v3"
+MASTERY_SNAPSHOT_V4 = "deeptutor.mastery_snapshot.v4"
 
 ExplanationState = Literal["not_started", "in_progress", "explained", "explained_qa_only"]
 
@@ -34,10 +34,19 @@ class LearningRecordTurn(_Closed):
 
 
 class MasteryFact(_Closed):
-    """Measured mastery only; untested means no scored attempt, not failure."""
+    """One of the four learner-facing mastery states; no continuous score is sent."""
 
-    level: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] | None
-    status: Literal["untested", "learning", "mastered"]
+    status: Literal["unassessed", "not_mastered", "partial", "mastered"]
+
+
+class ObjectiveCondition(_Closed):
+    """One learning-objective condition and its current evidence summary."""
+
+    condition_id: str = Field(min_length=1, max_length=80)
+    text: str = Field(min_length=1, max_length=1000)
+    attainment: Literal["met_independently", "met_with_help", "not_met", "no_evidence"]
+    evidence_count: int = Field(ge=0, le=10000)
+    last_date: str | None = Field(max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class SnapshotPrerequisite(_Closed):
@@ -49,6 +58,7 @@ class SnapshotPrerequisite(_Closed):
 
 
 class SnapshotCurrent(SnapshotPrerequisite):
+    conditions: list[ObjectiveCondition] = Field(max_length=30)
     recent_turns: list[LearningRecordTurn] = Field(
         max_length=5, description="At most five most recent explanation turns, oldest first."
     )
@@ -60,12 +70,14 @@ class SnapshotPrevious(_Closed):
     kp_id: str
     name: str
     learning_objective: str | None
+    mastery: MasteryFact
     last_turn: LearningRecordTurn | None
+
 
 _READY_FIELDS = ("current", "prerequisites", "previous")
 
 
-class MasterySnapshotV3(_Closed):
+class MasterySnapshotV4(_Closed):
     """Academic facts for one turn, never teaching tiers; attached to the turn request."""
 
     model_config = ConfigDict(
@@ -81,7 +93,7 @@ class MasterySnapshotV3(_Closed):
         },
     )
 
-    schema_: Literal["deeptutor.mastery_snapshot.v3"] = Field(alias="schema")
+    schema_: Literal["deeptutor.mastery_snapshot.v4"] = Field(alias="schema")
     path_id: str
     path_revision: int | None = None
     status: Literal["ready", "unavailable"]
@@ -93,7 +105,6 @@ class MasterySnapshotV3(_Closed):
     )
     module_title: str | None = Field(default=None, description="Current point's module title.")
     notation: list[NotationItem] | None = Field(default=None, max_length=60)
-    open_question: MasteryOpenQuestion | None = None
     last_attempt: dict[str, Any] | None = None
     review_due: list[dict[str, Any]] | None = Field(default=None, max_length=16)
 

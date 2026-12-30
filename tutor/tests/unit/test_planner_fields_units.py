@@ -14,7 +14,7 @@ for _p in (str(_ROOT), str(_ROOT / "plugin")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import snapshot_v3 as V3
+import snapshot_v4 as V4
 
 from service.tm_service.schemas import StyleCard  # noqa: E402
 from service.tm_service.snapshot import SnapshotChecker  # noqa: E402
@@ -22,43 +22,59 @@ from tm.services.contract import ContractBuilder  # noqa: E402
 
 
 class Snap:
-    """Builders for v3 snapshots (a class, not module-level functions)."""
+    """Builders for v4 snapshots (a class, not module-level functions)."""
 
     @staticmethod
     def meta(snapshot=None):
-        return V3.metadata(V3.snapshot(V3.current("a", "二次函数")) if snapshot is None else snapshot)
+        return V4.metadata(
+            V4.snapshot(V4.current("a", "二次函数")) if snapshot is None else snapshot
+        )
+
 
 class TestSnapshotChecker:
-    """The edge validates deeptutor.mastery_snapshot.v3 only; any other version is an invalid snapshot."""
+    """The edge validates deeptutor.mastery_snapshot.v4 only; any other version is an invalid snapshot."""
 
     def test_the_contract_examples_have_no_errors(self):
         for name in ("first_point", "mid_course", "off_cursor", "unavailable"):
-            assert SnapshotChecker.errors(V3.metadata(V3.example(name))) == [], name
+            assert SnapshotChecker.errors(V4.metadata(V4.example(name))) == [], name
 
     def test_view_rules_the_schema_cannot_express(self):
-        current = V3.current("a", "甲")
+        current = V4.current("a", "甲")
         cases = {
-            "duplicate_id": V3.snapshot(current, [V3.prerequisite("b", "乙"), V3.prerequisite("b", "乙")]),
-            "contains_current": V3.snapshot(current, [V3.prerequisite("a", "甲")]),
-            "is_current": V3.snapshot(current, [], V3.previous("a", "甲")),
+            "duplicate_id": V4.snapshot(
+                current, [V4.prerequisite("b", "乙"), V4.prerequisite("b", "乙")]
+            ),
+            "contains_current": V4.snapshot(current, [V4.prerequisite("a", "甲")]),
+            "is_current": V4.snapshot(current, [], V4.previous("a", "甲")),
         }
         for code, snapshot in cases.items():
-            assert any(code in e for e in SnapshotChecker.errors(V3.metadata(snapshot))), code
+            assert any(code in e for e in SnapshotChecker.errors(V4.metadata(snapshot))), code
 
     def test_bounds_from_the_schema(self):
-        too_many_turns = V3.snapshot(V3.current("a", "甲", recent_turns=[V3.turn(i) for i in range(6)]))
-        too_many_prereqs = V3.snapshot(V3.current("a", "甲"), [V3.prerequisite(f"p{i}", "x") for i in range(9)])
-        bad_level = V3.snapshot(V3.current("a", "甲", level=1.2, status="mastered"))
-        bad_relation = V3.snapshot(V3.current("a", "甲", recent_turns=[{**V3.turn(), "relation": "chat"}]))
-        for snapshot in (too_many_turns, too_many_prereqs, bad_level, bad_relation):
-            assert SnapshotChecker.errors(V3.metadata(snapshot))
+        too_many_turns = V4.snapshot(
+            V4.current("a", "甲", recent_turns=[V4.turn(i) for i in range(6)])
+        )
+        too_many_prereqs = V4.snapshot(
+            V4.current("a", "甲"), [V4.prerequisite(f"p{i}", "x") for i in range(9)]
+        )
+        bad_status = V4.snapshot(V4.current("a", "甲", status="unknown"))
+        bad_relation = V4.snapshot(
+            V4.current("a", "甲", recent_turns=[{**V4.turn(), "relation": "chat"}])
+        )
+        for snapshot in (too_many_turns, too_many_prereqs, bad_status, bad_relation):
+            assert SnapshotChecker.errors(V4.metadata(snapshot))
 
     def test_other_versions_and_v2_fields_are_refused_and_no_snapshot_is_fine(self):
         for schema in ("deeptutor.mastery_snapshot.v1", "deeptutor.mastery_snapshot.v2"):
             meta = Snap.meta()
             meta["deeptutor"]["mastery_snapshot"]["schema"] = schema
             assert SnapshotChecker.errors(meta), schema
-        for key, value in (("knowledge_points", []), ("tier", "high"), ("theta", 1400.0), ("truncated", False)):
+        for key, value in (
+            ("knowledge_points", []),
+            ("tier", "high"),
+            ("theta", 1400.0),
+            ("truncated", False),
+        ):
             meta = Snap.meta()
             meta["deeptutor"]["mastery_snapshot"][key] = value
             assert SnapshotChecker.errors(meta), key
@@ -79,18 +95,18 @@ class TestSnapshotChecker:
 
         from jsonschema import Draft202012Validator
 
-        path = _ROOT.parent / "contracts" / "deeptutor.mastery_snapshot.v3.json"
+        path = _ROOT.parent / "contracts" / "deeptutor.mastery_snapshot.v4.json"
         doc = json.loads(path.read_text(encoding="utf-8"))
         root = {k: v for k, v in doc.items() if k != "x-roles"}
-        root["$ref"] = "#/$defs/MasterySnapshotV3"
+        root["$ref"] = "#/$defs/MasterySnapshotV4"
         validator = Draft202012Validator(root)
         good = Snap.meta()["deeptutor"]["mastery_snapshot"]
         assert not list(validator.iter_errors(good)) and SnapshotChecker.errors(Snap.meta()) == []
         bad = {k: v for k, v in good.items() if k != "previous"}
-        assert list(validator.iter_errors(bad)) and SnapshotChecker.errors(V3.metadata(bad))
+        assert list(validator.iter_errors(bad)) and SnapshotChecker.errors(V4.metadata(bad))
 
     def test_unavailable_snapshot_needs_no_view(self):
-        assert SnapshotChecker.errors(V3.metadata(V3.unavailable())) == []
+        assert SnapshotChecker.errors(V4.metadata(V4.unavailable())) == []
 
 
 class TestRequestFields:
@@ -101,7 +117,10 @@ class TestRequestFields:
             for padded in (" x", "x ", "x\n", "\nx"):
                 with pytest.raises(ValidationError, match=field):
                     StyleCard.model_validate({**self.CARD, field: padded})
-        assert StyleCard.model_validate({**self.CARD, "description": "第一行\n第二行"}).description == "第一行\n第二行"
+        assert (
+            StyleCard.model_validate({**self.CARD, "description": "第一行\n第二行"}).description
+            == "第一行\n第二行"
+        )
 
     def test_address_rejects_every_line_separator(self):
         for sep in ("\n", "\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"):
@@ -113,33 +132,51 @@ class TestRequestFields:
 
         from jsonschema import Draft202012Validator
 
-        doc = json.loads((_ROOT.parent / "contracts" / "tm.turn_request.v9.json").read_text(encoding="utf-8"))
+        doc = json.loads(
+            (_ROOT.parent / "contracts" / "tm.turn_request.v10.json").read_text(encoding="utf-8")
+        )
         root = {k: v for k, v in doc.items() if k != "x-roles"}
         root["$ref"] = "#/$defs/StyleCard"
         validator = Draft202012Validator(root)
-        for field, bad in (("address", "a\u2028b"), ("address", "a\x0bb"), ("address", " a"),
-                           ("description", "a "), ("example", " a")):
+        for field, bad in (
+            ("address", "a\u2028b"),
+            ("address", "a\x0bb"),
+            ("address", " a"),
+            ("description", "a "),
+            ("example", " a"),
+        ):
             assert list(validator.iter_errors({**self.CARD, field: bad})), (field, bad)
         assert not list(validator.iter_errors({**self.CARD, "description": "a\nb"}))
 
     def test_removed_preference_definitions_are_absent(self):
         from service.tm_service.contracts import build_schema_documents
 
-        defs = build_schema_documents()["tm.turn_request.v9.json"]["$defs"]
+        defs = build_schema_documents()["tm.turn_request.v10.json"]["$defs"]
         assert "ExplanationPrefs" not in defs and "ExplanationItems" not in defs
         assert "required" not in defs["TurnMetadata"]
 
 
 class TestNodeMode:
-    """Snapshot v3 carries no outline node mode: node_mode is never set from the snapshot."""
+    """Snapshot v4 carries no outline node mode: node_mode is never set from the snapshot."""
 
     @staticmethod
     def contract(**over):
-        return {"course": "课程", "topic": "二次函数", "discipline": "engineering", "source": "s",
-                "forbidden_scope": "无", "check_required": True, "mode": "standard", "step_anchor": "", **over}
+        return {
+            "course": "课程",
+            "topic": "二次函数",
+            "discipline": "engineering",
+            "source": "s",
+            "forbidden_scope": "无",
+            "check_required": True,
+            "mode": "standard",
+            "step_anchor": "",
+            **over,
+        }
 
     def test_no_node_mode_comes_from_the_snapshot(self):
         contract = self.contract()
-        assert ContractBuilder.attach_node_mode(contract, Snap.meta(), focus_point={"id": "a"}) is None
+        assert (
+            ContractBuilder.attach_node_mode(contract, Snap.meta(), focus_point={"id": "a"}) is None
+        )
         assert "node_mode" not in contract
         assert ContractBuilder.attach_node_mode(self.contract(), {}) == "no_ready_snapshot"

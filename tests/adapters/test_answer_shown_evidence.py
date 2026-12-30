@@ -185,8 +185,6 @@ def _bank_card(
     )
 
 
-
-
 def _active_id(service: LearningService) -> str:
     active = service.store.get_active_interaction("path1")
     return active.interaction_id if active is not None else ""
@@ -212,9 +210,7 @@ def test_answer_shown_event_is_stored_with_its_exercise_ids(store: LearningStore
     assert json.loads(payload_json)["exercise_ids"] == [SHOWN]
 
 
-def test_shown_item_is_recorded_as_seen_across_paths(
-    store: LearningStore, tmp_path: Path
-) -> None:
+def test_shown_item_is_recorded_as_seen_across_paths(store: LearningStore, tmp_path: Path) -> None:
     bank = QuestionBankStore(tmp_path / "qb" / "qb.sqlite3")
     add_source(bank, SRC_A, kind="textbook", kb_name="kb-a", document_key="doc-a")
     bank.upsert_batch(
@@ -244,10 +240,6 @@ def test_seen_ids_still_include_this_paths_attempts(store: LearningStore) -> Non
 # ---- a later attempt on the shown item is not independent; other items are unaffected -------------------------
 
 
-
-
-
-
 def test_attempt_meta_marks_only_the_shown_item_not_independent(store: LearningStore) -> None:
     _ingest(store, [SHOWN])
     data = LearningDataStore(store)
@@ -273,11 +265,7 @@ def test_attempt_meta_marks_only_the_shown_item_not_independent(store: LearningS
     assert rows == {SHOWN: 0, OTHER: 1}
 
 
-
-
 # ---- per-user isolation ------------------------------------------------------------------------------------
-
-
 
 
 # ---- the payload filter -----------------------------------------------------------------------------------
@@ -297,44 +285,28 @@ def test_exercise_ids_filter_keeps_at_most_32_id_like_values() -> None:
     assert LearningPayloadFilter().apply({"exercise_ids": SHOWN}) == {}
 
 
-# ---- the snapshot names the open card's exercise ----------------------------------------------------------
+# ---- the snapshot does not expose pending exercise details -----------------------------------------------
 
 
-def test_snapshot_open_question_names_the_exercise_and_practice_flag() -> None:
+def test_snapshot_does_not_expose_open_question_or_exercise_details() -> None:
     builder = MasterySnapshotBuilder()
     progress = _progress()
     progress.pending_question = _bank_card(SHOWN, practice_only=True)
-    open_question = builder.from_progress(progress)["open_question"]
-    assert open_question == {
-        "question_id": "qb-card",
-        "knowledge_point_id": "kp1",
-        "question_type": "choice",
-        "exercise_id": SHOWN,
-        "practice_only": True,
-    }
+    snapshot = builder.from_progress(progress)
+    assert "open_question" not in snapshot
+    assert SHOWN not in json.dumps(snapshot)
 
 
-def test_snapshot_open_question_exercise_id_is_null_without_an_exercise() -> None:
+def test_snapshot_does_not_add_exercise_details_without_provenance() -> None:
     builder = MasterySnapshotBuilder()
     progress = _progress()
     card = _bank_card("")
     card.provenance = {}
     progress.pending_question = card
-    open_question = builder.from_progress(progress)["open_question"]
-    assert open_question["exercise_id"] is None
-    assert open_question["practice_only"] is False
-    assert set(open_question) == {
-        "question_id",
-        "knowledge_point_id",
-        "question_type",
-        "exercise_id",
-        "practice_only",
-    }
+    assert "open_question" not in builder.from_progress(progress)
 
 
 # ---- exposures are facts: kept in tm_answer_exposures, never voided -----------------------------------------
-
-
 
 
 def test_exposure_survives_void_and_supersede(store: LearningStore) -> None:
@@ -451,16 +423,12 @@ def _chapter_bank(tmp_path: Path) -> tuple[QuestionBankStore, dict[str, str]]:
     return bank, ids
 
 
-
-
 def test_chapter_scope_needs_both_keys(store: LearningStore) -> None:
     _ingest_events(store, [_chapter_seen(0, "doc-a", ""), _chapter_seen(1, "", "ch39")])
     assert _exposures(store) == []
 
 
 # ---- the grade path: a shown item never counts toward mastery -------------------------------------------------
-
-
 
 
 # ---- the payload filter: chapter keys --------------------------------------------------------------------------
@@ -505,10 +473,6 @@ def test_chapter_payload_keys_are_bounded() -> None:
     for bad in ("has space", "tab\tkey", "line\nkey", "nbsp\u00a0key", "del\x7fkey", ""):
         assert LearningPayloadFilter().apply({"document_key": bad}) == {}, bad
     assert LearningPayloadFilter().apply({"document_key": ["doc-a"], "chapter_key": 39}) == {}
-
-
-
-
 
 
 # ---- kind / move_subtype precedence -------------------------------------------------------------------------

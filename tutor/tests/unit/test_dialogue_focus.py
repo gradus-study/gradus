@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from plans import item
 import pytest
-import snapshot_v3 as V3
+import snapshot_v4 as V3
 from test_dialogue_planner import GOOD, PROMPTS, FakeGateway, chat_call, plan, responses_call, run
 
 from tm.services import dialogue_planner as dp
@@ -22,13 +22,20 @@ def course(state="in_progress", **current):
     snap = V3.snapshot(
         V3.current("kp-b", "偏导数", state=state, **current),
         [V3.prerequisite("kp-a", "极限", objective="会求极限")],
-        V3.previous("kp-p", "连续"))
+        V3.previous("kp-p", "连续"),
+    )
     return CoursePoints.from_view(MasterySnapshotView.from_metadata(V3.metadata(snap)))
 
 
 def point(label="kp_2", **changes):
-    return {"label": label, "relation": "teach", "coverage": "partial",
-            "learner_said": "问偏导数是什么。", "taught": "偏导数的定义。", **changes}
+    return {
+        "label": label,
+        "relation": "teach",
+        "coverage": "partial",
+        "learner_said": "问偏导数是什么。",
+        "taught": "偏导数的定义。",
+        **changes,
+    }
 
 
 def declared(*points, navigation="stay"):
@@ -44,26 +51,47 @@ def event(report, *, on=None, english=False, **options):
 A, P, B = "kp_0", "kp_1", "kp_2"
 
 
-@pytest.mark.parametrize("report,expected", [
-    (declared(point()), ("kp-b", [("kp-b", "teach", "partial")], "continue")),
-    (declared(point(coverage="complete")), ("kp-b", [("kp-b", "teach", "complete")], "continue")),
-    (declared(point(relation="qa")), ("kp-b", [("kp-b", "qa", "partial")], "continue")),
-    (declared(point(A, relation="qa", coverage="complete"), point()),
-     ("kp-b", [("kp-b", "teach", "partial"), ("kp-a", "qa", "complete")], "continue")),
-    (declared(), (None, [], "none")),
-    # Back to an earlier point: the event names it, so the cursor goes there.
-    (declared(point(A), navigation="back"), ("kp-a", [("kp-a", "teach", "partial")], "return")),
-    # Filling in an earlier point does not move the student back to it.
-    (declared(point(A, coverage="complete")), ("kp-a", [("kp-a", "qa", "complete")], "continue")),
-    (declared(point(A, coverage="complete"), point()),
-     ("kp-b", [("kp-b", "teach", "partial"), ("kp-a", "qa", "complete")], "continue")),
-    (declared(point(A, relation="qa"), navigation="back"), ("kp-a", [("kp-a", "qa", "partial")], "continue")),
-    # On to the next one: academic affairs counts from the current point, so it leads the event.
-    (declared(point(relation="qa"), navigation="next"), ("kp-b", [("kp-b", "teach", "partial")], "next")),
-    (declared(navigation="next"), ("kp-b", [("kp-b", "teach", "partial")], "next")),
-    (declared(point(A), navigation="next"),
-     ("kp-b", [("kp-b", "teach", "partial"), ("kp-a", "qa", "partial")], "next")),
-])
+@pytest.mark.parametrize(
+    "report,expected",
+    [
+        (declared(point()), ("kp-b", [("kp-b", "teach", "partial")], "continue")),
+        (
+            declared(point(coverage="complete")),
+            ("kp-b", [("kp-b", "teach", "complete")], "continue"),
+        ),
+        (declared(point(relation="qa")), ("kp-b", [("kp-b", "qa", "partial")], "continue")),
+        (
+            declared(point(A, relation="qa", coverage="complete"), point()),
+            ("kp-b", [("kp-b", "teach", "partial"), ("kp-a", "qa", "complete")], "continue"),
+        ),
+        (declared(), (None, [], "none")),
+        # Back to an earlier point: the event names it, so the cursor goes there.
+        (declared(point(A), navigation="back"), ("kp-a", [("kp-a", "teach", "partial")], "return")),
+        # Filling in an earlier point does not move the student back to it.
+        (
+            declared(point(A, coverage="complete")),
+            ("kp-a", [("kp-a", "qa", "complete")], "continue"),
+        ),
+        (
+            declared(point(A, coverage="complete"), point()),
+            ("kp-b", [("kp-b", "teach", "partial"), ("kp-a", "qa", "complete")], "continue"),
+        ),
+        (
+            declared(point(A, relation="qa"), navigation="back"),
+            ("kp-a", [("kp-a", "qa", "partial")], "continue"),
+        ),
+        # On to the next one: academic affairs counts from the current point, so it leads the event.
+        (
+            declared(point(relation="qa"), navigation="next"),
+            ("kp-b", [("kp-b", "teach", "partial")], "next"),
+        ),
+        (declared(navigation="next"), ("kp-b", [("kp-b", "teach", "partial")], "next")),
+        (
+            declared(point(A), navigation="next"),
+            ("kp-b", [("kp-b", "teach", "partial"), ("kp-a", "qa", "partial")], "next"),
+        ),
+    ],
+)
 def test_declaration_becomes_the_event(report, expected):
     assert event(report) == expected
 
@@ -79,18 +107,30 @@ def test_a_turn_that_teaches_the_current_point_does_not_leave_it(state, navigati
     assert event(report, on=course(state)) == ("kp-b", [("kp-b", "teach", coverage)], "continue")
 
 
-@pytest.mark.parametrize("points,rows", [
-    ([], []), ([point(relation="qa")], [("kp-b", "qa", "partial")]), ([point(A)], [("kp-a", "qa", "partial")]),
-])
+@pytest.mark.parametrize(
+    "points,rows",
+    [
+        ([], []),
+        ([point(relation="qa")], [("kp-b", "qa", "partial")]),
+        ([point(A)], [("kp-a", "qa", "partial")]),
+    ],
+)
 def test_next_does_not_pass_a_point_nobody_has_explained(points, rows):
     kp, got, navigation = event(declared(*points, navigation="next"), on=course("not_started"))
-    assert (kp, got, navigation) == (rows[0][0] if rows else None, rows, "continue" if rows else "none")
+    assert (kp, got, navigation) == (
+        rows[0][0] if rows else None,
+        rows,
+        "continue" if rows else "none",
+    )
 
 
 @pytest.mark.parametrize("state", STARTED)
 def test_next_leaves_a_point_that_has_been_started(state):
     assert event(declared(navigation="next"), on=course(state)) == (
-        "kp-b", [("kp-b", "teach", "partial")], "next")
+        "kp-b",
+        [("kp-b", "teach", "partial")],
+        "next",
+    )
 
 
 @pytest.mark.parametrize("state", ["not_started", *STARTED])
@@ -119,13 +159,17 @@ class Course:
             main = [p for p in points if p["relation"] == "teach"]
             if main and navigation in ("next", "return", "new_topic"):
                 at = self.OUTLINE.index(main[0]["kp_id"]) + (navigation == "next")
-            elif done := [self.OUTLINE.index(p["kp_id"]) for p in main if p["coverage"] == "complete"]:
+            elif done := [
+                self.OUTLINE.index(p["kp_id"]) for p in main if p["coverage"] == "complete"
+            ]:
                 at = max(done) + 1
             at = min(at, len(self.OUTLINE) - 1)
         return self.OUTLINE[at]
 
     def state(self, kp):
-        rows = [p for data in self.turns.values() for p in data["payload"]["points"] if p["kp_id"] == kp]
+        rows = [
+            p for data in self.turns.values() for p in data["payload"]["points"] if p["kp_id"] == kp
+        ]
         main = [p for p in rows if p["relation"] == "teach"]
         if not main:
             return "explained_qa_only" if rows else "not_started"
@@ -134,14 +178,23 @@ class Course:
     def turn(self, name, *points, navigation="stay"):
         """One delivered turn; ``points`` are ``(kp_id, relation, coverage)``. Returns the new cursor."""
         cursor = self.cursor
-        earlier = self.OUTLINE[:self.OUTLINE.index(cursor)]
-        snap = V3.snapshot(V3.current(cursor, cursor, state=self.state(cursor)),
-                           [V3.prerequisite(kp, kp, state=self.state(kp)) for kp in earlier])
+        earlier = self.OUTLINE[: self.OUTLINE.index(cursor)]
+        snap = V3.snapshot(
+            V3.current(cursor, cursor, state=self.state(cursor)),
+            [V3.prerequisite(kp, kp, state=self.state(kp)) for kp in earlier],
+        )
         on = CoursePoints.from_view(MasterySnapshotView.from_metadata(V3.metadata(snap)))
         labels = {row["id"]: label for label, row in on.rows.items()}
-        self.turns[name] = on.event(declared(*[
-            point(labels[kp], relation=relation, coverage=coverage) for kp, relation, coverage in points],
-            navigation=navigation), english=False)
+        self.turns[name] = on.event(
+            declared(
+                *[
+                    point(labels[kp], relation=relation, coverage=coverage)
+                    for kp, relation, coverage in points
+                ],
+                navigation=navigation,
+            ),
+            english=False,
+        )
         return self.cursor
 
 
@@ -187,41 +240,61 @@ def test_leaving_a_point_is_recorded_in_the_students_language(english, language)
 
 
 def test_a_reply_that_may_be_cut_off_completes_nothing():
-    assert event(declared(point(coverage="complete")), cut_off=True)[1] == [("kp-b", "teach", "partial")]
+    assert event(declared(point(coverage="complete")), cut_off=True)[1] == [
+        ("kp-b", "teach", "partial")
+    ]
 
 
-@pytest.mark.parametrize("report,code", [
-    (None, "missing"), ("kp_2", "wrong_shape"), ({"navigation": "stay"}, "wrong_shape"),
-    (declared("kp_2"), "wrong_shape"),
-    (declared(point("kp_9")), "unknown_label"), (declared(point("kp-b")), "unknown_label"),
-    (declared(point(), point("kp_9", relation="qa")), "unknown_label"),
-    (declared(point(label=["kp_2"])), "unknown_label"),
-    (declared(point(), point()), "duplicate_point"),
-    (declared(point(coverage="mastered")), "unknown_value"),
-    (declared(point(relation=None)), "unknown_value"),
-    (declared(point(), navigation="jump"), "unknown_navigation"),
-    (declared(*[point()] * 5), "too_many_points"),
-    (declared(point(taught=" ")), "empty_sentence"), (declared(point(learner_said=3)), "empty_sentence"),
-])
+@pytest.mark.parametrize(
+    "report,code",
+    [
+        (None, "missing"),
+        ("kp_2", "wrong_shape"),
+        ({"navigation": "stay"}, "wrong_shape"),
+        (declared("kp_2"), "wrong_shape"),
+        (declared(point("kp_9")), "unknown_label"),
+        (declared(point("kp-b")), "unknown_label"),
+        (declared(point(), point("kp_9", relation="qa")), "unknown_label"),
+        (declared(point(label=["kp_2"])), "unknown_label"),
+        (declared(point(), point()), "duplicate_point"),
+        (declared(point(coverage="mastered")), "unknown_value"),
+        (declared(point(relation=None)), "unknown_value"),
+        (declared(point(), navigation="jump"), "unknown_navigation"),
+        (declared(*[point()] * 5), "too_many_points"),
+        (declared(point(taught=" ")), "empty_sentence"),
+        (declared(point(learner_said=3)), "empty_sentence"),
+    ],
+)
 def test_an_unusable_declaration_is_rejected_whole_with_a_fixed_code(report, code):
     with pytest.raises(FocusRejected, match=f"^{code}$"):
         course().event(report, english=False)
 
 
 def test_sentences_are_made_to_fit_what_academic_affairs_accepts():
-    data = course().event(declared(point(
-        learner_said="问 **为什么**\n$a<b$ `x`？", taught="讲" * 300)), english=False)
+    data = course().event(
+        declared(point(learner_said="问 **为什么**\n$a<b$ `x`？", taught="讲" * 300)), english=False
+    )
     (row,) = data["payload"]["points"]
     assert row["learner_said"] == "问 为什么 $a＜b$ x？"
     assert len(row["taught"]) == 200 and row["taught"].endswith("…")
 
 
-@pytest.mark.parametrize("written,kept", [
-    ("`**`粗`**`体", "粗体"), ("*`*`粗*`*`", "粗"), ("*__*粗", "粗"), ("_**_粗", "粗"),
-    ("x**2 的导数", "x^2 的导数"), ("`x**2` 与 (a+b)**(n)", "x^2 与 (a+b)^(n)"), ("x ** 2", "x ^ 2"),
-    ("问**x**的意义", "问x的意义"), ("**平方** x**2", "平方 x^2"), ("a_1 与 __重点__", "a_1 与 重点"),
-    ("见 [书]`(a)`", "见 [书] (a)"),
-])
+@pytest.mark.parametrize(
+    "written,kept",
+    [
+        ("`**`粗`**`体", "粗体"),
+        ("*`*`粗*`*`", "粗"),
+        ("*__*粗", "粗"),
+        ("_**_粗", "粗"),
+        ("x**2 的导数", "x^2 的导数"),
+        ("`x**2` 与 (a+b)**(n)", "x^2 与 (a+b)^(n)"),
+        ("x ** 2", "x ^ 2"),
+        ("问**x**的意义", "问x的意义"),
+        ("**平方** x**2", "平方 x^2"),
+        ("a_1 与 __重点__", "a_1 与 重点"),
+        ("见 [书]`(a)`", "见 [书] (a)"),
+    ],
+)
 def test_cleaning_leaves_no_markup_and_keeps_powers(written, kept):
     (row,) = course().event(declared(point(taught=written)), english=False)["payload"]["points"]
     assert row["taught"] == kept
@@ -234,7 +307,9 @@ def test_cleaning_leaves_no_markup_and_keeps_powers(written, kept):
 
 def _sent(gateway):
     _name, args, kwargs = gateway.calls[0]
-    return json.dumps([args[3], kwargs.get("tools"), kwargs.get("instructions")], ensure_ascii=False)
+    return json.dumps(
+        [args[3], kwargs.get("tools"), kwargs.get("instructions")], ensure_ascii=False
+    )
 
 
 @pytest.mark.parametrize("snapshot", [None, V3.unavailable()])
@@ -245,7 +320,9 @@ def test_without_a_course_the_planner_request_does_not_change(snapshot):
     result = run(gateway, course=none)
     assert result.attempts == 1 and result.turn_focus is None
     assert FIELD not in _sent(gateway) and "course_points" not in _sent(gateway)
-    assert dp.outline_tool_definition("chat", None, may_hand_off=True)["function"]["parameters"] == dp.schema_to_write(dp.OUTLINE_SCHEMA)
+    assert dp.outline_tool_definition("chat", None, may_hand_off=True)["function"][
+        "parameters"
+    ] == dp.schema_to_write(dp.OUTLINE_SCHEMA)
 
 
 def test_the_planner_sees_each_point_and_what_was_explained_before():
@@ -261,7 +338,8 @@ def test_the_planner_sees_each_point_and_what_was_explained_before():
 def test_declaration_travels_beside_the_plan_in_one_call(model):
     raw = plan(turn_focus=declared(point()))
     reply = {"resp": responses_call, "chat": chat_call}.get(
-        model, lambda value: (json.dumps(value, ensure_ascii=False), None))(raw)
+        model, lambda value: (json.dumps(value, ensure_ascii=False), None)
+    )(raw)
     gateway = FakeGateway([reply])
     result = run(gateway, model=model, course=course())
     assert result.attempts == 1 and result.turn_focus == raw["turn_focus"]
@@ -271,10 +349,16 @@ def test_declaration_travels_beside_the_plan_in_one_call(model):
         tool = gateway.calls[0][2]["tools"][0]
         parameters = tool.get("function", tool)["parameters"]
         assert parameters["required"][-1] == FIELD
-        label = parameters["properties"][FIELD]["properties"]["points"]["items"]["properties"]["label"]
+        label = parameters["properties"][FIELD]["properties"]["points"]["items"]["properties"][
+            "label"
+        ]
         assert label["enum"] == [A, P, B]
         assert parameters["properties"][FIELD]["properties"]["navigation"]["enum"] == [
-            "stay", "next", "skip", "back"]
+            "stay",
+            "next",
+            "skip",
+            "back",
+        ]
 
 
 @pytest.mark.parametrize("focus", [{}, {FIELD: "nonsense"}, {FIELD: declared(point("kp_9"))}])
@@ -293,12 +377,38 @@ def test_a_draft_taken_without_its_submission_keeps_its_own_declaration():
 @pytest.mark.parametrize("edits", [[{"action": "delete", "id": "2"}], []])
 def test_an_edit_can_change_the_declaration(edits):
     after = declared(point(coverage="partial"), navigation="next")
-    calls = [{"output": [{"type": "function_call", "id": f"f{n}", "call_id": f"c{n}", "name": name, "arguments": args}
-                         for n, (name, args) in enumerate(rows)],
-              "tool_calls": [{"id": f"c{n}", "type": "function", "function": {"name": name, "arguments": args}}
-                             for n, (name, args) in enumerate(rows)]} for rows in (
-        [("write_outline", json.dumps(plan(points=[item("1", "a"), item("2", "b")], turn_focus=declared(point()))))],
-        [("fill_plan", json.dumps({"items": edits, "turn_focus": after})), ("submit_plan", "{}")])]
+    calls = [
+        {
+            "output": [
+                {
+                    "type": "function_call",
+                    "id": f"f{n}",
+                    "call_id": f"c{n}",
+                    "name": name,
+                    "arguments": args,
+                }
+                for n, (name, args) in enumerate(rows)
+            ],
+            "tool_calls": [
+                {"id": f"c{n}", "type": "function", "function": {"name": name, "arguments": args}}
+                for n, (name, args) in enumerate(rows)
+            ],
+        }
+        for rows in (
+            [
+                (
+                    "write_outline",
+                    json.dumps(
+                        plan(points=[item("1", "a"), item("2", "b")], turn_focus=declared(point()))
+                    ),
+                )
+            ],
+            [
+                ("fill_plan", json.dumps({"items": edits, "turn_focus": after})),
+                ("submit_plan", "{}"),
+            ],
+        )
+    ]
     gateway = FakeGateway([(call, None) for call in calls])
     result = run(gateway, course=course())
     assert result.completed_after == "" and result.turn_focus == after
@@ -309,5 +419,7 @@ def test_an_edit_can_change_the_declaration(edits):
 
 
 def test_candidates_with_ambiguous_ids_offer_no_report():
-    view = SimpleNamespace(active=True, points=lambda: [{"id": "kp"}, {"id": "kp"}], current=lambda: None)
+    view = SimpleNamespace(
+        active=True, points=lambda: [{"id": "kp"}, {"id": "kp"}], current=lambda: None
+    )
     assert CoursePoints.from_view(view) is None

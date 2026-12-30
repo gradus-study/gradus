@@ -168,7 +168,7 @@ async def test_turn_request_declares_handoff_permission_from_backend_setting(
 
     (payload,) = payloads
     assert payload["handoff_allowed"] is expected
-    assert validator(CONTRACTS / "tm.turn_request.v9.json", "request").is_valid(payload)
+    assert validator(CONTRACTS / "tm.turn_request.v10.json", "request").is_valid(payload)
     assert not _of(events, StreamEventType.ERROR)
 
 

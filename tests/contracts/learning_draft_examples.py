@@ -42,18 +42,18 @@ def build_learning_draft_examples() -> dict[str, Any]:
             "name": "Sample space",
             "learning_objective": "List the outcomes of a finite random experiment.",
             "explanation_state": "explained",
-            "mastery": {"level": 0.9, "status": "mastered"},
+            "mastery": {"status": "mastered"},
         },
         {
             "kp_id": "SYNTH-kp-2",
             "name": "Event intersection",
             "learning_objective": None,
             "explanation_state": "explained_qa_only",
-            "mastery": {"level": None, "status": "untested"},
+            "mastery": {"status": "unassessed"},
         },
     ]
     snapshot = {
-        "schema": "deeptutor.mastery_snapshot.v3",
+        "schema": "deeptutor.mastery_snapshot.v4",
         "path_id": "SYNTH-path",
         "path_revision": 7,
         "status": "ready",
@@ -64,7 +64,16 @@ def build_learning_draft_examples() -> dict[str, Any]:
             "name": "Conditional probability",
             "learning_objective": "Calculate a conditional probability by restricting the sample space.",
             "explanation_state": "in_progress",
-            "mastery": {"level": 0.45, "status": "learning"},
+            "mastery": {"status": "partial"},
+            "conditions": [
+                {
+                    "condition_id": "cond-1",
+                    "text": "Count outcomes meeting both events.",
+                    "attainment": "met_with_help",
+                    "evidence_count": 2,
+                    "last_date": "2026-12-20",
+                }
+            ],
             "recent_turns": turns,
         },
         "prerequisites": prerequisites,
@@ -72,6 +81,7 @@ def build_learning_draft_examples() -> dict[str, Any]:
             "kp_id": "SYNTH-kp-1",
             "name": "Sample space",
             "learning_objective": prerequisites[0]["learning_objective"],
+            "mastery": {"status": "mastered"},
             "last_turn": {
                 **turns[0],
                 "turn_id": "SYNTH-turn-2",
@@ -82,7 +92,6 @@ def build_learning_draft_examples() -> dict[str, Any]:
             },
         },
         "notation": [],
-        "open_question": None,
         "last_attempt": None,
         "review_due": [],
     }
@@ -91,7 +100,8 @@ def build_learning_draft_examples() -> dict[str, Any]:
         current={
             **deepcopy(prerequisites[0]),
             "explanation_state": "not_started",
-            "mastery": {"level": None, "status": "untested"},
+            "mastery": {"status": "unassessed"},
+            "conditions": [],
             "recent_turns": [],
         },
         prerequisites=[],
@@ -102,11 +112,11 @@ def build_learning_draft_examples() -> dict[str, Any]:
         current=None, prerequisites=[], previous=None, module_id=None, module_title=None
     )
     return {
-        "deeptutor.mastery_snapshot.v3/snapshot.mid_course.json": snapshot,
-        "deeptutor.mastery_snapshot.v3/snapshot.first_point.json": first,
-        "deeptutor.mastery_snapshot.v3/snapshot.off_cursor.json": off_cursor,
-        "deeptutor.mastery_snapshot.v3/snapshot.unavailable.json": {
-            "schema": "deeptutor.mastery_snapshot.v3",
+        "deeptutor.mastery_snapshot.v4/snapshot.mid_course.json": snapshot,
+        "deeptutor.mastery_snapshot.v4/snapshot.first_point.json": first,
+        "deeptutor.mastery_snapshot.v4/snapshot.off_cursor.json": off_cursor,
+        "deeptutor.mastery_snapshot.v4/snapshot.unavailable.json": {
+            "schema": "deeptutor.mastery_snapshot.v4",
             "path_id": "SYNTH-path",
             "status": "unavailable",
         },

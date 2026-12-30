@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from deeptutor.adapters.tm_service.learning_draft_contract import MasterySnapshotV3
+from deeptutor.adapters.tm_service.learning_draft_contract import MasterySnapshotV4
 from deeptutor.adapters.tm_service.snapshot import MasterySnapshotBuilder
 from deeptutor.learning.elo import EloMastery
 from deeptutor.learning.models import (
@@ -87,7 +87,7 @@ class TestRecording:
         progress = _progress()
         _record(service, progress, question_id="q1")
         attempt = progress.quiz_attempts[0]
-        expected_delta = 96 * (1 - 1 / (1 + 10 ** 0.5))
+        expected_delta = 96 * (1 - 1 / (1 + 10**0.5))
         assert progress.theta_seed["kp1"] == 1000.0
         assert attempt.theta_before == 1000.0
         assert attempt.difficulty_level == 3
@@ -177,6 +177,7 @@ class TestRecording:
             theta += delta
         p = 1 / (1 + 10 ** ((1200 - theta) / 400))
         assert progress.quiz_attempts[5].elo_delta == pytest.approx(48 * (1 - p))
+
 
 class TestLegacySeed:
     def test_seed_comes_from_legacy_mastery_once(self, tmp_path):
@@ -323,8 +324,7 @@ class TestPolicy:
 
 
 class TestSnapshot:
-    def test_theta_is_a_measured_fact_without_tiers(self):
-        """v3 sends mastery as a fact (level + status), never Elo tiers or thresholds."""
+    def test_legacy_elo_state_does_not_leak_into_v4(self):
         progress = _progress(mastery_theta={"kp1": 1450.0})
         progress.mastery_levels["kp1"] = 0.9
         progress.quiz_attempts.append(
@@ -332,32 +332,31 @@ class TestSnapshot:
         )
         snapshot = MasterySnapshotBuilder().from_progress(progress)
         mastery = snapshot["current"]["mastery"]
-        assert mastery == {"level": pytest.approx(0.9), "status": "mastered"}
-        assert "tier" not in json.dumps(snapshot) and "threshold" not in json.dumps(snapshot)
-        MasterySnapshotV3.model_validate(snapshot)
+        assert mastery == {"status": "unassessed"}
+        assert "level" not in json.dumps(snapshot) and "threshold" not in json.dumps(snapshot)
+        MasterySnapshotV4.model_validate(snapshot)
         assert (
             errors(
-                CONTRACTS / "deeptutor.mastery_snapshot.v3.json",
+                CONTRACTS / "deeptutor.mastery_snapshot.v4.json",
                 "snapshot",
                 snapshot,
             )
             == []
         )
 
-    def test_a_rating_left_by_a_voided_only_attempt_is_untested(self):
-        """θ stays at the seed after the only attempt is voided; that is not a test."""
+    def test_a_rating_left_by_a_voided_only_attempt_does_not_leak(self):
         progress = _progress(mastery_theta={"kp1": 1000.0})
         progress.mastery_levels["kp1"] = 0.4
         progress.quiz_attempts.append(
             QuizAttempt(question_id="q1", knowledge_point_id="kp1", is_correct=False, voided=True)
         )
         snapshot = MasterySnapshotBuilder().from_progress(progress)
-        assert snapshot["current"]["mastery"] == {"level": None, "status": "untested"}
+        assert snapshot["current"]["mastery"] == {"status": "unassessed"}
 
-    def test_objective_without_theta_is_untested(self):
+    def test_objective_without_condition_judgment_is_unassessed(self):
         snapshot = MasterySnapshotBuilder().from_progress(_progress())
-        assert snapshot["current"]["mastery"] == {"level": None, "status": "untested"}
-        MasterySnapshotV3.model_validate(snapshot)
+        assert snapshot["current"]["mastery"] == {"status": "unassessed"}
+        MasterySnapshotV4.model_validate(snapshot)
 
 
 class TestBackwardCompatibleJson:

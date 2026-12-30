@@ -1,0 +1,25 @@
+{
+  "detail": {
+    "alternative_explanations": [
+      "最近刚复习过集合。"
+    ],
+    "effective_approach": "先列出有限结果再形式化。",
+    "evidence": [
+      {
+        "conversation_ref": "c1",
+        "conversation_title": "条件概率的分母",
+        "date": "2026-12-20",
+        "learner_quote": "我知道哪些结果同时满足。",
+        "turn": 2
+      }
+    ],
+    "future_check": "换到计数问题再观察。",
+    "how_to_use": "先写样本空间，再说明条件集合。",
+    "ineffective_boundary": "直接从符号开始时会停住。",
+    "kind": "trait",
+    "ref": "t1",
+    "situation": "遇到抽象概率定义时。"
+  },
+  "outcome": "ok",
+  "schema_version": "dt.learner_record_detail.v1"
+}

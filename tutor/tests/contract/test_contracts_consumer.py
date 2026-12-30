@@ -33,7 +33,7 @@ SEARCH = CONTRACTS / "dt.retrieval_search.v5.json"
 FIGURES = CONTRACTS / "dt.retrieval_figures.v4.json"
 ERROR = CONTRACTS / "dt.error.v1.json"
 COURSE = CONTRACTS / "deeptutor.course.v1.json"
-SNAPSHOT = CONTRACTS / "deeptutor.mastery_snapshot.v3.json"
+SNAPSHOT = CONTRACTS / "deeptutor.mastery_snapshot.v4.json"
 SESSION_SOURCE = CONTRACTS / "dt.session_source.v1.json"
 SOURCE_TEXT = CONTRACTS / "dt.source_text.v3.json"
 ABOUT_ME = CONTRACTS / "dt.about_me.v1.json"
@@ -59,7 +59,7 @@ class _Endpoint:
         def handler(request: httpx.Request) -> httpx.Response:
             body = json.loads(request.content)
             self.requests.append((request.url.path, body))
-            if callable(self.payload):          # (status, payload) chosen per request body
+            if callable(self.payload):  # (status, payload) chosen per request body
                 status, payload = self.payload(body)
                 return httpx.Response(status, json=payload)
             return httpx.Response(self.status, json=self.payload)
@@ -88,7 +88,16 @@ def _run(coro: object) -> object:
 
 class PublishedContractTests(unittest.TestCase):
     def test_every_contract_the_tutor_reads_is_published(self) -> None:
-        for path in (SEARCH, FIGURES, ERROR, COURSE, SNAPSHOT, SESSION_SOURCE, SOURCE_TEXT, ABOUT_ME):
+        for path in (
+            SEARCH,
+            FIGURES,
+            ERROR,
+            COURSE,
+            SNAPSHOT,
+            SESSION_SOURCE,
+            SOURCE_TEXT,
+            ABOUT_ME,
+        ):
             with self.subTest(name=path.name):
                 self.assertEqual(load_schema(path)["$id"], f"urn:gradus:contract:{path.stem}")
 
@@ -105,15 +114,29 @@ class RequestContractTests(unittest.TestCase):
             with _Endpoint(200, doc):
                 outcome = _run(flow.retrieve(query="q"))
             self.assertIsNone(outcome.error_code)
-            self.assertEqual([item.material_role for item in outcome.items],
-                             [row["material_role"] for row in doc["sources"]])
-            self.assertEqual([item.page_index for item in outcome.items],
-                             [row.get("page_index") for row in doc["sources"]])
+            self.assertEqual(
+                [item.material_role for item in outcome.items],
+                [row["material_role"] for row in doc["sources"]],
+            )
+            self.assertEqual(
+                [item.page_index for item in outcome.items],
+                [row.get("page_index") for row in doc["sources"]],
+            )
 
     def test_search_request_matches_the_schema_and_carries_the_version(self) -> None:
         with _Endpoint(200, SEARCH_RESPONSE) as endpoint:
-            _run(_client().search(query="mean value theorem", material_kind="reference", intent={"intent_id": "proof", "intent_text": "t",
-                                                                      "required_types": ["定理陈述"]}, top_k=8))
+            _run(
+                _client().search(
+                    query="mean value theorem",
+                    material_kind="reference",
+                    intent={
+                        "intent_id": "proof",
+                        "intent_text": "t",
+                        "required_types": ["定理陈述"],
+                    },
+                    top_k=8,
+                )
+            )
         path, body = endpoint.requests[0]
         self.assertEqual(path, "/internal/tm/retrieval/search")
         self.assertEqual(body["schema_version"], "dt.retrieval_search.v5")
@@ -123,9 +146,17 @@ class RequestContractTests(unittest.TestCase):
     def test_figures_request_matches_the_schema_with_and_without_images(self) -> None:
         with _Endpoint(200, FIGURES_RESPONSE) as endpoint:
             client = _client()
-            _run(client.figures(query="q", step_text="s", ref_chunk_ids=["c1", "c2"],
-                                discipline={"main": "math", "source": "jev"}))
-            _run(client.figures(query="q", step_text="s", ref_chunk_ids=["c1"], include_images=True))
+            _run(
+                client.figures(
+                    query="q",
+                    step_text="s",
+                    ref_chunk_ids=["c1", "c2"],
+                    discipline={"main": "math", "source": "jev"},
+                )
+            )
+            _run(
+                client.figures(query="q", step_text="s", ref_chunk_ids=["c1"], include_images=True)
+            )
         (_, plain), (_, images) = endpoint.requests
         for body in (plain, images):
             self.assertEqual(body["schema_version"], "dt.retrieval_figures.v4")
@@ -133,12 +164,9 @@ class RequestContractTests(unittest.TestCase):
         self.assertNotIn("include_images", plain)
         self.assertNotIn("discipline_route", plain)
         self.assertIs(images["include_images"], True)
-        self.assertEqual(set(plain), set(example("dt.retrieval_figures.v4", "request.discipline.json")))
-
-
-
-
-
+        self.assertEqual(
+            set(plain), set(example("dt.retrieval_figures.v4", "request.discipline.json"))
+        )
 
     def test_rejected_search_scope_is_never_widened(self) -> None:
         bad = {"error": {"code": "bad_request", "message": "Invalid request"}}
@@ -146,15 +174,31 @@ class RequestContractTests(unittest.TestCase):
         def script(body: dict) -> tuple[int, object]:
             return (400, bad) if "scope" in body else (200, SEARCH_RESPONSE)
 
-        scope = {"document_keys": ["doc-1"], "page_index_start": 20, "page_index_end": 33,
-                 "exclude_document_keys": ["ism"]}
+        scope = {
+            "document_keys": ["doc-1"],
+            "page_index_start": 20,
+            "page_index_end": 33,
+            "exclude_document_keys": ["ism"],
+        }
         with _Endpoint(200, script) as endpoint:
             client = _client()
             for _ in range(2):
                 with self.assertRaises(BridgeError) as caught:
-                    _run(client.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10, scope=scope))
+                    _run(
+                        client.search(
+                            query="q",
+                            material_kind="reference",
+                            intent={"intent_id": "x"},
+                            top_k=10,
+                            scope=scope,
+                        )
+                    )
                 self.assertEqual(caught.exception.code, "bad_request")
-            _run(client.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10))
+            _run(
+                client.search(
+                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10
+                )
+            )
         bodies = [b for _, b in endpoint.requests]
         self.assertEqual(bodies[0]["scope"], scope)
         self.assertEqual(["scope" in b for b in bodies], [True, True, False])
@@ -167,7 +211,15 @@ class RequestContractTests(unittest.TestCase):
         """prefer_document_keys next to scope only reorders inside the scope."""
         scope = {"document_keys": ["doc-1"], "page_index_start": 20, "page_index_end": 33}
         with _Endpoint(200, {**SEARCH_RESPONSE, "scope_applied": True}) as endpoint:
-            payload = _run(_client().search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10, scope=scope))
+            payload = _run(
+                _client().search(
+                    query="q",
+                    material_kind="reference",
+                    intent={"intent_id": "x"},
+                    top_k=10,
+                    scope=scope,
+                )
+            )
         ((_, body),) = endpoint.requests
         self.assertEqual((body["scope"], body["prefer_document_keys"]), (scope, ["doc-1"]))
         self.assertIs(payload["scope_applied"], True)
@@ -175,24 +227,38 @@ class RequestContractTests(unittest.TestCase):
     def test_search_scope_page_bounds_need_one_document_and_order(self) -> None:
         wire = DeepTutorBridgeClient._wire_scope
         # Bounds that cannot be sent: no document-only hard scope either, the book stays a v1 preference.
-        self.assertEqual(wire({"document_keys": ["a", "b"], "page_index_start": 1, "page_index_end": 9}),
-                         (["a", "b"], None))
-        self.assertEqual(wire({"document_keys": ["a"], "page_index_start": 9, "page_index_end": 1}),
-                         (["a"], None))
+        self.assertEqual(
+            wire({"document_keys": ["a", "b"], "page_index_start": 1, "page_index_end": 9}),
+            (["a", "b"], None),
+        )
+        self.assertEqual(
+            wire({"document_keys": ["a"], "page_index_start": 9, "page_index_end": 1}),
+            (["a"], None),
+        )
         self.assertEqual(wire({"document_keys": ["a"]}), (["a"], {"document_keys": ["a"]}))
-        self.assertEqual(wire({"prefer_document_keys": ["a"], "exclude_document_keys": ["ism"]}),
-                         (["a"], {"exclude_document_keys": ["ism"]}))
+        self.assertEqual(
+            wire({"prefer_document_keys": ["a"], "exclude_document_keys": ["ism"]}),
+            (["a"], {"exclude_document_keys": ["ism"]}),
+        )
         self.assertEqual(wire({"prefer_document_keys": ["a"]}), (["a"], None))
 
     def test_learner_hint_is_sent_and_validates_against_the_published_schema(self) -> None:
         hint = {"learned_disciplines": ["math", "physics"]}
         client = DeepTutorBridgeClient(
             BridgeSettings("http://dt.test", "synthetic-token-0123456789"),
-            "grant-1", "ws", "u1", "turn-1", ["kb-a"],
+            "grant-1",
+            "ws",
+            "u1",
+            "turn-1",
+            ["kb-a"],
             learner_hint={"course_discipline": "math", **hint},
         )
         with _Endpoint(200, SEARCH_RESPONSE) as endpoint:
-            _run(client.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10))
+            _run(
+                client.search(
+                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10
+                )
+            )
         ((_, body),) = endpoint.requests
         self.assertEqual(body["learner_hint"], hint)
         self.assertNotIn("course_discipline", body["learner_hint"])
@@ -201,10 +267,18 @@ class RequestContractTests(unittest.TestCase):
     def test_no_learner_hint_means_no_field_on_the_wire(self) -> None:
         client = DeepTutorBridgeClient(
             BridgeSettings("http://dt.test", "synthetic-token-0123456789"),
-            "grant-1", "ws", "u1", "turn-1", ["kb-a"],
+            "grant-1",
+            "ws",
+            "u1",
+            "turn-1",
+            ["kb-a"],
         )
         with _Endpoint(200, SEARCH_RESPONSE) as endpoint:
-            _run(client.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10))
+            _run(
+                client.search(
+                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10
+                )
+            )
         ((_, body),) = endpoint.requests
         self.assertNotIn("learner_hint", body)
         self.assertEqual(errors(SEARCH, "request", body), [])
@@ -224,13 +298,20 @@ class RequestContractTests(unittest.TestCase):
 
         client = DeepTutorBridgeClient(
             BridgeSettings("http://dt.test", "synthetic-token-0123456789"),
-            "grant-1", "ws", "u1", "turn-1", ["kb-a"],
+            "grant-1",
+            "ws",
+            "u1",
+            "turn-1",
+            ["kb-a"],
             learner_hint={"learned_disciplines": ["math"]},
         )
         with _Endpoint(200, script) as endpoint, self.assertRaises(BridgeError) as caught:
             _run(
                 client.search(
-                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10,
+                    query="q",
+                    material_kind="reference",
+                    intent={"intent_id": "x"},
+                    top_k=10,
                     scope={"document_keys": ["doc-1"]},
                 )
             )
@@ -251,7 +332,9 @@ class RequestContractTests(unittest.TestCase):
         }
         hint = DeepTutorBridgeFactory._learner_hint_of(turn)
         self.assertEqual(hint, {"learned_disciplines": ["math", "Physics"]})
-        turn.metadata.model_dump.return_value = {"deeptutor": {"course": {"status": "bound", "discipline": "math"}}}
+        turn.metadata.model_dump.return_value = {
+            "deeptutor": {"course": {"status": "bound", "discipline": "math"}}
+        }
         self.assertIsNone(DeepTutorBridgeFactory._learner_hint_of(turn))
         turn.metadata.model_dump.return_value = {"deeptutor": {"course": {"status": "pending"}}}
         self.assertIsNone(DeepTutorBridgeFactory._learner_hint_of(turn))
@@ -263,15 +346,22 @@ class RequestContractTests(unittest.TestCase):
 
         # (a) bound course -> source=course with frozen main; bound course with "other" (unconfirmed) -> source=none
         course_v = DisciplineVerdict.normalize("math", source="course", confidence=1.0)
-        self.assertEqual(course_v.to_wire(), {"main": "math", "source": "course", "confidence": 1.0})
+        self.assertEqual(
+            course_v.to_wire(), {"main": "math", "source": "course", "confidence": 1.0}
+        )
         course_other_v = DisciplineVerdict.from_resolution(
             "other", "DeepTutor 课程学科（线性代数）"
         )
         self.assertEqual(course_other_v.to_wire(), {"main": "other", "source": "none"})
         from tm.services.course_source import DeepTutorCourse
+
         unconfirmed_course = DeepTutorCourse(
-            present=True, schema="deeptutor.course.v1", status="bound",
-            course_id="c-1", canonical_name="线性代数", discipline="other",
+            present=True,
+            schema="deeptutor.course.v1",
+            status="bound",
+            course_id="c-1",
+            canonical_name="线性代数",
+            discipline="other",
         )
         self.assertFalse(unconfirmed_course.confirmed_discipline)
         self.assertEqual(
@@ -317,11 +407,19 @@ class RequestContractTests(unittest.TestCase):
             with _Endpoint(200, SEARCH_RESPONSE) as search_ep:
                 c_search = DeepTutorBridgeClient(
                     BridgeSettings("http://dt.test", "synthetic-token-0123456789"),
-                    "grant-1", "ws", "u1", "turn-1", ["kb-a"],
+                    "grant-1",
+                    "ws",
+                    "u1",
+                    "turn-1",
+                    ["kb-a"],
                     learner_hint={"learned_disciplines": ["math"]},
                     discipline=verdict,
                 )
-                _run(c_search.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=8))
+                _run(
+                    c_search.search(
+                        query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=8
+                    )
+                )
             ((_, search_body),) = search_ep.requests
             self.assertEqual(search_body["discipline"], verdict.to_wire())
             self.assertNotIn("course_discipline", search_body.get("learner_hint", {}))
@@ -330,7 +428,11 @@ class RequestContractTests(unittest.TestCase):
             with _Endpoint(200, FIGURES_RESPONSE) as fig_ep:
                 c_fig = DeepTutorBridgeClient(
                     BridgeSettings("http://dt.test", "synthetic-token-0123456789"),
-                    "grant-1", "ws", "u1", "turn-1", ["kb-a"],
+                    "grant-1",
+                    "ws",
+                    "u1",
+                    "turn-1",
+                    ["kb-a"],
                     discipline=verdict,
                 )
                 _run(c_fig.figures(query="q", step_text="s", ref_chunk_ids=["c1"]))
@@ -342,7 +444,9 @@ class RequestContractTests(unittest.TestCase):
     def test_a_request_with_an_unknown_field_or_version_is_outside_the_schema(self) -> None:
         body = example("dt.retrieval_figures.v4", "request.basic.json")
         self.assertTrue(errors(FIGURES, "request", {**body, "surprise": 1}))
-        self.assertTrue(errors(FIGURES, "request", {**body, "schema_version": "dt.retrieval_figures.v3"}))
+        self.assertTrue(
+            errors(FIGURES, "request", {**body, "schema_version": "dt.retrieval_figures.v3"})
+        )
 
 
 class ResponseParsingTests(unittest.TestCase):
@@ -360,10 +464,16 @@ class ResponseParsingTests(unittest.TestCase):
         self.assertIsNone(outcome.error_code)
         self.assertEqual(len(outcome.items), len(SEARCH_RESPONSE["sources"]))
         self.assertEqual(outcome.dropped_count, 0)
-        self.assertEqual(outcome.items[0].source_identity, SEARCH_RESPONSE["sources"][0]["source_identity"])
-        self.assertEqual(outcome.items[0].material_role, SEARCH_RESPONSE["sources"][0]["material_role"])
+        self.assertEqual(
+            outcome.items[0].source_identity, SEARCH_RESPONSE["sources"][0]["source_identity"]
+        )
+        self.assertEqual(
+            outcome.items[0].material_role, SEARCH_RESPONSE["sources"][0]["material_role"]
+        )
         self.assertEqual(outcome.fallback_final, "kb")
-        self.assertEqual([i.chunk_id for i in outcome.items], [s["chunk_id"] for s in SEARCH_RESPONSE["sources"]])
+        self.assertEqual(
+            [i.chunk_id for i in outcome.items], [s["chunk_id"] for s in SEARCH_RESPONSE["sources"]]
+        )
         self.assertEqual(errors(SEARCH, "request", endpoint.requests[0][1]), [])
         for row in SEARCH_RESPONSE["sources"]:
             self.assertIsNotNone(BridgeSource.from_row(row))
@@ -380,24 +490,43 @@ class ResponseParsingTests(unittest.TestCase):
         self.assertEqual(FIGURES_RESPONSE["schema_version"], bridge_module.FIGURES_SCHEMA_VERSION)
         with _Endpoint(200, FIGURES_RESPONSE):
             payload = _run(_client().figures(query="q", step_text="s", ref_chunk_ids=["c1"]))
-        self.assertEqual(payload["figures"][0]["asset_id"], FIGURES_RESPONSE["figures"][0]["asset_id"])
+        self.assertEqual(
+            payload["figures"][0]["asset_id"], FIGURES_RESPONSE["figures"][0]["asset_id"]
+        )
 
     def test_search_requires_its_version_and_refuses_other_versions(self) -> None:
         legacy = {k: v for k, v in SEARCH_RESPONSE.items() if k != "schema_version"}
         with _Endpoint(200, legacy), self.assertRaises(BridgeError) as caught:
-            _run(_client().search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5))
+            _run(
+                _client().search(
+                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5
+                )
+            )
         self.assertEqual(caught.exception.code, "bridge_protocol")
         for payload, call in (
-            (SEARCH_RESPONSE, lambda c: c.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5)),
+            (
+                SEARCH_RESPONSE,
+                lambda c: c.search(
+                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5
+                ),
+            ),
             (FIGURES_RESPONSE, lambda c: c.figures(query="q", step_text="s", ref_chunk_ids=["c1"])),
         ):
             with self.subTest(version=payload["schema_version"]), _Endpoint(200, payload):
                 self.assertTrue(_run(call(_client())))
         for payload, call, schema in (
-            ({**SEARCH_RESPONSE, "schema_version": "dt.retrieval_search.v4"},
-             lambda c: c.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5), SEARCH),
-            ({**FIGURES_RESPONSE, "schema_version": "dt.retrieval_figures.v3"},
-             lambda c: c.figures(query="q", step_text="s", ref_chunk_ids=["c1"]), FIGURES),
+            (
+                {**SEARCH_RESPONSE, "schema_version": "dt.retrieval_search.v4"},
+                lambda c: c.search(
+                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5
+                ),
+                SEARCH,
+            ),
+            (
+                {**FIGURES_RESPONSE, "schema_version": "dt.retrieval_figures.v3"},
+                lambda c: c.figures(query="q", step_text="s", ref_chunk_ids=["c1"]),
+                FIGURES,
+            ),
         ):
             with self.subTest(version=payload["schema_version"]), _Endpoint(200, payload):
                 self.assertTrue(errors(schema, "response", payload))
@@ -409,16 +538,30 @@ class ResponseParsingTests(unittest.TestCase):
     def test_a_fatal_response_version_is_decided_before_the_list_key(self) -> None:
         """A new contract version usually renames the list key; the version must still end the turn."""
         for payload, list_key, call, schema, next_version in (
-            (SEARCH_RESPONSE, "sources", lambda c: c.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5),
-             SEARCH, "dt.retrieval_search.v6"),
-            (FIGURES_RESPONSE, "figures", lambda c: c.figures(query="q", step_text="s", ref_chunk_ids=["c1"]),
-             FIGURES, "dt.retrieval_figures.v5"),
+            (
+                SEARCH_RESPONSE,
+                "sources",
+                lambda c: c.search(
+                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5
+                ),
+                SEARCH,
+                "dt.retrieval_search.v6",
+            ),
+            (
+                FIGURES_RESPONSE,
+                "figures",
+                lambda c: c.figures(query="q", step_text="s", ref_chunk_ids=["c1"]),
+                FIGURES,
+                "dt.retrieval_figures.v5",
+            ),
         ):
             renamed_key = f"new_{list_key}"
             missing = {k: v for k, v in payload.items() if k != list_key}
             for shape in (missing, {**missing, renamed_key: payload[list_key]}):
                 bad = {**shape, "schema_version": next_version}
-                self.assertTrue(errors(schema, "response", bad))   # a renamed key is outside the schema
+                self.assertTrue(
+                    errors(schema, "response", bad)
+                )  # a renamed key is outside the schema
                 with self.subTest(version=next_version, keys=tuple(bad)), _Endpoint(200, bad):
                     with self.assertRaises(BridgeFatalError) as caught:
                         _run(call(_client()))
@@ -428,12 +571,22 @@ class ResponseParsingTests(unittest.TestCase):
     def test_a_non_string_version_stays_bridge_protocol(self) -> None:
         missing_sources = {k: v for k, v in SEARCH_RESPONSE.items() if k != "sources"}
         for payload, call in (
-            ({**SEARCH_RESPONSE, "schema_version": 2},
-             lambda c: c.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5)),
-            ({**FIGURES_RESPONSE, "schema_version": None},
-             lambda c: c.figures(query="q", step_text="s", ref_chunk_ids=["c1"])),
-            ({**missing_sources, "schema_version": ["dt.retrieval_search.v5"]},
-             lambda c: c.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5)),
+            (
+                {**SEARCH_RESPONSE, "schema_version": 2},
+                lambda c: c.search(
+                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5
+                ),
+            ),
+            (
+                {**FIGURES_RESPONSE, "schema_version": None},
+                lambda c: c.figures(query="q", step_text="s", ref_chunk_ids=["c1"]),
+            ),
+            (
+                {**missing_sources, "schema_version": ["dt.retrieval_search.v5"]},
+                lambda c: c.search(
+                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5
+                ),
+            ),
         ):
             with self.subTest(version=payload["schema_version"]), _Endpoint(200, payload):
                 with self.assertRaises(BridgeError) as caught:
@@ -451,11 +604,17 @@ class ResponseParsingTests(unittest.TestCase):
             fatal = code == "unsupported_schema_version"
             with self.subTest(example=path.name), _Endpoint(status, payload):
                 with self.assertRaises(BridgeFatalError if fatal else BridgeError) as caught:
-                    _run(_client().search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5))
+                    _run(
+                        _client().search(
+                            query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5
+                        )
+                    )
                 self.assertEqual(caught.exception.code, code)
                 self.assertEqual(caught.exception.status, status)
                 self.assertEqual(isinstance(caught.exception, BridgeFatalError), fatal)
-                fatal_by_code.setdefault(code, []).append(isinstance(caught.exception, BridgeFatalError))
+                fatal_by_code.setdefault(code, []).append(
+                    isinstance(caught.exception, BridgeFatalError)
+                )
                 if fatal:
                     # Raised through the flow's broad except instead of degrading to "no hit".
                     with self.assertRaises(BridgeFatalError):
@@ -465,7 +624,9 @@ class ResponseParsingTests(unittest.TestCase):
                 self.assertEqual(outcome.error_code, code)
         # Decided by code, not by a count: every unsupported_schema_version example must be fatal, every other
         # code must degrade, and the fatal example itself must be among the published examples.
-        self.assertIn("unsupported_schema_version", fatal_by_code, "the fatal example must be published")
+        self.assertIn(
+            "unsupported_schema_version", fatal_by_code, "the fatal example must be published"
+        )
         for code, seen in fatal_by_code.items():
             with self.subTest(code=code):
                 self.assertEqual(seen, [code == "unsupported_schema_version"] * len(seen))
@@ -474,11 +635,18 @@ class ResponseParsingTests(unittest.TestCase):
 class MetadataContractTests(unittest.TestCase):
     def test_course_examples_are_read_by_the_course_reader(self) -> None:
         bound = example("deeptutor.course.v1", "block.bound.json")
-        course = DeepTutorCourse.from_metadata({"deeptutor": {"course": bound, "course_id": bound["course_id"]}})
+        course = DeepTutorCourse.from_metadata(
+            {"deeptutor": {"course": bound, "course_id": bound["course_id"]}}
+        )
         self.assertEqual((course.status, course.course_id), ("bound", bound["course_id"]))
-        self.assertEqual((course.canonical_name, course.discipline), (bound["canonical_name"], bound["discipline"]))
-        self.assertEqual(course.books, tuple(bound["books"]))      # the question bank's default book
-        none = DeepTutorCourse.from_metadata({"deeptutor": {"course": example("deeptutor.course.v1", "block.none.json")}})
+        self.assertEqual(
+            (course.canonical_name, course.discipline),
+            (bound["canonical_name"], bound["discipline"]),
+        )
+        self.assertEqual(course.books, tuple(bound["books"]))  # the question bank's default book
+        none = DeepTutorCourse.from_metadata(
+            {"deeptutor": {"course": example("deeptutor.course.v1", "block.none.json")}}
+        )
         self.assertEqual(none.status, "none")
         self.assertTrue(errors(COURSE, "block", {**bound, "schema": "deeptutor.course.v2"}))
 
@@ -487,41 +655,51 @@ class MetadataContractTests(unittest.TestCase):
         from tm.services.snapshot_validation import SnapshotChecker
 
         for name, active, topic in (
-                ("snapshot.first_point.json", True, "Sample space"),
-                ("snapshot.mid_course.json", True, "Conditional probability"),
-                ("snapshot.off_cursor.json", True, ""),
-                ("snapshot.unavailable.json", False, "")):
+            ("snapshot.first_point.json", True, "Sample space"),
+            ("snapshot.mid_course.json", True, "Conditional probability"),
+            ("snapshot.off_cursor.json", True, ""),
+            ("snapshot.unavailable.json", False, ""),
+        ):
             with self.subTest(name=name):
-                snapshot = example("deeptutor.mastery_snapshot.v3", name)
+                snapshot = example("deeptutor.mastery_snapshot.v4", name)
                 self.assertEqual(errors(SNAPSHOT, "snapshot", snapshot), [])
                 self.assertEqual(SnapshotChecker.snapshot_errors(snapshot), [])
-                view = MasterySnapshotView.from_metadata({"deeptutor": {"mastery_snapshot": snapshot}})
+                view = MasterySnapshotView.from_metadata(
+                    {"deeptutor": {"mastery_snapshot": snapshot}}
+                )
                 self.assertEqual(view.active, active)
                 self.assertEqual(view.current_topic(), topic)
-        v2 = {**example("deeptutor.mastery_snapshot.v3", "snapshot.mid_course.json"),
-              "schema": "deeptutor.mastery_snapshot.v2"}
+        v2 = {
+            **example("deeptutor.mastery_snapshot.v4", "snapshot.mid_course.json"),
+            "schema": "deeptutor.mastery_snapshot.v2",
+        }
         self.assertTrue(SnapshotChecker.snapshot_errors(v2))
-        self.assertFalse(MasterySnapshotView.from_metadata({"deeptutor": {"mastery_snapshot": v2}}).active)
+        self.assertFalse(
+            MasterySnapshotView.from_metadata({"deeptutor": {"mastery_snapshot": v2}}).active
+        )
 
     def test_null_prerequisites_are_refused_like_the_schema_does(self) -> None:
         """``prerequisites`` is an array in every status: a ready view needs it, the unavailable envelope may omit it."""
         from tm.services.snapshot_validation import SnapshotChecker
 
-        ready = example("deeptutor.mastery_snapshot.v3", "snapshot.mid_course.json")
-        unavailable = example("deeptutor.mastery_snapshot.v3", "snapshot.unavailable.json")
+        ready = example("deeptutor.mastery_snapshot.v4", "snapshot.mid_course.json")
+        unavailable = example("deeptutor.mastery_snapshot.v4", "snapshot.unavailable.json")
         self.assertNotIn("prerequisites", unavailable)
-        for name, snapshot in (("ready", {**ready, "prerequisites": None}),
-                               ("unavailable", {**unavailable, "prerequisites": None})):
+        for name, snapshot in (
+            ("ready", {**ready, "prerequisites": None}),
+            ("unavailable", {**unavailable, "prerequisites": None}),
+        ):
             with self.subTest(name=name):
                 self.assertTrue(errors(SNAPSHOT, "snapshot", snapshot))
-                self.assertEqual(SnapshotChecker.snapshot_errors(snapshot),
-                                 ["mastery_snapshot.prerequisites: list_type"])
+                self.assertEqual(
+                    SnapshotChecker.snapshot_errors(snapshot),
+                    ["mastery_snapshot.prerequisites: list_type"],
+                )
                 self.assertIsNone(SnapshotChecker.parse(snapshot))
         without = {k: v for k, v in ready.items() if k != "prerequisites"}
         self.assertTrue(errors(SNAPSHOT, "snapshot", without))
         self.assertTrue(SnapshotChecker.snapshot_errors(without))
         self.assertEqual(SnapshotChecker.parse(unavailable).prerequisites, [])
-
 
 
 class AboutMeContractTests(unittest.TestCase):
@@ -548,10 +726,12 @@ class AboutMeContractTests(unittest.TestCase):
         self.assertEqual(endpoint.requests, [])
 
     def test_invalid_response_never_becomes_learner_material(self):
-        for page in ({**self.RESPONSE, "address": " x"},
-                     {**self.RESPONSE, "draft": "private"},
-                     {**self.RESPONSE, "free_text": "x" * 2001},
-                     {**self.RESPONSE, "schema_version": "dt.about_me.v2"}):
+        for page in (
+            {**self.RESPONSE, "address": " x"},
+            {**self.RESPONSE, "draft": "private"},
+            {**self.RESPONSE, "free_text": "x" * 2001},
+            {**self.RESPONSE, "schema_version": "dt.about_me.v2"},
+        ):
             with self.subTest(page_keys=sorted(page)):
                 with _Endpoint(200, page), self.assertRaises(BridgeError):
                     _run(_client().about_me())
@@ -559,33 +739,45 @@ class AboutMeContractTests(unittest.TestCase):
     def test_authorization_and_missing_resource_fail_as_bridge_errors(self):
         for status in (401, 403, 404):
             with self.subTest(status=status):
-                with _Endpoint(status, {"error": {"code": "not_found"}}), self.assertRaises(BridgeError):
+                with (
+                    _Endpoint(status, {"error": {"code": "not_found"}}),
+                    self.assertRaises(BridgeError),
+                ):
                     _run(_client().about_me())
-
 
     def test_session_source_request_still_matches_v1(self) -> None:
         """取回原文 reuses dt.session_source.v1 unchanged."""
         response = example("dt.session_source.v1", "response.basic.json")
         with _Endpoint(200, response) as endpoint:
-            page = _run(_client().session_source(archive_id=response["archive_id"], offset=response["offset"]))
+            page = _run(
+                _client().session_source(
+                    archive_id=response["archive_id"], offset=response["offset"]
+                )
+            )
         ((_, body),) = endpoint.requests
         self.assertEqual(errors(SESSION_SOURCE, "request", body), [])
         self.assertEqual(errors(SESSION_SOURCE, "response", page), [])
 
     def test_source_text_requests_match_v3_and_every_answer_is_returned(self) -> None:
         settings = BridgeSettings("http://dt.test", "synthetic-token-0123456789")
-        client = DeepTutorBridgeClient(settings, "grant-1", "ws", "u1", "turn-1", [], session_id="s-1")
+        client = DeepTutorBridgeClient(
+            settings, "grant-1", "ws", "u1", "turn-1", [], session_id="s-1"
+        )
         paths = sorted((CONTRACTS / "examples/dt.source_text.v3").glob("response.*.json"))
         self.assertGreaterEqual(len(paths), 10)
         for path in paths:
             payload = json.loads(path.read_text(encoding="utf-8"))
             ident = (payload.get("material") or {}).get("document_id")
             if payload["outcome"] == "ok" and ident is None:
-                continue                        # a library material: never asked for
+                continue  # a library material: never asked for
             with self.subTest(name=path.name), _Endpoint(200, payload) as endpoint:
                 self.assertEqual(_run(client.source_text(document_id=ident or "a-1")), payload)
                 _run(client.source_text(document_id=ident or "a-1", pictures=0))
-                _run(client.source_text(document_id=ident or "a-1", page_index=2, pictures=1, rotation=270))
+                _run(
+                    client.source_text(
+                        document_id=ident or "a-1", page_index=2, pictures=1, rotation=270
+                    )
+                )
                 for route, body in endpoint.requests:
                     self.assertEqual(route, "/internal/tm/source/text")
                     self.assertEqual(errors(SOURCE_TEXT, "request", body), [])
@@ -600,8 +792,11 @@ class AboutMeContractTests(unittest.TestCase):
         photo = example("dt.source_text.v3", "response.ok_photo.json")
         client = _client()
         client.session_id = "s-1"
-        for ident, payload in (("another", photo), ("synthetic-photo", {**photo, "extra": 1}),
-                               ("synthetic-photo", {**photo, "schema_version": "dt.source_text.v2"})):
+        for ident, payload in (
+            ("another", photo),
+            ("synthetic-photo", {**photo, "extra": 1}),
+            ("synthetic-photo", {**photo, "schema_version": "dt.source_text.v2"}),
+        ):
             with _Endpoint(200, payload) as endpoint, self.assertRaises(BridgeError) as caught:
                 _run(client.source_text(document_id=ident))
             self.assertEqual(caught.exception.code, "bridge_protocol")

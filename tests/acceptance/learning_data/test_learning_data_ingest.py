@@ -235,9 +235,7 @@ async def test_assistant_text_never_reaches_tm_tables_except_whitelist(
     assert not hits, f"assistant canary found outside the whitelist (G7): {hits}"
 
 
-async def test_removed_v1_payload_keys_are_dropped_and_counted(
-    course_env: CourseEnv, monkeypatch
-):
+async def test_removed_v1_payload_keys_are_dropped_and_counted(course_env: CourseEnv, monkeypatch):
     """The dead v1 payload fields have no compatibility path; they are dropped and counted."""
     env = course_env
     bound = await bound_turn(env, LEARNER_UTTERANCE)
@@ -263,9 +261,7 @@ async def test_removed_v1_payload_keys_are_dropped_and_counted(
         assert "并不是这句话" not in (row["payload_json"] or ""), (
             "a removed v1 key must not be stored"
         )
-        assert "result" not in (row["payload_json"] or ""), (
-            "a removed v1 key must not be stored"
-        )
+        assert "result" not in (row["payload_json"] or ""), "a removed v1 key must not be stored"
     assert _turn(env, tid)["rejected_count"] >= 1
 
 
@@ -290,9 +286,7 @@ async def test_without_declaration_learning_event_is_not_ingested(
     assert "learning_ingest" not in outcome.request.get("metadata", {}).get("deeptutor", {}), (
         "no declaration sent"
     )
-    assert _events(env, tid) == [], (
-        "without the declaration, learning_event is an unknown type"
-    )
+    assert _events(env, tid) == [], "without the declaration, learning_event is an unknown type"
 
 
 async def test_with_declaration_learning_event_is_accepted_and_late_events_are_counted(
@@ -351,9 +345,7 @@ async def test_per_turn_limit_and_payload_limit(course_env: CourseEnv, monkeypat
         learning_line(sid, tid, cid, seq, "move_executed") for seq in range(MAX_EVENTS_PER_TURN + 1)
     ]
     await run_tm_turn(monkeypatch, env, tid, _script(sid, tid, *batch))
-    assert len(_events(env, tid)) == MAX_EVENTS_PER_TURN, (
-        "events beyond 64 per turn are rejected"
-    )
+    assert len(_events(env, tid)) == MAX_EVENTS_PER_TURN, "events beyond 64 per turn are rejected"
     assert _turn(env, tid)["rejected_count"] >= 1
 
 
@@ -609,7 +601,7 @@ async def test_published_focus_matches_admitted_learner_outline_and_delivery(
     monkeypatch.setattr(TmServiceClient, "stream", stream)
     await TmMasteryCapability().run(env.turns.contexts[tid], _TmStream())
     snapshot = captured[0]["metadata"]["deeptutor"]["mastery_snapshot"]
-    assert snapshot["schema"] == "deeptutor.mastery_snapshot.v3"
+    assert snapshot["schema"] == "deeptutor.mastery_snapshot.v4"
     assert snapshot["current"]["kp_id"] == "kp-eigen"
     assert _turn(env, tid)["ingest_status"] == "ok", _turn(env, tid)
     assert _learner_progress(bound["path_id"]).point_learning_states["kp-eigen"] == expected

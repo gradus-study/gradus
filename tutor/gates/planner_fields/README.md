@@ -19,9 +19,9 @@
   教学上怎么选不检查：知识点结束的同一轮也可以再提一个问题。
 - **写作器只拿到** `points` 和 `question` 各行的 `note`，加上 `shape`、`point_closed`，以及 `student` 各条的 `gist`（在 `<turn_plan>` 里叫 `reading`），好知道学生卡在哪、从哪里讲起。要点在骨架里的那句话、所有依据和命题不给它，免得写进回答。只有一个例外：时间用完时还没填的条，用它的 `gist` 顶上。
 - **蓝图** `tm.blueprint.v2`：必填字段、步骤种类、步骤编号的写法、每种步骤带哪个子对象。
-- **请求** `tm.turn_request.v9`：只收这个版本；`handoff_allowed` 必填；`style_card` 只有 `description` 和 `example`，长度有上限；`earlier_turns` 必须有，可以为空。校验失败返回 422。
+- **请求** `tm.turn_request.v10`：只收这个版本；`handoff_allowed` 必填；`style_card` 只有 `description` 和 `example`，长度有上限；`earlier_turns` 必须有，可以为空。校验失败返回 422。
 - **称呼**：从每轮读到的“关于我”来，规划器和写作器都看得到。
-- **快照** `deeptutor.mastery_snapshot.v3`：只读这个版本。快照不合格时，这一轮以 `error` 事件结束，不输出正文。
+- **快照** `deeptutor.mastery_snapshot.v4`：只读这个版本。快照不合格时，这一轮以 `error` 事件结束，不输出正文。
 - **接口文件**：旧版本已删除，导出检查通过，示例都符合各自的 schema。
 
 固定的名字：`tm.services.teaching_plan` 的 `OUTLINE_SCHEMA`、`FILL_SCHEMA`、`TurnPlan`、`read_plan`、`format_problems`、`citation_problems`、`Given`；`tm.services.plan_drafting` 的 `PlanDrafting` 和三个工具名 `OUTLINE`、`FILL`、`SUBMIT`；`tm.services.plan_claims.ClaimRunner`；`tm.services.dialogue_writer.plan_text`；`contract["_about_me"]` 和 `about_me.student_information`；`POST /v1/turns`；`scripts/export_contracts.py --check`。改名要连同这里一起改。

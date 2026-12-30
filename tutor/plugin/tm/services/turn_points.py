@@ -4,6 +4,7 @@
 Points say what the tutor meant to explain. They are not evidence that the student understood, and the student
 never sees them.
 """
+
 from __future__ import annotations
 
 import dataclasses
@@ -30,13 +31,18 @@ MAX_BYTES = 32 * 1024
 
 #: ``[3]–[5]`` and ``[3–5]`` cite source 4 as well.
 _RANGE = re.compile(r"\[(\d+)(?:\]\s*[-–—~～至到]\s*\[|\s*[-–—~～]\s*)(\d+)\]")
-_OF_THAT_TURN = {"material": "its material", "point": "its point", "student": "its assumption", "wiki": "wiki page",
-                 "line": "its line"}
+_OF_THAT_TURN = {
+    "material": "its material",
+    "point": "its point",
+    "student": "its assumption",
+    "wiki": "wiki page",
+    "line": "its line",
+}
 
 
 @dataclasses.dataclass(frozen=True)
 class EarlierTurn:
-    """One entry of the request's ``earlier_turns`` (``EarlierTurn`` in tm.turn_request.v9).
+    """One entry of the request's ``earlier_turns`` (``EarlierTurn`` in tm.turn_request.v10).
 
     Attributes:
         turns_ago: 1 for the turn before this one; every student turn counts.
@@ -66,13 +72,22 @@ def event_data(plan: TurnPlan, items: Sequence[Any]) -> Dict[str, Any]:
     """
     numbers = set(cited_materials(plan))
     for item in plan.items:
-        numbers |= set().union(*(_cited(line.note, range(1, len(items) + 1)) for line in item.notes))
-    materials = [row for n in sorted(numbers) if 0 < n <= len(items) and (row := _material(n, items[n - 1]))]
+        numbers |= set().union(
+            *(_cited(line.note, range(1, len(items) + 1)) for line in item.notes)
+        )
+    materials = [
+        row for n in sorted(numbers) if 0 < n <= len(items) and (row := _material(n, items[n - 1]))
+    ]
     return {"schema": SCHEMA, **plan.stored_points(), "materials": materials}
 
 
 def _cited(text: str, given: Sequence[int]) -> Set[int]:
-    marks = {number for bracket in number_brackets(text, given) if not bracket.indexes for number in bracket.ids}
+    marks = {
+        number
+        for bracket in number_brackets(text, given)
+        if not bracket.indexes
+        for number in bracket.ids
+    }
     for first, last in ((int(a), int(b)) for a, b in _RANGE.findall(text)):
         if {first, last} <= marks:
             marks |= set(given) & set(range(first, last))
@@ -86,10 +101,13 @@ def _material(n: int, item: Any) -> Optional[Dict[str, Any]]:
     page = item.page
     if isinstance(page, str) and page.strip().isdecimal():
         page = int(page)
-    return {"n": n, "source_identity": item.source_identity,
-            "title": (item.book_title or item.title or "")[:_MAX_TITLE_CHARS],
-            "page": page if type(page) is int and page > 0 else None,
-            "chunk_ids": list(dict.fromkeys(item.given_ids))[:_MAX_CHUNK_IDS]}
+    return {
+        "n": n,
+        "source_identity": item.source_identity,
+        "title": (item.book_title or item.title or "")[:_MAX_TITLE_CHARS],
+        "page": page if type(page) is int and page > 0 else None,
+        "chunk_ids": list(dict.fromkeys(item.given_ids))[:_MAX_CHUNK_IDS],
+    }
 
 
 def for_planner(turn: EarlierTurn, *, can_read: bool) -> str:
@@ -111,30 +129,59 @@ def for_planner(turn: EarlierTurn, *, can_read: bool) -> str:
         for bracket in reversed(number_brackets(text, given)):
             cites = not bracket.indexes and given.issuperset(bracket.ids)
             named = f"({_OF_THAT_TURN['material'] + ' ' if cites else ''}{bracket.numbers})"
-            text = text[:bracket.start] + named + text[bracket.end:]
-        text = CITATION.sub(lambda m: f"({_OF_THAT_TURN[m[1].lower()]} {m[2].strip()})"
-                            if re.search(r"\d", m[2]) else m[0], text)
+            text = text[: bracket.start] + named + text[bracket.end :]
+        text = CITATION.sub(
+            lambda m: (
+                f"({_OF_THAT_TURN[m[1].lower()]} {m[2].strip()})"
+                if re.search(r"\d", m[2])
+                else m[0]
+            ),
+            text,
+        )
         return f"\n{further}".join(_plain(text).splitlines())
 
     def noted(item: Mapping[str, Any]) -> List[str]:
-        lines = [f"   - {words(line['note'], ' ' * 5)}" for line in item["notes"]] or ["   (not worked out in that turn)"]
+        lines = [f"   - {words(line['note'], ' ' * 5)}" for line in item["notes"]] or [
+            "   (not worked out in that turn)"
+        ]
         return [f"{_line(item['id'])}. {words(item['gist'])}", *lines]
 
-    student = [line for item in data["student"] for line in (
-        f"{_line(item['id'])}. {words(item['gist'])}", *([f"   basis: {words(item['basis'])}"] if item["basis"] else []))]
+    student = [
+        line
+        for item in data["student"]
+        for line in (
+            f"{_line(item['id'])}. {words(item['gist'])}",
+            *([f"   basis: {words(item['basis'])}"] if item["basis"] else []),
+        )
+    ]
     points = [line for item in data["points"] for line in noted(item)]
     asked = data["question"]
     archive = f' archive_id="{escape(turn.archive_id)}"' if can_read else ""
     lines = []
-    for heading, rows in (("about the student:", student), ("points:", points),
-                          ("question:", noted(asked) if asked else [])):
+    for heading, rows in (
+        ("about the student:", student),
+        ("points:", points),
+        ("question:", noted(asked) if asked else []),
+    ):
         lines += [heading, *rows] if rows else []
     if materials:
         lines.append("materials of that turn, not retrieved in this one:")
-        lines += [f"{row['n']}. " + ", ".join(part for part in (
-            MODEL_LABELS[row["source_identity"]], _line(row["title"]), f"p. {row['page']}" if row["page"] else "") if part)
-            for row in materials]
-    return "\n".join([f'<earlier_points turns_ago="{turn.turns_ago}"{archive}>', *lines, "</earlier_points>"])
+        lines += [
+            f"{row['n']}. "
+            + ", ".join(
+                part
+                for part in (
+                    MODEL_LABELS[row["source_identity"]],
+                    _line(row["title"]),
+                    f"p. {row['page']}" if row["page"] else "",
+                )
+                if part
+            )
+            for row in materials
+        ]
+    return "\n".join(
+        [f'<earlier_points turns_ago="{turn.turns_ago}"{archive}>', *lines, "</earlier_points>"]
+    )
 
 
 def _plain(text: str) -> str:

@@ -316,6 +316,7 @@ def build_examples() -> dict[str, Any]:
 def _build_examples() -> dict[str, Any]:
     """``{relative path under contracts/examples: JSON value}``."""
     from tests.adapters.test_tm_session_source import build_session_source_examples
+    from tests.contracts.learner_record_examples import build_learner_record_examples
     from tests.contracts.learning_draft_examples import build_learning_draft_examples
     from tests.contracts.retrieval_search_v5_examples import build_retrieval_search_v5_examples
     from tests.contracts.retrieval_v3_examples import (
@@ -360,6 +361,7 @@ def _build_examples() -> dict[str, Any]:
         **build_about_me_examples(),
         **build_book_bibliography_examples(),
         **build_learning_draft_examples(),
+        **build_learner_record_examples(),
         **build_retrieval_search_v5_examples(),
         **build_retrieval_v3_examples(),
         **build_session_source_v2_examples(),

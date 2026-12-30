@@ -15,7 +15,8 @@ V2_KEYS = re.compile(
     r"""["'](knowledge_points|tier|threshold|theta|display_mastery|qualitative_mastery|mastery_levels|kp_name|"""
     r"""mastery_level|mastery_tier)["']"""
     r"""|\.(knowledge_points|theta|display_mastery|qualitative_mastery|mastery_levels|mastery_tier)\b"""
-    r"""|mastery_snapshot\.v[12]\b""")
+    r"""|mastery_snapshot\.v[12]\b"""
+)
 #: Open v4 metadata can transport retired keys, but the service boundary only discards them.
 ALLOWED = {("service/tm_service/app.py", "mastery_tier")}
 
@@ -27,17 +28,32 @@ def test_no_shipped_code_reads_a_v2_snapshot_field_or_a_tier():
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             code = line.split("#", 1)[0]
             for match in V2_KEYS.finditer(code):
-                name = next(group for group in match.groups() if group) if any(match.groups()) else match.group(0)
+                name = (
+                    next(group for group in match.groups() if group)
+                    if any(match.groups())
+                    else match.group(0)
+                )
                 if (rel, name) not in ALLOWED:
                     hits.append(f"{rel}:{number}: {line.strip()}")
     assert hits == []
 
 
-def test_the_reader_only_accepts_v3():
-    from tm.services.snapshot_validation import SNAPSHOT_SCHEMA, SnapshotV3
+def test_the_reader_only_accepts_v4():
+    from tm.services.snapshot_validation import SNAPSHOT_SCHEMA, SnapshotV4
 
-    assert SNAPSHOT_SCHEMA == "deeptutor.mastery_snapshot.v3"
-    fields = set(SnapshotV3.model_fields) | {"schema"}
-    for removed in ("knowledge_points", "tier", "threshold", "theta", "display_mastery", "qualitative_mastery",
-                    "mastery_levels", "truncated", "name"):
+    assert SNAPSHOT_SCHEMA == "deeptutor.mastery_snapshot.v4"
+    fields = set(SnapshotV4.model_fields) | {"schema"}
+    for removed in (
+        "knowledge_points",
+        "tier",
+        "threshold",
+        "theta",
+        "display_mastery",
+        "qualitative_mastery",
+        "mastery_levels",
+        "level",
+        "open_question",
+        "truncated",
+        "name",
+    ):
         assert removed not in fields, removed

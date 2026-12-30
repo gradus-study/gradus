@@ -1,0 +1,477 @@
+{
+  "$defs": {
+    "ConversationDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "has_more": {
+          "title": "Has More",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "conversation",
+          "title": "Kind",
+          "type": "string"
+        },
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "ref": {
+          "maxLength": 4,
+          "minLength": 2,
+          "pattern": "^[mstc]\\d{1,3}$",
+          "title": "Ref",
+          "type": "string"
+        },
+        "turns": {
+          "items": {
+            "$ref": "#/$defs/ConversationTurn"
+          },
+          "maxItems": 20,
+          "title": "Turns",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "ref",
+        "page",
+        "has_more",
+        "turns"
+      ],
+      "title": "ConversationDetail",
+      "type": "object"
+    },
+    "ConversationTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "title": "Date",
+          "type": "string"
+        },
+        "learner_quote": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Learner Quote",
+          "type": "string"
+        },
+        "turn": {
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Turn",
+          "type": "integer"
+        },
+        "tutor_reply_summary": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Tutor Reply Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "turn",
+        "date",
+        "learner_quote",
+        "tutor_reply_summary"
+      ],
+      "title": "ConversationTurn",
+      "type": "object"
+    },
+    "LearnerRecordDetailRequest": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "page"
+            ]
+          },
+          "then": {
+            "properties": {
+              "ref": {
+                "pattern": "^c\\d{1,3}$"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "grant": {
+          "minLength": 1,
+          "title": "Grant",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "ref": {
+          "maxLength": 4,
+          "minLength": 2,
+          "pattern": "^[mstc]\\d{1,3}$",
+          "title": "Ref",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "dt.learner_record_detail.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "grant",
+        "ref"
+      ],
+      "title": "LearnerRecordDetailRequest",
+      "type": "object"
+    },
+    "LearnerRecordDetailResponse": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "properties": {
+              "detail": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "detail"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "not_found"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "properties": {
+              "detail": false
+            }
+          }
+        }
+      ],
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MasteryDetail"
+            },
+            {
+              "$ref": "#/$defs/TraitDetail"
+            },
+            {
+              "$ref": "#/$defs/ConversationDetail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "outcome": {
+          "enum": [
+            "ok",
+            "not_found"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "dt.learner_record_detail.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "outcome"
+      ],
+      "title": "LearnerRecordDetailResponse",
+      "type": "object"
+    },
+    "MasteryConditionDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "attainment": {
+          "enum": [
+            "met_independently",
+            "met_with_help",
+            "not_met",
+            "no_evidence"
+          ],
+          "title": "Attainment",
+          "type": "string"
+        },
+        "condition_id": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Condition Id",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/MasteryEvidence"
+          },
+          "maxItems": 100,
+          "title": "Evidence",
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "condition_id",
+        "text",
+        "attainment",
+        "evidence"
+      ],
+      "title": "MasteryConditionDetail",
+      "type": "object"
+    },
+    "MasteryDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "conditions": {
+          "items": {
+            "$ref": "#/$defs/MasteryConditionDetail"
+          },
+          "maxItems": 30,
+          "title": "Conditions",
+          "type": "array"
+        },
+        "kind": {
+          "const": "mastery",
+          "title": "Kind",
+          "type": "string"
+        },
+        "ref": {
+          "maxLength": 4,
+          "minLength": 2,
+          "pattern": "^[mstc]\\d{1,3}$",
+          "title": "Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "ref",
+        "conditions"
+      ],
+      "title": "MasteryDetail",
+      "type": "object"
+    },
+    "MasteryEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_ref": {
+          "maxLength": 4,
+          "minLength": 2,
+          "pattern": "^[mstc]\\d{1,3}$",
+          "title": "Conversation Ref",
+          "type": "string"
+        },
+        "conversation_title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Conversation Title",
+          "type": "string"
+        },
+        "judged_at": {
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "title": "Judged At",
+          "type": "string"
+        },
+        "learner_quote": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Learner Quote",
+          "type": "string"
+        },
+        "turn": {
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Turn",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "conversation_ref",
+        "conversation_title",
+        "turn",
+        "learner_quote",
+        "judged_at"
+      ],
+      "title": "MasteryEvidence",
+      "type": "object"
+    },
+    "TraitDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "alternative_explanations": {
+          "items": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Alternative Explanations",
+          "type": "array"
+        },
+        "effective_approach": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Effective Approach",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/TraitEvidence"
+          },
+          "maxItems": 100,
+          "title": "Evidence",
+          "type": "array"
+        },
+        "future_check": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Future Check",
+          "type": "string"
+        },
+        "how_to_use": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "How To Use",
+          "type": "string"
+        },
+        "ineffective_boundary": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Ineffective Boundary",
+          "type": "string"
+        },
+        "kind": {
+          "const": "trait",
+          "title": "Kind",
+          "type": "string"
+        },
+        "ref": {
+          "maxLength": 4,
+          "minLength": 2,
+          "pattern": "^[mstc]\\d{1,3}$",
+          "title": "Ref",
+          "type": "string"
+        },
+        "situation": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Situation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "ref",
+        "situation",
+        "ineffective_boundary",
+        "effective_approach",
+        "how_to_use",
+        "alternative_explanations",
+        "future_check",
+        "evidence"
+      ],
+      "title": "TraitDetail",
+      "type": "object"
+    },
+    "TraitEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_ref": {
+          "maxLength": 4,
+          "minLength": 2,
+          "pattern": "^[mstc]\\d{1,3}$",
+          "title": "Conversation Ref",
+          "type": "string"
+        },
+        "conversation_title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Conversation Title",
+          "type": "string"
+        },
+        "date": {
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "title": "Date",
+          "type": "string"
+        },
+        "learner_quote": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Learner Quote",
+          "type": "string"
+        },
+        "turn": {
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Turn",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "conversation_ref",
+        "conversation_title",
+        "turn",
+        "date",
+        "learner_quote"
+      ],
+      "title": "TraitEvidence",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:dt.learner_record_detail.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "On-demand learner record detail",
+  "x-roles": {
+    "request": "LearnerRecordDetailRequest",
+    "response": "LearnerRecordDetailResponse"
+  }
+}

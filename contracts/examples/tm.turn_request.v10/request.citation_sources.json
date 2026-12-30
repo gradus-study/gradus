@@ -13,6 +13,7 @@
   ],
   "metadata": {
     "deeptutor": {
+      "citation_sources": true,
       "course": {
         "aliases": [],
         "binding_id": "bind-tm-service",
@@ -30,6 +31,21 @@
         "status": "bound"
       },
       "course_id": "crs-tm-service-math",
+      "learner_record": {
+        "conversations": [],
+        "mastery": [],
+        "schema": "deeptutor.learner_record.v1",
+        "self_reports": [],
+        "traits": [
+          {
+            "confidence": "confirmed",
+            "how_to_use": "先列样本空间，再标出条件事件。",
+            "ref": "t1",
+            "situation": "面对条件概率定义时。"
+          }
+        ],
+        "truncated": false
+      },
       "superseded_turn_id": "",
       "workspace_id": "ws-tm-service"
     },
@@ -37,7 +53,7 @@
       "course": "数学"
     }
   },
-  "schema_version": "tm.turn_request.v9",
+  "schema_version": "tm.turn_request.v10",
   "session_id": "session-1",
   "style_card": {
     "description": "",

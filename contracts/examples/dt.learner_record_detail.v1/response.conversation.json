@@ -1,0 +1,18 @@
+{
+  "detail": {
+    "has_more": true,
+    "kind": "conversation",
+    "page": 1,
+    "ref": "c1",
+    "turns": [
+      {
+        "date": "2026-12-20",
+        "learner_quote": "分母为什么不是所有结果？",
+        "turn": 1,
+        "tutor_reply_summary": "说明条件事件限定了样本空间。"
+      }
+    ]
+  },
+  "outcome": "ok",
+  "schema_version": "dt.learner_record_detail.v1"
+}
