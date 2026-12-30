@@ -147,6 +147,63 @@ def test_cli_sweep_and_scale_check(tmp_path: Path, capsys: pytest.CaptureFixture
     assert "scale-check PASS:" in scale_out
 
 
+@pytest.mark.parametrize(
+    ("threshold", "expected_exit", "expected_status"),
+    [(10000.0, 0, "PASS"), (0.0001, 1, "FAIL")],
+)
+def test_cli_concurrency_check_enforces_aggregate_threshold(
+    threshold: float,
+    expected_exit: int,
+    expected_status: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code = benchmark.main(
+        [
+            "--passages",
+            "16",
+            "--passages-per-doc",
+            "8",
+            "--concurrency",
+            "4",
+            "--thread-sweep",
+            "4:1",
+            "--repeats",
+            "1",
+            "--check-rounds",
+            "2",
+            "--concurrency-check",
+            "--concurrency-threshold-ms",
+            str(threshold),
+            "--inline-faiss",
+        ]
+    )
+    output = capsys.readouterr().out
+    assert exit_code == expected_exit
+    assert f"concurrency-check inline-faiss {expected_status}:" in output
+    assert "samples=16" in output
+
+
+@pytest.mark.parametrize("disabled_vector_option", ["--skip-vectors", "--scale-check"])
+def test_cli_concurrency_check_rejects_disabled_vectors(
+    disabled_vector_option: str, tmp_path: Path
+) -> None:
+    with pytest.raises(ValueError, match="--concurrency-check requires vectors"):
+        benchmark.main(
+            [
+                "--passages",
+                "16",
+                "--concurrency",
+                "4",
+                "--thread-sweep",
+                "4:1",
+                "--concurrency-check",
+                disabled_vector_option,
+                "--data-dir",
+                str(tmp_path / "rejected"),
+            ]
+        )
+
+
 def test_timing_runner_applies_strip_stopwords_during_warmup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
