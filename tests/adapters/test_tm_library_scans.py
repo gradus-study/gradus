@@ -162,6 +162,13 @@ def ocr(chat, tmp_path, monkeypatch) -> Recognition:  # noqa: F811
     return Recognition(chat, tmp_path, monkeypatch)
 
 
+def conversation_document_ids(session: str = "s") -> set[str]:
+    from deeptutor.services.rag.attachment_catalog import conversation_documents
+
+    with account_context("bob"):
+        return {row["document_id"] for row in conversation_documents(session)}
+
+
 def test_a_long_scan_that_was_sent_is_recognized_and_then_found(chat, ocr):
     chat.send(("a", "scan.pdf", SCAN))
     # Saved, but not looked at by the library yet.
@@ -187,7 +194,7 @@ def test_a_long_scan_that_was_sent_is_recognized_and_then_found(chat, ocr):
     assert (chat.read()["reason_code"], chat.read()["page_count"]) == ("too_long", 151)
     response = ocr.ask()
     assert outcome(response) == ("results", "retrieved")
-    assert {row[1] for row in found(response)} == set(chat.libraries()[MINE])
+    assert {row[1] for row in found(response)} == conversation_document_ids()
     assert not any("not read yet" in n or "unreadable" in n for n in response["notes"])
 
 
@@ -200,6 +207,37 @@ def test_the_students_page_of_materials_shows_the_state_of_the_same_book(chat, o
     )
     (row,) = OcrQueue.for_scope(key)
     assert [row.name] == chat.libraries()[MINE]
+
+
+def test_a_pending_scan_does_not_hide_an_indexed_attachment_and_is_found_after_ocr(chat, ocr):
+    from tests.services.rag.long_attachment import store_attachment
+
+    chat.send(("a", "scan.pdf", SCAN))
+    with account_context("bob"):
+        store_attachment(
+            ["Hann window leakage in the sheet."],
+            session_id="s",
+            attachment_id="sheet",
+            name="sheet.pdf",
+        )
+    ocr.index()
+    response = ocr.ask()
+    assert outcome(response) == ("results", "retrieved")
+    assert {row["file_name"] for row in response["sources"]} == {"sheet.pdf"}
+    assert "Student files not read yet: 1." in response["notes"]
+    assert not any("unreadable" in note for note in response["notes"])
+    sheet_ids = {row["chunk_id"] for row in response["sources"]}
+
+    ocr.recognize()
+    response = ocr.ask()
+    assert outcome(response) == ("results", "retrieved")
+    assert {Path(row["file_name"]).name for row in response["sources"]} == {
+        "sheet.pdf",
+        "scan.pdf",
+    }
+    assert {row["source_identity"] for row in response["sources"]} == {"from_student"}
+    assert sheet_ids <= {row["chunk_id"] for row in response["sources"]}
+    assert not any("not read yet" in note or "unreadable" in note for note in response["notes"])
 
 
 @pytest.mark.parametrize("recognized", [False, True])
@@ -599,7 +637,7 @@ def test_a_rebuild_does_not_lose_the_recognized_text(chat, ocr, result_kept):
         status = account_kb_manager().get_kb_entry(MINE)["status"]
     assert status == "ready"
     assert textless_files(ocr.folder()) == set()
-    assert {row[1] for row in found(ocr.ask())} == set(chat.libraries()[MINE])
+    assert {row[1] for row in found(ocr.ask())} == conversation_document_ids()
     assert ocr.engine.calls == [151]
 
 
@@ -629,7 +667,7 @@ def test_a_rebuild_recognizes_a_scan_from_before_recognition_existed(chat, ocr):
     rebuild(ocr)
     ocr.recognize()
     assert (ocr.states(), ocr.engine.calls) == (["ingested"], [151])
-    assert {row[1] for row in found(ocr.ask())} == set(chat.libraries()[MINE])
+    assert {row[1] for row in found(ocr.ask())} == conversation_document_ids()
     # Rebuilding gives nobody the right to change somebody's file.
     assert "adders" not in json.loads(metadata.read_text())
 
@@ -666,7 +704,7 @@ def test_an_upload_after_the_index_was_lost_does_not_pay_for_a_scan_again(chat, 
             if entry.is_dir():
                 shutil.rmtree(entry)
     ocr.upload("note.md", b"# Note")
-    assert "conversation/scan.pdf" in {row[1] for row in found(ocr.ask())}
+    assert conversation_document_ids() <= {row[1] for row in found(ocr.ask())}
     ocr.recognize()
     assert ocr.engine.calls == [151]
 
