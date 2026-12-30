@@ -11,17 +11,8 @@ from urllib.parse import quote
 
 from deeptutor.services.session.stored_failures import replace_in_export
 from deeptutor.services.workspace.models import WorkspaceError
-from deeptutor.services.workspace.references import rebind_local_urls
 
 from .raw_logs import NOT_RAW_LOG_SQL, without_raw_logs
-
-
-def sqlite_sessions(database: Path) -> list[dict]:
-    if not database.exists():
-        return []
-    with closing(sqlite3.connect(f"file:{quote(str(database), safe='/')}?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        return [dict(row) for row in conn.execute("SELECT id,title,preferences_json FROM sessions")]
 
 
 def transfer_workspace_sessions(
@@ -113,28 +104,6 @@ def backup(source: Path, destination: Path) -> None:
             raise WorkspaceError("Session database verification failed")
 
 
-def rebind_urls(database: Path, workspace_id: str) -> None:
-    with closing(sqlite3.connect(database)) as conn, conn:
-        tables = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-        ).fetchall()
-        for (table,) in tables:
-            quoted = '"' + table.replace('"', '""') + '"'
-            columns = conn.execute(f"PRAGMA table_info({quoted})").fetchall()
-            for name in [r[1] for r in columns if str(r[2]).upper() in {"TEXT", "JSON"}]:
-                column = '"' + name.replace('"', '""') + '"'
-                values = conn.execute(
-                    f"SELECT DISTINCT {column} FROM {quoted} WHERE {column} LIKE '%/files/%'",
-                ).fetchall()
-                for (value,) in values:
-                    updated = rebind_local_urls(value, workspace_id)
-                    if updated != value:
-                        conn.execute(
-                            f"UPDATE {quoted} SET {column}=? WHERE {column}=?",
-                            (updated, value),
-                        )
-
-
 def prune_snapshot(database: Path, session_ids: set[str]) -> None:
     with closing(sqlite3.connect(database)) as conn, conn:
         conn.execute("PRAGMA foreign_keys=ON")
@@ -179,26 +148,3 @@ def _drop_raw_logs(conn: sqlite3.Connection) -> None:
                     "UPDATE messages SET events_json=? WHERE id=?",
                     (json.dumps(kept, ensure_ascii=False), message_id),
                 )
-
-
-def adopt_legacy_bindings(database: Path, *, save_original) -> int:
-    original = []
-    if database.exists():
-        with closing(sqlite3.connect(database)) as conn, conn:
-            for sid, raw in conn.execute("SELECT id,preferences_json FROM sessions"):
-                prefs = json.loads(raw or "{}")
-                if prefs.get("workspace_id"):
-                    original.append({"id": sid, "preferences": prefs})
-            save_original(original)
-            for row in original:
-                prefs = row["preferences"]
-                conn.execute(
-                    "UPDATE sessions SET preferences_json=? WHERE id=?",
-                    (
-                        json.dumps({
-                            **prefs, "legacy_workspace_id": prefs["workspace_id"], "workspace_id": "",
-                        }),
-                        row["id"],
-                    ),
-                )
-    return len(original)

@@ -102,9 +102,6 @@ class ContentWorkspaceService:
         finally:
             connection.close()
 
-    def assert_available(self) -> None:
-        return
-
     @contextmanager
     def maintenance(self):
         token = {"id": uuid.uuid4().hex, "pid": os.getpid(), "host": socket.gethostname()}

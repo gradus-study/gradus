@@ -5,12 +5,28 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import sqlite3
 from typing import Iterable
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from deeptutor.services.session.deletion_outbox import SQLiteSessionDeletionOutbox, deleted_event
 from deeptutor.services.workspace.models import WorkspaceError
-from deeptutor.services.workspace.references import rebind_local_urls
+
+_LOCAL_URL = re.compile(
+    r"(?<![A-Za-z0-9:/])/files/(?:attachments|outputs|workspace-items)/[^\s\"'<>\\)\]]+"
+)
+
+
+def _rebind_local_urls(text: str) -> str:
+    def replace(match):
+        parts = urlsplit(match.group(0))
+        query = dict(parse_qsl(parts.query, keep_blank_values=True))
+        query.pop("dt_workspace", None)
+        query.pop("workspace", None)
+        return urlunsplit(parts._replace(query=urlencode(query)))
+
+    return _LOCAL_URL.sub(replace, text)
 
 
 def transfer_sessions(
@@ -88,7 +104,7 @@ def transfer_sessions(
             placeholders = ",".join("?" for _ in columns)
             for row in rows:
                 values = {
-                    key: rebind_local_urls(value, workspace_id) if isinstance(value, str) else value
+                    key: _rebind_local_urls(value) if isinstance(value, str) else value
                     for key, value in dict(row).items()
                 }
                 if table == "sessions":

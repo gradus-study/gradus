@@ -1,4 +1,4 @@
-"""Find session-storage SQL and legacy call sites outside the session owner.
+"""Find session-storage SQL and legacy call sites outside the session owner and session ports.
 
 Function fingerprints restrict the exceptions to their reviewed operations.
 This static guard complements imports; it is not a database authorization layer.
@@ -157,10 +157,7 @@ def storage_sites(source: str, path: str) -> list[StorageSite]:
         }:
             continue
         body = ast.unparse(owner)
-        if path == "deeptutor/services/workspace/data_migration.py":
-            if not _owner_dispatch_dominates(node, parents):
-                flagged.add(owner)
-        elif (
+        if (
             any(
                 marker in body
                 for marker in (
@@ -192,71 +189,3 @@ def storage_sites(source: str, path: str) -> list[StorageSite]:
             )
         )
     return sorted(sites, key=lambda site: site.key)
-
-
-def _owner_dispatch_dominates(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
-    """Require workspace generic openers to exclude the session DB first.
-
-    The owner dispatch must return/continue, or put the generic opener in its
-    else branch. Both source and destination are checked by restore; the
-    snapshot destination derives from the source name before this dispatch.
-    """
-    call = node
-    branches = []
-    while node in parents:
-        parent = parents[node]
-        if isinstance(parent, ast.If) and node in parent.orelse:
-            branches.append(parent)
-        for field in ("body", "orelse"):
-            statements = getattr(parent, field, [])
-            if node not in statements:
-                continue
-            for previous in statements[: statements.index(node)]:
-                if (
-                    isinstance(previous, ast.If)
-                    and previous.body
-                    and isinstance(previous.body[-1], (ast.Return, ast.Continue, ast.Raise))
-                ):
-                    branches.append(previous)
-        node = parent
-    for branch in branches:
-        condition = ast.unparse(branch.test)
-        if condition not in {
-            "path.name == 'chat_history.db'",
-            "'chat_history.db' in {snapshot.name, destination.name}",
-        }:
-            continue
-        # The guard must concern the actual opened path, not an unrelated variable.
-        target = ast.unparse(call.args[0]) if call.args else ""
-        if condition == "path.name == 'chat_history.db'":
-            if target not in {
-                "path",
-                "destination",
-                "f\"file:{quote(str(path), safe='/')}?mode=ro\"",
-            }:
-                continue
-        elif target not in {"snapshot", "destination"}:
-            continue
-        if not any(
-            isinstance(part, ast.Call)
-            and ast.unparse(part.func)
-            in {
-                "session_workspace_operations().is_empty",
-                "session_workspace_operations().backup",
-                "session_workspace_operations().rebind_urls",
-            }
-            for statement in branch.body
-            for part in ast.walk(statement)
-        ):
-            continue
-        # A reassigned path after dispatch no longer carries its exclusion.
-        if any(
-            isinstance(part, ast.Name)
-            and isinstance(part.ctx, (ast.Store, ast.Del))
-            and part.id in {"path", "snapshot", "destination"}
-            and branch.end_lineno < part.lineno < call.lineno
-            for part in ast.walk(node)
-        ):
-            continue
-        return True
-    return False

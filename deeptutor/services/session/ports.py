@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
 from typing import TYPE_CHECKING, Literal, Protocol, Required, TypeAlias, TypedDict
 
 if TYPE_CHECKING:
@@ -544,17 +543,6 @@ def session_reader_factory(account=None) -> SessionReaderFactory:
     return AccountSessionReaderFactory(account)
 
 
-async def shared_admin_migration_readers() -> dict[str, SessionReadPort]:
-    """Read only the shared administrator's existing default conversation store."""
-    from deeptutor.multi_user.paths import get_admin_path_service
-
-    from .port_adapters import AsyncSessionReader
-    from .sqlite_reader import SQLiteSessionReader
-
-    reader = AsyncSessionReader(SQLiteSessionReader(get_admin_path_service().get_chat_history_db()))
-    await reader.list_sessions(limit=1, include_deleted=True, include_imported=True)
-    return {"": reader}
-
 def transfer_sessions(
     source: Path,
     destination: Path,
@@ -568,12 +556,6 @@ def transfer_sessions(
 
     return transfer(source, destination, session_ids, workspace_id, deletions=deletions)
 
-
-def session_workspace_operations() -> ModuleType:
-    """Resolve owner operations for quiesced transfer/export."""
-    from . import workspace_io
-
-    return workspace_io
 
 async def session_snapshots(reader: SessionReadPort | None = None) -> tuple[SessionSummary, ...]:
     """Read detached live native pages before a consumer starts mutating preferences."""
