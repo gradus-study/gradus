@@ -9,8 +9,6 @@ contexts:
       - deeptutor/adapters/tm_service/snapshot.py
       - deeptutor/adapters/tm_service/practice.py
       - deeptutor/adapters/tm_service/capability.py
-      - deeptutor/services/practice/**
-      - deeptutor/api/routers/practice.py
       - deeptutor/services/persona/**
       - tutor/plugin/tm/services/practice.py
     exclude:

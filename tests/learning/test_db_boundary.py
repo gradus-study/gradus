@@ -98,7 +98,7 @@ def test_generic_dispatch_cannot_cross_variables_or_reassignment(body):
 
 
 @pytest.mark.parametrize(
-    "path", ["deeptutor/api/routers/courses.py", "deeptutor/learning/qbank/service.py"]
+    "path", ["deeptutor/api/routers/courses.py", "deeptutor/learning/qbank/store.py"]
 )
 @pytest.mark.parametrize(
     "source,rule",
@@ -281,7 +281,7 @@ def test_review_bypasses_fail_outside_learning(source, rule):
         *[
             (
                 "from typing import Any\nimport sqlite3\ndef f(mastery_store: Any):\n    " + call,
-                "deeptutor/learning/qbank/service.py",
+                "deeptutor/learning/qbank/store.py",
                 rule,
             )
             for call, rule in [
