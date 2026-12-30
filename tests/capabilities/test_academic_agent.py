@@ -69,6 +69,7 @@ EXPECTED_TOOLS = {
     "read_sent_file",
     "offer_about_me_draft",
     "revise_outline",
+    "revise_learning_objective",
     "undo_outline",
     "web_fetch",
     "web_search",

@@ -48,6 +48,7 @@ ACADEMIC_TOOLS: frozenset[str] = frozenset(
         "read_point_learning_record",
         "read_sent_file",
         "offer_about_me_draft",
+        "revise_learning_objective",
         REVISE_OUTLINE,
         UNDO_OUTLINE,
         "web_fetch",
