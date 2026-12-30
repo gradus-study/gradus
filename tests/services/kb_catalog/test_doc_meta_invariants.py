@@ -1,9 +1,10 @@
-"""The doc_meta lifecycle invariants of ``deeptutor.services.rag.doc_meta_page_count``.
+"""Lifecycle integration tests and focused regression tests for ``doc_meta`` facts.
 
-Each test drives the real production writers end to end over synthetic PDFs:
-the ingest ``write_doc_meta``, the upload path (``DocumentAdder``), the bib
-step (``write_bib`` with the real candidate extraction, offline), and stage D
-``publish``.
+Covers the lifecycle invariants of ``deeptutor.services.rag.doc_meta_page_count``
+end to end across metadata writers (``write_doc_meta``, ``DocumentAdder``,
+``write_bib``, stage D ``publish``, and ``DocMetaPageCount.write_missing``),
+along with focused regressions for PDF measurements, recorded hashes, and index
+page-count lookups.
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ from io import BytesIO
 import json
 import logging
 from pathlib import Path
-import random
 import socket
 
 from PIL import Image
@@ -37,6 +37,42 @@ TEXT = "Synthetic text layer " * 4
 DIGEST = hashlib.sha256(b"synthetic source bytes").hexdigest()
 CURRENT_DIGEST = hashlib.sha256(b"synthetic current source bytes").hexdigest()
 SUPERSEDED_DIGEST = hashlib.sha256(b"synthetic superseded source bytes").hexdigest()
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch):
+    """Block external network access while permitting the local library-search test server."""
+    real_connect = socket.socket.connect
+    real_getaddrinfo = socket.getaddrinfo
+
+    def guarded_connect(sock, address):
+        host = address[0] if isinstance(address, tuple) and address else None
+        if host in _LOOPBACK_HOSTS:
+            return real_connect(sock, address)
+        raise OSError(f"network blocked: {address!r}")
+
+    def guarded_getaddrinfo(host, *args, **kwargs):
+        if host in _LOOPBACK_HOSTS:
+            return real_getaddrinfo(host, *args, **kwargs)
+        raise OSError(f"network blocked: {host!r}")
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
+
+
+def _synthetic_image_bytes(width: int, height: int, tag: bytes) -> bytes:
+    """Deterministic incompressible RGB bytes for synthetic scan-like PDF pages."""
+    total = width * height * 3
+    chunks: list[bytes] = []
+    produced = 0
+    block = 0
+    while produced < total:
+        digest = hashlib.blake2b(tag + block.to_bytes(4, "big"), digest_size=64).digest()
+        chunks.append(digest)
+        produced += len(digest)
+        block += 1
+    return b"".join(chunks)[:total]
 
 
 def make_pdf(path: Path, pages: int, *, text: str | None = None) -> Path:
@@ -53,15 +89,12 @@ def make_pdf(path: Path, pages: int, *, text: str | None = None) -> Path:
 
 
 def make_image_pdf(path: Path, pages: int = 1) -> Path:
-    """A PDF whose pages hold only a noisy image, so it has no text layer."""
+    """A PDF whose pages hold only an incompressible image, so it has no text layer."""
     from tests._support.pdf_fixtures import PDFBuilder
 
     path.parent.mkdir(parents=True, exist_ok=True)
     width, height = 300, 400
-    rng = random.Random(7)
-    image = Image.frombytes(
-        "RGB", (width, height), bytes(rng.randrange(256) for _ in range(width * height * 3))
-    )
+    image = Image.frombytes("RGB", (width, height), _synthetic_image_bytes(width, height, b"scan"))
     png = BytesIO()
     image.save(png, format="PNG")
     doc = PDFBuilder()
@@ -74,17 +107,16 @@ def make_image_pdf(path: Path, pages: int = 1) -> Path:
 def make_sparse_text_pdf(path: Path, *, pages: int = 10, sampled_figure: float = 0.0) -> Path:
     """A big PDF whose sampled pages hold no text; only the unsampled ones do.
 
-    Every unsampled page carries a noisy full-page image (and its text), so the
-    file is well over the scan byte threshold per page while the five pages the
-    text-layer sampler reads are empty or hold an inset figure only.
+    Every unsampled page carries a full-page incompressible image (and its text),
+    so the file is well over the scan byte threshold per page while the five
+    pages the text-layer sampler reads are empty or hold an inset figure only.
     """
     from tests._support.pdf_fixtures import PDFBuilder
 
     path.parent.mkdir(parents=True, exist_ok=True)
     width, height = 300, 400
-    rng = random.Random(11)
     image = Image.frombytes(
-        "RGB", (width, height), bytes(rng.randrange(256) for _ in range(width * height * 3))
+        "RGB", (width, height), _synthetic_image_bytes(width, height, b"sparse")
     )
     png_buffer = BytesIO()
     image.save(png_buffer, format="PNG")
@@ -156,14 +188,6 @@ def _write_current_parse_records(
         encoding="utf-8",
     )
     return ids
-
-
-def _block_network(monkeypatch) -> None:
-    def blocked(*_args, **_kwargs):
-        raise OSError("network blocked")
-
-    monkeypatch.setattr(socket.socket, "connect", blocked)
-    monkeypatch.setattr(socket, "getaddrinfo", blocked)
 
 
 def _job(base: Path, name: str, pdf: Path, **extra) -> IngestJob:
@@ -267,8 +291,7 @@ def _tree(root: Path) -> dict[str, bytes]:
 # ------------------------------------------------------------------ I1
 
 
-def test_facts_keep_their_digest_through_every_bib_rebuild(tmp_path, monkeypatch):
-    _block_network(monkeypatch)
+def test_facts_keep_their_digest_through_every_bib_rebuild(tmp_path):
     base = tmp_path / "data"
     kb = base / "kb"
     name = "Synthetic Title Alpha.pdf"
@@ -291,8 +314,7 @@ def test_facts_keep_their_digest_through_every_bib_rebuild(tmp_path, monkeypatch
 # ------------------------------------------------------------------ I2
 
 
-def test_a_changed_file_replaces_every_fact_and_an_unknown_one_goes_absent(tmp_path, monkeypatch):
-    _block_network(monkeypatch)
+def test_a_changed_file_replaces_every_fact_and_an_unknown_one_goes_absent(tmp_path):
     base = tmp_path / "data"
     kb = base / "kb"
     name = "Synthetic Title Alpha.pdf"
@@ -313,8 +335,7 @@ def test_a_changed_file_replaces_every_fact_and_an_unknown_one_goes_absent(tmp_p
 # ------------------------------------------------------------------ I3
 
 
-def test_the_same_digest_only_fills_missing_facts(tmp_path, monkeypatch):
-    _block_network(monkeypatch)
+def test_the_same_digest_only_fills_missing_facts(tmp_path):
     base = tmp_path / "data"
     kb = base / "kb"
     name = "Synthetic Title Alpha.pdf"
@@ -342,7 +363,6 @@ def test_the_same_digest_only_fills_missing_facts(tmp_path, monkeypatch):
 @pytest.mark.parametrize("bib_step", ["disabled", "failing", "absent", "runs"])
 def test_a_replacement_never_keeps_the_old_files_bib(tmp_path, monkeypatch, bib_step, same_name):
     """The old bib is a real ``status: final`` one, the new PDF is measurable."""
-    _block_network(monkeypatch)
     base = tmp_path / "data"
     kb = base / "kb"
     old_name = "Old Synthetic Title.pdf"
@@ -366,7 +386,7 @@ def test_a_replacement_never_keeps_the_old_files_bib(tmp_path, monkeypatch, bib_
         monkeypatch.setattr(
             bib_mod, "_candidates", lambda _job: (_ for _ in ()).throw(RuntimeError("boom"))
         )
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match="boom"):
             _bib_step()(job)
     elif bib_step != "absent":
         _bib_step(enabled=bib_step == "runs")(job)
@@ -388,9 +408,8 @@ def test_a_replacement_never_keeps_the_old_files_bib(tmp_path, monkeypatch, bib_
 
 
 @pytest.mark.parametrize("bib_step", ["disabled", "absent"])
-def test_a_reduced_bib_without_user_fields_is_generated_later(tmp_path, monkeypatch, bib_step):
+def test_a_reduced_bib_without_user_fields_is_generated_later(tmp_path, bib_step):
     """With no user field left the bib is measurement-only, so the next bib step generates it."""
-    _block_network(monkeypatch)
     base = tmp_path / "data"
     kb = base / "kb"
     old_name = "Old Synthetic Title.pdf"
@@ -417,8 +436,7 @@ def test_a_reduced_bib_without_user_fields_is_generated_later(tmp_path, monkeypa
     assert regenerated["page_count"] == 2
 
 
-def test_a_changed_file_at_the_same_path_drops_the_generated_bib(tmp_path, monkeypatch):
-    _block_network(monkeypatch)
+def test_a_changed_file_at_the_same_path_drops_the_generated_bib(tmp_path):
     base = tmp_path / "data"
     kb = base / "kb"
     name = "Synthetic Title Alpha.pdf"
@@ -436,8 +454,7 @@ def test_a_changed_file_at_the_same_path_drops_the_generated_bib(tmp_path, monke
 # ------------------------------------------------------------------ I5
 
 
-def test_publish_skips_a_record_of_another_version(tmp_path, monkeypatch):
-    _block_network(monkeypatch)
+def test_publish_skips_a_record_of_another_version(tmp_path):
     base = tmp_path / "data"
     kb = base / "kb"
     name = "Synthetic Title Alpha.pdf"
@@ -456,8 +473,7 @@ def test_publish_skips_a_record_of_another_version(tmp_path, monkeypatch):
 # ------------------------------------------------------------------ I6
 
 
-def test_dry_runs_write_nothing(tmp_path, monkeypatch):
-    _block_network(monkeypatch)
+def test_dry_runs_write_nothing(tmp_path):
     base = tmp_path / "data"
     kb = base / "kb"
     name = "Synthetic Title Alpha.pdf"
@@ -481,19 +497,25 @@ def test_write_takes_the_doc_meta_lock(tmp_path, monkeypatch):
 
     _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
     calls: list[Path] = []
+    before_in_lock: list[dict] = []
+    after_in_lock: list[dict] = []
     real_lock = module.doc_meta_lock
 
     @contextmanager
     def tracking(root):
         calls.append(Path(root))
         with real_lock(root):
+            before_in_lock.append(read_meta(kb))
             yield
+            after_in_lock.append(read_meta(kb))
 
     monkeypatch.setattr(module, "doc_meta_lock", tracking)
 
     DocMetaPageCount.write_missing(kb, {"a.pdf": 3})
 
     assert calls == [kb.parent]
+    assert before_in_lock == [{"a.pdf": {"bib": {"title": "A"}}}]
+    assert after_in_lock == [{"a.pdf": {"bib": {"title": "A", "page_count": 3}}}]
     assert read_meta(kb)["a.pdf"]["bib"] == {"title": "A", "page_count": 3}
 
 
@@ -659,6 +681,76 @@ def test_write_missing_clears_unknown_measurements_when_the_digest_changed(tmp_p
     assert result.written == 1
     assert entry["bib"] == {"has_text_layer": True}
     assert entry["sha256"] == CURRENT_DIGEST
+
+
+def test_write_missing_creates_one_timestamped_backup_for_a_batch(tmp_path):
+    _, kb = make_kb(
+        tmp_path,
+        entries={
+            "a.pdf": {"bib": {"title": "A"}},
+            "b.pdf": {"bib": {"title": "B"}},
+        },
+    )
+    original = (kb / "doc_meta.json").read_bytes()
+
+    result = DocMetaPageCount.write_missing(kb, {"a.pdf": 3, "b.pdf": 4}, backup=True)
+
+    backups = sorted(kb.glob("doc_meta.json.bak-page-count-*"))
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == original
+    assert result.backup == backups[0]
+    assert result.written == 2
+    meta = read_meta(kb)
+    assert meta["a.pdf"]["bib"] == {"title": "A", "page_count": 3}
+    assert meta["b.pdf"]["bib"] == {"title": "B", "page_count": 4}
+
+
+def test_write_missing_without_doc_meta_creates_file_without_a_backup(tmp_path):
+    base = tmp_path / "data" / "knowledge_bases"
+    kb = base / "kb"
+    (kb / "raw").mkdir(parents=True)
+
+    result = DocMetaPageCount.write_missing(kb, {"a.pdf": 3}, create_missing=True, backup=True)
+
+    assert result.created == 1 and result.written == 1
+    assert result.backup is None
+    assert read_meta(kb)["a.pdf"]["bib"] == {"page_count": 3}
+    assert not list(kb.glob("doc_meta.json.bak-page-count-*"))
+
+
+@pytest.mark.parametrize("invalid", [0, -3, "7", True])
+def test_write_missing_replaces_invalid_page_counts_without_touching_other_fields(
+    tmp_path, invalid
+):
+    _, kb = make_kb(
+        tmp_path,
+        entries={
+            "a.pdf": {
+                "tags": ["keep"],
+                "source_kind": "textbook",
+                "bib": {"title": "Keep", "page_count": invalid},
+            }
+        },
+    )
+
+    result = DocMetaPageCount.write_missing(kb, {"a.pdf": 6})
+
+    assert result.written == 1
+    entry = read_meta(kb)["a.pdf"]
+    assert entry["bib"] == {"title": "Keep", "page_count": 6}
+    assert entry["tags"] == ["keep"] and entry["source_kind"] == "textbook"
+
+
+def test_write_missing_fills_missing_text_layer_without_overwriting_page_count(tmp_path):
+    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"page_count": 2}}})
+
+    result = DocMetaPageCount.write_missing(
+        kb, {"a.pdf": 9}, text_layers={"a.pdf": True}, backup=True
+    )
+
+    assert result.written == 0 and result.already == 1 and result.text_layer_written == 1
+    assert result.backup is not None
+    assert read_meta(kb)["a.pdf"]["bib"] == {"page_count": 2, "has_text_layer": True}
 
 
 # ------------------------------------------------------------------ IndexPageCounts, RecordedHashes & TreeCatalogBuilder
