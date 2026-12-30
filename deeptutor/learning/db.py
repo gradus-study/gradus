@@ -393,6 +393,77 @@ class LearningDatabase:
                 next_check TEXT NOT NULL,
                 misconception TEXT
             );
+            CREATE TABLE IF NOT EXISTS learning_traits (
+                id TEXT PRIMARY KEY NOT NULL,
+                user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN (
+                    'anchor_contrast','worked_cases','entry_concreteness','why_kind',
+                    'explicitness','knowledge_structure','help_after_attempt','justification')),
+                statement TEXT NOT NULL CHECK(length(trim(statement))>0),
+                situation TEXT NOT NULL CHECK(length(trim(situation))>0),
+                failure_boundary TEXT NOT NULL CHECK(length(trim(failure_boundary))>0),
+                approach TEXT NOT NULL CHECK(length(trim(approach))>0),
+                tutor_use TEXT NOT NULL CHECK(length(trim(tutor_use))>0),
+                alternatives_json TEXT NOT NULL
+                    CHECK(json_valid(alternatives_json) AND json_type(alternatives_json)='array'),
+                next_check TEXT NOT NULL CHECK(length(trim(next_check))>0),
+                counterexample_searched INTEGER NOT NULL CHECK(counterexample_searched IN (0,1)),
+                confidence TEXT NOT NULL CHECK(confidence IN ('weak','confirmed')),
+                created_at REAL NOT NULL, updated_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_learning_traits_scope
+                ON learning_traits(user_id,workspace_id);
+            CREATE TABLE IF NOT EXISTS learning_trait_evidence (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                trait_id TEXT NOT NULL REFERENCES learning_traits(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN (
+                    'support_stuck','support_worked','counterexample')),
+                source TEXT NOT NULL CHECK(source IN ('conversation','prefill')),
+                session_id TEXT NOT NULL CHECK(length(trim(session_id))>0),
+                hint_level TEXT NOT NULL CHECK(hint_level IN (
+                    'none','partial','route_given','full_derivation','missing')),
+                paths_offered INTEGER NOT NULL CHECK(paths_offered>=0),
+                same_problem INTEGER NOT NULL CHECK(same_problem IN (0,1)),
+                occurred_at REAL NOT NULL,
+                learner_quote TEXT CHECK(length(learner_quote)<=200
+                    AND instr(learner_quote,char(10))=0 AND instr(learner_quote,char(13))=0),
+                quote_turn_id TEXT,
+                note TEXT NOT NULL CHECK(length(trim(note))>0),
+                excluded INTEGER NOT NULL DEFAULT 0 CHECK(excluded IN (0,1)),
+                CHECK(learner_quote IS NULL OR
+                    (quote_turn_id IS NOT NULL AND length(trim(quote_turn_id))>0))
+            );
+            CREATE INDEX IF NOT EXISTS idx_learning_trait_evidence_session
+                ON learning_trait_evidence(user_id,workspace_id,session_id);
+            CREATE TABLE IF NOT EXISTS learning_trait_evidence_turns (
+                evidence_id INTEGER NOT NULL
+                    REFERENCES learning_trait_evidence(id) ON DELETE CASCADE,
+                turn_id TEXT NOT NULL CHECK(length(trim(turn_id))>0),
+                PRIMARY KEY(evidence_id,turn_id)
+            );
+            CREATE TABLE IF NOT EXISTS learning_trait_removals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+                trait_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN (
+                    'anchor_contrast','worked_cases','entry_concreteness','why_kind',
+                    'explicitness','knowledge_structure','help_after_attempt','justification')),
+                statement TEXT NOT NULL CHECK(length(trim(statement))>0),
+                situation TEXT NOT NULL CHECK(length(trim(situation))>0),
+                reason TEXT NOT NULL CHECK(reason IN (
+                    'counterexamples','alternative_confirmed','student_deleted')),
+                removed_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_learning_trait_removals_scope
+                ON learning_trait_removals(user_id,workspace_id,kind);
+            CREATE TABLE IF NOT EXISTS learning_trait_removal_sessions (
+                removal_id INTEGER NOT NULL
+                    REFERENCES learning_trait_removals(id) ON DELETE CASCADE,
+                session_id TEXT NOT NULL CHECK(length(trim(session_id))>0),
+                role TEXT NOT NULL CHECK(role IN ('support','counterexample')),
+                PRIMARY KEY(removal_id,session_id,role)
+            );
             CREATE INDEX IF NOT EXISTS idx_condition_records_point
                 ON condition_records(user_id,workspace_id,knowledge_point_id,
                     conditions_version,turn_at,id);
