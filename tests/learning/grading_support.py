@@ -14,6 +14,7 @@ import httpx
 from openai import AsyncOpenAI
 
 from deeptutor.learning.grader import Grader
+from deeptutor.learning.lesson_evidence import objective_fingerprint
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -24,6 +25,7 @@ from deeptutor.learning.models import (
     TopicMetadata,
     TopicSource,
 )
+from deeptutor.learning.semantic_assessment import fingerprint
 from deeptutor.learning.service import LearningService
 
 #: A legacy card kept these labels only; the turn that posed it still has the texts.
@@ -171,6 +173,7 @@ async def first_grade(
     jev: ScriptedJev | None = None,
     stored_answer: str | None = None,
     turn_id: str = "",
+    scheduler=None,
 ):
     """Pose ``pending`` and commit what its own grader says of ``answer``.
 
@@ -178,11 +181,21 @@ async def first_grade(
     """
     _, interaction, _ = service.register_question("path", pending, turn_id=turn_id)
     outcome = await Grader(jev_client=jev).grade(pending, answer)
-    _, graded, _ = service.grade_book_exercise_interaction(
+    _, graded, _ = service.grade_interaction(
         "path",
         question_id=interaction.interaction_id,
         answer=answer if stored_answer is None else stored_answer,
-        outcome=outcome.to_dict(),
+        scheduler=scheduler,
+        _assessment={
+            "state": fingerprint(interaction.model_dump()),
+            "objectives": {
+                pending.knowledge_point_id: objective_fingerprint(
+                    service.store.load("path"), pending.knowledge_point_id
+                )
+            },
+            "verdicts": {pending.question_id: service._book_exercise_receipt(outcome.to_dict())},
+            "sources": {},
+        },
     )
     return graded
 
