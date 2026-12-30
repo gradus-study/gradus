@@ -223,29 +223,145 @@ async def test_learning_records_from_other_conversations_are_returned_with_their
 
 
 @pytest.mark.asyncio
-async def test_learning_record_tool_returns_its_page_and_cursor():
-    entry = {"session_id": "session-a", "turn_id": "turn-a"}
+async def test_learning_record_tool_returns_cross_conversation_links_and_older_pages(
+    monkeypatch, tmp_path
+):
+    session_store = _session_store(tmp_path / "sessions.db")
+    _runtime, session, turn, _ = await _finished_turn(session_store)
+    _use_real_session_reader(monkeypatch, session_store)
+    course, points = _linked_course()
+    for index in range(101):
+        _explain(
+            course,
+            points[0],
+            session=session["id"],
+            turn=turn["id"] if index == 0 else f"synthetic-turn-{index}",
+            at=1_700_000_000 + index,
+        )
+    tool = ReadPointLearningRecordTool(LearningService())
+    result = await tool.execute(course_id=course.course_id, kp_id=points[0])
+    assert result.success
+    page = json.loads(result.content)
+    assert len(page["entries"]) == 100
+    assert {row["conversation_url"] for row in page["entries"]} == {f"/chat/{session['id']}"}
+    older = await tool.execute(
+        course_id=course.course_id, kp_id=points[0], before=page["next_before"]
+    )
+    assert older.success
+    older_page = json.loads(older.content)
+    assert older_page["next_before"] is None
+    assert [
+        (row["session_id"], row["turn_id"], row["conversation_url"])
+        for row in older_page["entries"]
+    ] == [(session["id"], turn["id"], f"/chat/{session['id']}")]
 
-    class LearningServiceStub:
-        def read_point_learning_record(self, course_id, kp_id, *, before, limit):
-            assert (course_id, kp_id, before, limit) == ("course-a", "point-a", None, 100)
-            return SimpleNamespace(
-                course_id=course_id,
-                kp_id=kp_id,
-                entries=(entry,),
-                next_before="older-page",
-            )
 
-    result = await ReadPointLearningRecordTool(LearningServiceStub()).execute(
-        course_id="course-a", kp_id="point-a"
+def _linked_course():
+    from deeptutor.capabilities.mastery.tools import parse_outline
+
+    course = _course("Synthetic recall", 0)
+    sections = [
+        {
+            "name": chapter,
+            "knowledge_points": [
+                {
+                    "name": name,
+                    "type": "concept",
+                    "kind": "concept",
+                    "weight": "normal",
+                    "learning_objective": f"Identify {name}.",
+                }
+                for name in names
+            ],
+        }
+        for chapter, names in [
+            ("First chapter", ["First point", "Second point"]),
+            ("Other chapter", ["Other point"]),
+        ]
+    ]
+    modules, relations, problem = parse_outline(sections, course.path_id)
+    assert not problem
+    service = LearningService()
+    service.replace_modules_for_path(course.path_id, modules, relation_refs=relations)
+    progress, _ = service.read_course_record(course.course_id)
+    return course, [point.id for module in progress.modules for point in module.knowledge_points]
+
+
+@pytest.mark.asyncio
+async def test_chapter_explained_points_link_to_the_latest_explanation(monkeypatch, tmp_path):
+    session_store = _session_store(tmp_path / "sessions.db")
+    _, older, older_turn, _ = await _finished_turn(session_store)
+    _, latest, latest_turn, _ = await _finished_turn(session_store)
+    _use_real_session_reader(monkeypatch, session_store)
+    course, points = _linked_course()
+    _explain(course, points[0], session=older["id"], turn=older_turn["id"])
+    for index, point in enumerate(points[:2]):
+        _explain(
+            course,
+            point,
+            session=latest["id"],
+            turn=latest_turn["id"] if index == 0 else "second-point-turn",
+            at=1_700_000_010,
+        )
+    client, _, _ = await _run(
+        monkeypatch,
+        [_call("academic_status", course_ids=[course.course_id]), _say("Found the chapter.")],
+        UnifiedContext(
+            session_id="current-conversation", user_message="What was explained in chapter one?"
+        ),
+    )
+    facts, _ = json.JSONDecoder().raw_decode(_tool_text(client))
+    record = facts["courses"][0]
+    chapter = record["outline_groups"][0]
+    assert chapter["name"] == "First chapter"
+    chapter_points = {point["id"] for point in chapter["knowledge_points"]}
+    assert chapter_points == set(points[:2])
+    assert [
+        (point["id"], point["last_explanation"], point["conversation_url"])
+        for point in record["in_outline_explained_in_gradus"]
+        if point["id"] in chapter_points
+    ] == [(point, f"Taught {point}", f"/chat/{latest['id']}") for point in points[:2]]
+
+
+@pytest.mark.parametrize("visibility", ["deleted", "recycled", "foreign", "encoded"])
+@pytest.mark.asyncio
+async def test_record_links_respect_conversation_visibility_and_encode_ids(
+    monkeypatch, tmp_path, visibility
+):
+    import sqlite3
+
+    session_store = _session_store(tmp_path / "sessions.db")
+    source = session_store
+    if visibility == "foreign":
+        source = SQLiteSessionStore(
+            tmp_path / "foreign.db",
+            session_scope=SessionScope("another-student", current_workspace_id()),
+        )
+    session_id = "synthetic /?#中文" if visibility == "encoded" else "synthetic-history"
+    session = await source.create_session(session_id=session_id)
+    course, points = _linked_course()
+    _explain(course, points[0], session=session["id"], turn="recorded-turn")
+    if visibility == "deleted":
+        assert await source.delete_session(session["id"])
+    elif visibility == "recycled":
+        # Recycled rows survive only in legacy stores; the public reader still exposes them.
+        with sqlite3.connect(tmp_path / "sessions.db") as conn:
+            conn.execute("UPDATE sessions SET deleted_at=1 WHERE id=?", (session["id"],))
+    _use_real_session_reader(monkeypatch, session_store)
+    expected = "/chat/synthetic%20%2F%3F%23%E4%B8%AD%E6%96%87" if visibility == "encoded" else None
+    result = await ReadPointLearningRecordTool(LearningService()).execute(
+        course_id=course.course_id, kp_id=points[0]
     )
     assert result.success
-    assert json.loads(result.content) == {
-        "course_id": "course-a",
-        "kp_id": "point-a",
-        "entries": [entry],
-        "next_before": "older-page",
-    }
+    entries = json.loads(result.content)["entries"]
+    assert [(row["session_id"], row["conversation_url"]) for row in entries] == [
+        (session["id"], expected)
+    ]
+    status = await _status(course_ids=[course.course_id])
+    explained = status["courses"][0]["in_outline_explained_in_gradus"]
+    assert [(point["id"], point["conversation_url"]) for point in explained] == [
+        (points[0], expected)
+    ]
 
 
 @pytest.mark.asyncio

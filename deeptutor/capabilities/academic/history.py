@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from deeptutor.capabilities.academic.conversation_links import ConversationLinks
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
 from deeptutor.learning.point_learning import PointLearningUnavailable
 from deeptutor.learning.service import LearningService
@@ -24,7 +25,10 @@ class ReadPointLearningRecordTool(BaseTool):
             description=(
                 "Read the student's learning-record entries for one knowledge point across "
                 "conversations. Returns the entries with their session_id and turn_id, plus a "
-                "cursor for older entries, with at most 100 entries per page. This tool is "
+                "cursor for older entries, with at most 100 entries per page. conversation_url "
+                "is a code-checked link to the conversation, not a particular turn; null means "
+                "it cannot be opened. Use only these URLs, never invent a link. If the student "
+                "wants an explanation, invite them to ask directly next turn. This tool is "
                 "available through the Python academic handoff, not typescript-native turns."
             ),
             parameters=[
@@ -57,12 +61,17 @@ class ReadPointLearningRecordTool(BaseTool):
                 content="The learning record is unavailable; no conclusion can be drawn.",
                 success=False,
             )
+        links = ConversationLinks()
+        entries = [
+            {**entry, "conversation_url": await links.url(entry["session_id"])}
+            for entry in page.entries
+        ]
         return ToolResult(
             content=json.dumps(
                 {
                     "course_id": page.course_id,
                     "kp_id": page.kp_id,
-                    "entries": list(page.entries),
+                    "entries": entries,
                     "next_before": page.next_before,
                 },
                 ensure_ascii=False,

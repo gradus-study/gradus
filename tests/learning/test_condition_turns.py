@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import threading
 from types import SimpleNamespace
 
@@ -53,6 +54,97 @@ async def learning_turn(configured, explicit_account, monkeypatch, tmp_path):
     reader = adapt_session_store(chat).reader
     monkeypatch.setattr(
         "deeptutor.adapters.tm_service.turn_attachments.session_reader", lambda: reader
+    )
+    monkeypatch.setattr("deeptutor.learning.earlier_turns.session_reader", lambda: reader)
+    judgements = []
+    responses = []
+
+    class Response:
+        def __init__(self, text):
+            self.text = text
+
+        def __aiter__(self):
+            async def chunks():
+                tools = []
+                if isinstance(self.text, dict):
+                    tools = [
+                        SimpleNamespace(
+                            index=0,
+                            id="invented-read",
+                            function=SimpleNamespace(
+                                name="read_turn", arguments=json.dumps(self.text["_read"])
+                            ),
+                        )
+                    ]
+                yield SimpleNamespace(
+                    usage=SimpleNamespace(cost=send.provider_cost)
+                    if hasattr(send, "provider_cost")
+                    else None,
+                    choices=[
+                        SimpleNamespace(
+                            finish_reason="stop",
+                            delta=SimpleNamespace(
+                                content=None if tools else self.text, tool_calls=tools
+                            ),
+                        )
+                    ],
+                )
+
+            return chunks()
+
+        async def close(self):
+            pass
+
+    class Completions:
+        async def create(self, **kwargs):
+            judgements.append(kwargs)
+            reply = (
+                responses.pop(0)
+                if responses
+                else {
+                    "points": [
+                        {
+                            "kp_id": "loops",
+                            "criteria": [
+                                {
+                                    "index": index,
+                                    "verdict": "no_evidence",
+                                    "independent": None,
+                                    "quote": None,
+                                    "evidence": None,
+                                    "next_check": None,
+                                }
+                                for index in range(
+                                    1,
+                                    len(
+                                        re.findall(
+                                            r"<criterion index=", kwargs["messages"][1]["content"]
+                                        )
+                                    )
+                                    + 1,
+                                )
+                            ],
+                            "open_misconceptions": [],
+                        }
+                    ],
+                    "self_reports": [],
+                }
+            )
+            if callable(reply):
+                reply = await reply(kwargs)
+            if isinstance(reply, Exception):
+                raise reply
+            return Response(
+                reply if isinstance(reply, str) or "_read" in reply else json.dumps(reply)
+            )
+
+    monkeypatch.setattr(
+        "deeptutor.learning.mastery_judgement.build_openai_client",
+        lambda _: SimpleNamespace(chat=SimpleNamespace(completions=Completions())),
+    )
+    monkeypatch.setattr(
+        "deeptutor.learning.mastery_judgement.get_llm_config",
+        lambda: SimpleNamespace(model="synthetic-judge", binding="openai"),
     )
     async with asyncio.timeout(10):
         session = await chat.create_session(title="编的列表循环对话")
@@ -125,11 +217,12 @@ async def learning_turn(configured, explicit_account, monkeypatch, tmp_path):
 
     monkeypatch.setattr(TmServiceClient, "stream", tutor)
 
-    async def send():
+    async def send(content="请讲列表求最大值。", *, session_id=None):
+        sid = session_id or session["id"]
         _, turn = await application.start_turn(
             {
-                "session_id": session["id"],
-                "content": "请讲列表求最大值。",
+                "session_id": sid,
+                "content": content,
                 "capability": "tm_mastery",
                 "workspace_mode": "mastery_path",
                 "mastery_session_mode": "study",
@@ -142,10 +235,14 @@ async def learning_turn(configured, explicit_account, monkeypatch, tmp_path):
             events = [event async for event in application.subscribe_turn(turn["id"], after_seq=0)]
         saved = await chat.get_turn(turn["id"])
         assert saved["status"] == "completed", events
-        messages = await chat.get_messages(session["id"])
+        messages = await chat.get_messages(sid)
         assert any("逐个比较" in message["content"] for message in messages)
         return turn
 
+    send.chat = chat
+    send.session = session
+    send.responses = responses
+    send.judgements = judgements
     yield store, course, send, configured
     await wait_for_conditions()
 
