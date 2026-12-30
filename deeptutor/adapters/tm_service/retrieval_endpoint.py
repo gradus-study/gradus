@@ -25,7 +25,7 @@ from .contracts import (
 )
 from .errors import TmServiceError
 from .retrieval_grant import RetrievalGrantVerifier
-from .retrieval_search_v5_contract import RetrievalSearchV5Request, RetrievalSearchV5Response
+from .retrieval_search_v6_contract import RetrievalSearchV6Request, RetrievalSearchV6Response
 from .retrieval_service import (
     FigureRetrievalRequest,
     LibrarySearchKbSearcher,
@@ -63,11 +63,11 @@ def _build_retrieval_service(
     return verifier, service
 
 
-async def search_in_process(request: RetrievalSearchV5Request) -> RetrievalSearchV5Response:
+async def search_in_process(request: RetrievalSearchV6Request) -> RetrievalSearchV6Response:
     """Search for academic callers using the complete request, including its grant.
 
     Args:
-        request: A validated dt.retrieval_search.v5 request with a signed grant.
+        request: A validated dt.retrieval_search.v6 request with a signed grant.
 
     Returns:
         The same response model as the HTTP search route.
@@ -142,7 +142,7 @@ class TmRetrievalEndpoint:
             except (ValueError, TypeError):
                 return self._error(400, "bad_request", "Invalid request")
             try:
-                parsed = RetrievalSearchV5Request.model_validate(body)
+                parsed = RetrievalSearchV6Request.model_validate(body)
             except ValidationError as exc:
                 return self._validation_error(exc)
             except (ValueError, TypeError):

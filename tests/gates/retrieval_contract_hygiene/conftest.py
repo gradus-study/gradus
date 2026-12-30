@@ -215,7 +215,7 @@ def ticket() -> str:
 @pytest.fixture
 def search_body(ticket: str) -> dict[str, Any]:
     return {
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "material_kind": "reference",
         "grant": ticket,
         "user_id": "test-admin",

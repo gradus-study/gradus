@@ -30,7 +30,7 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
     RetrievalGrantSigner,
     RetrievalGrantVerifier,
 )
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.adapters.tm_service.retrieval_service import (
     FigureRetrievalRequest,
     LibrarySearchKbSearcher,
@@ -107,6 +107,11 @@ class Library:
         for name, text in (not_indexed or {}).items():
             (self.raw / name).write_text(text, encoding="utf-8")
 
+    def document_id(self, name: str) -> str:
+        from deeptutor.knowledge.document_registry import document_id_for_path
+
+        return document_id_for_path(self.base / self.name / "metadata.json", name)
+
     def configure(self, **values: object) -> None:
         path = self.base / "kb_config.json"
         config = json.loads(path.read_text(encoding="utf-8"))
@@ -173,9 +178,9 @@ class World:
         return RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(user, "", names, TURN, 300)
 
     def ask(self, user: str = "bob", query: str = QUESTION, **overrides) -> dict:
-        request = RetrievalSearchV5Request.model_validate(
+        request = RetrievalSearchV6Request.model_validate(
             {
-                "schema_version": "dt.retrieval_search.v5",
+                "schema_version": "dt.retrieval_search.v6",
                 "material_kind": "reference",
                 "grant": overrides.pop("grant", None) or self.grant(user),
                 "user_id": user,
@@ -188,7 +193,7 @@ class World:
         )
         response = asyncio.run(self.service.handle(request))
         payload = response.model_dump(mode="json", exclude_unset=True)
-        assert errors(CONTRACTS / "dt.retrieval_search.v5.json", "response", payload) == []
+        assert errors(CONTRACTS / "dt.retrieval_search.v6.json", "response", payload) == []
         if not self.writer.extra:  # The stand-in wrote nothing new.
             payload["notes"] = [n for n in payload["notes"] if n != "Query writer fallback used."]
         return payload
@@ -224,7 +229,10 @@ def world(shared, library_search, monkeypatch) -> World:
 
 
 def found(response: dict) -> list[tuple[str, str]]:
-    return [(row["source_identity"], row["document_key"]) for row in response["sources"]]
+    return [
+        (row["source_identity"], str(row.get("file_name") or row.get("title") or ""))
+        for row in response["sources"]
+    ]
 
 
 def outcome(response: dict) -> tuple[str, str]:
@@ -330,17 +338,17 @@ def test_own_materials_answer_without_any_textbook(world):
 
 
 def test_a_scope_names_shared_books_only(world):
-    world.textbook({"book.md": TEXTBOOK})
+    textbook = world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "notes", {"book.md": LECTURE})
-    response = world.ask(scope={"document_keys": ["book.md"]})
+    response = world.ask(scope={"document_ids": [textbook.document_id("book.md")]})
     assert found(response) == [("public_reference", "book.md")]
 
 
 def test_preferred_books_do_not_hide_own_materials(world):
     world.reranker.scores = lambda text: 0.8 if "spectral" in text.lower() else 0.05
-    world.textbook({"book.md": TEXTBOOK, "other.md": "Nothing about it."})
+    textbook = world.textbook({"book.md": TEXTBOOK, "other.md": "Nothing about it."})
     world.own("bob", "notes", {"lecture.md": LECTURE})
-    response = world.ask(prefer_document_keys=["other.md"])
+    response = world.ask(prefer_document_ids=[textbook.document_id("other.md")])
     results = set(found(response))
     # With textbook vectors enabled, the preferred book may return a vector candidate instead of
     # falling back to book.md; the invariant is that own materials are still returned and ranked once.
@@ -526,7 +534,7 @@ def test_a_file_saved_from_a_conversation_has_its_own_name(world):
     key = f"conversation/{'ab' * 16}_lab guide.md"
     world.own("bob", "notes", {key: LECTURE})
     (source,) = world.ask()["sources"]
-    assert (source["title"], source["document_key"]) == ("lab guide.md", key)
+    assert (source["title"], source["file_name"]) == ("lab guide.md", "lab guide.md")
 
 
 # Who owns what ---------------------------------------------------------------------------------
@@ -571,7 +579,7 @@ def test_libraries_of_the_same_name_stay_apart(world, both_have):
     world.books.append({"kb_name": "admin:kb:textbooks", "document_key": "book.md"})
     response = world.ask()
     assert {
-        (row["library_ref"], row["document_key"], row["source_identity"], row["text"])
+        (row["library_ref"], row["file_name"], row["source_identity"], row["text"])
         for row in response["sources"]
     } == {
         ("admin:kb:textbooks", "book.md", "course_material", TEXTBOOK),

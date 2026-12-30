@@ -1112,7 +1112,7 @@ def test_citation_keeps_its_knowledge_base_when_the_last_search_fails(service_fi
     def rows(body: dict[str, Any]) -> Any:
         if body["query"] == QUERY:
             return CHUNKS
-        return {"schema_version": "dt.retrieval_search.v5", "requested_top_k": 10,
+        return {"schema_version": "dt.retrieval_search.v6", "requested_top_k": 10,
                 "returned_count": 0, "sources": [], "outcome": "unavailable",
                 "reason_code": "search_failed", "notes": []}
 
@@ -1125,8 +1125,9 @@ def test_citation_keeps_its_knowledge_base_when_the_last_search_fails(service_fi
 
 def test_files_of_one_name_in_two_libraries_open_their_own_original(service_files) -> None:  # noqa: F811
     """The student's file has the name, the page and even the passage id of the textbook's."""
-    book = {**CHUNKS[0], "title": "signals.pdf", "document_key": "signals.pdf", "library_ref": "textbooks"}
-    own = {**book, "source_identity": "own_material", "library_ref": "account:kb:notes",
+    book = {**CHUNKS[0], "title": "signals.pdf", "document_id": "signals-document-id", "library_ref": "textbooks"}
+    own = {**book, "document_id": "own-signals-document-id",
+           "source_identity": "own_material", "library_ref": "account:kb:notes",
            "text": "SYNTH 学生笔记：二次函数的图像是抛物线。"}
     script = Script([plan("定义 [1]；笔记 [2]")], queries=["一", "二"],
                     writer=["二次函数是 $f(x)=ax^2+bx+c$ [1]，图像是抛物线 [2]。"])
@@ -1134,7 +1135,8 @@ def test_files_of_one_name_in_two_libraries_open_their_own_original(service_file
                  chunks=lambda body: [book, own] if body["query"] == "一" else [own, book])
     (event,) = [e for e in turn.events if e["type"] == "sources"]
     assert [(row["n"], row["kb_name"], row["document_key"], row["page"]) for row in event["data"]["sources"]] == [
-        (1, "textbooks", "signals.pdf", book["page"]), (2, "account:kb:notes", "signals.pdf", book["page"])]
+        (1, "textbooks", "signals-document-id", book["page"]),
+        (2, "account:kb:notes", "own-signals-document-id", book["page"])]
     listed = turn.text.split(":::references[")[1]
     assert listed.count("（你的课程资料）") == listed.count("（你的其他资料）") == 1
     # The planner learns what each is to the student, and nothing about where it is kept.
@@ -1177,7 +1179,7 @@ def test_the_page_attached_to_a_search_leaves_the_labels_of_the_sources_alone(se
 
 
 def _search_response(sources: list, outcome: str, reason: str, notes: Sequence[str] = ()) -> dict[str, Any]:
-    return {"schema_version": "dt.retrieval_search.v5", "requested_top_k": 10,
+    return {"schema_version": "dt.retrieval_search.v6", "requested_top_k": 10,
             "returned_count": len(sources), "sources": sources, "outcome": outcome,
             "reason_code": reason, "notes": list(notes)}
 
@@ -1213,7 +1215,7 @@ def test_planner_is_told_what_a_search_could_not_look_at(service_files) -> None:
 
 def test_a_later_searchs_web_page_is_new_material(service_files) -> None:  # noqa: F811
     def page(name: str) -> dict[str, Any]:
-        row = {"chunk_id": "web-1", "document_key": None, "source_identity": "web",
+        row = {"chunk_id": "web-1", "source_identity": "web",
                "url": f"https://example.test/{name}", "title": name, "text": f"SYNTH page {name}",
                "score": 0.9, "material_role": "none"}
         return _search_response([row], "results", "retrieved", [])
@@ -1233,7 +1235,7 @@ def _long_file(body: dict[str, Any]) -> dict[str, Any]:
 def test_asking_again_leaves_out_what_the_planner_was_given(service_files) -> None:  # noqa: F811
     pair = {**_chunk("pair-q", DOC, 3, 11, "SYNTH 题目与答案"), "members": [
         {"chunk_id": "pair-q"}, {"chunk_id": "pair-a"}]}
-    web = {"chunk_id": "web-9f", "document_key": None, "source_identity": "web", "material_role": "none",
+    web = {"chunk_id": "web-9f", "source_identity": "web", "material_role": "none",
            "url": "https://example.test/a", "title": "a", "text": "SYNTH page", "score": 0.9}
     long = [_passage("长", n, 2000) for n in range(1, 9)]
     script = Script([plan()], queries=["一", "二"])
@@ -1392,7 +1394,7 @@ def test_what_no_search_can_reach_does_not_keep_the_search_open(service_files, u
 
 def test_a_search_that_missed_some_files_can_be_asked_again(service_files) -> None:  # noqa: F811
     unread = "Student files in another language searched by shared words only: 59 passages."
-    page = {**CHUNKS[0], "source_identity": "from_student", "document_key": "attachment:f"}
+    page = {**CHUNKS[0], "source_identity": "from_student", "document_id": "attachment-document-id"}
     answers = {
         "滴加速度": _search_response([{**page, "chunk_id": "attachment:f:1:0"}], "results", "retrieved"),
         "盐酸 滴加速度": _search_response([], "weak", "no_more_sources", [unread]),
@@ -1413,7 +1415,7 @@ _LONG_NOTE = "《SYNTH-LONG.pdf》太长，没有通读，可以把要问的那�
 
 def _own_rows() -> list[dict[str, Any]]:
     return [{**CHUNKS[0], "chunk_id": "attachment:f:1:0", "source_identity": "from_student",
-             "document_key": "attachment:f", "title": "SYNTH-LONG.pdf"}]
+             "document_id": "attachment-document-id", "title": "SYNTH-LONG.pdf"}]
 
 
 @pytest.mark.parametrize("queries, answer, noted", [
@@ -1462,7 +1464,7 @@ _MASTERY = {"workspace_mode": "mastery_path"}
 
 
 def _web_row(name: str) -> dict[str, Any]:
-    return {"chunk_id": f"web-{name}", "document_key": None, "url": f"https://example.test/{name}", "title": name,
+    return {"chunk_id": f"web-{name}", "url": f"https://example.test/{name}", "title": name,
             "text": f"SYNTH page {name}", "source_identity": "web", "score": 0.9, "material_role": "none"}
 
 
@@ -1580,8 +1582,8 @@ def test_a_reference_leaves_out_what_came_from_their_own_material(service_files)
 
 
 def test_a_request_with_unusable_criteria_is_searched_within_the_contract(service_files) -> None:  # noqa: F811
-    contract = json.loads((pathlib.Path(__file__).resolve().parents[3] / "contracts/dt.retrieval_search.v5.json").read_text("utf-8"))
-    schema = {"$defs": contract["$defs"], "$ref": "#/$defs/RetrievalSearchV5Request"}
+    contract = json.loads((pathlib.Path(__file__).resolve().parents[3] / "contracts/dt.retrieval_search.v6.json").read_text("utf-8"))
+    schema = {"$defs": contract["$defs"], "$ref": "#/$defs/RetrievalSearchV6Request"}
     script = Script([plan()], queries=[
         {"material": "from_student", "content": "重结晶 溶剂 用量"},
         {"material": "reference", "content": "recrystallization", "criteria": {
@@ -1613,14 +1615,14 @@ def test_a_citation_of_the_students_file_names_the_file_and_its_page(service_fil
     turn = _turn(service_files, script, valves=_dialogue(), attachments=_long_file,
                  refs=(_ref("f", "SYNTH-LONG.pdf", "file"),),
                  chunks=lambda body: CHUNKS if body["material_kind"] == "reference" else _search_response(
-                         [{**own, "chunk_id": "attachment:f:11:0", "document_key": "attachment:f",
+            [{**own, "chunk_id": "attachment:f:11:0", "document_id": "attachment-document-id",
                            "page": 12, "page_index": 11}],
                          "results", "retrieved"))
     (event,) = [e for e in turn.events if e["type"] == "sources"]
     book, sent = event["data"]["sources"]
     assert book["kb_name"] == "kb-nt"
     # The app finds the file by its key and opens it at the page; a library name would point to a book.
-    assert sent == {"n": 2, "type": "rag", "title": sent["title"], "document_key": "attachment:f", "page": 12,
+    assert sent == {"n": 2, "type": "rag", "title": sent["title"], "document_key": "attachment-document-id", "page": 12,
                     "chunk_id": "attachment:f:11:0", "chunk_ids": ["attachment:f:11:0"]}
     assert "（你发的文件）" in turn.text and "（知识库）" not in turn.text
 
@@ -1658,7 +1660,7 @@ def test_bound_course_books_are_left_to_the_app_ranking(service_files) -> None: 
     turn = _turn(service_files, script, valves=_dialogue(), deeptutor={"course": course})
     (search,) = turn.searches
     # On the wire a preferred book is searched alone first, and a scope switches the web off.
-    assert "prefer_document_keys" not in search and "scope" not in search
+    assert "prefer_document_ids" not in search and "scope" not in search
     assert script.kinds() == ["planner", "writer"]
 
 

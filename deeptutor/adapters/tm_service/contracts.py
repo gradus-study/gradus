@@ -1,6 +1,6 @@
 """Versioned wire contracts the backend provides, and the turn-request model it sends.
 
-The pydantic models here (and ``RetrievalSearchV5Request`` /
+The pydantic models here (and ``RetrievalSearchV6Request`` /
 ``FigureRetrievalRequest`` in ``retrieval_service``) are the source of the JSON Schema files under
 ``contracts/``. ``tests/contracts`` fails when a file drifts from its model. The turn request is
 owned by the tutor service; ``TmTurnRequest`` is only the sender's typed view of it and is checked against
@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, model_validator
 from pydantic.json_schema import GenerateJsonSchema, models_json_schema
 
-SEARCH_SCHEMA_VERSION = "dt.retrieval_search.v5"
+SEARCH_SCHEMA_VERSION = "dt.retrieval_search.v6"
 FIGURES_SCHEMA_VERSION = "dt.retrieval_figures.v4"
 TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v9"
 SESSION_SOURCE_SCHEMA_VERSION = "dt.session_source.v1"
@@ -226,13 +226,19 @@ SourceIdentity = Literal[
 class RetrievalSourceItem(_Open):
     """One ``sources[]`` row. The tutor (``BridgeSource.from_row``) drops a row without a non-empty
     ``chunk_id`` and ``text``, so both are required here; the other keys are the ones it reads, all optional.
-    Unknown keys are allowed (a compatible addition keeps the version). ``document_key`` and ``chunk_id``
-    are opaque: they lead a citation back to its page and say nothing about the material.
+    Unknown keys are allowed (a compatible addition keeps the version). ``document_id`` and ``chunk_id``
+    are opaque identifiers: they lead a citation back to its page and say nothing about the material.
+    ``file_name`` is display-only and must never be used as an identifier.
 
     ``page_index`` is the 0-based physical page index of the document (the OCR run's ``page_index``), the basis of
     ``scope.page_index_start``/``page_index_end``; ``page`` is the 1-based page
     number shown to readers.
     """
+
+    model_config = ConfigDict(
+        extra="allow",
+        json_schema_extra={"not": {"required": ["document_key"]}},
+    )
 
     chunk_id: str = Field(min_length=1)
     text: str = Field(min_length=1)
@@ -245,12 +251,12 @@ class RetrievalSourceItem(_Open):
         )
     )
     material_role: Literal["question", "answer", "question_with_answer", "none"]
-    document_key: str | None = None
+    document_id: str | None = None
     library_ref: str | None = Field(
         default=None,
         min_length=1,
         description=(
-            "Opaque name of the library that holds document_key; a citation needs both to open the "
+            "Opaque name of the library that holds document_id; a citation needs both to open the "
             "page. It is unique for the student, unlike a library's title. It is no permission: "
             "never send it in kb_names. Absent for a web page "
             "and for what the student sent in this conversation."
@@ -290,6 +296,13 @@ class RetrievalSourceItem(_Open):
     # kept and marked; ``source_discipline`` is the book's main discipline and free-text fine label.
     discipline_fallback: bool | None = None
     source_discipline: dict[str, str] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_document_key(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "document_key" in value:
+            raise ValueError("document_key is not part of dt.retrieval_search.v6")
+        return value
 
 
 class FigureDiscipline(_Open):
@@ -508,10 +521,10 @@ def build_schema_documents() -> dict[str, dict[str, Any]]:
         BookBibliography,
     )
     from .learning_draft_contract import MASTERY_SNAPSHOT_V3, MasterySnapshotV3
-    from .retrieval_search_v5_contract import (
-        SEARCH_V5_SCHEMA_VERSION,
-        RetrievalSearchV5Request,
-        RetrievalSearchV5Response,
+    from .retrieval_search_v6_contract import (
+        SEARCH_V6_SCHEMA_VERSION,
+        RetrievalSearchV6Request,
+        RetrievalSearchV6Response,
     )
     from .retrieval_service import FigureRetrievalRequest
     from .retrieval_v3_contract import (
@@ -544,10 +557,10 @@ def build_schema_documents() -> dict[str, dict[str, Any]]:
             "Slim mastery snapshot",
             {"snapshot": MasterySnapshotV3},
         ),
-        "dt.retrieval_search.v5.json": _schema_document(
-            SEARCH_V5_SCHEMA_VERSION,
+        "dt.retrieval_search.v6.json": _schema_document(
+            SEARCH_V6_SCHEMA_VERSION,
             "Retrieval search outcomes",
-            {"request": RetrievalSearchV5Request, "response": RetrievalSearchV5Response},
+            {"request": RetrievalSearchV6Request, "response": RetrievalSearchV6Response},
         ),
         "dt.retrieval_figures.v4.json": _schema_document(
             FIGURES_SCHEMA_VERSION,

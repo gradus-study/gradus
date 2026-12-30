@@ -1,5 +1,5 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""What a retrieved material is to the student (``source_identity`` of ``dt.retrieval_search.v5``).
+"""What a retrieved material is to the student (``source_identity`` of ``dt.retrieval_search.v6``).
 
 The search says this and nothing about where a material is kept, so every reader that treats one
 material unlike another decides by it.

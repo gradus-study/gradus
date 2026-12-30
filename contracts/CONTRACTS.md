@@ -29,7 +29,7 @@
 | `deeptutor.course.v1` | 这一轮属于哪门课，随请求带去 | 学务 | 讲解 |
 | `deeptutor.mastery_snapshot.v3` | 学生在这门课的学习情况，随请求带去 | 学务 | 讲解 |
 | `dt.about_me.v1` | 查学生写的“关于我” | 学务 | 讲解 |
-| `dt.retrieval_search.v5` | 找文字材料 | 证据 | 讲解 |
+| `dt.retrieval_search.v6` | 找文字材料 | 证据 | 讲解 |
 | `dt.retrieval_figures.v4` | 按已找到的段落选图 | 证据 | 讲解有读取方法，还没有地方调用 |
 | `dt.source_text.v2` | 读一份材料的全文或图片 | 证据 | 讲解 |
 | `dt.session_source.v1` | 读本对话较早的原文 | 对话和账号 | 讲解 |
@@ -53,7 +53,7 @@
 
 | 地址 | 接口 |
 |---|---|
-| `POST /internal/tm/retrieval/search` | `dt.retrieval_search.v5` |
+| `POST /internal/tm/retrieval/search` | `dt.retrieval_search.v6` |
 | `POST /internal/tm/retrieval/figures` | `dt.retrieval_figures.v4` |
 | `POST /internal/tm/source/text` | `dt.source_text.v2` |
 | `POST /internal/tm/session/source` | `dt.session_source.v1` |
@@ -157,7 +157,7 @@
 
 ### 找材料
 
-`dt.retrieval_search.v5`。证据交回材料和匹配情况；够不够用、怎么讲由讲解决定。
+`dt.retrieval_search.v6`。证据交回材料和匹配情况；够不够用、怎么讲由讲解决定。
 
 **要什么材料。** `material_kind` 必填，说的是要什么，不是去哪里找：
 
@@ -181,8 +181,10 @@
 **限定范围。** `scope` 只能和 `reference` 一起用，和 `from_student` 一起是 `400 bad_request`。
 
 - 范围外的材料一定不返回，也不为它放宽条件。限定范围时不上网，也不查学生自己的资料库。
-- 限定页码时，`document_keys` 必须正好有一个。没有页码的段落不算在任何页码范围里。
-- `prefer_document_keys` 只影响先后，不扩大范围。优先的书里没找到，就查整个允许的范围。
+- `sources[]` 里的 `document_id` 是资料登记编号；`file_name` 和路径只作显示，不参与识别或查找。网页来源没有资料编号。
+- `scope.document_ids`、`scope.exclude_document_ids` 和 `prefer_document_ids` 都填写资料编号。传文件名或路径不会命中资料。
+- 限定页码时，`document_ids` 必须正好有一个。没有页码的段落不算在任何页码范围里。
+- `prefer_document_ids` 只影响先后，不扩大范围。优先的书里没找到，就查整个允许的范围。
 
 **再要一次。** `exclude_chunk_ids` 和 `exclude_asset_ids` 带上这一轮已经给过的全部材料，包括合并材料里 `members` 的编号。
 

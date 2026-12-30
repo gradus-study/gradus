@@ -1,9 +1,0 @@
-{
-  "notes": [
-    "SYNTH: retrieval dependency unavailable."
-  ],
-  "outcome": "unavailable",
-  "reason_code": "dependency_unavailable",
-  "schema_version": "dt.retrieval_search.v5",
-  "sources": []
-}

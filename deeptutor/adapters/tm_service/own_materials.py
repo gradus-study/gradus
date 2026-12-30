@@ -147,7 +147,7 @@ def find_own_materials() -> OwnMaterials:
     from deeptutor.services.workspace.context import current_workspace_id, workspace_context
     from deeptutor.services.workspace.knowledge import qualified_kb_id
 
-    from .retrieval_search_v5_runtime import resolve_search_provider
+    from .retrieval_search_v6_runtime import resolve_search_provider
 
     found = OwnMaterials(user_id=str(get_current_user().id))
     resources: list[tuple[str, Any]] = []

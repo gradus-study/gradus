@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from .given_passages import UNREAD_NOTE, read_given_texts
 from .own_materials import OwnMaterials, drop_copies, measure_own_rows
-from .retrieval_search_v5_runtime import (
+from .retrieval_search_v6_runtime import (
     classify_kb_search,
     classify_search_failure,
     course_books,
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from deeptutor.services.rag import AttachmentSearchState
 
     from .retrieval_grant import RetrievalGrant
-    from .retrieval_search_v5_contract import RetrievalSearchV5Request, RetrievalSearchV5Response
+    from .retrieval_search_v6_contract import RetrievalSearchV6Request, RetrievalSearchV6Response
     from .retrieval_service import TmRetrievalService
 
 logger = logging.getLogger(__name__)
@@ -47,10 +47,10 @@ FIRST_STEP_SHARE = 0.6
 
 async def search_what_the_student_has(
     service: TmRetrievalService,
-    request_body: RetrievalSearchV5Request,
+    request_body: RetrievalSearchV6Request,
     grant: RetrievalGrant,
     top_k: int,
-) -> RetrievalSearchV5Response:
+) -> RetrievalSearchV6Response:
     """Passages of what the student sent; without a match there, also of their own libraries.
 
     A student who says "my notes" does not say whether they sent them now or saved them earlier.
@@ -121,7 +121,7 @@ class _Libraries:
 
 
 async def _find_libraries(
-    service: TmRetrievalService, request_body: RetrievalSearchV5Request, grant: RetrievalGrant
+    service: TmRetrievalService, request_body: RetrievalSearchV6Request, grant: RetrievalGrant
 ) -> _Libraries:
     """The student's own libraries, and the textbook library, which is never searched here."""
     from deeptutor.services.rag.hybrid.own_libraries import WAIT_SECONDS
@@ -145,14 +145,14 @@ async def _find_libraries(
 
 def _joined(
     query: str,
-    sent: RetrievalSearchV5Response,
+    sent: RetrievalSearchV6Response,
     own: OwnMaterials,
     own_rows: Sequence[dict[str, Any]],
     notes: Sequence[str],
     *,
     top_k: int,
     held: bool,
-) -> RetrievalSearchV5Response:
+) -> RetrievalSearchV6Response:
     """One answer: the passages the student sent go first, and leave the others half the places."""
     if (
         own.failure
@@ -203,7 +203,7 @@ async def search_student_content(
     exclude_chunk_ids: Sequence[str] = (),
     exclude_hashes: Collection[str] = (),
     seconds: float = TOTAL_SECONDS,
-) -> RetrievalSearchV5Response:
+) -> RetrievalSearchV6Response:
     """Passages of the long files that the student sent on the branch of this turn, best first.
 
     Files of deleted messages and of other versions of a message are neither searched nor counted.

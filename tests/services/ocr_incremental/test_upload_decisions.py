@@ -349,6 +349,9 @@ def test_replacement_tags_follow_the_upload_decision(tmp_path, old_tags, decided
     pdf = make_pdf(tmp_path / "p.pdf")
     kb = make_kb(base, "kb_papers_a", [("old.pdf", pdf, old_tags)])
     shutil.copy2(pdf, kb / "raw" / "new.pdf")
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(kb / "metadata.json", "new.pdf")
     ingest.write_doc_meta(_meta_job(base, tmp_path, tag=decided))
     meta = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
     new_id = document_id_for_path(kb / "metadata.json", "new.pdf")

@@ -186,7 +186,7 @@ def test_response_adds_book_title_and_bib_to_kb_sources_only(tmp_path):
         and first["bib"]["title"] == "T"
         and "file.pdf" not in first["book_title"]
     )
-    from deeptutor.adapters.tm_service.retrieval_search_v5_runtime import (
+    from deeptutor.adapters.tm_service.retrieval_search_v6_runtime import (
         classify_kb_search,
         finalize_search_response,
     )

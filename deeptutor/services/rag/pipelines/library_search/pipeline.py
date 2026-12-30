@@ -914,6 +914,7 @@ class LibrarySearchPipeline:
             "page_label": candidate.get("page_label"),
             "section": candidate.get("section"),
             "locator_kind": str(candidate.get("locator_kind") or ""),
+            "document_id": candidate.get("document_id"),
             "document_key": str(candidate.get("document_key") or ""),
             "source_digest": str(candidate.get("source_digest") or ""),
             "chunk_id": digest,

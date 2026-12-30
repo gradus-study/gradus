@@ -96,6 +96,9 @@ def kb(tmp_path, name="kb1"):
 
 def job_for(base, src, raw_name, **extra):
     from deeptutor.access.account import get_current_user
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(base / "kb1" / "metadata.json", raw_name)
 
     extra.setdefault("owner", get_current_user().id)
     return ingest.IngestJob(

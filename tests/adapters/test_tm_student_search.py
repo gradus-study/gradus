@@ -358,7 +358,7 @@ def test_scores_that_arrived_in_time_are_kept(chat, monkeypatch, kind):
     finally:
         release.set()
     own = [row for row in response["sources"] if row["source_identity"] == "own_material"]
-    assert own[0]["document_key"] == "unit010.md"
+    assert own[0]["file_name"] == "unit010.md"
     assert all(row["score"] is not None for row in own)
     assert any(note.startswith("部分检索不可用:") for note in response["notes"])
 
@@ -487,7 +487,7 @@ def test_given_passages_that_cannot_be_read_are_reported(chat, tmp_path, broken)
         send(chat, SENT)
     places = {"book.md"} if broken == "textbook" else {"lecture.md", "attachment:a1"}
     initial = chat.ask(material_kind="reference") if broken == "textbook" else ask(chat)
-    given = [row["chunk_id"] for row in initial["sources"] if row["document_key"] in places]
+    given = [row["chunk_id"] for row in initial["sources"] if row.get("file_name") in places]
     assert len(given) == 1
     if broken == "textbook":
         break_index(chat.textbook_library)

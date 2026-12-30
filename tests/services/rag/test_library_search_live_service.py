@@ -4,8 +4,8 @@ import asyncio
 import socket
 
 from tests._support.library_pipeline import build_pipeline
-from tests.adapters.test_tm_retrieval_search_v5_runtime import harness as harness
-from tests.adapters.test_tm_retrieval_search_v5_runtime import post_asgi
+from tests.adapters.test_tm_retrieval_search_v6_runtime import harness as harness
+from tests.adapters.test_tm_retrieval_search_v6_runtime import post_asgi
 from tests.contracts.helpers import CONTRACTS, errors
 
 
@@ -29,5 +29,5 @@ def test_closed_service_port_is_unavailable_without_web_fallback(
         [],
     )
     assert "Text search unavailable: search_failed" in " ".join(payload["notes"])
-    assert errors(CONTRACTS / "dt.retrieval_search.v5.json", "response", payload) == []
+    assert errors(CONTRACTS / "dt.retrieval_search.v6.json", "response", payload) == []
     harness.web.assert_not_awaited()

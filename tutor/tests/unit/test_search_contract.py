@@ -19,7 +19,7 @@ from tm.services.bridge import (
 from tm.services.search_contract import validate_search
 from tm.services.turn_model import RequestCriteria, RetrievalRequest
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "contracts/examples/dt.retrieval_search.v5"
+EXAMPLES = Path(__file__).resolve().parents[3] / "contracts/examples/dt.retrieval_search.v6"
 
 
 def example(name):
@@ -241,7 +241,7 @@ def test_fatal_retry_is_logged_with_the_final_error():
         (None, "bridge_protocol"),
         (7, "bridge_protocol"),
         ("dt.retrieval_search.v1", "unsupported_schema_version"),
-        ("dt.retrieval_search.v5", None),
+        ("dt.retrieval_search.v6", None),
         ("dt.retrieval_search.v4", "unsupported_schema_version"),
     ],
 )

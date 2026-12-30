@@ -14,7 +14,7 @@
 
 ## 找材料
 
-`POST /internal/tm/retrieval/search`，入口是 `retrieval_search_v5_runtime.py` 的 `handle_search_v5`。先核对授权，再按 `material_kind` 分开：
+`POST /internal/tm/retrieval/search`，入口是 `retrieval_search_v6_runtime.py` 的 `handle_search_v6`。先核对授权，再按 `material_kind` 分开：
 
 - `from_student`：先找本对话发过的文件，没找到再找学生自己的资料库。不查课本，不上网。
 - `reference`：查标为课本的共享资料库；没有限定范围时，也查学生自己的资料库。学生在对话里发的文件不算在内。

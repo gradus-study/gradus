@@ -26,7 +26,7 @@
 | 入口 | 用途 |
 |---|---|
 | `/internal/tm/retrieval/search`、`/internal/tm/retrieval/figures`、`/internal/tm/source/text` | 讲解找材料、取图、取原文 |
-| `deeptutor/adapters/tm_service/retrieval_endpoint.py` 的 `search_in_process` | 给学务用，参数是完整的 `dt.retrieval_search.v5` 请求（含 grant），和 HTTP 路由走同一个 `handle`，包括验 grant 和授权；错误抛 `RetrievalSearchError`，带相同的 `status`、`code`、`message`，未配置时为 `404 retrieval_not_configured` |
+| `deeptutor/adapters/tm_service/retrieval_endpoint.py` 的 `search_in_process` | 给学务用，参数是完整的 `dt.retrieval_search.v6` 请求（含 grant），和 HTTP 路由走同一个 `handle`，包括验 grant 和授权；错误抛 `RetrievalSearchError`，带相同的 `status`、`code`、`message`，未配置时为 `404 retrieval_not_configured` |
 | `deeptutor/services/rag/__init__.py` 导出的名字 | 后端其他代码。`read_source_text`、`source_text_image` 不查权限，调用方要先查 |
 | `deeptutor/evidence/catalog.py`、`deeptutor/services/kb_catalog/books.py` 的 `BookCatalog` | 书目 |
 | `deeptutor/learning/qbank/service.py` 的 `QuestionBankService` | 题库选题，结果不带答案。答案只由 `QuestionBankStore.get_solution` 取 |

@@ -28,7 +28,7 @@ for _path in (
         sys.path.insert(0, str(_path))
 
 CONTRACTS = ROOT.parent / "contracts"
-SEARCH_SCHEMA = CONTRACTS / "dt.retrieval_search.v5.json"
+SEARCH_SCHEMA = CONTRACTS / "dt.retrieval_search.v6.json"
 FIGURES_SCHEMA = CONTRACTS / "dt.retrieval_figures.v4.json"
 ERROR_SCHEMA = CONTRACTS / "dt.error.v1.json"
 UNSUPPORTED_EXAMPLE = CONTRACTS / "examples" / "dt.error.v1" / "envelope.400_unsupported_schema_version.json"

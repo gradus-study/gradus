@@ -29,7 +29,7 @@ from tm.services.bridge import BridgeRetrievalFlow, BridgeSource, TopKPolicy  # 
 from tm.services.course_source import DeepTutorCourse  # noqa: E402
 from tm.services.snapshot_view import MasterySnapshotView  # noqa: E402
 
-SEARCH = CONTRACTS / "dt.retrieval_search.v5.json"
+SEARCH = CONTRACTS / "dt.retrieval_search.v6.json"
 FIGURES = CONTRACTS / "dt.retrieval_figures.v4.json"
 ERROR = CONTRACTS / "dt.error.v1.json"
 COURSE = CONTRACTS / "deeptutor.course.v1.json"
@@ -44,7 +44,7 @@ def example(schema: str, name: str) -> dict:
     return json.loads((CONTRACTS / "examples" / schema / name).read_text(encoding="utf-8"))
 
 
-SEARCH_RESPONSE = example("dt.retrieval_search.v5", "response.results.json")
+SEARCH_RESPONSE = example("dt.retrieval_search.v6", "response.results.json")
 FIGURES_RESPONSE = example("dt.retrieval_figures.v4", "response.basic.json")
 ERROR_EXAMPLES = sorted((CONTRACTS / "examples" / "dt.error.v1").glob("envelope.*.json"))
 
@@ -99,7 +99,7 @@ class RequestContractTests(unittest.TestCase):
             return None
 
         for name in ("response.scoped.json", "response.answers.json", "response.results.json"):
-            doc = example("dt.retrieval_search.v5", name)
+            doc = example("dt.retrieval_search.v6", name)
             self.assertEqual(errors(SEARCH, "response", doc), [])
             flow = BridgeRetrievalFlow(_client(), TopKPolicy, emit, lambda *a, **k: None)
             with _Endpoint(200, doc):
@@ -116,9 +116,9 @@ class RequestContractTests(unittest.TestCase):
                                                                       "required_types": ["定理陈述"]}, top_k=8))
         path, body = endpoint.requests[0]
         self.assertEqual(path, "/internal/tm/retrieval/search")
-        self.assertEqual(body["schema_version"], "dt.retrieval_search.v5")
+        self.assertEqual(body["schema_version"], "dt.retrieval_search.v6")
         self.assertEqual(errors(SEARCH, "request", body), [])
-        self.assertEqual(set(body), set(example("dt.retrieval_search.v5", "request.basic.json")))
+        self.assertEqual(set(body), set(example("dt.retrieval_search.v6", "request.basic.json")))
 
     def test_figures_request_matches_the_schema_with_and_without_images(self) -> None:
         with _Endpoint(200, FIGURES_RESPONSE) as endpoint:
@@ -146,8 +146,8 @@ class RequestContractTests(unittest.TestCase):
         def script(body: dict) -> tuple[int, object]:
             return (400, bad) if "scope" in body else (200, SEARCH_RESPONSE)
 
-        scope = {"document_keys": ["doc-1"], "page_index_start": 20, "page_index_end": 33,
-                 "exclude_document_keys": ["ism"]}
+        scope = {"document_ids": ["doc-1"], "page_index_start": 20, "page_index_end": 33,
+                 "exclude_document_ids": ["ism"]}
         with _Endpoint(200, script) as endpoint:
             client = _client()
             for _ in range(2):
@@ -159,30 +159,30 @@ class RequestContractTests(unittest.TestCase):
         self.assertEqual(bodies[0]["scope"], scope)
         self.assertEqual(["scope" in b for b in bodies], [True, True, False])
         plain = [b for b in bodies if "scope" not in b]
-        self.assertEqual([b.get("prefer_document_keys") for b in plain], [None])
+        self.assertEqual([b.get("prefer_document_ids") for b in plain], [None])
         for body in plain:
             self.assertEqual(errors(SEARCH, "request", body), [])
 
     def test_scope_with_prefer_is_one_request_when_dt_applies_it(self) -> None:
-        """prefer_document_keys next to scope only reorders inside the scope."""
-        scope = {"document_keys": ["doc-1"], "page_index_start": 20, "page_index_end": 33}
+        """prefer_document_ids next to scope only reorders inside the scope."""
+        scope = {"document_ids": ["doc-1"], "page_index_start": 20, "page_index_end": 33}
         with _Endpoint(200, {**SEARCH_RESPONSE, "scope_applied": True}) as endpoint:
             payload = _run(_client().search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10, scope=scope))
         ((_, body),) = endpoint.requests
-        self.assertEqual((body["scope"], body["prefer_document_keys"]), (scope, ["doc-1"]))
+        self.assertEqual((body["scope"], body["prefer_document_ids"]), (scope, ["doc-1"]))
         self.assertIs(payload["scope_applied"], True)
 
     def test_search_scope_page_bounds_need_one_document_and_order(self) -> None:
         wire = DeepTutorBridgeClient._wire_scope
         # Bounds that cannot be sent: no document-only hard scope either, the book stays a v1 preference.
-        self.assertEqual(wire({"document_keys": ["a", "b"], "page_index_start": 1, "page_index_end": 9}),
+        self.assertEqual(wire({"document_ids": ["a", "b"], "page_index_start": 1, "page_index_end": 9}),
                          (["a", "b"], None))
-        self.assertEqual(wire({"document_keys": ["a"], "page_index_start": 9, "page_index_end": 1}),
+        self.assertEqual(wire({"document_ids": ["a"], "page_index_start": 9, "page_index_end": 1}),
                          (["a"], None))
-        self.assertEqual(wire({"document_keys": ["a"]}), (["a"], {"document_keys": ["a"]}))
-        self.assertEqual(wire({"prefer_document_keys": ["a"], "exclude_document_keys": ["ism"]}),
-                         (["a"], {"exclude_document_keys": ["ism"]}))
-        self.assertEqual(wire({"prefer_document_keys": ["a"]}), (["a"], None))
+        self.assertEqual(wire({"document_ids": ["a"]}), (["a"], {"document_ids": ["a"]}))
+        self.assertEqual(wire({"prefer_document_ids": ["a"], "exclude_document_ids": ["ism"]}),
+                         (["a"], {"exclude_document_ids": ["ism"]}))
+        self.assertEqual(wire({"prefer_document_ids": ["a"]}), (["a"], None))
 
     def test_learner_hint_is_sent_and_validates_against_the_published_schema(self) -> None:
         hint = {"learned_disciplines": ["math", "physics"]}
@@ -231,7 +231,7 @@ class RequestContractTests(unittest.TestCase):
             _run(
                 client.search(
                     query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10,
-                    scope={"document_keys": ["doc-1"]},
+                    scope={"document_ids": ["doc-1"]},
                 )
             )
         bodies = [body for _, body in endpoint.requests]
@@ -410,7 +410,7 @@ class ResponseParsingTests(unittest.TestCase):
         """A new contract version usually renames the list key; the version must still end the turn."""
         for payload, list_key, call, schema, next_version in (
             (SEARCH_RESPONSE, "sources", lambda c: c.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5),
-             SEARCH, "dt.retrieval_search.v6"),
+            SEARCH, "dt.retrieval_search.v7"),
             (FIGURES_RESPONSE, "figures", lambda c: c.figures(query="q", step_text="s", ref_chunk_ids=["c1"]),
              FIGURES, "dt.retrieval_figures.v5"),
         ):
@@ -432,7 +432,7 @@ class ResponseParsingTests(unittest.TestCase):
              lambda c: c.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5)),
             ({**FIGURES_RESPONSE, "schema_version": None},
              lambda c: c.figures(query="q", step_text="s", ref_chunk_ids=["c1"])),
-            ({**missing_sources, "schema_version": ["dt.retrieval_search.v5"]},
+            ({**missing_sources, "schema_version": ["dt.retrieval_search.v6"]},
              lambda c: c.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=5)),
         ):
             with self.subTest(version=payload["schema_version"]), _Endpoint(200, payload):

@@ -185,7 +185,9 @@ def test_a_long_scan_that_was_sent_is_recognized_and_then_found(chat, ocr):
     assert (chat.read()["reason_code"], chat.read()["page_count"]) == ("too_long", 151)
     response = ocr.ask()
     assert outcome(response) == ("results", "retrieved")
-    assert {row[1] for row in found(response)} == set(chat.libraries()[MINE])
+    assert {row[1] for row in found(response)} == {
+        Path(name).name for name in chat.libraries()[MINE]
+    }
     assert not any("not read yet" in n or "unreadable" in n for n in response["notes"])
 
 
@@ -597,7 +599,9 @@ def test_a_rebuild_does_not_lose_the_recognized_text(chat, ocr, result_kept):
         status = account_kb_manager().get_kb_entry(MINE)["status"]
     assert status == "ready"
     assert textless_files(ocr.folder()) == set()
-    assert {row[1] for row in found(ocr.ask())} == set(chat.libraries()[MINE])
+    assert {row[1] for row in found(ocr.ask())} == {
+        Path(name).name for name in chat.libraries()[MINE]
+    }
     assert ocr.engine.calls == [151]
 
 
@@ -627,7 +631,9 @@ def test_a_rebuild_recognizes_a_scan_from_before_recognition_existed(chat, ocr):
     rebuild(ocr)
     ocr.recognize()
     assert (ocr.states(), ocr.engine.calls) == (["ingested"], [151])
-    assert {row[1] for row in found(ocr.ask())} == set(chat.libraries()[MINE])
+    assert {row[1] for row in found(ocr.ask())} == {
+        Path(name).name for name in chat.libraries()[MINE]
+    }
     # Rebuilding gives nobody the right to change somebody's file.
     assert "adders" not in json.loads(metadata.read_text())
 
@@ -664,7 +670,7 @@ def test_an_upload_after_the_index_was_lost_does_not_pay_for_a_scan_again(chat, 
             if entry.is_dir():
                 shutil.rmtree(entry)
     ocr.upload("note.md", b"# Note")
-    assert "conversation/scan.pdf" in {row[1] for row in found(ocr.ask())}
+    assert "scan.pdf" in {row[1] for row in found(ocr.ask())}
     ocr.recognize()
     assert ocr.engine.calls == [151]
 

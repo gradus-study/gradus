@@ -19,7 +19,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACTS = ROOT / "contracts"
 EXAMPLES = CONTRACTS / "examples"
-SEARCH_SCHEMA = CONTRACTS / "dt.retrieval_search.v5.json"
+SEARCH_SCHEMA = CONTRACTS / "dt.retrieval_search.v6.json"
 FIGURES_SCHEMA = CONTRACTS / "dt.retrieval_figures.v4.json"
 ERROR_SCHEMA = CONTRACTS / "dt.error.v1.json"
 UNSUPPORTED_EXAMPLE = EXAMPLES / "dt.error.v1" / "envelope.400_unsupported_schema_version.json"
@@ -31,7 +31,7 @@ WIRE = {
     "search": {
         "path": SEARCH,
         "schema": SEARCH_SCHEMA,
-        "version": "dt.retrieval_search.v5",
+        "version": "dt.retrieval_search.v6",
         "unknown": "dt.retrieval_search.v1",
         "body": "search_body",
     },
@@ -131,7 +131,7 @@ def test_i2_real_response_still_carries_the_search_version(
     response = harness.post(SEARCH, search_body)
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["schema_version"] == search_version == "dt.retrieval_search.v5"
+    assert payload["schema_version"] == search_version == "dt.retrieval_search.v6"
     assert _errors(SEARCH_SCHEMA, "response", payload) == []
 
 

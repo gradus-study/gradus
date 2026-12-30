@@ -39,6 +39,18 @@ def test_same_material_search_and_source_text(monkeypatch, tmp_path, count):
         json.dumps({"doc-synthetic-a": {"bib": {"page_count": count}}}),
         encoding="utf-8",
     )
+    (metadata_dir / "metadata.json").write_text(
+        json.dumps({
+            "library_search_documents": {
+                "doc-synthetic-a": {"document_id": "doc-synthetic-a", "path": "doc-synthetic-a"},
+                "doc-synthetic-solutions": {
+                    "document_id": "doc-synthetic-solutions",
+                    "path": "doc-synthetic-solutions",
+                },
+            }
+        }),
+        encoding="utf-8",
+    )
     client = _client(monkeypatch, tmp_path, searcher=FirstPageSearcher())
     grant = RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(
         "local-admin", "", ["kb-a"], "turn-1", 300
@@ -76,7 +88,7 @@ def test_same_material_search_and_source_text(monkeypatch, tmp_path, count):
             SEARCH_ROUTE,
             headers={"Authorization": f"Bearer {TOKEN}"},
             json={
-                "schema_version": "dt.retrieval_search.v5",
+                "schema_version": "dt.retrieval_search.v6",
                 "material_kind": "reference",
                 "grant": grant,
                 "user_id": "local-admin",
@@ -89,29 +101,29 @@ def test_same_material_search_and_source_text(monkeypatch, tmp_path, count):
         sources = response.json()["sources"]
         assert sources
         material_sources = [
-            source for source in sources if source["document_key"] == material["document_key"]
+            source for source in sources if source["document_id"] == material["document_key"]
         ]
         assert material_sources
         for source in material_sources:
             assert (source["page_count"], source["is_short"]) == expected
         solutions = [
-            source for source in sources if source["document_key"] == "doc-synthetic-solutions"
+            source for source in sources if source["document_id"] == "doc-synthetic-solutions"
         ]
         assert solutions
         assert all((source["page_count"], source["is_short"]) == (None, None) for source in solutions)
 
 
 def test_web_sources_have_explicit_unknown_length():
-    from deeptutor.adapters.tm_service.retrieval_search_v5_contract import (
-        RetrievalSearchV5Response,
+    from deeptutor.adapters.tm_service.retrieval_search_v6_contract import (
+        RetrievalSearchV6Response,
     )
-    from deeptutor.adapters.tm_service.retrieval_search_v5_runtime import (
+    from deeptutor.adapters.tm_service.retrieval_search_v6_runtime import (
         finalize_search_response,
     )
 
     response = finalize_search_response(
-        kb_response=RetrievalSearchV5Response(
-            schema_version="dt.retrieval_search.v5",
+        kb_response=RetrievalSearchV6Response(
+            schema_version="dt.retrieval_search.v6",
             outcome="weak",
             reason_code="no_sources",
             notes=[],

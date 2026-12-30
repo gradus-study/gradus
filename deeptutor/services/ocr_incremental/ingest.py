@@ -260,10 +260,7 @@ def write_doc_meta(job: IngestJob) -> None:
         raise ValueError(
             f"{job.raw_name} is not in {job.kb_id}/raw; doc_meta is written only after the document"
         )
-    from deeptutor.knowledge.document_registry import (
-        document_id_for_path,
-        register_library_document,
-    )
+    from deeptutor.knowledge.document_registry import document_id_for_path
     from deeptutor.services.rag.book_meta_publish import doc_meta_lock
     from deeptutor.services.rag.doc_meta_page_count import DocMetaPageCount
 
@@ -272,7 +269,7 @@ def write_doc_meta(job: IngestJob) -> None:
     facts = DocMetaPageCount.pdf_facts(job.raw_path)
 
     path = job.kb_dir / DOC_META_FILENAME
-    _, document_id = register_library_document(job.kb_dir / "metadata.json", job.raw_name)
+    document_id = document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)
     old_document_id = (
         document_id_for_path(job.kb_dir / "metadata.json", safe_raw_name(job.replaces))
         if job.replaces and safe_raw_name(job.replaces) != job.raw_name

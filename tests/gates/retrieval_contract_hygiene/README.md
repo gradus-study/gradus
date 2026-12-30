@@ -1,6 +1,6 @@
 # 冻结门禁：检索接口（后端一侧）
 
-保护后端提供给讲解的两个检索接口：I2 查资料（`POST /internal/tm/retrieval/search`，`dt.retrieval_search.v5`），I3 取图（`POST /internal/tm/retrieval/figures`，`dt.retrieval_figures.v4`）。
+保护后端提供给讲解的两个检索接口：I2 查资料（`POST /internal/tm/retrieval/search`，`dt.retrieval_search.v6`），I3 取图（`POST /internal/tm/retrieval/figures`，`dt.retrieval_figures.v4`）。
 使用接口的一侧在 [`tutor/gates/retrieval_contract_hygiene/`](../../../tutor/gates/retrieval_contract_hygiene/README.md)。
 
 冻结的意思是：不为了让测试通过而改这里的断言。规则本身变了，才在同一个 PR 里改断言、写明理由，并重算 `FROZEN.sha256`。

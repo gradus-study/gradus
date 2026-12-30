@@ -80,8 +80,8 @@ def test_criteria_map_onto_the_existing_wire_fields_without_a_contract_change():
         _req("C"),
     ]))
     a, b, c = port.calls
-    assert a["scope"] == {"prefer_document_keys": ["book-1", "book-2"]} and a["discipline"] == course
-    assert b["scope"] == {"prefer_document_keys": ["book-2", "book-1"]}      # weighting only, never a hard scope
+    assert a["scope"] == {"prefer_document_ids": ["book-1", "book-2"]} and a["discipline"] == course
+    assert b["scope"] == {"prefer_document_ids": ["book-2", "book-1"]}      # weighting only, never a hard scope
     assert c["scope"] is None and c["discipline"] is None
     assert all("material_role" not in call for call in port.calls)
 
@@ -125,7 +125,7 @@ def test_real_client_sends_the_mapped_fields_in_the_body():
               discipline=DisciplineVerdict("medical", "course"))]))
     body, = sent
     assert body["query"] == "A" and body["intent"]["intent_id"] == "request_forming"
-    assert "scope" not in body and body["prefer_document_keys"] == ["book-2", "book-1"]
+    assert "scope" not in body and body["prefer_document_ids"] == ["book-2", "book-1"]
     assert body["discipline"]["main"] == "medical" and "material_role" not in body
 
 

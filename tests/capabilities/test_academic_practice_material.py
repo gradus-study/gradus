@@ -11,7 +11,7 @@ import pytest
 from deeptutor.access.account import account_context, get_current_user
 from deeptutor.adapters.tm_service import retrieval_endpoint
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Response
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Response
 from deeptutor.capabilities.academic.practice_material import (
     MAX_RESULT_CHARS,
     FindPracticeMaterialTool,
@@ -54,8 +54,8 @@ def _response(outcome="results", reason="retrieved", *, notes=None, sources=None
                 "score": 0.8,
             }
         ]
-    return RetrievalSearchV5Response(
-        schema_version="dt.retrieval_search.v5",
+    return RetrievalSearchV6Response(
+        schema_version="dt.retrieval_search.v6",
         outcome=outcome,
         reason_code=reason,
         notes=notes or [],
@@ -88,7 +88,7 @@ async def test_request_is_signed_for_this_student_turn_and_workspace_without_lib
     libraries.grant(get_current_user().id, book.ref)
 
     async def search(request):
-        assert request.schema_version == "dt.retrieval_search.v5"
+        assert request.schema_version == "dt.retrieval_search.v6"
         assert request.material_kind == "reference"
         assert request.kb_names == []
         assert request.query == QUERY
@@ -218,7 +218,7 @@ async def test_long_result_is_bounded_valid_json_and_reports_truncation(monkeypa
 
 
 @pytest.mark.parametrize(
-    "title_field", ["book_title", "book_name", "book", "source", "document_key", "url", None]
+    "title_field", ["book_title", "book_name", "book", "source", "file_name", "url", None]
 )
 @pytest.mark.asyncio
 async def test_titles_use_available_source_names_without_inventing_a_title(
@@ -256,7 +256,7 @@ async def test_course_documents_are_preferences_not_library_restrictions(monkeyp
     )
 
     async def search(request):
-        assert request.prefer_document_keys == ["synthetic-document"]
+        assert request.prefer_document_ids == ["synthetic-document"]
         assert request.kb_names == []
         assert request.scope is None
         assert request.query == QUERY
@@ -310,7 +310,7 @@ async def test_omitted_course_prefers_conversation_documents_when_available(
         context,
     )
     [request] = requests
-    assert request.prefer_document_keys == (
+    assert request.prefer_document_ids == (
         ["synthetic-document"] if conversation_course == "current" else []
     )
     assert request.kb_names == []

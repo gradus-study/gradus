@@ -15,7 +15,7 @@ PART_FAILED = "部分检索不可用:search_timeout"
 
 
 def _row(name, **fields):
-    return {"chunk_id": name, "document_key": "book", "title": "b", "text": name, **fields}
+    return {"chunk_id": name, "document_id": "book-id", "title": "b", "text": name, **fields}
 
 
 def _web(position, page):
