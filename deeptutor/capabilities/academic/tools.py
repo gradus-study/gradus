@@ -12,6 +12,7 @@ import json
 from pathlib import PurePosixPath
 from typing import Any
 
+from deeptutor.capabilities.academic.conversation_links import ConversationLinks
 from deeptutor.capabilities.academic.course_tools import (
     CONFIRMED_TOOLS,
     REVISE_OUTLINE,
@@ -119,7 +120,13 @@ class AcademicStatusTool(BaseTool):
                 "Read what Gradus has on record for one or more courses: points of the outline "
                 "that were explained in Gradus, points of the outline that were not, and "
                 "explanations whose point is no longer in the outline. `outline_groups` gives "
-                "group and knowledge point ids and names for outline edits. The record covers only "
+                "chapter membership for listing a chapter's explained points, as well as "
+                "group and knowledge point ids and names for outline edits. "
+                "Each in-outline explained point has conversation_url "
+                "for its latest explanation: a code-checked conversation link, or null if "
+                "unavailable. Use these URLs, never invent links; they do not locate a turn. "
+                "For older explanations use read_point_learning_record. If the student wants "
+                "an explanation, invite them to ask directly next turn. The record covers only "
                 "Gradus: a point that is not explained here says nothing about whether the student "
                 "knows it from elsewhere. Explanations in a conversation without a course, and "
                 "ones that matched no point of the outline, are not on record. `mastery` is "
@@ -157,6 +164,10 @@ class AcademicStatusTool(BaseTool):
             str(kwargs.get("_session_id") or ""),
             str(kwargs.get("_course_path_id") or ""),
         )
+        links = ConversationLinks()
+        for course in payload["courses"]:
+            for point in course.get("in_outline_explained_in_gradus", []):
+                point["conversation_url"] = await links.url(point["session_id"])
         # Taken out of the facts: only the tools that write need the versions.
         versions = {
             course["course_id"]: course.pop("outline_version")
