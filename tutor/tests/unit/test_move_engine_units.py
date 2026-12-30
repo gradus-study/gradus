@@ -6,7 +6,8 @@ from service.tm_service.learning import LearningEventRelay
 
 def _relay() -> LearningEventRelay:
     turn = SimpleNamespace(session_id="s", turn_id="t",
-                           metadata={"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v4"}}})
+                           metadata={"deeptutor": {"course_id": "crs-synthetic",
+                                                  "learning_ingest": {"schema": "tm.learning_event.v5"}}})
     return LearningEventRelay(turn)
 
 
@@ -16,8 +17,12 @@ VALIDATOR_PAYLOAD = {"validator": "d45.v2", "outcome": "pass", "passed": True, "
 
 
 def test_validator_result_may_carry_the_validator_keys() -> None:
-    assert _relay().add({"type": "learning_event",
-                         "data": {"event_type": "validator_result", "payload": VALIDATOR_PAYLOAD}}) is True
+    relay = _relay()
+    assert relay.add({"type": "learning_event",
+                      "data": {"event_type": "validator_result", "payload": VALIDATOR_PAYLOAD}}) is True
+    (event,) = relay.flush()
+    assert event.data["course_id"] == "crs-synthetic"
+    assert event.data["payload"] == VALIDATOR_PAYLOAD
 
 
 def test_move_executed_may_not_carry_validator_keys() -> None:

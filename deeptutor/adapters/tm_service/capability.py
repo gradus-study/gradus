@@ -399,7 +399,7 @@ class TmMasteryCapability(TurnCapability):
                     stage = data.get("stage")
                     if not isinstance(stage, str) or stage not in _STATUS_STAGES:
                         raise _protocol_error(
-                            "status event requires a valid tm.stream_event.v8 stage",
+                            "status event requires a valid tm.stream_event.v9 stage",
                             partial_response=emitted_content,
                         )
                     description = data.get("description")

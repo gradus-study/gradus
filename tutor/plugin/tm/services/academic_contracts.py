@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 from typing_extensions import Annotated
 
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
-LEARNING_EVENT_SCHEMA = "tm.learning_event.v4"
+LEARNING_EVENT_SCHEMA = "tm.learning_event.v5"
 
 # Identity and timing belong to the HTTP edge, not to pipe-produced event data.
 PIPE_KEYS = ("event_type", "phase", "move", "move_subtype", "kp_id", "payload")
@@ -33,7 +33,7 @@ PAYLOAD_KEYS_BY_TYPE = {
     "turn_focus": frozenset({"points", "navigation"}),
 }
 def learning_event_wire(
-    data: Any, *, session_id: str, turn_id: str, course_id: str, seq: int, created_at: float,
+    data: Any, *, session_id: str, turn_id: str, course_id: Optional[str], seq: int, created_at: float,
 ) -> Dict[str, Any]:
     """Validate pipe data with edge-supplied identity; return the existing wire shape.
 
@@ -67,6 +67,8 @@ def learning_event_wire(
     wire = model.model_dump(by_alias=True, exclude_none=True, exclude_unset=True)
     if model.event_type == "turn_focus":
         wire["kp_id"] = model.kp_id
+        if model.course_id is None:
+            wire["course_id"] = None
     return wire
 
 
@@ -285,7 +287,7 @@ TURN_FOCUS_SCHEMA_RULE = {
 
 class LearningEvent(BaseModel):
     """One ``learning_event`` stream line's ``data``, emitted only when the request declared
-    ``metadata.deeptutor.learning_ingest = {"schema": "tm.learning_event.v4"}``.
+    ``metadata.deeptutor.learning_ingest = {"schema": "tm.learning_event.v5"}``.
 
     Identity fields are compared by the receiver, never trusted. At most 64 valid events per turn. A
     ``move_executed`` event must carry a non-empty ``move``. Unknown envelope keys are dropped.
@@ -302,10 +304,12 @@ class LearningEvent(BaseModel):
     8192-byte UTF-8 JSON payload limit, which applies as well.
 
     At most one ``turn_focus`` per turn, emitted only after normal delivery, as the last buffered
-    learning_event before ``done``. Failed, cancelled, command turns and turns without a navigation
-    judgment emit none. How the academic side records these facts and moves its cursor is its own
-    decision, not this contract's. Snapshot membership, unique point ids and envelope-id selection
-    require semantic validation in addition to standard JSON Schema; x-turn-focus describes the rules.
+    learning_event before ``done``. Failed, cancelled and command turns emit none. A normally
+    delivered turn emits a focus even when the planner reports no knowledge points: that empty
+    focus is the explicit off-syllabus fact. How the academic side records these facts and moves
+    its cursor is its own decision, not this contract's. Snapshot membership, unique point ids and
+    envelope-id selection require semantic validation in addition to standard JSON Schema;
+    x-turn-focus describes the rules.
 
     Absent and ``null`` are not equivalent on the receiver: an absent optional key takes its default,
     while a null value counts as a dropped field. Omit keys with no value, except turn_focus.kp_id:
@@ -339,15 +343,22 @@ class LearningEvent(BaseModel):
             "allOf": [
                 {"if": {"properties": {"event_type": {"const": "move_executed"}}},
                  "then": {"properties": {"move": {"type": "string", "minLength": 1}}, "required": ["move"]}},
+                {"if": {"properties": {"course_id": {"type": "null"}}, "required": ["course_id"]},
+                 "then": {"properties": {
+                     "event_type": {"const": "turn_focus"},
+                     "kp_id": {"type": "null"},
+                     "payload": {"properties": {"points": {"maxItems": 0}, "navigation": {"const": "none"}},
+                                 "required": ["points", "navigation"]},
+                 }, "required": ["event_type", "kp_id", "payload"]}},
                 TURN_FOCUS_SCHEMA_RULE,
             ],
         },
     )
 
-    schema_: Annotated[StrictStr, Field(pattern=r"^tm\.learning_event\.v4(\.\d+)*$")] = Field(alias="schema")
+    schema_: Annotated[StrictStr, Field(pattern=r"^tm\.learning_event\.v5(\.\d+)*$")] = Field(alias="schema")
     session_id: Annotated[StrictStr, Field(max_length=MAX_STRING_CHARS)]
     turn_id: Annotated[StrictStr, Field(max_length=MAX_STRING_CHARS)]
-    course_id: Annotated[StrictStr, Field(max_length=MAX_STRING_CHARS)]
+    course_id: Optional[Annotated[StrictStr, Field(min_length=1, max_length=MAX_STRING_CHARS)]]
     seq: Annotated[StrictInt, Field(ge=0, lt=DT_SEQ_BASE)]
     event_type: TmEventType
     phase: Optional[Phase] = ""
@@ -380,6 +391,11 @@ class LearningEvent(BaseModel):
     @model_validator(mode="after")
     def _turn_focus_closed_sets(self) -> "LearningEvent":
         """Enforce the contract's relation/kp/navigation cross rules at runtime."""
+        if self.course_id is None and not (
+            self.event_type == "turn_focus" and self.kp_id is None
+            and self.payload is not None and not self.payload.points and self.payload.navigation == "none"
+        ):
+            raise ValueError("null course_id is only allowed on an empty off-syllabus turn_focus")
         if self.event_type != "turn_focus":
             return self
         payload = self.payload
@@ -428,5 +444,7 @@ class LearningEvent(BaseModel):
         wire = self.model_dump(by_alias=True, exclude_none=True)
         if self.event_type == "turn_focus":
             wire["kp_id"] = self.kp_id
+            if self.course_id is None:
+                wire["course_id"] = None
         return wire
 

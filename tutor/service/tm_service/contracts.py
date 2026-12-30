@@ -163,8 +163,8 @@ def _schema_document(
     # Annotations that schema keywords cannot express; status lives in CONTRACTS.md.
     comments = {
         "tm.turn_request.v9": "Saved learner information is not in this request: the tutor reads it through dt.about_me.v1. Uniqueness and order of attachments and earlier_turns, and what reply_index names, require producer/receiver validation.",
-        "tm.learning_event.v4": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
-        "tm.stream_event.v8": "Embeds tm.learning_event.v4 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
+        "tm.learning_event.v5": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. A null course_id is allowed only for an empty off-syllabus turn_focus. See CONTRACTS.md.",
+        "tm.stream_event.v9": "Embeds tm.learning_event.v5 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
     }
     if name in comments:
         document["$comment"] = comments[name]
@@ -180,14 +180,14 @@ def build_schema_documents() -> Dict[str, Dict[str, Any]]:
         "tm.blueprint.v2.json": _schema_document(
             "tm.blueprint.v2", "Single-turn planner blueprint", {"blueprint": _BLUEPRINT.Blueprint}
         ),
-        "tm.stream_event.v8.json": _schema_document(
-            "tm.stream_event.v8",
+        "tm.stream_event.v9.json": _schema_document(
+            "tm.stream_event.v9",
             "Stream event envelope",
             {"event": StreamEventEnvelope, "turn": TurnEvents},
             [StatusData, ContentData, ErrorData, DoneData, LearningEvent, SourcesEventData,
              TurnPointsData, HandoffData],
         ),
-        "tm.learning_event.v4.json": _schema_document(
+        "tm.learning_event.v5.json": _schema_document(
             LEARNING_EVENT_SCHEMA, "learning_event data", {"event": LearningEvent}
         ),
     }

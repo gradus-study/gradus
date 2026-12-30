@@ -18,7 +18,7 @@ INVALID_PIPE_EVENTS = (
 
 
 def _envelope(data: dict) -> dict:
-    return {"schema": "tm.learning_event.v4", "session_id": "s", "turn_id": "t", "course_id": "",
+    return {"schema": "tm.learning_event.v5", "session_id": "s", "turn_id": "t", "course_id": H.CID_LINEAR,
             "seq": 0, **data}
 
 
@@ -32,7 +32,8 @@ def test_invalid_pipe_events_are_dropped_and_the_turn_still_completes(make_rig, 
     script = [("event", data) for data in INVALID_PIPE_EVENTS] + [
         ("event", L.PIPE_MOVE_EVENT), ("text", "正文一段。")]
     L.install_scripted_pipe(monkeypatch, script)
-    events = L.run(make_rig(), content=H.UNBOUND_TEXT, tm_params=None, deeptutor=L.ingest_block(None))
+    events = L.run(make_rig(), content=H.UNBOUND_TEXT, tm_params=None,
+                   deeptutor=L.ingest_block(H.course_block("bound")))
 
     assert L.error_codes(events) == [], events
     assert H.content_text(events) == "正文一段。"
@@ -41,6 +42,7 @@ def test_invalid_pipe_events_are_dropped_and_the_turn_still_completes(make_rig, 
     assert len(moves) == 1, [e["data"] for e in moves]
     assert moves[0]["data"]["seq"] == 0
     assert moves[0]["data"]["move"] == "think_aloud_demo"
+    assert moves[0]["data"]["course_id"] == H.CID_LINEAR
 
 
 def test_at_most_sixty_four_events_per_turn_with_contiguous_sequence(make_rig, monkeypatch) -> None:
@@ -49,7 +51,8 @@ def test_at_most_sixty_four_events_per_turn_with_contiguous_sequence(make_rig, m
     script += [("event", copy.deepcopy(L.PIPE_MOVE_EVENT)) for _ in range(65)]
     script += [("text", "正文一段。")]
     L.install_scripted_pipe(monkeypatch, script)
-    events = L.run(make_rig(), content=H.UNBOUND_TEXT, tm_params=None, deeptutor=L.ingest_block(None))
+    events = L.run(make_rig(), content=H.UNBOUND_TEXT, tm_params=None,
+                   deeptutor=L.ingest_block(H.course_block("bound")))
 
     assert L.error_codes(events) == [], events
     assert events[-1]["type"] == "done"
@@ -57,4 +60,5 @@ def test_at_most_sixty_four_events_per_turn_with_contiguous_sequence(make_rig, m
     assert len(moves) == 64, len(moves)
     assert [m["data"]["seq"] for m in moves] == list(range(64))
     for event in moves:
+        assert event["data"]["course_id"] == H.CID_LINEAR
         assert L.schema_errors(L.LEARNING_SCHEMA, "event", event["data"]) == []

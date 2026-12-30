@@ -63,7 +63,7 @@ def _answer_shown(
 ) -> dict[str, Any]:
     """The envelope the tutor builds (``learning_moves.answer_shown_data``): no move, no knowledge point."""
     return {
-        "schema": "tm.learning_event.v4",
+        "schema": "tm.learning_event.v5",
         "session_id": "session-1",
         "turn_id": turn_id,
         "course_id": "",

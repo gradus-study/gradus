@@ -103,7 +103,7 @@ class Course:
                 "taught": "A fact was explained",
             }
             report = {
-                "schema": "tm.learning_event.v4",
+                "schema": "tm.learning_event.v5",
                 "session_id": session_id,
                 "turn_id": turn_id,
                 "course_id": self.id,
