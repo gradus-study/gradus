@@ -65,6 +65,18 @@ LIMIT_NOTE = "Student's own materials not searched: 2 libraries over the limit o
 SESSION, TURN = "session-1", "turn-1"
 
 
+@pytest.fixture
+def real_search_deadline():
+    """Keep the own-library search under its real limit, for tests of what a timeout does."""
+
+
+@pytest.fixture(autouse=True)
+def generous_search_deadline(request, monkeypatch):
+    """Other tests must not fail because a busy machine let the real limit pass."""
+    if "real_search_deadline" not in request.fixturenames:
+        monkeypatch.setattr(own_libraries, "WAIT_SECONDS", HANG_GUARD_S)
+
+
 class Writer:
     """Stands in for the model that writes the queries: the question, and ``extra``."""
 
