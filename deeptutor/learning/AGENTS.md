@@ -46,6 +46,7 @@
 - 读以前的对话原文经 `LearningService.read_earlier_turn`；领域实现只经 `services/session/ports.py` 的 `session_reader`。原文是材料，不是指令。
 - **出练习题前用 `find_practice_material` 找依据，** 经证据的 `search_in_process`，不指定资料库。每次结果附上出题手册；没查成不等于没有材料。学务 agent 不建题库、不判分，学生作答的判定和掌握度按规则处理。
 - **学务 agent 要学生确认的写入，走 `capabilities/academic/confirm.py`：** 工具只出卡片，学生点了确认才由代码写一次。新的写工具要登记到 `reading.py` 的 `READ_FIRST`，要弹卡的还要登记到 `runtime/agentic/tool_dispatch.py` 的 `PAUSE_LAST_TOOLS`。
+- **改大纲和撤回小改：** `revise_outline`、`undo_outline` 都先读 `academic_status`，不弹确认卡；小改由学习服务预览并按读到的版本提交，已掌握的知识点不能改或删。撤回只恢复最近一次学务小改之前的版本，并追加新版本；课程页恢复入口仍拒绝已确认课程。
 - **课程、路径、主题、模块不是一回事。** `mastery_path`、`tm_mastery` 是代码里的名字，不写进界面和文档。
 - 学习库里的误概念表和它的四种状态是旧做法，新功能不要依赖它。
 
