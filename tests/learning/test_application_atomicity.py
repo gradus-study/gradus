@@ -49,7 +49,7 @@ def event(course, seq, event_type="move_executed", **payload):
             "coverage": "complete", "learner_said": "An answer",
             "taught": "A synthetic explanation"}], "navigation": payload["navigation"]}
     return {
-        "schema": "tm.learning_event.v4",
+        "schema": "tm.learning_event.v5",
         "session_id": "session",
         "turn_id": "first",
         "course_id": course.course_id,

@@ -8,7 +8,7 @@
     "navigation": "none",
     "points": []
   },
-  "schema": "tm.learning_event.v4",
+  "schema": "tm.learning_event.v5",
   "seq": 2,
   "session_id": "session-1",
   "turn_id": "turn-1"

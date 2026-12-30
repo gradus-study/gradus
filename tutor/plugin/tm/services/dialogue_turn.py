@@ -211,7 +211,7 @@ class DialogueHandoff:
     request: str
 
 
-#: The longest ``request`` of ``tm.stream_event.v8``.
+#: The longest ``request`` of ``tm.stream_event.v9``.
 MAX_HANDOFF_REQUEST_CHARS = 800
 
 
@@ -709,7 +709,8 @@ class _Turn:
     def _focus(self) -> Optional[Dict[str, Any]]:
         """This turn's ``turn_focus`` event data, from what the planner declared with its plan."""
         if self.course is None:
-            return None
+            return {"event_type": "turn_focus", "kp_id": None,
+                    "payload": {"points": [], "navigation": "none"}}
         try:
             data = self.course.event(
                 self.declared_focus,

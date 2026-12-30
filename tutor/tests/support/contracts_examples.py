@@ -162,7 +162,7 @@ def build_examples() -> dict[str, Any]:
         out["tm.turn_request.v9/request.earlier_turns.json"] = _earlier_turns_request(minimal_request)
         relay = TurnPointsRelay()
         assert relay.add({"type": "turn_points", "data": TURN_POINTS})
-        out["tm.stream_event.v8/event.turn_points.json"] = relay.flush()[0].model_dump()
+        out["tm.stream_event.v9/event.turn_points.json"] = relay.flush()[0].model_dump()
         out["tm.turn_request.v9/request.style_card.json"] = {
             **request,
             "style_card": dict(FILLED_STYLE_CARD),
@@ -175,52 +175,64 @@ def build_examples() -> dict[str, Any]:
             stream = _lines(client.post("/v1/turns", json=request, headers=headers))
         for kind in ("status", "content", "done"):
             event = next(e for e in stream if e["type"] == kind)
-            out[f"tm.stream_event.v8/event.{kind}.json"] = event
+            out[f"tm.stream_event.v9/event.{kind}.json"] = event
         bad = harness._request()
         bad["metadata"]["tm_params"] = "not-a-mapping"
         with TestClient(create_app(harness._config(), retrieval=harness._retrieval())) as client:
             failed = _lines(client.post("/v1/turns", json=bad, headers=headers))
-        out["tm.stream_event.v8/event.error.json"] = next(e for e in failed if e["type"] == "error")
+        out["tm.stream_event.v9/event.error.json"] = next(e for e in failed if e["type"] == "error")
         declared = harness._bound_course_block()
-        declared["learning_ingest"] = {"schema": "tm.learning_event.v4"}
+        declared["learning_ingest"] = {"schema": "tm.learning_event.v5"}
         declared_request = harness._request(deeptutor=declared)
         lines = _move_examples(declared_request)
         for kind in ("validator_result", "move_executed"):
             wire = dict(next(d for d in lines if d["event_type"] == kind))
             wire["created_at"] = 1800000000.5  # the only non-deterministic field
-            out[f"tm.learning_event.v4/event.{kind}.json"] = wire
+            out[f"tm.learning_event.v5/event.{kind}.json"] = wire
             if kind == "move_executed":
-                out["tm.stream_event.v8/event.learning_event.json"] = {"type": "learning_event", "data": wire}
-        out["tm.learning_event.v4/event.hint_given_answer_shown.json"] = _exposure_example(
+                out["tm.stream_event.v9/event.learning_event.json"] = {"type": "learning_event", "data": wire}
+        out["tm.learning_event.v5/event.hint_given_answer_shown.json"] = _exposure_example(
             declared_request, kind="answer_shown",
             exercise_ids=["item-synthetic-39-1", "item-synthetic-39-4"])
-        out["tm.learning_event.v4/event.hint_given_chapter_answers_seen.json"] = _exposure_example(
+        out["tm.learning_event.v5/event.hint_given_chapter_answers_seen.json"] = _exposure_example(
             declared_request, kind="chapter_answers_seen",
             document_key="doc-synthetic-a", chapter_key="ch39")
-        out["tm.learning_event.v4/event.hint_given_d167.json"] = _d167_hint_example(declared_request)
+        out["tm.learning_event.v5/event.hint_given_d167.json"] = _d167_hint_example(declared_request)
         # The turn_focus facts of a delivered turn, built from accepted reports and buffered
         # by the real relay as the last event of the turn (synthetic candidates).
-        out["tm.learning_event.v4/event.turn_focus_teach_complete.json"] = _turn_focus_example(
+        out["tm.learning_event.v5/event.turn_focus_teach_complete.json"] = _turn_focus_example(
             declared_request, relation="teach", action="continue", current="kp-synthetic")
-        out["tm.learning_event.v4/event.turn_focus_teach_partial_qa.json"] = _turn_focus_example(
+        out["tm.learning_event.v5/event.turn_focus_teach_partial_qa.json"] = _turn_focus_example(
             declared_request, relation="teach", action="continue", current="kp-synthetic", mixed=True)
-        out["tm.learning_event.v4/event.turn_focus_qa.json"] = _turn_focus_example(
+        out["tm.learning_event.v5/event.turn_focus_qa.json"] = _turn_focus_example(
             declared_request, relation="qa", action="return", current="kp-synthetic-next")
-        out["tm.learning_event.v4/event.turn_focus_off_syllabus.json"] = _turn_focus_example(
+        out["tm.learning_event.v5/event.turn_focus_off_syllabus.json"] = _turn_focus_example(
             declared_request, relation="teach", action="off_syllabus", current="kp-synthetic")
+        no_course_request = {**minimal_request, "metadata": {"deeptutor": {
+            "learning_ingest": {"schema": "tm.learning_event.v5"}}}}
+        from service.tm_service.learning import LearningEventRelay
+        from service.tm_service.schemas import TurnRequest
+
+        no_course_relay = LearningEventRelay(TurnRequest.model_validate(no_course_request))
+        assert no_course_relay.add({"type": "learning_event", "data": {
+            "event_type": "turn_focus", "kp_id": None,
+            "payload": {"points": [], "navigation": "none"}}})
+        no_course_wire = dict(no_course_relay.flush()[0].data)
+        no_course_wire["created_at"] = 1800000000.5
+        out["tm.learning_event.v5/event.turn_focus_no_course.json"] = no_course_wire
         # The citation rows of an answer, built by the real row builder from a synthetic bundle.
         out["tm.turn_request.v9/request.citation_sources.json"] = {
             **request,
             "metadata": {**request["metadata"],
                          "deeptutor": {**request["metadata"]["deeptutor"], "citation_sources": True}},
         }
-        out["tm.stream_event.v8/event.sources.json"] = _sources_example()
+        out["tm.stream_event.v9/event.sources.json"] = _sources_example()
         # Written here; tests/integration/test_dialogue_turn.py checks the turns that are really sent.
         handoff = StreamEvent(type="handoff", data=HandoffData(request="把学过的信号与系统串起来，看看还缺什么").model_dump())
-        out["tm.stream_event.v8/event.handoff.json"] = handoff.model_dump()
-        out["tm.stream_event.v8/turn.handoff.json"] = [
-            out["tm.stream_event.v8/event.status.json"], handoff.model_dump(),
-            out["tm.stream_event.v8/event.done.json"]]
+        out["tm.stream_event.v9/event.handoff.json"] = handoff.model_dump()
+        out["tm.stream_event.v9/turn.handoff.json"] = [
+            out["tm.stream_event.v9/event.status.json"], handoff.model_dump(),
+            out["tm.stream_event.v9/event.done.json"]]
     finally:
         harness.tearDown()
         svc.TmServiceTests.tearDownClass()

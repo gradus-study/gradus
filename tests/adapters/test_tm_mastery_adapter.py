@@ -228,7 +228,7 @@ async def test_ok_turn_assembles_full_history_and_maps_events(monkeypatch, stub)
         "workspace_id": "",
         "superseded_turn_id": "",
         # The in-stream learning_event declaration.
-        "learning_ingest": {"schema": "tm.learning_event.v4"},
+        "learning_ingest": {"schema": "tm.learning_event.v5"},
         "citation_sources": True,
         # The path has no outline here, so the v3 unavailable envelope is sent, not omitted.
         "mastery_snapshot": {
