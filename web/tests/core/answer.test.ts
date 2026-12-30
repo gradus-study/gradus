@@ -56,7 +56,7 @@ test("a mark in the text names a page of a book, a file or a web address", () =>
     { ...book, n: 9, kb_name: "account:kb:" },
   ));
   assert.deepEqual(sources["1"],
-    { kind: "book", library: "Maths", document: "doc-limits", documentId: "doc-limits", page: 3, title: "Limits" });
+    { kind: "book", library: "Maths", document: "Limits", documentId: "doc-limits", page: 3, title: "Limits" });
   assert.deepEqual(sources["2"], { kind: "web", url: "https://example.org/limits" });
   assert.deepEqual(sources["4"], {
     kind: "file", page: 2, title: "notes.pdf",

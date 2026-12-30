@@ -1695,7 +1695,7 @@ def _figure(name: str, page: int, **row: Any) -> dict[str, Any]:
         "caption": f"图 2-5 SYNTH {name}",
         "page": page,
         "page_index": page - 1,
-        "source_document_key": DOC,
+        "source_document_id": DOC,
         "library_ref": "admin:kb:synth",
         "origin": "page_window",
         "for_chunk_ids": ["alg-2"],

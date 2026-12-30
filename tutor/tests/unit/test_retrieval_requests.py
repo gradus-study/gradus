@@ -14,7 +14,7 @@ from tm.services.turn_model import RequestCriteria, RetrievalRequest
 
 def _row(i):
     return {"chunk_id": f"c{i}", "text": f"T{i}", "title": "b", "page": i, "chunk_type": "定义",
-            "document_key": "b.pdf"}
+            "document_id": "b.pdf"}
 
 
 def _flow(rows_by_query, fail=()):
@@ -147,7 +147,7 @@ def test_pipe_zero_requests_skip_the_bridge_and_clear_the_failure_code():
 
 def test_figures_of_several_searches_are_merged_and_given_ones_left_out():
     def figure(name, **row):
-        return {"asset_id": name, "library_ref": "kb", "figure_label": "图 1", "source_document_key": "b.pdf", **row}
+        return {"asset_id": name, "library_ref": "kb", "figure_label": "图 1", "source_document_id": "b.pdf", **row}
 
     answers = {"A": [figure("x"), figure("y", library_ref="")], "B": [figure("x"), figure("z")]}
     calls = []
