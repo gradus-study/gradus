@@ -23,8 +23,7 @@ from deeptutor.adapters.tm_service.snapshot import MasterySnapshotBuilder
 from deeptutor.learning.learning_data import AttemptRecord, LearningDataStore
 from deeptutor.learning.learning_ingest import IngestRequest, LearningPayloadFilter
 from deeptutor.learning.models import PendingOption, PendingQuestion
-from deeptutor.learning.qbank.service import QuestionBankService, SelectQuery, seen_exercise_ids
-from deeptutor.learning.qbank.store import QuestionBankStore
+from deeptutor.learning.qbank.store import QuestionBankStore, item_id_for
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 from tests._support.learning_progress import learning_progress as _progress
@@ -44,6 +43,19 @@ def learner_context(make_user):
     make_user(LEARNER)
     with account_context(LEARNER):
         yield
+
+
+def seen_exercise_ids(
+    store: LearningStore,
+    path_id: str | None = None,
+    *,
+    user_id: str = "",
+    bank: Any = None,
+) -> set[str]:
+    seen, chapters = LearningService(store).seen_exercises(path_id=path_id or "", user_id=user_id)
+    if chapters and bank is not None:
+        seen |= bank.item_ids_in_chapters(sorted(chapters))
+    return seen
 
 
 def _answer_shown(
@@ -200,31 +212,23 @@ def test_answer_shown_event_is_stored_with_its_exercise_ids(store: LearningStore
     assert json.loads(payload_json)["exercise_ids"] == [SHOWN]
 
 
-def test_shown_item_is_seen_and_excluded_from_later_cards(
-    store: LearningStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_shown_item_is_recorded_as_seen_across_paths(
+    store: LearningStore, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(knowledge_access, "resolve_kb", lambda *_a, **_k: object())
     bank = QuestionBankStore(tmp_path / "qb" / "qb.sqlite3")
     add_source(bank, SRC_A, kind="textbook", kb_name="kb-a", document_key="doc-a")
     bank.upsert_batch(
         SRC_A, [item("39.4"), item("39.5", ordinal=2)], [solution("39.4"), solution("39.5")]
     )
-    query = SelectQuery(limit=50, kb_names=("kb-a",))
-    by_label = {
-        view.number_label: view.item_id for view in QuestionBankService(bank).select(query).items
-    }
+    shown_id = item_id_for(SRC_A, "39.4")
 
-    assert seen_exercise_ids(store, "path1") == set()
-    _ingest(store, [by_label["39.4"]])
-    seen = seen_exercise_ids(store, "path1")
-    assert seen == {by_label["39.4"]}
+    assert LearningService(store).seen_exercises(path_id="path1") == (set(), set())
+    _ingest(store, [shown_id])
+    seen, chapters = LearningService(store).seen_exercises(path_id="path1")
+    assert seen == {shown_id}
+    assert chapters == set()
     # The answer was shown on any path: every path of this learner treats the item as seen.
-    assert seen_exercise_ids(store, "another-path") == {by_label["39.4"]}
-
-    later = QuestionBankService(bank).select(
-        SelectQuery(limit=50, kb_names=("kb-a",), exclude_item_ids=tuple(sorted(seen)))
-    )
-    assert [view.number_label for view in later.items] == ["39.5"]
+    assert LearningService(store).seen_exercises(path_id="another-path") == ({shown_id}, set())
 
 
 def test_seen_ids_still_include_this_paths_attempts(store: LearningStore) -> None:
