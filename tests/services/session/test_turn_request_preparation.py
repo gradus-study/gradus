@@ -501,6 +501,15 @@ async def test_a_side_conversation_needs_a_parent_above_it(
     assert await runtime.preferences(sid) == preferences
 
 
+async def test_a_side_conversation_rejects_a_parent_in_a_retired_workspace(
+    runtime: RecordingRuntime,
+) -> None:
+    parent = (await runtime.send())["session_id"]
+    await runtime.store.update_session_preferences(parent, {"workspace_id": "retired"})
+    with pytest.raises(RuntimeError, match="explicit content workspaces are unsupported"):
+        await runtime.send(**about(parent))
+
+
 async def test_a_side_conversation_with_a_deleted_parent_shows_a_chinese_message(
     runtime: RecordingRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:

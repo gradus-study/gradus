@@ -5,6 +5,8 @@ import json
 import sqlite3
 from unittest.mock import Mock
 
+import pytest
+
 from deeptutor.services.ocr_incremental import service as ocr_service
 from deeptutor.services.ocr_incremental.deleted_materials import DeletedMaterialCleanup
 from deeptutor.services.path_service import PathService
@@ -95,3 +97,18 @@ def test_ocr_cleanup_entrypoint_keeps_result_referenced_only_by_legacy_workspace
     found = cleanup.find()
     assert found.unreadable is None
     assert found.results == [other_book]
+
+
+def test_cleanup_workspace_storages_rejects_invalid_registered_rows(tmp_path) -> None:
+    account = student_storage.AccountStorage("student", PathService(tmp_path / "account"))
+    catalog = account.paths.get_runtime_state_dir() / "workspaces.sqlite3"
+    catalog.parent.mkdir(parents=True)
+    with sqlite3.connect(catalog) as database:
+        database.execute("CREATE TABLE workspaces (payload TEXT NOT NULL)")
+        database.execute(
+            "INSERT INTO workspaces VALUES (?)",
+            (json.dumps({"owner_id": "student", "kind": "workspace"}),),
+        )
+
+    with pytest.raises(student_storage.StorageUnreadable, match="is invalid"):
+        list(student_storage.cleanup_workspace_storages(account))

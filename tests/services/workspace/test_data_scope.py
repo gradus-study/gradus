@@ -60,6 +60,19 @@ def test_default_scope_is_the_only_resolvable_scope(account):
         resolve_workspace_scope("ws_missing")
 
 
+def test_scoped_path_service_rejects_an_explicit_scope_after_account_validation(account):
+    from deeptutor.services.path_service import PathService
+    from deeptutor.services.workspace import context
+
+    scope = context.WorkspaceScope("retired", account.workspace_root, account.get_workspace_dir())
+    token = context._scope.set(scope)
+    try:
+        with pytest.raises(WorkspaceError, match="no longer supported"):
+            context.scoped_path_service(PathService(workspace_root=account.workspace_root))
+    finally:
+        context._scope.reset(token)
+
+
 def test_default_scope_does_not_consult_registration(account, monkeypatch):
     from deeptutor.services.workspace import ContentWorkspaceService
     from deeptutor.services.workspace.resources import current_resources, turn_resource_selection
