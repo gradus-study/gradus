@@ -393,6 +393,18 @@ class LearningDatabase:
                 next_check TEXT NOT NULL,
                 misconception TEXT
             );
+            CREATE TABLE IF NOT EXISTS learning_trait_pending_turns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                turn_at REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','done')),
+                failures INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(user_id,session_id,turn_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_learning_trait_pending_turns_scope
+                ON learning_trait_pending_turns(user_id,status,turn_at);
             CREATE TABLE IF NOT EXISTS learning_traits (
                 id TEXT PRIMARY KEY NOT NULL,
                 user_id TEXT NOT NULL,

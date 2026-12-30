@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 import json
 import sqlite3
 from typing import Annotated, Any, Literal, Self
@@ -24,6 +25,78 @@ TraitKind = Literal[
     "justification",
 ]
 NonemptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+@dataclass(frozen=True)
+class TraitSummaryBatch:
+    """One conversation's pending source turns, in chronological order."""
+
+    session_id: str
+    turns: tuple[dict[str, Any], ...]
+
+
+class TraitPendingTurns:
+    """Persist summary work for one student, regardless of workspace."""
+
+    def __init__(self, database: LearningDatabase, *, user_id: str) -> None:
+        self._database = database
+        self._user_id = user_id
+
+    def enqueue_in(
+        self, conn: sqlite3.Connection, *, session_id: str, turn_id: str, turn_at: float
+    ) -> bool:
+        """Record a teaching turn in its caller's transaction; replays return false."""
+        return bool(
+            conn.execute(
+                """INSERT OR IGNORE INTO learning_trait_pending_turns
+               (user_id,session_id,turn_id,turn_at) VALUES (?,?,?,?)""",
+                (self._user_id, session_id, turn_id, turn_at),
+            ).rowcount
+        )
+
+    def batches(self, session_id: str, *, threshold: int) -> list[TraitSummaryBatch]:
+        """Flush other conversations first, otherwise return a full current batch."""
+        if threshold < 1:
+            raise ValueError("Summary threshold must be positive")
+        with self._database.connect() as conn:
+            rows = conn.execute(
+                """SELECT * FROM learning_trait_pending_turns
+                   WHERE user_id=? AND status='pending' ORDER BY turn_at,id""",
+                (self._user_id,),
+            ).fetchall()
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            grouped.setdefault(row["session_id"], []).append(dict(row))
+        others = [
+            TraitSummaryBatch(key, tuple(turns))
+            for key, turns in grouped.items()
+            if key != session_id
+        ]
+        if others:
+            return others
+        turns = grouped.get(session_id, [])
+        if len(turns) >= threshold:
+            return [TraitSummaryBatch(session_id, tuple(turns))]
+        return []
+
+    def finish(self, batch: TraitSummaryBatch, *, success: bool) -> None:
+        """Complete only the selected rows, or keep them pending and count a failure."""
+        with self._database.transaction() as conn:
+            conn.executemany(
+                """UPDATE learning_trait_pending_turns
+                   SET status=?,failures=failures+?
+                   WHERE id=? AND user_id=? AND session_id=? AND status='pending'""",
+                [
+                    (
+                        "done" if success else "pending",
+                        int(not success),
+                        turn["id"],
+                        self._user_id,
+                        batch.session_id,
+                    )
+                    for turn in batch.turns
+                ],
+            )
 
 
 class TraitEvidenceInput(BaseModel):
@@ -192,12 +265,8 @@ class TraitStore:
                WHERE trait_id=? AND user_id=? AND excluded=0""",
             (trait_id, user_id),
         ).fetchall()
-        stuck_sessions = {
-            row["session_id"] for row in evidence if row["role"] == "support_stuck"
-        }
-        worked_sessions = {
-            row["session_id"] for row in evidence if row["role"] == "support_worked"
-        }
+        stuck_sessions = {row["session_id"] for row in evidence if row["role"] == "support_stuck"}
+        worked_sessions = {row["session_id"] for row in evidence if row["role"] == "support_worked"}
         return (
             "confirmed"
             if trait is not None
@@ -222,6 +291,11 @@ class TraitStore:
             return
         marks = ",".join("?" for _ in ids)
         params = (user_id, session_id, *ids)
+        conn.execute(
+            f"""DELETE FROM learning_trait_pending_turns
+                WHERE user_id=? AND session_id=? AND turn_id IN ({marks})""",
+            params,
+        )
         affected = conn.execute(
             f"""SELECT DISTINCT e.trait_id FROM learning_trait_evidence e
                 JOIN learning_trait_evidence_turns t ON t.evidence_id=e.id
@@ -251,10 +325,12 @@ class TraitStore:
         cls._refresh_after_deletion_in(conn, affected, user_id=user_id)
 
     @classmethod
-    def delete_session_in(
-        cls, conn: sqlite3.Connection, *, user_id: str, session_id: str
-    ) -> None:
+    def delete_session_in(cls, conn: sqlite3.Connection, *, user_id: str, session_id: str) -> None:
         """Forget session evidence and blacklist references in the caller's transaction."""
+        conn.execute(
+            "DELETE FROM learning_trait_pending_turns WHERE user_id=? AND session_id=?",
+            (user_id, session_id),
+        )
         affected = conn.execute(
             """SELECT DISTINCT trait_id FROM learning_trait_evidence
                WHERE user_id=? AND session_id=?""",
@@ -311,21 +387,11 @@ class TraitStore:
                     (confidence, trait_id, user_id),
                 )
 
-    def list_traits(self) -> list[dict[str, Any]]:
-        """Read all own traits with evidence, turn IDs and latest support timestamp."""
-        with self._database.connect() as conn:
-            return self._traits_in(conn)
-
     def read(self, trait_id: str) -> dict[str, Any] | None:
         """Return one own trait, or None for missing and foreign IDs alike."""
         with self._database.connect() as conn:
             rows = self._traits_in(conn, trait_id=trait_id)
             return rows[0] if rows else None
-
-    def list_removals(self) -> list[dict[str, Any]]:
-        """Read own removal snapshots, reasons and support/counterexample sessions."""
-        with self._database.connect() as conn:
-            return self._removals_in(conn)
 
     def submit_counterexample(
         self,
@@ -341,8 +407,10 @@ class TraitStore:
             raise ValueError("At least one counterexample is required")
         if (clue is None) != (narrowed_situation is None):
             raise ValueError("clue and narrowed_situation must be provided together")
-        if clue is not None and narrowed_situation is not None and (
-            not clue.strip() or not narrowed_situation.strip()
+        if (
+            clue is not None
+            and narrowed_situation is not None
+            and (not clue.strip() or not narrowed_situation.strip())
         ):
             raise ValueError("clue and narrowed_situation must be nonempty")
         with self._database.transaction() as conn:
@@ -387,14 +455,6 @@ class TraitStore:
                 raise ValueError("Alternative index out of range")
             self._write_removal_in(conn, trait, "alternative_confirmed", now)
 
-    def delete_by_student(self, trait_id: str, *, now: float) -> None:
-        """Remove a student-deleted trait and blacklist its existing support sessions."""
-        with self._database.transaction() as conn:
-            trait = self._owned_trait_in(conn, trait_id)
-            if trait is None:
-                raise ValueError("Trait not found")
-            self._write_removal_in(conn, trait, "student_deleted", now)
-
     def _owned_trait_in(self, conn: sqlite3.Connection, trait_id: str) -> sqlite3.Row | None:
         return conn.execute(
             "SELECT * FROM learning_traits WHERE id=? AND user_id=?",
@@ -410,9 +470,19 @@ class TraitStore:
                 occurred_at,learner_quote,quote_turn_id,note,excluded)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
-                trait_id, self._user_id, item.role, item.source, item.session_id,
-                item.hint_level, item.paths_offered, item.same_problem, item.occurred_at,
-                item.learner_quote, item.quote_turn_id, item.note, excluded,
+                trait_id,
+                self._user_id,
+                item.role,
+                item.source,
+                item.session_id,
+                item.hint_level,
+                item.paths_offered,
+                item.same_problem,
+                item.occurred_at,
+                item.learner_quote,
+                item.quote_turn_id,
+                item.note,
+                excluded,
             ),
         )
         conn.executemany(
@@ -447,8 +517,13 @@ class TraitStore:
                (user_id,trait_id,kind,statement,situation,reason,removed_at)
                VALUES (?,?,?,?,?,?,?)""",
             (
-                self._user_id, trait["id"], trait["kind"], trait["statement"],
-                trait["situation"], reason, now,
+                self._user_id,
+                trait["id"],
+                trait["kind"],
+                trait["statement"],
+                trait["situation"],
+                reason,
+                now,
             ),
         ).lastrowid
         conn.executemany(
@@ -465,7 +540,9 @@ class TraitStore:
                 }
             ),
         )
-        conn.execute("DELETE FROM learning_traits WHERE id=? AND user_id=?", (trait["id"], self._user_id))
+        conn.execute(
+            "DELETE FROM learning_traits WHERE id=? AND user_id=?", (trait["id"], self._user_id)
+        )
 
     def _traits_in(
         self, conn: sqlite3.Connection, *, trait_id: str | None = None
@@ -508,14 +585,11 @@ class TraitStore:
             result.append(trait)
         return result
 
-    def _removals_in(
-        self, conn: sqlite3.Connection, *, kind: str | None = None
-    ) -> list[dict[str, Any]]:
+    def _removals_in(self, conn: sqlite3.Connection, *, kind: str) -> list[dict[str, Any]]:
         rows = conn.execute(
-            """SELECT * FROM learning_trait_removals WHERE user_id=?"""
-            + (" AND kind=?" if kind is not None else "")
-            + " ORDER BY removed_at,id",
-            (self._user_id, *((kind,) if kind is not None else ())),
+            """SELECT * FROM learning_trait_removals WHERE user_id=? AND kind=?
+               ORDER BY removed_at,id""",
+            (self._user_id, kind),
         ).fetchall()
         result = []
         for row in rows:

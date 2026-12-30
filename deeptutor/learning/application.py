@@ -1305,9 +1305,11 @@ class _TeachingOperations:
         from deeptutor.learning.condition_store import ConditionRecordStore
         from deeptutor.learning.learning_data import apply_turn_focus
         from deeptutor.learning.objective_conditions import ObjectiveConditions
+        from deeptutor.learning.trait_store import TraitPendingTurns
 
         taught_points: dict[str, str | None] = {}
         off_course_path = ""
+        trait_pending = False
         with self._write() as conn:
             if (request.user_id, request.workspace_id) != (
                 self.scope.user_id,
@@ -1495,6 +1497,16 @@ class _TeachingOperations:
                             path_id=hidden_path,
                             now=now,
                         )
+                        trait_pending |= TraitPendingTurns(
+                            self._database, user_id=request.user_id
+                        ).enqueue_in(
+                            conn,
+                            session_id=keys.session_id,
+                            turn_id=request.turn_id,
+                            turn_at=request.occurred_at
+                            if request.occurred_at is not None
+                            else float(message_row["created_at"]),
+                        )
                     outline = self.outline_kp_ids(conn, keys.path_id) or frozenset()
                     changed = False
                     occurred = (
@@ -1574,6 +1586,14 @@ class _TeachingOperations:
                     turn_at=occurred,
                     points=taught_points,
                 )
+                trait_pending |= TraitPendingTurns(
+                    self._database, user_id=request.user_id
+                ).enqueue_in(
+                    conn,
+                    session_id=keys.session_id,
+                    turn_id=request.turn_id,
+                    turn_at=occurred,
+                )
             result = IngestResult(
                 status=status, events_count=written, rejected_count=rejected, error=error
             )
@@ -1590,6 +1610,19 @@ class _TeachingOperations:
                 )
         except Exception:
             logger.warning("Could not schedule learning objective conditions", exc_info=True)
+        try:
+            from deeptutor.learning.trait_summary_jobs import TraitSummaryJobs
+
+            if trait_pending and ObjectiveConditions.enabled():
+                ConditionJobs.shared().submit(
+                    self._root,
+                    f"trait:{request.user_id}",
+                    lambda: TraitSummaryJobs(self._database).drain(
+                        request.user_id, keys.session_id
+                    ),
+                )
+        except Exception:
+            logger.warning("Could not schedule learning trait summary", exc_info=True)
         return result
 
     async def _drain_learning_jobs(self, path_id: str, off_course_path: str) -> None:
