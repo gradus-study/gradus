@@ -39,10 +39,16 @@ The default preview opens learning databases read-only. Discovery uses existing
 account directories and workspace catalogs, including archived workspaces;
 it does not scan the data tree recursively or initialize missing stores.
 Each physical database is processed once. Output contains only anonymous
-database numbers and counts. `--apply` removes only the four obsolete keys
-from `mastery_paths.state_json` at their corresponding model levels, in one
-transaction per database; other JSON keys, columns and rows are left untouched.
-Rows with invalid JSON are skipped and counted. Repeating the cleanup is safe.
+database numbers, changed-path counts, and counts by removed key name; it never
+prints values, path ids or users. The script removes every key not recognized
+by the current model at a model level, not only the four previously known
+legacy keys. A path is rewritten only when it contains such a key. Rewriting
+uses `PathRepository`, increments that path's revision by one and sets
+`updated_at` to the migration time. Invalid JSON rows are skipped and counted.
+
+Before running in production, run the preview and report the per-database
+statistics to the Lead. `--apply` prints the same statistics and runs one
+transaction per database. A second `--apply` reports zero changed paths.
 Restore the backup if rollback is needed.
 
 ## Import library vectors
