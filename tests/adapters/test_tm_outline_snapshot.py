@@ -1,4 +1,4 @@
-"""Mastery snapshot v3 producer: outline graph check, replan_required, the slim view and the turn notice.
+"""Mastery snapshot v4 producer: outline graph check, replan_required, the slim view and the turn notice.
 
 Synthetic data only. No network, no model.
 """
@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from deeptutor.adapters.tm_service.capability import TmMasteryCapability
-from deeptutor.adapters.tm_service.learning_draft_contract import MasterySnapshotV3
+from deeptutor.adapters.tm_service.learning_draft_contract import MasterySnapshotV4
 from deeptutor.adapters.tm_service.snapshot import MasterySnapshotBuilder
 from deeptutor.learning.models import (
     KnowledgeKind,
@@ -154,26 +154,27 @@ def _attempt(kp_id: str, *, voided: bool = False) -> QuizAttempt:
 
 
 def _conforms(snapshot: dict[str, Any]) -> None:
-    """The produced view passes both the published v3 schema and its pydantic model."""
-    assert errors(CONTRACTS / "deeptutor.mastery_snapshot.v3.json", "snapshot", snapshot) == []
-    MasterySnapshotV3.model_validate(snapshot)
+    """The produced view passes both the published v4 schema and its pydantic model."""
+    assert errors(CONTRACTS / "deeptutor.mastery_snapshot.v4.json", "snapshot", snapshot) == []
+    MasterySnapshotV4.model_validate(snapshot)
 
 
-class TestSnapshotV3:
+class TestSnapshotV4:
     def test_an_old_outline_without_objectives_gives_a_valid_view(self, tmp_path) -> None:
         """Outlines are not regenerated: no objective means null, no record means not_started."""
         store = LearningStore(root=tmp_path)
         store.save(_progress(_kp("a"), _kp("b", "a")))
         snapshot = MasterySnapshotBuilder(store).build("p1")
         _conforms(snapshot)
-        assert snapshot["schema"] == "deeptutor.mastery_snapshot.v3"
+        assert snapshot["schema"] == "deeptutor.mastery_snapshot.v4"
         assert snapshot["status"] == "ready"
         assert snapshot["current"] == {
             "kp_id": "a",
             "name": "Point a",
             "learning_objective": None,
             "explanation_state": "not_started",
-            "mastery": {"level": None, "status": "untested"},
+            "mastery": {"status": "unassessed"},
+            "conditions": [],
             "recent_turns": [],
         }
         assert snapshot["prerequisites"] == [] and snapshot["previous"] is None
@@ -233,8 +234,8 @@ class TestSnapshotV3:
             "a": "explained",
             "b": "explained_qa_only",
         }
-        assert snapshot["prerequisites"][0]["mastery"]["status"] == "mastered"
-        assert snapshot["prerequisites"][1]["mastery"] == {"level": None, "status": "untested"}
+        assert snapshot["prerequisites"][0]["mastery"] == {"status": "unassessed"}
+        assert snapshot["prerequisites"][1]["mastery"] == {"status": "unassessed"}
         assert snapshot["previous"]["kp_id"] == "b"
         assert snapshot["previous"]["last_turn"]["turn_id"] == "t2"
 
@@ -266,36 +267,33 @@ class TestSnapshotV3:
         _conforms(snapshot)
         assert [p["kp_id"] for p in snapshot["prerequisites"]] == [f"p{i}" for i in range(8)]
 
-    def test_scored_mastery_below_the_bar_is_learning(self) -> None:
+    def test_existing_score_does_not_leak_into_the_v4_snapshot(self) -> None:
         progress = _progress(_kp("a"))
         progress.mastery_theta["a"] = 1100.0
         progress.quiz_attempts.append(_attempt("a"))
         fact = MasterySnapshotBuilder.mastery_fact(
             progress, progress.modules[0].knowledge_points[0]
         )
-        assert fact["status"] == "learning" and 0 <= fact["level"] <= 1
+        assert fact == {"status": "unassessed"}
 
-    def test_a_voided_only_attempt_leaves_the_point_untested(self) -> None:
+    def test_a_voided_only_attempt_does_not_change_the_unassessed_stub(self) -> None:
         progress = _progress(_kp("a"))
         progress.mastery_theta["a"] = 1000.0
         progress.quiz_attempts.append(_attempt("a", voided=True))
         fact = MasterySnapshotBuilder.mastery_fact(
             progress, progress.modules[0].knowledge_points[0]
         )
-        assert fact == {"level": None, "status": "untested"}
+        assert fact == {"status": "unassessed"}
 
-    def test_an_uncounted_retry_of_a_voided_question_is_untested(self) -> None:
-        """The first attempt claims the question even when voided; a retry of it
-        is not counted for θ, so it is not a measurement here either."""
+    def test_old_retry_data_does_not_change_the_unassessed_stub(self) -> None:
         progress = _progress(_kp("a"))
         progress.quiz_attempts.extend([_attempt("a", voided=True), _attempt("a")])
         fact = MasterySnapshotBuilder.mastery_fact(
             progress, progress.modules[0].knowledge_points[0]
         )
-        assert fact == {"level": None, "status": "untested"}
+        assert fact == {"status": "unassessed"}
 
-
-    def test_a_learner_claim_is_not_measured_mastery(self) -> None:
+    def test_a_learner_claim_does_not_change_the_unassessed_stub(self) -> None:
         from deeptutor.learning.models import LearnerMasteryOverride
 
         progress = _progress(_kp("a"))
@@ -305,7 +303,7 @@ class TestSnapshotV3:
         fact = MasterySnapshotBuilder.mastery_fact(
             progress, progress.modules[0].knowledge_points[0]
         )
-        assert fact == {"level": None, "status": "untested"}
+        assert fact == {"status": "unassessed"}
 
     @pytest.mark.parametrize(
         "points",
@@ -455,7 +453,7 @@ class TestSnapshotGate:
         assert handled is True and stream.events
 
     def test_a_path_without_nodes_is_not_intercepted(self, monkeypatch, tmp_path) -> None:
-        """Not intercepted, and the tutor is told plainly that there are no facts (v3 envelope)."""
+        """Not intercepted, and the tutor is told plainly that there are no facts (v4 envelope)."""
         store = LearningStore(root=tmp_path)
         store.save(LearningProgress(book_id="p1"))
         monkeypatch.setattr(MasterySnapshotBuilder, "_learning_store", lambda self: store)
@@ -464,7 +462,6 @@ class TestSnapshotGate:
         snapshot = payload["metadata"]["deeptutor"]["mastery_snapshot"]
         assert snapshot == MasterySnapshotBuilder().unavailable("p1")
         _conforms(snapshot)
-
 
     def test_a_failing_notation_query_does_not_intercept_the_answer(
         self, monkeypatch, tmp_path

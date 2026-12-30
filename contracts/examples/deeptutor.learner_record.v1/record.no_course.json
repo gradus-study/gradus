@@ -1,0 +1,23 @@
+{
+  "conversations": [
+    {
+      "course_name": null,
+      "date": "2026-12-10",
+      "ref": "c1",
+      "title": "变量替换",
+      "turn_count": 2
+    }
+  ],
+  "mastery": [],
+  "schema": "deeptutor.learner_record.v1",
+  "self_reports": [],
+  "traits": [
+    {
+      "confidence": "weak",
+      "how_to_use": "先说明符号对应的对象。",
+      "ref": "t1",
+      "situation": "面对新符号时。"
+    }
+  ],
+  "truncated": false
+}

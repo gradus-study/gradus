@@ -426,7 +426,7 @@ def test_snapshot_exposes_taught_but_not_the_mode(world: dict[str, Any]) -> None
     assert state.get("kp-b", "not_started") == "not_started"
     contract = json.loads(
         (
-            Path(__file__).resolve().parents[3] / "contracts/deeptutor.mastery_snapshot.v3.json"
+            Path(__file__).resolve().parents[3] / "contracts/deeptutor.mastery_snapshot.v4.json"
         ).read_text(encoding="utf-8")
     )
     allowed = set(contract["$defs"]["SnapshotCurrent"]["properties"])

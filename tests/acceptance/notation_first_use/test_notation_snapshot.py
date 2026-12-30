@@ -1,4 +1,4 @@
-"""Section 3: the ``notation`` field of the ``deeptutor.mastery_snapshot.v3`` snapshot.
+"""Section 3: the ``notation`` field of the ``deeptutor.mastery_snapshot.v4`` snapshot.
 
 Interfaces G8-G10. Rows are fixture state of ``tm_notation`` (the section 3 *input*); the snapshot is
 produced by the real builder, and the field is validated by the real wire contract.
@@ -87,13 +87,18 @@ def test_the_field_carries_eight_fields_and_the_session_flag(notation_env: Notat
     )
 
     snapshot = build_snapshot(
-        env, conversation.path_id, course_id=conversation.course_id, session_id=conversation.session_id
+        env,
+        conversation.path_id,
+        course_id=conversation.course_id,
+        session_id=conversation.session_id,
     )
     assert snapshot["status"] == "ready", f"the seeded path must snapshot as ready: {snapshot}"
     items = snapshot_notation(snapshot)
     assert len(items) == 2, f"two live rows of this course expected: {items}"
     for item in items:
-        assert set(item) == set(NOTATION_ITEM_FIELDS), f"item fields must be exactly section 3's: {item}"
+        assert set(item) == set(NOTATION_ITEM_FIELDS), (
+            f"item fields must be exactly section 3's: {item}"
+        )
         assert isinstance(item["introduced_in_session"], bool)
         assert isinstance(item["norm_key"], str)
         for key in ("symbol", "meaning", "term_zh", "term_en"):
@@ -171,7 +176,10 @@ def test_rows_sort_by_last_used_then_by_first_introduction(notation_env: Notatio
     )
 
     snapshot = build_snapshot(
-        env, conversation.path_id, course_id=conversation.course_id, session_id=conversation.session_id
+        env,
+        conversation.path_id,
+        course_id=conversation.course_id,
+        session_id=conversation.session_id,
     )
     assert [item["norm_key"] for item in snapshot_notation(snapshot)] == [
         "term:new",
@@ -220,7 +228,10 @@ def test_null_last_used_at_sorts_last(notation_env: NotationEnv) -> None:
     )
 
     snapshot = build_snapshot(
-        env, conversation.path_id, course_id=conversation.course_id, session_id=conversation.session_id
+        env,
+        conversation.path_id,
+        course_id=conversation.course_id,
+        session_id=conversation.session_id,
     )
     keys = [item["norm_key"] for item in snapshot_notation(snapshot)]
     assert len(keys) == 4, f"all four live rows must be sent: {keys}"
@@ -247,7 +258,10 @@ def test_the_field_is_capped_at_sixty_items(notation_env: NotationEnv) -> None:
         )
 
     snapshot = build_snapshot(
-        env, conversation.path_id, course_id=conversation.course_id, session_id=conversation.session_id
+        env,
+        conversation.path_id,
+        course_id=conversation.course_id,
+        session_id=conversation.session_id,
     )
     items = snapshot_notation(snapshot)
     assert len(items) == MAX_SNAPSHOT_ITEMS, f"at most 60 items, got {len(items)}"
@@ -309,7 +323,10 @@ def test_voided_rows_are_not_sent(notation_env: NotationEnv) -> None:
     )
 
     snapshot = build_snapshot(
-        env, conversation.path_id, course_id=conversation.course_id, session_id=conversation.session_id
+        env,
+        conversation.path_id,
+        course_id=conversation.course_id,
+        session_id=conversation.session_id,
     )
     assert [item["norm_key"] for item in snapshot_notation(snapshot)] == ["term:live"]
 
@@ -341,7 +358,10 @@ def test_a_course_without_notation_sends_an_empty_field(notation_env: NotationEn
     conversation = _course(env)
     commit_turn(env, conversation, "t-1")
     snapshot = build_snapshot(
-        env, conversation.path_id, course_id=conversation.course_id, session_id=conversation.session_id
+        env,
+        conversation.path_id,
+        course_id=conversation.course_id,
+        session_id=conversation.session_id,
     )
     assert snapshot["status"] == "ready"
     assert snapshot.get("notation") in (None, []), (
@@ -355,12 +375,14 @@ def test_the_wire_contract_accepts_the_field_and_bounds_it(notation_env: Notatio
     conversation = _course(env)
     snapshot = ready_snapshot_from_progress(env, conversation.path_id)
     assert snapshot["status"] == "ready"
-    contract = require("deeptutor.adapters.tm_service.learning_draft_contract", "MasterySnapshotV3")
+    contract = require("deeptutor.adapters.tm_service.learning_draft_contract", "MasterySnapshotV4")
     assert "notation" in contract.model_fields, (
-        "not implemented yet: MasterySnapshotV3 must declare the optional ``notation`` field (section 3)"
+        "not implemented yet: MasterySnapshotV4 must declare the optional ``notation`` field (section 3)"
     )
 
-    snapshot["notation"] = [_item(norm_key=f"term:item-{index:02d}") for index in range(MAX_SNAPSHOT_ITEMS)]
+    snapshot["notation"] = [
+        _item(norm_key=f"term:item-{index:02d}") for index in range(MAX_SNAPSHOT_ITEMS)
+    ]
     contract.model_validate(snapshot)  # 60 items validate
 
     snapshot["notation"] = [

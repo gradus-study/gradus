@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from deeptutor.adapters.tm_service.learning_draft_contract import MasterySnapshotV3
+from deeptutor.adapters.tm_service.learning_draft_contract import MasterySnapshotV4
 from deeptutor.adapters.tm_service.snapshot import MasterySnapshotBuilder
 from deeptutor.learning.models import KnowledgePoint, LearningModule, LearningProgress
 from deeptutor.learning.turn_focus import TurnFocusProjection
@@ -135,7 +135,7 @@ def test_delivery_order_backward_jump_and_void(world):
     snapshot = MasterySnapshotBuilder().from_progress(progress)
     assert (snapshot["module_id"], snapshot["module_title"]) == ("m", "Module")
     assert (snapshot["current"]["kp_id"], snapshot["current"]["name"]) == ("kp-3", "Point 3")
-    MasterySnapshotV3.model_validate(snapshot)
+    MasterySnapshotV4.model_validate(snapshot)
 
 
 def test_next_fact_is_idempotent_and_void_removes_deferral(world):

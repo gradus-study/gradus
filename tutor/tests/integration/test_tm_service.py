@@ -182,7 +182,7 @@ class TmServiceTests(unittest.TestCase):
         if deeptutor is not None:
             metadata["deeptutor"] = deeptutor
         return {
-            "schema_version": "tm.turn_request.v9",
+            "schema_version": "tm.turn_request.v10",
             "handoff_allowed": False,
             "attachments": [],
             "earlier_turns": [],
@@ -530,9 +530,15 @@ class TmServiceTests(unittest.TestCase):
     def test_unknown_request_keys_and_previous_version_are_rejected(self) -> None:
         app = create_app(self._config(), retrieval=self._retrieval())
         with TestClient(app) as client:
-            for location in (("unknown_root",), ("metadata", "unknown_metadata"),
-                             ("metadata", "mastery_tier"), ("metadata", "explanation_prefs"),
-                             ("metadata", "about_me"), ("user", "email"), ("schema_version",)):
+            for location in (
+                ("unknown_root",),
+                ("metadata", "unknown_metadata"),
+                ("metadata", "mastery_tier"),
+                ("metadata", "explanation_prefs"),
+                ("metadata", "about_me"),
+                ("user", "email"),
+                ("schema_version",),
+            ):
                 body = self._request()
                 target = body[location[0]] if len(location) == 2 else body
                 target[location[-1]] = (
@@ -544,8 +550,10 @@ class TmServiceTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
                 detail = response.json()["detail"]
                 self.assertEqual(detail[0]["loc"], ["body", *location])
-                self.assertEqual(detail[0]["type"],
-                                 "literal_error" if location == ("schema_version",) else "extra_forbidden")
+                self.assertEqual(
+                    detail[0]["type"],
+                    "literal_error" if location == ("schema_version",) else "extra_forbidden",
+                )
                 self.assertNotIn("private-value", response.text)
 
     def test_null_tm_params_is_treated_as_empty(self) -> None:
@@ -662,7 +670,7 @@ class TmServiceDisconnectTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _request(*, session_id: str = "session-1", turn_id: str = "turn-1") -> dict[str, Any]:
         return {
-            "schema_version": "tm.turn_request.v9",
+            "schema_version": "tm.turn_request.v10",
             "handoff_allowed": False,
             "attachments": [],
             "earlier_turns": [],

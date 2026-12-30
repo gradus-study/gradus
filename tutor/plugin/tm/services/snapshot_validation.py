@@ -1,4 +1,4 @@
-"""Plugin-owned reading of ``deeptutor.mastery_snapshot.v3`` (the slim academic view).
+"""Plugin-owned reading of ``deeptutor.mastery_snapshot.v4`` (the slim academic view).
 
 The schema file under ``contracts/`` is the producer's contract; this module is the tm side's
 single reading of it. A snapshot that fails is a failed turn (the existing error path); the turn never continues
@@ -18,19 +18,28 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic_core import PydanticCustomError
 
-SNAPSHOT_SCHEMA = "deeptutor.mastery_snapshot.v3"
+SNAPSHOT_SCHEMA = "deeptutor.mastery_snapshot.v4"
 
 ExplanationState = Literal["not_started", "in_progress", "explained", "explained_qa_only"]
 MasteryStatus = Literal["untested", "learning", "mastered"]
 
 
 class MasteryFact(BaseModel):
-    """Measured mastery; ``untested`` means no scored attempt, not failure."""
+    """One of the four contract states, with no continuous score."""
 
     model_config = ConfigDict(extra="forbid")
 
-    level: float | None = Field(ge=0, le=1)
-    status: MasteryStatus
+    status: Literal["unassessed", "not_mastered", "partial", "mastered"]
+
+
+class ObjectiveCondition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    condition_id: str = Field(min_length=1, max_length=80)
+    text: str = Field(min_length=1, max_length=1000)
+    attainment: Literal["met_independently", "met_with_help", "not_met", "no_evidence"]
+    evidence_count: int = Field(ge=0, le=10000)
+    last_date: str | None = Field(max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class LearningRecordTurn(BaseModel):
@@ -55,6 +64,7 @@ class SnapshotCurrent(BaseModel):
     learning_objective: str | None
     explanation_state: ExplanationState
     mastery: MasteryFact
+    conditions: list[ObjectiveCondition] = Field(max_length=30)
     recent_turns: list[LearningRecordTurn] = Field(max_length=5)
 
 
@@ -76,15 +86,16 @@ class SnapshotPrevious(BaseModel):
     kp_id: str
     name: str
     learning_objective: str | None
+    mastery: MasteryFact
     last_turn: LearningRecordTurn | None
 
 
-class SnapshotV3(BaseModel):
-    """The whole v3 snapshot; unknown keys are refused like the published schema does."""
+class SnapshotV4(BaseModel):
+    """The whole v4 snapshot; unknown keys are refused like the published schema does."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    schema_: Literal["deeptutor.mastery_snapshot.v3"] = Field(alias="schema")
+    schema_: Literal["deeptutor.mastery_snapshot.v4"] = Field(alias="schema")
     path_id: str
     status: Literal["ready", "unavailable"]
     path_revision: int | None = None
@@ -95,18 +106,19 @@ class SnapshotV3(BaseModel):
     prerequisites: list[SnapshotPrerequisite] = Field(default_factory=list, max_length=8)
     previous: SnapshotPrevious | None = None
     notation: list[dict[str, Any]] | None = Field(default=None, max_length=60)
-    open_question: dict[str, Any] | None = None
     last_attempt: dict[str, Any] | None = None
     review_due: list[dict[str, Any]] | None = Field(default=None, max_length=16)
 
     @model_validator(mode="after")
-    def _ready_needs_the_view(self) -> SnapshotV3:
+    def _ready_needs_the_view(self) -> SnapshotV4:
         # The schema requires the keys on a ready snapshot (``current``/``previous`` may be null off the cursor).
         if self.status == "ready":
             missing = {"current", "prerequisites", "previous"} - self.model_fields_set
             if missing:
-                raise PydanticCustomError("ready_without_view", "a ready snapshot needs current, prerequisites "
-                                                                "and previous")
+                raise PydanticCustomError(
+                    "ready_without_view",
+                    "a ready snapshot needs current, prerequisites and previous",
+                )
         return self
 
 
@@ -130,13 +142,16 @@ class SnapshotChecker:
         if not isinstance(raw, dict):
             return ["mastery_snapshot: not_an_object"]
         try:
-            snapshot = SnapshotV3.model_validate(raw)
+            snapshot = SnapshotV4.model_validate(raw)
         except ValidationError as exc:
-            return [f"mastery_snapshot.{'.'.join(str(p) for p in e['loc'])}: {e['type']}" for e in exc.errors()]
+            return [
+                f"mastery_snapshot.{'.'.join(str(p) for p in e['loc'])}: {e['type']}"
+                for e in exc.errors()
+            ]
         return cls.view_errors(snapshot)
 
     @staticmethod
-    def view_errors(snapshot: SnapshotV3) -> list[str]:
+    def view_errors(snapshot: SnapshotV4) -> list[str]:
         """Rules the JSON Schema cannot express: each point appears once across the view."""
         errors: list[str] = []
         ids = [p.kp_id for p in snapshot.prerequisites]
@@ -150,8 +165,8 @@ class SnapshotChecker:
         return errors
 
     @classmethod
-    def parse(cls, raw: Any) -> SnapshotV3 | None:
+    def parse(cls, raw: Any) -> SnapshotV4 | None:
         """The validated snapshot, or ``None`` when absent or invalid (the service edge already failed the turn)."""
         if not isinstance(raw, dict) or cls.snapshot_errors(raw):
             return None
-        return SnapshotV3.model_validate(raw)
+        return SnapshotV4.model_validate(raw)

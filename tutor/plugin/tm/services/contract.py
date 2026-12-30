@@ -13,7 +13,7 @@ class ContractBuilder:
 
     @staticmethod
     def attach_request_fields(contract: Dict[str, Any], metadata: Any) -> None:
-        """`tm.turn_request.v9` 的 `style_card` 仅给写作器，不进 JEV。
+        """`tm.turn_request.v10` 的 `style_card` 仅给写作器，不进 JEV。
         字段缺失不补默认值——服务层已拒收缺字段的请求，这里不静默回落。
         另记 `workspace_mode`：学习模式下写作器按它决定单个网页来源能否作为证据。"""
         meta = metadata if isinstance(metadata, dict) else {}
@@ -21,11 +21,14 @@ class ContractBuilder:
             if key in meta:
                 contract[key] = meta[key]
         deeptutor = meta.get("deeptutor")
-        contract["workspace_mode"] = deeptutor.get("workspace_mode") if isinstance(deeptutor, dict) else None
+        contract["workspace_mode"] = (
+            deeptutor.get("workspace_mode") if isinstance(deeptutor, dict) else None
+        )
 
     @staticmethod
-    def attach_node_mode(contract: Dict[str, Any], metadata: Any, *,
-                         focus_point: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    def attach_node_mode(
+        contract: Dict[str, Any], metadata: Any, *, focus_point: Optional[Dict[str, Any]] = None
+    ) -> Optional[str]:
         """Resume at the snapshot's current point; snapshot v3 carries no outline node mode.
 
         A turn with neither anchor nor topic whose text only asks to go on ("继续学习<课程>", "接着学") resumes at
@@ -41,8 +44,12 @@ class ContractBuilder:
             return "no_ready_snapshot"
         anchor = contract.get("step_anchor")
         step = anchor.get("step") if isinstance(anchor, dict) else None
-        if not step and not contract.get("topic") and view.current_topic() \
-                and view.is_resume_request(contract.get("user_text"), contract.get("course")):
+        if (
+            not step
+            and not contract.get("topic")
+            and view.current_topic()
+            and view.is_resume_request(contract.get("user_text"), contract.get("course"))
+        ):
             contract["topic"] = view.current_topic()
             contract["topic_source"] = "snapshot_current"
         return None
@@ -60,15 +67,21 @@ class ContractBuilder:
         if isinstance(contract, dict):
             contract["notation"] = notation
 
-    def build_contract(self, course, topic, discipline, cur, user_text,
-                       steps=None, step_idx: int = 0) -> Dict[str, Any]:
+    def build_contract(
+        self, course, topic, discipline, cur, user_text, steps=None, step_idx: int = 0
+    ) -> Dict[str, Any]:
         forbidden = []
         step_anchor = None
         if steps and 0 <= step_idx < len(steps):
-            step_anchor = {"idx": step_idx, "step": steps[step_idx]["step"],
-                           "status": steps[step_idx]["status"]}
+            step_anchor = {
+                "idx": step_idx,
+                "step": steps[step_idx]["step"],
+                "status": steps[step_idx]["status"],
+            }
         return {
-            "course": course, "topic": topic, "discipline": discipline,
+            "course": course,
+            "topic": topic,
+            "discipline": discipline,
             "source": (cur or {}).get("content_ref") if cur else "",
             "forbidden_scope": forbidden,
             "check_required": True,

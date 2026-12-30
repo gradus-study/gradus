@@ -22,12 +22,14 @@
 
 | 接口 | 用途 | 提供 | 使用 |
 |---|---|---|---|
-| `tm.turn_request.v9` | 把一轮对话交给讲解 | 讲解 | 后端 |
+| `tm.turn_request.v10` | 把一轮对话交给讲解 | 讲解 | 后端 |
 | `tm.stream_event.v8` | 讲解边写边返回的事件 | 讲解 | 后端 |
 | `tm.learning_event.v4` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
 | `tm.blueprint.v2` | 讲解内部的计划格式，不跨程序 | 讲解 | 只有导出和测试在用 |
 | `deeptutor.course.v1` | 这一轮属于哪门课，随请求带去 | 学务 | 讲解 |
-| `deeptutor.mastery_snapshot.v3` | 学生在这门课的学习情况，随请求带去 | 学务 | 讲解 |
+| `deeptutor.mastery_snapshot.v4` | 当前课程的学习进度与掌握情况，随请求带去 | 学务 | 讲解 |
+| `deeptutor.learner_record.v1` | 每轮给规划器的掌握度、特点、自述和历史摘要 | 学务 | 讲解 |
+| `dt.learner_record_detail.v1` | 按本轮摘要编号读取一条详细记录 | 学务 | 讲解 |
 | `dt.about_me.v1` | 查学生写的“关于我” | 学务 | 讲解 |
 | `dt.retrieval_search.v5` | 找文字材料 | 证据 | 讲解 |
 | `dt.retrieval_figures.v4` | 按已找到的段落选图 | 证据 | 讲解有读取方法，还没有地方调用 |
@@ -58,6 +60,7 @@
 | `POST /internal/tm/source/text` | `dt.source_text.v3` |
 | `POST /internal/tm/session/source` | `dt.session_source.v1` |
 | `POST /internal/tm/learning/about_me` | `dt.about_me.v1` |
+| `POST /internal/tm/learning/record` | `dt.learner_record_detail.v1` |
 
 每个请求都要两样东西：请求头里的 Bearer 令牌 `TM_RETRIEVAL_TOKEN`，证明是讲解在调用；请求里的 `grant`，由后端每轮签发，写明是哪个学生、哪个工作区、哪一轮、能用哪些共享资料库。`grant` 对讲解不透明，原样带回。没有配置凭据时，这组接口不会挂上。
 
@@ -297,7 +300,7 @@
 
 ### 请求
 
-`tm.turn_request.v9`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
+`tm.turn_request.v10`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
 
 - `messages` 是当前分支上的对话。只发图片的一轮，最后一条的 `content` 是空字符串。
 - `style_card` 是人设，只给写作器用。现在没有设置人设的地方，后端总是发两个空字符串。
@@ -312,6 +315,7 @@
 |---|---|
 | `course` | 这一轮的课程，`deeptutor.course.v1`，整块最多 4096 字节 |
 | `mastery_snapshot` | 学习情况，见[下面](#学习情况) |
+| `learner_record` | 学务给规划器的学生记录摘要，见[下面](#学生记录摘要和按编号读取) |
 | `learning_ingest` | `{"schema": "tm.learning_event.v4"}`，表示后端收学习事件；没有就不发 |
 | `citation_sources` | `true`，表示后端收 `sources` 事件；没有就不发 |
 
@@ -334,15 +338,26 @@
 
 ### 学习情况
 
-`deeptutor.mastery_snapshot.v3`，由学务给出，都是事实，不含教法。
+`deeptutor.mastery_snapshot.v4`，由学务给出，都是事实，不含教法。
 
-- `current` 是现在学到的知识点，带最近最多 5 轮讲解，旧的在前。`prerequisites` 是最多 8 个前置知识点。`previous` 是上一个讲过的知识点，不是大纲里的前一个。
+- 掌握度只有 `unassessed`、`not_mastered`、`partial`、`mastered` 四种状态，不提供连续分数。当前知识点列学习目标的逐条条件及达到情况、依据次数和最近日期；没有接上条件数据时条件为空、状态为 `unassessed`。
+- `current` 是现在学到的知识点，带最近最多 5 轮讲解，旧的在前。`prerequisites` 是最多 8 个前置知识点。`previous` 是上一个讲过的知识点，不是大纲里的前一个。前置和上一个知识点各只带一个掌握状态。
 - `explanation_state` 有四种：没讲过 `not_started`，讲了一部分 `in_progress`，完整讲过 `explained`，只答过疑 `explained_qa_only`。
-- `mastery.status` 为 `untested` 时，是还没有计分的作答，不是不会。学生自己说会了，也不改变它。
 - `learning_objective` 可以为空，手动加的知识点和较早的大纲没有它。
-- `open_question` 是还没答的题。`exercise_id` 为空，表示不是题库里的；`practice_only` 表示只给反馈，不计分。
 - 总大小最多 32 KiB，超过时只缩短 `notation`（学生见过的记号和术语）。
 - `unavailable` 是现在没有可用的学习情况，例如旧记录还没转好。不能当成没学过。
+
+### 学生记录摘要和按编号读取
+
+`deeptutor.learner_record.v1` 每轮随 `tm.turn_request.v10` 放在 `metadata.deeptutor.learner_record`。它分为掌握度、自述、学习特点和以前的对话。课程掌握度摘要没挂课时为空；没有课程也照常可以带特点、对话和自述。每条记录都有 `m1`、`s1`、`t1`、`c1` 这类编号，编号只在本轮摘要有效，不能跨轮保存或复用。摘要交给规划器按需读取，写作器不接收。
+
+掌握度含当前知识点、前置和上一个知识点各一行；当前行还列逐条条件和未改正的错误想法。别的课程里相近的条件最多 3 条，固定标为“只作参考”，绝不计入本知识点的依据。自述明确标出由学生自己说、不是依据。学习特点每条标为 `confirmed` 或 `weak`。以前的对话最多 5 段，不含当前对话。
+
+摘要目标总长约 6 KB，只裁剪可裁剪部分：先删最早的对话段，再删前置知识点行；当前知识点条件和学习特点都不删，学习特点必须全量发送，即便它们单独超过预算也照发，并记一条警告日志。`truncated` 表示是否发生过裁剪。
+
+读取详情用 `POST /internal/tm/learning/record`，请求带 `dt.learner_record_detail.v1`、本轮 `grant` 和摘要中的 `ref`；对话详情可带从 1 开始的 `page`。服务以 grant 核对本轮学生，不接受请求另指定账号。只有摘要中本轮出现的编号可读。无效、别人的、不存在或已删除的编号一律以同一个 `not_found` 响应，不能区分原因；成功按 `mastery`、`trait` 或 `conversation` 返回。对话页给 `page` 和 `has_more`。
+
+摘要读不到或校验不过，后端本轮省略 `learner_record`，讲解照常继续；`mastery_snapshot` 校验失败仍按现有规则中止本轮。
 
 大纲缺少必要的字段，或前置关系有环、有断开时，路径会标为 `replan_required`。这时不交给讲解，后端直接提示学生重新生成大纲。
 

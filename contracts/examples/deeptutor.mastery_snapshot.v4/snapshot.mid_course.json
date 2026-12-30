@@ -1,11 +1,19 @@
 {
   "current": {
+    "conditions": [
+      {
+        "attainment": "met_with_help",
+        "condition_id": "cond-1",
+        "evidence_count": 2,
+        "last_date": "2026-12-20",
+        "text": "Count outcomes meeting both events."
+      }
+    ],
     "explanation_state": "in_progress",
     "kp_id": "SYNTH-kp-3",
     "learning_objective": "Calculate a conditional probability by restricting the sample space.",
     "mastery": {
-      "level": 0.45,
-      "status": "learning"
+      "status": "partial"
     },
     "name": "Conditional probability",
     "recent_turns": [
@@ -42,7 +50,6 @@
   "module_id": "SYNTH-module-1",
   "module_title": "Finite probability",
   "notation": [],
-  "open_question": null,
   "path_id": "SYNTH-path",
   "path_revision": 7,
   "prerequisites": [
@@ -51,7 +58,6 @@
       "kp_id": "SYNTH-kp-1",
       "learning_objective": "List the outcomes of a finite random experiment.",
       "mastery": {
-        "level": 0.9,
         "status": "mastered"
       },
       "name": "Sample space"
@@ -61,8 +67,7 @@
       "kp_id": "SYNTH-kp-2",
       "learning_objective": null,
       "mastery": {
-        "level": null,
-        "status": "untested"
+        "status": "unassessed"
       },
       "name": "Event intersection"
     }
@@ -79,9 +84,12 @@
       "turn_id": "SYNTH-turn-2"
     },
     "learning_objective": "List the outcomes of a finite random experiment.",
+    "mastery": {
+      "status": "mastered"
+    },
     "name": "Sample space"
   },
   "review_due": [],
-  "schema": "deeptutor.mastery_snapshot.v3",
+  "schema": "deeptutor.mastery_snapshot.v4",
   "status": "ready"
 }

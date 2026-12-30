@@ -78,8 +78,9 @@ class _LoopbackHandler(BaseHTTPRequestHandler):
             body = {}
         if self.path == "/internal/tm/learning/about_me":
             # Saved learner reads have their own ledger: retrieval scripts/counts concern evidence only.
-            self.server.about_me_requests.append({
-                "path": self.path, "headers": dict(self.headers), "body": body})
+            self.server.about_me_requests.append(
+                {"path": self.path, "headers": dict(self.headers), "body": body}
+            )
             data = json.dumps(self.server.about_me_payload, ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("content-type", "application/json")
@@ -101,7 +102,7 @@ class _LoopbackHandler(BaseHTTPRequestHandler):
         responder = getattr(self.server, "responder", None)
         if responder is not None:
             payload = responder(self.path, body)
-            if isinstance(payload, tuple):      # (status, payload): a per-request HTTP status
+            if isinstance(payload, tuple):  # (status, payload): a per-request HTTP status
                 status, payload = payload
         elif self.server.payloads:
             index = min(
@@ -152,13 +153,14 @@ class _LoopbackRetrieval:
         self.server.requests = self.requests
         self.server.about_me_requests = self.about_me_requests
         self.server.about_me_payload = about_me or {
-            "schema_version": "dt.about_me.v1", "address": "", "free_text": ""}
+            "schema_version": "dt.about_me.v1",
+            "address": "",
+            "free_text": "",
+        }
         self.server.status = status
         self.server.hold = hold
         self.server.record = self._record
-        self.thread = threading.Thread(
-            target=self.server.serve_forever, daemon=True
-        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     def _record(self, request: dict[str, Any]) -> None:
         with self._lock:
@@ -202,9 +204,7 @@ def model_backend() -> Iterator[LocalTeachingBackend]:
 
 
 @pytest.fixture
-def service_files(
-    tmp_path: Path, model_backend: LocalTeachingBackend
-) -> SimpleNamespace:
+def service_files(tmp_path: Path, model_backend: LocalTeachingBackend) -> SimpleNamespace:
     runtime = tmp_path / "runtime"
     shutil.copytree(PLUGIN / "runtime", runtime)
     valves = tmp_path / "valves.json"
@@ -246,7 +246,10 @@ def _turn_body(
     knowledge_bases: list[str] | None = None,
 ) -> dict[str, Any]:
     body = {
-        "schema_version": "tm.turn_request.v9", "handoff_allowed": False, "attachments": [], "earlier_turns": [],
+        "schema_version": "tm.turn_request.v10",
+        "handoff_allowed": False,
+        "attachments": [],
+        "earlier_turns": [],
         "style_card": {"description": "", "example": ""},
         "session_id": "bridge-session",
         "turn_id": turn_id,
@@ -254,15 +257,11 @@ def _turn_body(
             "id": "u1",
             "role": "user",
         },
-        "messages": [
-            {"role": "user", "content": "请讲解数学中的二次函数并示范"}
-        ],
+        "messages": [{"role": "user", "content": "请讲解数学中的二次函数并示范"}],
         "metadata": {
             "tm_params": {"course": "数学"},
         },
-        "knowledge_bases": (
-            ["kb-math"] if knowledge_bases is None else knowledge_bases
-        ),
+        "knowledge_bases": (["kb-math"] if knowledge_bases is None else knowledge_bases),
         "workspace": "math-workspace",
     }
     if grant is not None:
@@ -271,11 +270,7 @@ def _turn_body(
 
 
 def _events(response_text: str) -> list[dict[str, Any]]:
-    return [
-        json.loads(line)
-        for line in response_text.splitlines()
-        if line.strip()
-    ]
+    return [json.loads(line) for line in response_text.splitlines() if line.strip()]
 
 
 def _bridge_factory(url: str, timeout: float = 1.0) -> DeepTutorBridgeFactory:
@@ -301,9 +296,7 @@ def _success_payload(count: int) -> dict[str, Any]:
     }
 
 
-def _configure_service_valves(
-    service_files: SimpleNamespace, **updates: Any
-) -> None:
+def _configure_service_valves(service_files: SimpleNamespace, **updates: Any) -> None:
     path = service_files.config.valves_path
     valves = json.loads(path.read_text(encoding="utf-8"))
     valves.update(updates)
@@ -323,20 +316,14 @@ class TestBridgeSourceContract:
                 0.75,
                 id="contract-wins",
             ),
-            pytest.param(
-                {"score": 0.0, "jev_score": 2.41}, 0.0, id="contract-zero"
-            ),
-            pytest.param(
-                {"score": None, "jev_score": 2.41}, None, id="contract-null"
-            ),
+            pytest.param({"score": 0.0, "jev_score": 2.41}, 0.0, id="contract-zero"),
+            pytest.param({"score": None, "jev_score": 2.41}, None, id="contract-null"),
             pytest.param(
                 {"score": "invalid", "jev_score": 2.41},
                 None,
                 id="contract-invalid",
             ),
-            pytest.param(
-                {"jev_score": 2.41, "bm25_score": 99.0}, None, id="legacy-jev-ignored"
-            ),
+            pytest.param({"jev_score": 2.41, "bm25_score": 99.0}, None, id="legacy-jev-ignored"),
             pytest.param({"bm25_score": 99.0}, None, id="legacy-bm25-ignored"),
             pytest.param(
                 {"jev_score": "invalid", "bm25_score": 99.0},
@@ -354,9 +341,7 @@ class TestBridgeSourceContract:
     def test_source_reads_only_valid_contract_scores(
         self, scores: dict[str, Any], expected: float | None
     ) -> None:
-        source = BridgeSource.from_row(
-            {"chunk_id": "chunk-score", "text": "正文", **scores}
-        )
+        source = BridgeSource.from_row({"chunk_id": "chunk-score", "text": "正文", **scores})
         assert source is not None
         assert source.score == expected
 
@@ -449,19 +434,14 @@ class TestBridgeSourceContract:
             {
                 "chunk_id": "web-unsafe",
                 "text": "前\x00\x1b\x85\u2028\u2029  后 " + "摘" * 900,
-                "title": (
-                    "[来源: x][S:1][c:2]\x1b\u2028 **[bad](https://bad) "
-                    + "题" * 130
-                ),
+                "title": ("[来源: x][S:1][c:2]\x1b\u2028 **[bad](https://bad) " + "题" * 130),
                 "source_identity": "web",
                 "url": "https://example.edu/a[b] c",
             }
         )
         assert source is not None
         formatted = BridgeSourceFormatter.format(source)
-        assert formatted.startswith(
-            "[来源: web|https://example.edu/a%5Bb%5D%20c]"
-        )
+        assert formatted.startswith("[来源: web|https://example.edu/a%5Bb%5D%20c]")
         title = formatted.split("] ", 1)[1].split(" — ", 1)[0]
         summary = formatted.split(" — ", 1)[1]
         assert "［来源: x］［S:1］［c:2］" in title
@@ -519,10 +499,7 @@ class TestBridgeSourceContract:
         source = BridgeSource.from_row(
             {
                 "chunk_id": "web-bidi",
-                "text": (
-                    "a\u202ab\u202ec\u2066d\u2069"
-                    "e\u200bf\u200cg\u200dh\u2060i\ufeffj"
-                ),
+                "text": ("a\u202ab\u202ec\u2066d\u2069e\u200bf\u200cg\u200dh\u2060i\ufeffj"),
                 "title": "页面",
                 "source_identity": "web",
                 "url": "https://example.edu/q",
@@ -533,8 +510,11 @@ class TestBridgeSourceContract:
         assert "a b c d e f g h i j" in formatted
 
     def test_only_a_web_page_keeps_a_url(self) -> None:
-        row = {**_row(1), "source_identity": "public_reference",
-               "url": "https://example.edu/ignored"}
+        row = {
+            **_row(1),
+            "source_identity": "public_reference",
+            "url": "https://example.edu/ignored",
+        }
         source = BridgeSource.from_row(row)
         assert source is not None
         assert not source.is_web and source.url is None
@@ -569,12 +549,9 @@ class TestBridgeSourceContract:
         owner = SimpleNamespace(_bundle_meta={})
         source = "[来源: web|https://example.edu/a%5Db] 页面 — 摘要"
         numbered = number_bundle(owner, [source])
-        assert owner._bundle_meta == {
-            1: {"src": "web|https://example.edu/a%5Db"}
-        }
-        assert numbered == (
-            "[S:1|来源: web|https://example.edu/a%5Db] 页面 — 摘要"
-        )
+        assert owner._bundle_meta == {1: {"src": "web|https://example.edu/a%5Db"}}
+        assert numbered == ("[S:1|来源: web|https://example.edu/a%5Db] 页面 — 摘要")
+
 
 @pytest.mark.parametrize(
     ("value", "expected"),
@@ -585,9 +562,7 @@ def test_top_k_policy_clamps(value: int, expected: int) -> None:
 
 
 def test_source_formatter_cannot_break_number_bundle_regex() -> None:
-    source = BridgeSource.from_row(
-        _row(1, title="线]性\n代数;教材")
-    )
+    source = BridgeSource.from_row(_row(1, title="线]性\n代数;教材"))
     assert source is not None
     rendered = BridgeSourceFormatter.format(source)
     match = re.match(r"^\[来源: ([^\]]+)\]\s*", rendered)
@@ -649,14 +624,20 @@ def test_retrieve_recognizes_bridge_error_by_type() -> None:
     assert "retrieval_error:bridge_protocol" not in emitted
 
 
-def _bridge_turn(service_files: SimpleNamespace, *, bridge: Any, retrieval: Any = None) -> tuple[list[Any], list[Any]]:
+def _bridge_turn(
+    service_files: SimpleNamespace, *, bridge: Any, retrieval: Any = None
+) -> tuple[list[Any], list[Any]]:
     """One turn through the service; returns its events and the model calls it made."""
     before = len(service_files.backend.model_requests())
     app = create_app(service_files.config, retrieval=retrieval or FakeRetrieval(), bridge=bridge)
     with TestClient(app) as client:
-        response = client.post("/v1/turns", json=_turn_body(), headers={"Authorization": f"Bearer {TOKEN}"})
+        response = client.post(
+            "/v1/turns", json=_turn_body(), headers={"Authorization": f"Bearer {TOKEN}"}
+        )
     assert response.status_code == 200
-    return _events(response.text), [row["body"] for row in service_files.backend.model_requests()[before:]]
+    return _events(response.text), [
+        row["body"] for row in service_files.backend.model_requests()[before:]
+    ]
 
 
 def test_bridge_success_uses_endpoint_only_and_planner_and_writer_see_all_ten(
@@ -664,7 +645,9 @@ def test_bridge_success_uses_endpoint_only_and_planner_and_writer_see_all_ten(
 ) -> None:
     retrieval = FakeRetrieval(query_result=[{"content": "LOCAL MUST NOT RUN", "source": "local"}])
     with _LoopbackRetrieval(_success_payload(10)) as endpoint:
-        events, calls = _bridge_turn(service_files, bridge=_bridge_factory(endpoint.url), retrieval=retrieval)
+        events, calls = _bridge_turn(
+            service_files, bridge=_bridge_factory(endpoint.url), retrieval=retrieval
+        )
     assert events[-1]["type"] == "done"
     assert not any(event["type"] == "error" for event in events)
     (request,) = endpoint.requests
@@ -681,9 +664,15 @@ def test_bridge_success_uses_endpoint_only_and_planner_and_writer_see_all_ten(
     assert body["top_k"] == 10
     assert retrieval.queries == []
     planners = [call for call in calls if is_planner(call)]
-    results = [item["output"] for item in planners[-1]["input"] if item.get("type") == "function_call_output"]
+    results = [
+        item["output"]
+        for item in planners[-1]["input"]
+        if item.get("type") == "function_call_output"
+    ]
     assert len(planners) == 2 and len(results) == 1
-    assert re.findall(r'<source id="(\d+)"', json.loads(results[0])["sources"]) == [str(n) for n in range(1, 11)]
+    assert re.findall(r'<source id="(\d+)"', json.loads(results[0])["sources"]) == [
+        str(n) for n in range(1, 11)
+    ]
     # The writer core mentions the tag too; count the sources of this turn by their ids.
     writer = json.dumps(calls[-1], ensure_ascii=False)
     assert WRITER_MARK in writer
@@ -696,7 +685,9 @@ def test_without_a_bridge_a_search_fails_and_the_turn_is_answered(
     events, calls = _bridge_turn(service_files, bridge=None)
     assert not any(event["type"] == "error" for event in events)
     assert any(event["type"] == "content" and event["data"]["content"] for event in events)
-    assert SEARCH_FAILED in json.dumps([call for call in calls if is_planner(call)][-1], ensure_ascii=False)
+    assert SEARCH_FAILED in json.dumps(
+        [call for call in calls if is_planner(call)][-1], ensure_ascii=False
+    )
 
 
 @pytest.mark.parametrize(
@@ -723,13 +714,20 @@ def test_http_error_full_turn_continues_with_own_knowledge(
         events, calls = _bridge_turn(service_files, bridge=_bridge_factory(endpoint.url))
     assert not any(event["type"] == "error" for event in events)
     assert f"retrieval_error:{expected}" in [
-        event["data"]["description"] for event in events if event["type"] == "status"]
+        event["data"]["description"] for event in events if event["type"] == "status"
+    ]
     content = "".join(event["data"]["content"] for event in events if event["type"] == "content")
     assert "它还是二次函数吗？" in content and expected not in content
-    assert SEARCH_FAILED in json.dumps([call for call in calls if is_planner(call)][-1], ensure_ascii=False)
-    logs = [json.loads(line) for line in
-            (service_files.config.runtime_dir / "logs" / "tm.log").read_text().splitlines()]
-    assert [row["error_code"] for row in logs if row["code"] == "retrieval_bridge_failed"][-1] == expected
+    assert SEARCH_FAILED in json.dumps(
+        [call for call in calls if is_planner(call)][-1], ensure_ascii=False
+    )
+    logs = [
+        json.loads(line)
+        for line in (service_files.config.runtime_dir / "logs" / "tm.log").read_text().splitlines()
+    ]
+    assert [row["error_code"] for row in logs if row["code"] == "retrieval_bridge_failed"][
+        -1
+    ] == expected
 
 
 def test_connection_refused_maps_to_bridge_unreachable() -> None:
@@ -743,12 +741,11 @@ def test_connection_refused_maps_to_bridge_unreachable() -> None:
     )
 
     async def call() -> None:
-        client = DeepTutorBridgeClient(
-            settings, GRANT, "", "u1", "turn-1", ["kb-math"]
-        )
+        client = DeepTutorBridgeClient(settings, GRANT, "", "u1", "turn-1", ["kb-math"])
         with pytest.raises(BridgeError) as caught:
             await client.search(
-                query="q", material_kind="reference",
+                query="q",
+                material_kind="reference",
                 intent={"intent_id": "intent_unlimited"},
                 top_k=10,
             )
@@ -760,17 +757,14 @@ def test_connection_refused_maps_to_bridge_unreachable() -> None:
 def test_response_timeout_maps_to_bridge_timeout() -> None:
     payload = _success_payload(1)
     with _LoopbackRetrieval(payload, hold=threading.Event()) as endpoint:
-        settings = BridgeSettings(
-            endpoint.url, RETRIEVAL_TOKEN, timeout_seconds=0.05
-        )
+        settings = BridgeSettings(endpoint.url, RETRIEVAL_TOKEN, timeout_seconds=0.05)
 
         async def call() -> None:
-            client = DeepTutorBridgeClient(
-                settings, GRANT, "", "u1", "turn-1", ["kb-math"]
-            )
+            client = DeepTutorBridgeClient(settings, GRANT, "", "u1", "turn-1", ["kb-math"])
             with pytest.raises(BridgeError) as caught:
                 await client.search(
-                    query="q", material_kind="reference",
+                    query="q",
+                    material_kind="reference",
                     intent={"intent_id": "intent_unlimited"},
                     top_k=10,
                 )
@@ -792,7 +786,8 @@ def test_2xx_non_json_maps_to_bridge_protocol() -> None:
         with pytest.raises(BridgeError) as caught:
             asyncio.run(
                 client.search(
-                    query="q", material_kind="reference",
+                    query="q",
+                    material_kind="reference",
                     intent={"intent_id": "intent_unlimited"},
                     top_k=10,
                 )
@@ -815,7 +810,8 @@ def test_missing_grant_or_kb_fails_without_http(missing: str) -> None:
             with pytest.raises(BridgeError) as caught:
                 asyncio.run(
                     client.search(
-                        query="q", material_kind="reference",
+                        query="q",
+                        material_kind="reference",
                         intent={"intent_id": "intent_unlimited"},
                         top_k=10,
                     )
@@ -825,7 +821,8 @@ def test_missing_grant_or_kb_fails_without_http(missing: str) -> None:
         else:
             payload = asyncio.run(
                 client.search(
-                    query="q", material_kind="reference",
+                    query="q",
+                    material_kind="reference",
                     intent={"intent_id": "intent_unlimited"},
                     top_k=10,
                 )
@@ -865,7 +862,9 @@ def test_weak_retains_sources_and_notes_without_emitting_status() -> None:
 def test_empty_success_and_dropped_rows_are_explicit_refusals() -> None:
     emitted: list[str] = []
     payload = {
-        "outcome": "weak", "reason_code": "no_sources", "notes": [],
+        "outcome": "weak",
+        "reason_code": "no_sources",
+        "notes": [],
         "requested_top_k": 10,
         "returned_count": 2,
         "sources": [
@@ -948,8 +947,15 @@ def test_an_empty_answer_or_an_unusable_web_row_is_no_material(
 
 def test_a_web_page_among_the_sources_is_recorded() -> None:
     book = BridgeSource.from_row(_row(1))
-    web = BridgeSource.from_row({"chunk_id": "web-1", "text": "摘要", "title": "页面",
-                                 "source_identity": "web", "url": "https://example.edu/q"})
+    web = BridgeSource.from_row(
+        {
+            "chunk_id": "web-1",
+            "text": "摘要",
+            "title": "页面",
+            "source_identity": "web",
+            "url": "https://example.edu/q",
+        }
+    )
     assert book is not None and web is not None
     assert BridgeRetrievalFlow._source_origin([book]) == "kb"
     assert BridgeRetrievalFlow._source_origin([book, web]) == "web"
@@ -991,10 +997,7 @@ def test_bridge_error_messages_redact_token_grant_and_bearer() -> None:
     payload = {
         "error": {
             "code": "fts_query_failed",
-            "message": (
-                f"Authorization: Bearer {RETRIEVAL_TOKEN} "
-                f"grant={GRANT}"
-            ),
+            "message": (f"Authorization: Bearer {RETRIEVAL_TOKEN} grant={GRANT}"),
         }
     }
     with _LoopbackRetrieval(payload, status=500) as endpoint:
@@ -1009,7 +1012,8 @@ def test_bridge_error_messages_redact_token_grant_and_bearer() -> None:
         with pytest.raises(BridgeError) as caught:
             asyncio.run(
                 client.search(
-                    query="q", material_kind="reference",
+                    query="q",
+                    material_kind="reference",
                     intent={"intent_id": "intent_unlimited"},
                     top_k=10,
                 )
@@ -1083,9 +1087,7 @@ def test_bridge_settings_and_factory_startup_policy(
         )
     assert TOKEN not in str(caught.value)
     with caplog.at_level(logging.WARNING, logger="tm_service"):
-        assert ProductionBridgeLoader.load(
-            {"TM_ALLOW_NULL_RETRIEVAL": "1"}
-        ) is None
+        assert ProductionBridgeLoader.load({"TM_ALLOW_NULL_RETRIEVAL": "1"}) is None
     assert "NullRetrieval" in caplog.text
 
 
@@ -1096,9 +1098,7 @@ def test_production_app_requires_complete_bridge_configuration(
         "TM_SERVICE_TOKEN": TOKEN,
         "TM_RUNTIME_DIR": str(PLUGIN / "runtime"),
         "TM_VALVES_PATH": str(ROOT / "service/tm_service/valves.json"),
-        "TM_MODEL_REGISTRY_PATH": str(
-            PLUGIN / "runtime/model_registry.json"
-        ),
+        "TM_MODEL_REGISTRY_PATH": str(PLUGIN / "runtime/model_registry.json"),
     }
     with (
         patch.dict("os.environ", base, clear=True),
@@ -1206,7 +1206,9 @@ def test_figures_client_sends_mode_on_every_request() -> None:
     with _LoopbackRetrieval(_FIG_RESPONSE) as endpoint:
         client = _fig_client(endpoint.url)
         asyncio.run(client.figures(query="q", step_text="s", ref_chunk_ids=["c1"]))
-        asyncio.run(client.figures(query="q", step_text="s", ref_chunk_ids=["c1"], mode="candidates"))
+        asyncio.run(
+            client.figures(query="q", step_text="s", ref_chunk_ids=["c1"], mode="candidates")
+        )
     assert [r["body"]["mode"] for r in endpoint.requests] == ["select", "candidates"]
 
 
@@ -1227,9 +1229,7 @@ def test_figures_client_keeps_the_code_of_a_400() -> None:
     with _LoopbackRetrieval(body, status=400) as endpoint:
         client = _fig_client(endpoint.url)
         with pytest.raises(BridgeError) as caught:
-            asyncio.run(
-                client.figures(query="q", step_text="s", ref_chunk_ids=["x"])
-            )
+            asyncio.run(client.figures(query="q", step_text="s", ref_chunk_ids=["x"]))
     assert caught.value.code == "unknown_chunk_id"
     assert caught.value.status == 400
 
@@ -1238,9 +1238,7 @@ def test_figures_client_keeps_the_code_and_status_of_a_5xx() -> None:
     with _LoopbackRetrieval({"error": {"code": "retrieval_failed"}}, status=503) as endpoint:
         client = _fig_client(endpoint.url)
         with pytest.raises(BridgeError) as caught:
-            asyncio.run(
-                client.figures(query="q", step_text="s", ref_chunk_ids=["x"])
-            )
+            asyncio.run(client.figures(query="q", step_text="s", ref_chunk_ids=["x"]))
     assert caught.value.code == "retrieval_failed"
     assert caught.value.status == 503
 
@@ -1249,9 +1247,7 @@ def test_figures_client_timeout_is_a_bridge_error() -> None:
     with _LoopbackRetrieval(_FIG_RESPONSE, hold=threading.Event()) as endpoint:
         client = _fig_client(endpoint.url, timeout=0.05)
         with pytest.raises(BridgeError) as caught:
-            asyncio.run(
-                client.figures(query="q", step_text="s", ref_chunk_ids=["x"])
-            )
+            asyncio.run(client.figures(query="q", step_text="s", ref_chunk_ids=["x"]))
     assert caught.value.code == "bridge_timeout"
 
 
@@ -1261,11 +1257,12 @@ def test_figures_client_response_without_figures_list_is_protocol_error() -> Non
         "status": "ok",
         "viz_suggested": False,
     }
-    with _LoopbackRetrieval(invalid_figures_response) as endpoint, pytest.raises(BridgeError) as caught:
+    with (
+        _LoopbackRetrieval(invalid_figures_response) as endpoint,
+        pytest.raises(BridgeError) as caught,
+    ):
         asyncio.run(
-            _fig_client(endpoint.url).figures(
-                query="q", step_text="s", ref_chunk_ids=["x"]
-            )
+            _fig_client(endpoint.url).figures(query="q", step_text="s", ref_chunk_ids=["x"])
         )
     assert caught.value.code == "bridge_protocol"
 
@@ -1298,8 +1295,12 @@ def test_bridge_source_reads_window_members_and_flow_maps_sources_to_items() -> 
 
         async def search(self, **kwargs: Any) -> dict[str, Any]:
             del kwargs
-            return {"sources": [row, _row(2)],
-                    "outcome": "results", "reason_code": "retrieved", "notes": []}
+            return {
+                "sources": [row, _row(2)],
+                "outcome": "results",
+                "reason_code": "retrieved",
+                "notes": [],
+            }
 
     async def emit(text: str) -> None:
         del text
@@ -1317,7 +1318,12 @@ def test_figures_timeout_setting_is_separate_from_search() -> None:
     settings = BridgeSettings.from_env(env)
     assert settings.timeout_seconds == 150.0
     assert settings.figures_timeout_seconds == 15.0
-    assert BridgeSettings.from_env({**env, "TM_FIGURES_TIMEOUT_SECONDS": "4.5"}).figures_timeout_seconds == 4.5
+    assert (
+        BridgeSettings.from_env(
+            {**env, "TM_FIGURES_TIMEOUT_SECONDS": "4.5"}
+        ).figures_timeout_seconds
+        == 4.5
+    )
     for bad in ("x", "0", "-1", "nan"):
         with pytest.raises(RuntimeError, match="TM_FIGURES_TIMEOUT_SECONDS"):
             BridgeSettings.from_env({**env, "TM_FIGURES_TIMEOUT_SECONDS": bad})
@@ -1328,23 +1334,37 @@ def test_figures_timeout_setting_is_separate_from_search() -> None:
     with _LoopbackRetrieval(_FIG_RESPONSE, hold=hold) as endpoint:
         client = DeepTutorBridgeClient(
             BridgeSettings(
-                endpoint.url, RETRIEVAL_TOKEN, timeout_seconds=0.05, figures_timeout_seconds=HANG_GUARD_S
+                endpoint.url,
+                RETRIEVAL_TOKEN,
+                timeout_seconds=0.05,
+                figures_timeout_seconds=HANG_GUARD_S,
             ),
-            GRANT, "", "u1", "t", ["kb-math"],
+            GRANT,
+            "",
+            "u1",
+            "t",
+            ["kb-math"],
         )
         payload = asyncio.run(client.figures(query="q", step_text="s", ref_chunk_ids=["x"]))
         assert payload["figures"]
         hold.clear()
         with pytest.raises(BridgeError) as caught:
-            asyncio.run(client.search(query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10))
+            asyncio.run(
+                client.search(
+                    query="q", material_kind="reference", intent={"intent_id": "x"}, top_k=10
+                )
+            )
         assert caught.value.code == "bridge_timeout"
         assert "Retrieval endpoint" in caught.value.message
     with (
         _LoopbackRetrieval(_FIG_RESPONSE, hold=threading.Event()) as endpoint,
         pytest.raises(BridgeError) as caught2,
     ):
-        asyncio.run(_fig_client(endpoint.url, timeout=0.05).figures(
-            query="q", step_text="s", ref_chunk_ids=["x"]))
+        asyncio.run(
+            _fig_client(endpoint.url, timeout=0.05).figures(
+                query="q", step_text="s", ref_chunk_ids=["x"]
+            )
+        )
     assert caught2.value.code == "bridge_timeout"
     assert caught2.value.message == "Figures endpoint timed out"
 
@@ -1354,22 +1374,30 @@ def test_figures_error_messages_name_the_figures_endpoint() -> None:
         _LoopbackRetrieval({"error": {"code": "boom"}}, status=502) as endpoint,
         pytest.raises(BridgeError) as caught,
     ):
-        asyncio.run(_fig_client(endpoint.url).figures(
-            query="q", step_text="s", ref_chunk_ids=["x"]))
+        asyncio.run(
+            _fig_client(endpoint.url).figures(query="q", step_text="s", ref_chunk_ids=["x"])
+        )
     assert caught.value.message == "Figures endpoint returned HTTP 502"
     with (
         _LoopbackRetrieval(b"not-json") as endpoint,
         pytest.raises(BridgeError) as caught2,
     ):
-        asyncio.run(_fig_client(endpoint.url).figures(
-            query="q", step_text="s", ref_chunk_ids=["x"]))
+        asyncio.run(
+            _fig_client(endpoint.url).figures(query="q", step_text="s", ref_chunk_ids=["x"])
+        )
     assert caught2.value.message == "Figures endpoint returned invalid JSON"
 
 
 def test_bundle_meta_carries_what_a_source_is_to_the_student() -> None:
     owner = SimpleNamespace(_bundle_meta={})
     web = BridgeSource.from_row(
-        {"chunk_id": "w", "text": "t", "source_identity": "web", "url": "https://e.org/a", "title": "W"}
+        {
+            "chunk_id": "w",
+            "text": "t",
+            "source_identity": "web",
+            "url": "https://e.org/a",
+            "title": "W",
+        }
     )
     kb = BridgeSource.from_row(_row(1))
     number_bundle(owner, ["[来源: web|https://e.org/a] W — t", "[来源: x] y"], items=[web, kb])

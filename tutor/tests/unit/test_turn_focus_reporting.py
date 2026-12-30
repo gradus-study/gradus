@@ -15,8 +15,14 @@ CANDIDATES = {
 
 
 def wire_point(**changes):
-    return TurnFocusPoint(kp_id="kp-chain", relation="teach", coverage="partial",
-                          learner_said="Asked to continue.", taught="A composition.", **changes).model_dump()
+    return TurnFocusPoint(
+        kp_id="kp-chain",
+        relation="teach",
+        coverage="partial",
+        learner_said="Asked to continue.",
+        taught="A composition.",
+        **changes,
+    ).model_dump()
 
 
 @pytest.mark.parametrize("key", ["learner_said", "taught"])
@@ -36,8 +42,10 @@ def test_unicode_lengths_and_size_limits_without_truncating():
     # Control characters expand in JSON even though the Unicode lengths are legal.
     oversized = [{**p, "learner_said": "\x00" * 120, "taught": "\x00" * 200} for p in four]
     assert payload_size(oversized, "continue") > MAX_PAYLOAD_BYTES
-    assert focus_event(oversized, "continue",
-                       candidate_ids=frozenset(p["kp_id"] for p in oversized)) is None
+    assert (
+        focus_event(oversized, "continue", candidate_ids=frozenset(p["kp_id"] for p in oversized))
+        is None
+    )
 
 
 def test_relay_preserves_last_focus_and_rejects_duplicates_immediate_and_old_ingest(caplog):
@@ -51,13 +59,26 @@ def test_relay_preserves_last_focus_and_rejects_duplicates_immediate_and_old_ing
     declared["learning_ingest"] = {"schema": "tm.learning_event.v4"}
     request = harness._request(deeptutor=declared)
     relay = LearningEventRelay(TurnRequest.model_validate(request))
-    focus = {"type": "learning_event", "data": {
-        "event_type": "turn_focus", "kp_id": None, "payload": {"points": [], "navigation": "none"}}}
+    focus = {
+        "type": "learning_event",
+        "data": {
+            "event_type": "turn_focus",
+            "kp_id": None,
+            "payload": {"points": [], "navigation": "none"},
+        },
+    }
     assert relay.add_now(focus) is None
     assert relay.add(focus)
     assert not relay.add(focus)
-    move = {"type": "learning_event", "data": {
-        "event_type": "move_executed", "phase": "performance", "move": "explain_concept", "payload": {}}}
+    move = {
+        "type": "learning_event",
+        "data": {
+            "event_type": "move_executed",
+            "phase": "performance",
+            "move": "explain_concept",
+            "payload": {},
+        },
+    }
     assert relay.add(move)
     events = relay.flush()
     assert [e.data["event_type"] for e in events] == ["move_executed", "turn_focus"]
@@ -75,17 +96,30 @@ def test_relay_preserves_last_focus_and_rejects_duplicates_immediate_and_old_ing
 
 
 def test_candidate_adapter_freezes_the_v3_points_with_their_objectives():
-    import snapshot_v3 as V3
+    import snapshot_v4 as V3
 
     from tm.services.snapshot_view import MasterySnapshotView
 
     candidates = focus_candidates(MasterySnapshotView(V3.example("mid_course")))
     assert candidates == {
-        "kp_0": {"id": "SYNTH-kp-1", "name": "Sample space", "current": False,
-                 "objective": "List the outcomes of a finite random experiment."},
-        "kp_1": {"id": "SYNTH-kp-2", "name": "Event intersection", "current": False, "objective": None},
-        "kp_2": {"id": "SYNTH-kp-3", "name": "Conditional probability", "current": True,
-                 "objective": "Calculate a conditional probability by restricting the sample space."},
+        "kp_0": {
+            "id": "SYNTH-kp-1",
+            "name": "Sample space",
+            "current": False,
+            "objective": "List the outcomes of a finite random experiment.",
+        },
+        "kp_1": {
+            "id": "SYNTH-kp-2",
+            "name": "Event intersection",
+            "current": False,
+            "objective": None,
+        },
+        "kp_2": {
+            "id": "SYNTH-kp-3",
+            "name": "Conditional probability",
+            "current": True,
+            "objective": "Calculate a conditional probability by restricting the sample space.",
+        },
     }
     assert focus_candidates(MasterySnapshotView(V3.example("unavailable"))) == {}
     view = SimpleNamespace(active=True, points=lambda: [{"id": "a"}, {"id": "a"}])
@@ -93,12 +127,21 @@ def test_candidate_adapter_freezes_the_v3_points_with_their_objectives():
 
 
 def test_qa_before_teach_selector_mixed_coverage_and_envelope_validator():
-    rows = [{**wire_point(), "relation": "qa", "coverage": "complete"}, {**wire_point(), "kp_id": "kp-mean"}]
-    event = focus_event(rows, "continue", candidate_ids=frozenset(r["id"] for r in CANDIDATES.values()))
+    rows = [
+        {**wire_point(), "relation": "qa", "coverage": "complete"},
+        {**wire_point(), "kp_id": "kp-mean"},
+    ]
+    event = focus_event(
+        rows, "continue", candidate_ids=frozenset(r["id"] for r in CANDIDATES.values())
+    )
     assert [(p["relation"], p["coverage"]) for p in event["payload"]["points"]] == [
-        ("qa", "complete"), ("teach", "partial")]
+        ("qa", "complete"),
+        ("teach", "partial"),
+    ]
     assert event["kp_id"] == "kp-mean"
-    envelope = dict(schema="tm.learning_event.v4", session_id="s", turn_id="t", course_id="", seq=1, **event)
+    envelope = dict(
+        schema="tm.learning_event.v4", session_id="s", turn_id="t", course_id="", seq=1, **event
+    )
     LearningEvent.model_validate(envelope)
     with pytest.raises(ValueError):
         LearningEvent.model_validate({**envelope, "kp_id": "kp-chain"})

@@ -232,7 +232,7 @@ async def test_ok_turn_assembles_full_history_and_maps_events(monkeypatch, stub)
         "citation_sources": True,
         # The path has no outline here, so the v3 unavailable envelope is sent, not omitted.
         "mastery_snapshot": {
-            "schema": "deeptutor.mastery_snapshot.v3",
+            "schema": "deeptutor.mastery_snapshot.v4",
             "path_id": "path-1",
             "status": "unavailable",
         },

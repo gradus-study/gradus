@@ -1,0 +1,24 @@
+{
+  "detail": {
+    "conditions": [
+      {
+        "attainment": "met_with_help",
+        "condition_id": "c-1",
+        "evidence": [
+          {
+            "conversation_ref": "c1",
+            "conversation_title": "条件概率的分母",
+            "judged_at": "2026-12-20",
+            "learner_quote": "我把同时满足两个事件的结果数出来了。",
+            "turn": 2
+          }
+        ],
+        "text": "Count outcomes meeting both events."
+      }
+    ],
+    "kind": "mastery",
+    "ref": "m1"
+  },
+  "outcome": "ok",
+  "schema_version": "dt.learner_record_detail.v1"
+}

@@ -29,7 +29,7 @@ from deeptutor.learning.notation import NotationKey, NotationPayload
 from tests.adapters.test_tm_retrieval_grant import SYNTHETIC_RETRIEVAL_SECRET, _user
 from tests.contracts.helpers import CONTRACTS, errors, example, load_schema
 
-TURN = CONTRACTS / "tm.turn_request.v9.json"
+TURN = CONTRACTS / "tm.turn_request.v10.json"
 STREAM = CONTRACTS / "tm.stream_event.v8.json"
 LEARNING = CONTRACTS / "tm.learning_event.v4.json"
 
@@ -51,7 +51,9 @@ def _context(**overrides: Any) -> UnifiedContext:
     return UnifiedContext(**values)
 
 
-def _build(monkeypatch: pytest.MonkeyPatch, *, configured: bool, **overrides: Any) -> dict[str, Any]:
+def _build(
+    monkeypatch: pytest.MonkeyPatch, *, configured: bool, **overrides: Any
+) -> dict[str, Any]:
     if configured:
         monkeypatch.setenv("TM_RETRIEVAL_SECRET", SYNTHETIC_RETRIEVAL_SECRET)
         monkeypatch.setenv("TM_RETRIEVAL_TOKEN", "synthetic-retrieval-bearer-0123456789")
@@ -72,7 +74,7 @@ def test_turn_request_matches_the_published_schema_and_carries_the_version(
     monkeypatch: pytest.MonkeyPatch, configured: bool
 ) -> None:
     payload = _build(monkeypatch, configured=configured)
-    assert payload["schema_version"] == "tm.turn_request.v9"
+    assert payload["schema_version"] == "tm.turn_request.v10"
     assert payload["style_card"] == {"description": "", "example": ""}
     assert payload["attachments"] == []
     assert payload["earlier_turns"] == []
@@ -112,7 +114,13 @@ def test_turn_request_model_refuses_what_only_the_receiver_checks(
             TmTurnRequest(**body)
 
 
-EARLIER = {"turns_ago": 1, "archive_id": "hs-tutor-2", "reply_index": 0, "student": "", "points": {}}
+EARLIER = {
+    "turns_ago": 1,
+    "archive_id": "hs-tutor-2",
+    "reply_index": 0,
+    "student": "",
+    "points": {},
+}
 
 
 @pytest.mark.parametrize(
@@ -148,12 +156,20 @@ def test_turn_request_model_rejects_shapes_the_schema_rejects() -> None:
         "attachments": [],
         "earlier_turns": [],
     }
-    assert errors(TURN, "request", {**good, "schema_version": "tm.turn_request.v9", "handoff_allowed": False}) == []
+    assert (
+        errors(
+            TURN,
+            "request",
+            {**good, "schema_version": "tm.turn_request.v10", "handoff_allowed": False},
+        )
+        == []
+    )
     TmTurnRequest(**good)
     for field, bad in (
         ("messages", {**good, "messages": []}),
         ("turn_id", {**good, "turn_id": ""}),
         ("schema_version", {**good, "schema_version": "tm.turn_request.v8"}),
+        ("schema_version", {**good, "schema_version": "tm.turn_request.v9"}),
         ("schema_version", {**good, "schema_version": "tm.turn_request.v1"}),
         ("schema_version", {**good, "schema_version": "tm.turn_request.v5"}),
         ("schema_version", {**good, "schema_version": "tm.turn_request.v7"}),
@@ -166,7 +182,10 @@ def test_turn_request_model_rejects_shapes_the_schema_rejects() -> None:
         ("attachments", {**good, "attachments": [{**PHOTO, "kind": "video"}]}),
         ("attachments", {**good, "attachments": [{**PHOTO, "turns_ago": -1}]}),
         ("attachments", {**good, "attachments": [{**PHOTO, "url": "/files/a"}]}),
-        ("attachments", {**good, "attachments": [{**PHOTO, "attachment_id": f"a{i}"} for i in range(21)]}),
+        (
+            "attachments",
+            {**good, "attachments": [{**PHOTO, "attachment_id": f"a{i}"} for i in range(21)]},
+        ),
         ("style_card", {**good, "style_card": {**good["style_card"], "address": ""}}),
     ):
         assert errors(TURN, "request", bad)
@@ -175,7 +194,9 @@ def test_turn_request_model_rejects_shapes_the_schema_rejects() -> None:
         assert {error["loc"][0] for error in caught.value.errors()} == {field}
 
 
-def test_a_request_that_breaks_the_contract_is_an_input_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_request_that_breaks_the_contract_is_an_input_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from deeptutor.adapters.tm_service.errors import TmServiceError
 
     with pytest.raises(TmServiceError) as caught:
@@ -194,7 +215,10 @@ def test_stream_envelope_types_are_the_clients_known_types_plus_declared_ones() 
 
 def test_status_content_error_done_samples_match_the_envelope() -> None:
     for event in (
-        {"type": "status", "data": {"stage": "planning", "description": "① 选科 → math", "done": False}},
+        {
+            "type": "status",
+            "data": {"stage": "planning", "description": "① 选科 → math", "done": False},
+        },
         {"type": "content", "data": {"content": "二次函数"}},
         {"type": "error", "data": {"code": "pipeline_error", "message": "boom"}},
         {"type": "done", "data": {"session_id": "s", "turn_id": "t"}},
@@ -239,7 +263,9 @@ def test_deeptutor_vocabulary_and_limits_equal_the_schema() -> None:
     assert focus["kp_source"] == "this_turn_snapshot_candidates"
     # The removed v1 types stay readable as storage history, never as wire types.
     assert not set(LearningDataVocabulary.LEGACY_TM_EVENT_TYPES) & set(event["event_type"]["enum"])
-    assert set(LearningDataVocabulary.LEGACY_TM_EVENT_TYPES) <= set(LearningDataVocabulary.stored_event_types())
+    assert set(LearningDataVocabulary.LEGACY_TM_EVENT_TYPES) <= set(
+        LearningDataVocabulary.stored_event_types()
+    )
 
 
 def _learning_sample() -> dict[str, Any]:
@@ -297,9 +323,18 @@ def test_every_schema_valid_event_type_is_accepted_without_drops() -> None:
             event["payload"] = {**_NOTATION_SAMPLE}
         if event_type == "turn_focus":
             # The focus carries its required closed-set facts.
-            event["payload"] = {"points": [{"kp_id": "kp-1", "relation": "teach",
-                "coverage": "partial", "learner_said": "A synthetic question",
-                "taught": "A synthetic explanation"}], "navigation": "continue"}
+            event["payload"] = {
+                "points": [
+                    {
+                        "kp_id": "kp-1",
+                        "relation": "teach",
+                        "coverage": "partial",
+                        "learner_said": "A synthetic question",
+                        "taught": "A synthetic explanation",
+                    }
+                ],
+                "navigation": "continue",
+            }
         assert errors(LEARNING, "event", event) == []
         assert errors(STREAM, "event", {"type": "learning_event", "data": event}) == []
         events.append(event)
@@ -343,15 +378,17 @@ def test_numbers_in_the_schema_are_finite_json_numbers() -> None:
 
 
 def test_turn_request_examples_are_accepted_by_the_sender_model() -> None:
-    names = {
-        path.name for path in (CONTRACTS / "examples" / "tm.turn_request.v9").glob("*.json")
-    }
-    assert {"request.photo_only.json", "request.photo_follow_up.json", "request.earlier_turns.json"} <= names
+    names = {path.name for path in (CONTRACTS / "examples" / "tm.turn_request.v10").glob("*.json")}
+    assert {
+        "request.photo_only.json",
+        "request.photo_follow_up.json",
+        "request.earlier_turns.json",
+    } <= names
     for name in sorted(names):
-        body = example("tm.turn_request.v9", name)
+        body = example("tm.turn_request.v10", name)
         assert errors(TURN, "request", body) == []
         model = TmTurnRequest(**body)
-        assert model.schema_version == "tm.turn_request.v9"
+        assert model.schema_version == "tm.turn_request.v10"
         assert model.to_wire()["session_id"] == body["session_id"]
         assert model.to_wire()["attachments"] == body["attachments"]
         assert model.to_wire()["earlier_turns"] == body["earlier_turns"]
@@ -371,8 +408,14 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
         assert event == _json.loads(raw)
         seen.add(event["type"])
     assert seen == {
-        "status", "content", "error", "done", "learning_event", "sources",
-        "turn_points", "handoff",
+        "status",
+        "content",
+        "error",
+        "done",
+        "learning_event",
+        "sources",
+        "turn_points",
+        "handoff",
     }
     undeclared = tm_client.TmServiceClient(SimpleNamespace())
     with pytest.raises(TmServiceError, match="unknown tm-service event type"):
@@ -382,6 +425,7 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
             max_events=10,
             partial_response=False,
         )
+
 
 def test_turn_points_example_is_kept_unchanged() -> None:
     data = example("tm.stream_event.v8", "event.turn_points.json")["data"]
@@ -406,17 +450,30 @@ def test_learning_event_example_is_ingested_without_any_drop() -> None:
     batch = LearningEventValidator(request, frozenset({event.get("kp_id", "")})).validate()
     assert batch.error == "" and batch.rejected == 0
     row = batch.rows[0]
-    assert (row["seq"], row["event_type"], row["move"], row["phase"], row["move_vocab_version"]) == (
-        event["seq"], event["event_type"], event["move"], event["phase"], event["move_vocab_version"]
+    assert (
+        row["seq"],
+        row["event_type"],
+        row["move"],
+        row["phase"],
+        row["move_vocab_version"],
+    ) == (
+        event["seq"],
+        event["event_type"],
+        event["move"],
+        event["phase"],
+        event["move_vocab_version"],
     )
     assert json.loads(row["payload_json"]) == event["payload"]
 
 
 @pytest.mark.parametrize(
-    "name", [
-        "event.turn_focus_teach_complete.json", "event.turn_focus_teach_partial_qa.json",
-        "event.turn_focus_qa.json", "event.turn_focus_off_syllabus.json",
-    ]
+    "name",
+    [
+        "event.turn_focus_teach_complete.json",
+        "event.turn_focus_teach_partial_qa.json",
+        "event.turn_focus_qa.json",
+        "event.turn_focus_off_syllabus.json",
+    ],
 )
 def test_turn_focus_examples_are_ingested_without_any_drop(name: str) -> None:
     """The published focus facts pass the receiver with no dropped field (kp null is a fact)."""
@@ -442,10 +499,14 @@ def test_turn_focus_examples_are_ingested_without_any_drop(name: str) -> None:
 def test_turn_focus_cross_rules_are_schema_enforced() -> None:
     teach = example("tm.learning_event.v4", "event.turn_focus_teach_complete.json")
     assert errors(LEARNING, "event", {**teach, "kp_id": None})
-    assert errors(LEARNING, "event", {**teach, "payload": {"relation": "teach", "navigation": "none"}})
+    assert errors(
+        LEARNING, "event", {**teach, "payload": {"relation": "teach", "navigation": "none"}}
+    )
     off = example("tm.learning_event.v4", "event.turn_focus_off_syllabus.json")
     assert errors(LEARNING, "event", {**off, "kp_id": "kp-synthetic"})
-    assert errors(LEARNING, "event", {**off, "payload": {"relation": "off_syllabus", "navigation": "next"}})
+    assert errors(
+        LEARNING, "event", {**off, "payload": {"relation": "off_syllabus", "navigation": "next"}}
+    )
     missing = {k: v for k, v in teach.items() if k != "kp_id"}
     assert errors(LEARNING, "event", missing)
 
@@ -490,7 +551,11 @@ def test_move_vocabulary_v2_adds_production_moves_and_keeps_v1_valid() -> None:
             batch = _validate([event])
             assert (batch.error, batch.rejected, len(batch.rows)) == ("", 0, 1), (version, move)
             stored = batch.rows[0]
-            assert (stored["move"], stored["phase"], stored["move_vocab_version"]) == (move, phase, version)
+            assert (stored["move"], stored["phase"], stored["move_vocab_version"]) == (
+                move,
+                phase,
+                version,
+            )
 
 
 # ---- Payload keys and limits against the published schema -----------------------------------------------
@@ -573,10 +638,20 @@ def test_every_schema_valid_payload_value_is_kept_by_the_filter(key: str) -> Non
 
 def test_payload_keys_and_kinds_equal_the_filter_table() -> None:
     assert set(_PAYLOAD) == LearningPayloadFilter.ALLOWED_KEYS
-    kinds = {"id": "string", "code": "string", "bool": "boolean",
-             "int": "integer", "codes": "array", "ids": "array",
-             "document": "string", "notation_text": "string", "notation_key": "string",
-             "notation_kind": "string", "points": "array", "navigation": "string"}
+    kinds = {
+        "id": "string",
+        "code": "string",
+        "bool": "boolean",
+        "int": "integer",
+        "codes": "array",
+        "ids": "array",
+        "document": "string",
+        "notation_text": "string",
+        "notation_key": "string",
+        "notation_kind": "string",
+        "points": "array",
+        "navigation": "string",
+    }
     for key, kind in LearningPayloadFilter.KEY_KINDS.items():
         assert _branch(_PAYLOAD[key])["type"] == kinds[kind], key
 
@@ -610,19 +685,29 @@ def test_deeptutor_limits_equal_the_schema_limits() -> None:
     assert NotationKey.MAX_KEY_CHARS == 200  # The cap covers the whole key, prefix included
     assert _branch(payload["failure_codes"])["maxItems"] == LearningPayloadFilter.MAX_CODES
     assert _branch(payload["exercise_ids"])["maxItems"] == LearningPayloadFilter.MAX_IDS == 32
-    assert _branch(payload["exercise_ids"])["items"]["maxLength"] == LearningIngestLimits.MAX_ID_CHARS
-    assert _branch(payload["exercise_ids"])["items"]["pattern"] == LearningIngestLimits.CODE_PATTERN.pattern
+    assert (
+        _branch(payload["exercise_ids"])["items"]["maxLength"] == LearningIngestLimits.MAX_ID_CHARS
+    )
+    assert (
+        _branch(payload["exercise_ids"])["items"]["pattern"]
+        == LearningIngestLimits.CODE_PATTERN.pattern
+    )
     assert _branch(payload["chapter_key"])["maxLength"] == LearningIngestLimits.MAX_ID_CHARS
     assert _branch(payload["chapter_key"])["pattern"] == LearningIngestLimits.CODE_PATTERN.pattern
-    assert _branch(payload["document_key"])["maxLength"] == LearningIngestLimits.MAX_DOCUMENT_KEY_CHARS
+    assert (
+        _branch(payload["document_key"])["maxLength"] == LearningIngestLimits.MAX_DOCUMENT_KEY_CHARS
+    )
     assert LearningIngestLimits.CODE_PATTERN.pattern == _branch(payload["reason"])["pattern"]
     # The turn_focus kp is an Ident-pattern candidate id (or the explicit null).
     focus_then = next(
         clause["then"]
         for clause in load_schema(LEARNING)["$defs"]["LearningEvent"]["allOf"]
-        if clause.get("if", {}).get("properties", {}).get("event_type", {}).get("const") == "turn_focus"
+        if clause.get("if", {}).get("properties", {}).get("event_type", {}).get("const")
+        == "turn_focus"
     )
-    focus_branch = next(b for b in focus_then["properties"]["kp_id"]["anyOf"] if b.get("type") == "string")
+    focus_branch = next(
+        b for b in focus_then["properties"]["kp_id"]["anyOf"] if b.get("type") == "string"
+    )
     assert focus_branch["maxLength"] == LearningIngestLimits.MAX_ID_CHARS
     assert focus_branch["pattern"] == LearningIngestLimits.CODE_PATTERN.pattern
 
@@ -630,7 +715,9 @@ def test_deeptutor_limits_equal_the_schema_limits() -> None:
 def test_values_beyond_the_schema_limits_are_not_kept() -> None:
     assert LearningPayloadFilter().apply({"reason": "x" * 65}) == {}
     symbol_cap = _branch(_PAYLOAD["symbol"])["maxLength"]
-    assert LearningPayloadFilter().apply({"symbol": "x" * symbol_cap}) == {"symbol": "x" * symbol_cap}
+    assert LearningPayloadFilter().apply({"symbol": "x" * symbol_cap}) == {
+        "symbol": "x" * symbol_cap
+    }
     assert LearningPayloadFilter().apply({"symbol": "x" * (symbol_cap + 1)}) == {}
     too_many = [f"code_{i}" for i in range(LearningPayloadFilter.MAX_CODES + 1)]
     kept = LearningPayloadFilter().apply({"failure_codes": too_many})
@@ -638,8 +725,13 @@ def test_values_beyond_the_schema_limits_are_not_kept() -> None:
     event = example("tm.learning_event.v4", "event.move_executed.json")
     event["payload"] = {"hint_level": 1, "note": "x" * (LearningIngestLimits.MAX_PAYLOAD_BYTES + 1)}
     request = IngestRequest(
-        session_id=event["session_id"], turn_id=event["turn_id"], course_id=event["course_id"],
-        learner_message="m", user_id="u", workspace_id="w", events=[event],
+        session_id=event["session_id"],
+        turn_id=event["turn_id"],
+        course_id=event["course_id"],
+        learner_message="m",
+        user_id="u",
+        workspace_id="w",
+        events=[event],
     )
     assert LearningEventValidator(request, frozenset({"kp-1"})).validate().rows == []
 
@@ -657,8 +749,13 @@ def _ingest_example(tmp_path: Any, name: str) -> tuple[Any, Any]:
     store = LearningStore(root=tmp_path / "learning")
     result = LearningDataStore(store).ingest(
         IngestRequest(
-            session_id=event["session_id"], turn_id=event["turn_id"], course_id=event["course_id"],
-            learner_message="synthetic request", user_id=get_current_user().id, workspace_id="", events=[event],
+            session_id=event["session_id"],
+            turn_id=event["turn_id"],
+            course_id=event["course_id"],
+            learner_message="synthetic request",
+            user_id=get_current_user().id,
+            workspace_id="",
+            events=[event],
         )
     )
     assert (result.status, result.events_count, result.rejected_count) == ("ok", 1, 0), result
@@ -675,10 +772,20 @@ def test_published_answer_shown_example_is_stored_as_an_exposure(tmp_path: Any) 
     seen, _chapters = LearningService(store).seen_exercises(path_id="any-path")
     assert ids and seen == ids
     LearningDataStore(store).record_attempts(
-        session_id="session-2", turn_id="turn-2", path_id="path-1",
-        attempts=[AttemptRecord(question_id="q", interaction_id="i", kp_id="kp1", result="correct",
-                                exercise_id=sorted(ids)[0])],
-        user_id=get_current_user().id, workspace_id="",
+        session_id="session-2",
+        turn_id="turn-2",
+        path_id="path-1",
+        attempts=[
+            AttemptRecord(
+                question_id="q",
+                interaction_id="i",
+                kp_id="kp1",
+                result="correct",
+                exercise_id=sorted(ids)[0],
+            )
+        ],
+        user_id=get_current_user().id,
+        workspace_id="",
     )
     with store._connect() as conn:
         assert conn.execute("SELECT independent FROM tm_attempt_meta").fetchone()[0] == 0
@@ -691,7 +798,9 @@ def test_published_chapter_answers_seen_example_excludes_that_chapter_only(tmp_p
     store, event = _ingest_example(tmp_path, "event.hint_given_chapter_answers_seen.json")
     payload = event["payload"]
     with store._connect() as conn:
-        assert LearningDataStore.answers_seen_chapters(conn) == {(payload["document_key"], payload["chapter_key"])}
+        assert LearningDataStore.answers_seen_chapters(conn) == {
+            (payload["document_key"], payload["chapter_key"])
+        }
         assert LearningDataStore.answer_shown_exercise_ids(conn) == set()  # no scoring change
 
     seen, chapters = LearningService(store).seen_exercises(path_id="any-path")
