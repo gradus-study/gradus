@@ -108,32 +108,52 @@ it.each([true, false])("offers file changes only to a writer (read-only: %s)", a
   expect(moveCalls).toEqual(readOnly ? [] : moves);
 });
 
-it.each([false, true])("disables selection for files missing document_id (collapsed: %s)", async (collapsed) => {
-  stubFetch((req) => {
-    if (req.pathname.endsWith("/files") && req.method === "GET") {
-      return jsonResponse({
-        files: [{ name: "orphan.pdf", type: "file", size: 10 }],
-      });
-    }
-    return undefined;
-  });
+it("moves and deletes a selected document by its stable id", async () => {
   const onSelect = vi.fn();
   render(
     <KbDocumentList
       kbName="account:u-2:kb:notes"
-      selectedFile={null}
+      selectedFile="doc-notes-1"
       onSelect={onSelect}
-      collapsed={collapsed}
+      collapsed={false}
       onToggleCollapsed={vi.fn()}
     />,
   );
-  const button = await screen.findByRole("button", { name: "orphan.pdf" });
-  expect(button).toBeDisabled();
-  fireEvent.click(button);
-  expect(onSelect).not.toHaveBeenCalled();
-  if (!collapsed) {
-    expect(screen.getByText("Missing document id")).toBeInTheDocument();
-  }
+  const file = await screen.findByRole("button", { name: "old/notes.txt" });
+  fireEvent.click(file);
+  expect(onSelect).toHaveBeenCalledWith(
+    expect.objectContaining({ document_id: "doc-notes-1", name: "old/notes.txt" }),
+  );
+
+  const row = file.parentElement;
+  if (!row) throw new Error("The document button must be inside its draggable row");
+  fireEvent.dragStart(row, { dataTransfer: { setData: vi.fn() } });
+  fireEvent.dragEnd(row);
+  fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+  fireEvent.click(screen.getByRole("button", { name: "/ Root" }));
+  await waitFor(() =>
+    expect(
+      fetchCalls.some(
+        (call) =>
+          call.pathname.endsWith("/files/move") &&
+          call.method === "POST" &&
+          (call.json() as { document_id: string }).document_id === "doc-notes-1",
+      ),
+    ).toBe(true),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Delete file" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+  await waitFor(() =>
+    expect(
+      fetchCalls.some(
+        (call) =>
+          call.pathname.endsWith("/documents/doc-notes-1") &&
+          call.method === "DELETE",
+      ),
+    ).toBe(true),
+  );
+  expect(onSelect).toHaveBeenCalledWith(null);
 });
 
 it.each([

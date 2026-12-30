@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Staging sources into ``raw/`` must never drop a document the user asked for (#2041).
 
 Creating a KB flattened every source to its basename and copied straight onto

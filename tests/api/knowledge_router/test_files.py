@@ -657,6 +657,43 @@ def test_catalog_lookup_reads_document_id_without_writing_and_opens_file(tmp_pat
     assert response.text == "opened via catalog"
 
 
+def test_catalog_skips_a_raw_file_that_disappears_during_scan(monkeypatch, tmp_path: Path) -> None:
+    from deeptutor.services.kb_catalog.books import BookCatalog, CatalogRequest, LibraryRow
+
+    manager = _ready_kb_manager(tmp_path)
+    kb = manager.base_dir / "kb"
+    target = kb / "raw" / "vanished.txt"
+    target.write_text("synthetic", encoding="utf-8")
+    _register_doc(kb, "vanished.txt")
+    real_stat = Path.stat
+
+    def stat(path: Path, *args, **kwargs):
+        if path == target:
+            raise OSError("synthetic file vanished")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    catalog = BookCatalog(user_id="test-admin", is_admin=True, request=CatalogRequest())
+    row = LibraryRow(
+        kb_id="admin:kb:kb",
+        name="kb",
+        source="admin",
+        base_dir=manager.base_dir,
+        queue_key="admin:kb:kb",
+        read_only=False,
+        available=True,
+    )
+
+    assert catalog._raw_items(
+        row,
+        kb,
+        {},
+        {},
+        [],
+        documents=[target],
+    ) == ([], set())
+
+
 def test_unregistered_raw_file_listing_requires_migration_and_does_not_write(tmp_path, caplog):
     manager = _ready_kb_manager(tmp_path)
     kb = manager.base_dir / "kb"

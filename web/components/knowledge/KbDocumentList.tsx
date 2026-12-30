@@ -20,7 +20,10 @@ import {
 } from "lucide-react";
 import { invalidateClientCache } from "@/core/client-cache";
 import { createKbFolder, deleteKbFile, listKnowledgeBaseFiles, moveKbFile } from "@/features/knowledge/api/client";
-import { type KnowledgeBaseFile } from "@/features/knowledge/model/types";
+import {
+  type KnowledgeBaseDocument,
+  type KnowledgeBaseFile,
+} from "@/features/knowledge/model/types";
 import { OcrQueueClient } from "@/features/knowledge/api/ocrQueue";
 import { docIconFor } from "@/components/common/doc-icon";
 import { formatBytes } from "@/lib/doc-attachments";
@@ -30,7 +33,7 @@ interface KbDocumentListProps {
   /** Refresh trigger: bumping this prop forces a re-fetch (e.g. after upload). */
   refreshKey?: number;
   selectedFile: string | null;
-  onSelect: (file: KnowledgeBaseFile | null) => void;
+  onSelect: (file: KnowledgeBaseDocument | null) => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   /** Hides creating folders, moving and deleting. */
@@ -63,13 +66,22 @@ async function recognitionStates(kbName: string): Promise<Map<string, string>> {
   }
 }
 
-interface TreeNode {
+interface FolderTreeNode {
   name: string; // segment label
   path: string; // full POSIX path relative to raw/
-  type: "file" | "folder";
-  file?: KnowledgeBaseFile;
+  type: "folder";
   children: TreeNode[];
 }
+
+interface FileTreeNode {
+  name: string;
+  path: string;
+  type: "file";
+  file: KnowledgeBaseDocument;
+  children: [];
+}
+
+type TreeNode = FolderTreeNode | FileTreeNode;
 
 function parentOf(path: string): string {
   const idx = path.lastIndexOf("/");
@@ -80,14 +92,14 @@ function buildTree(entries: KnowledgeBaseFile[]): {
   root: TreeNode[];
   folderPaths: string[];
 } {
-  const folders = new Map<string, TreeNode>();
+  const folders = new Map<string, FolderTreeNode>();
   const root: TreeNode[] = [];
   const folderPaths: string[] = [];
 
-  const ensureFolder = (path: string): TreeNode => {
+  const ensureFolder = (path: string): FolderTreeNode => {
     const existing = folders.get(path);
     if (existing) return existing;
-    const node: TreeNode = {
+    const node: FolderTreeNode = {
       name: path.slice(path.lastIndexOf("/") + 1),
       path,
       type: "folder",
@@ -107,7 +119,7 @@ function buildTree(entries: KnowledgeBaseFile[]): {
   }
   for (const entry of entries) {
     if (entry.type === "folder") continue;
-    const node: TreeNode = {
+    const node: FileTreeNode = {
       name: entry.name.slice(entry.name.lastIndexOf("/") + 1),
       path: entry.name,
       type: "file",
@@ -195,7 +207,7 @@ export default function KbDocumentList({
 
   const { root, folderPaths } = useMemo(() => buildTree(files), [files]);
   const fileEntries = useMemo(
-    () => files.filter((e) => e.type !== "folder"),
+    () => files.filter((entry): entry is KnowledgeBaseDocument => entry.type === "file"),
     [files],
   );
 
@@ -223,14 +235,13 @@ export default function KbDocumentList({
     }
   };
 
-  const handleMove = async (file: KnowledgeBaseFile, destFolder: string) => {
+  const handleMove = async (
+    file: KnowledgeBaseDocument,
+    destFolder: string,
+  ) => {
     setMoveMenuFor(null);
     setDropTarget(null);
     setDragPath(null);
-    if (!file.document_id) {
-      setError(t("This file is missing a document id. Refresh the file list."));
-      return;
-    }
     if (parentOf(file.name) === destFolder) return; // already there
     setBusy(true);
     try {
@@ -252,12 +263,10 @@ export default function KbDocumentList({
     }
   };
 
-  const handleDelete = async (file: KnowledgeBaseFile) => {
+  const handleDelete = async (
+    file: KnowledgeBaseDocument,
+  ) => {
     setConfirmDeleteFor(null);
-    if (!file.document_id) {
-      setError(t("This file is missing a document id. Refresh the file list."));
-      return;
-    }
     setBusy(true);
     try {
       await deleteKbFile(kbName, file.document_id);
@@ -292,13 +301,12 @@ export default function KbDocumentList({
             const spec = docIconFor(file.name);
             const Icon = spec.Icon;
             const fileKey = file.document_id;
-            const active = Boolean(fileKey) && selectedFile === fileKey;
+            const active = selectedFile === fileKey;
             return (
               <button
-                key={fileKey ?? file.name}
+                key={fileKey}
                 type="button"
-                disabled={!fileKey}
-                onClick={() => fileKey && onSelect(file)}
+                onClick={() => onSelect(file)}
 
                 aria-label={file.name}
                 className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors ${
@@ -342,7 +350,7 @@ export default function KbDocumentList({
               e.preventDefault();
               e.stopPropagation();
               const docId = e.dataTransfer.getData("text/plain");
-              const entry = fileEntries.find((f) => Boolean(f.document_id) && f.document_id === docId);
+              const entry = fileEntries.find((f) => f.document_id === docId);
               if (entry) void handleMove(entry, node.path);
             }}
             style={indent}
@@ -373,18 +381,17 @@ export default function KbDocumentList({
 
     const spec = docIconFor(node.name);
     const Icon = spec.Icon;
-    const file = node.file!;
+    const file = node.file;
     const fileKey = file.document_id;
-    const active = Boolean(fileKey) && selectedFile === fileKey;
+    const active = selectedFile === fileKey;
     const state = [node.path, node.name]
       .map((name) => recognition?.get(name.normalize("NFC")))
       .find(Boolean);
     return (
-      <li key={`f:${fileKey ?? node.path}`} className="group/row relative">
+      <li key={`f:${fileKey}`} className="group/row relative">
         <div
-          draggable={!readOnly && Boolean(fileKey)}
+          draggable={!readOnly}
           onDragStart={(e) => {
-            if (!fileKey) return;
             e.dataTransfer.setData("text/plain", fileKey);
             e.dataTransfer.effectAllowed = "move";
             setDragPath(fileKey);
@@ -395,14 +402,13 @@ export default function KbDocumentList({
             active
               ? "bg-[var(--primary)]/10 text-[var(--foreground)]"
               : "hover:bg-[var(--muted)]/50"
-          } ${fileKey && dragPath === fileKey ? "opacity-50" : ""}`}
+          } ${dragPath === fileKey ? "opacity-50" : ""}`}
         >
           <button
             type="button"
-            disabled={!fileKey}
-            onClick={() => fileKey && onSelect(file)}
+            onClick={() => onSelect(file)}
             aria-label={node.path}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
             <Icon
               size={13}
@@ -417,11 +423,6 @@ export default function KbDocumentList({
                 {file.size ? formatBytes(file.size) : ""}
                 {file.modified ? ` · ${formatRelative(file.modified)}` : ""}
               </div>
-              {!fileKey && (
-                <div className="text-[10px] text-[var(--muted-foreground)]">
-                  {t("Missing document id")}
-                </div>
-              )}
               {file.textless && recognition && (
                 <div className="text-[10px] text-[var(--muted-foreground)]">
                   {t(textlessLabel(state))}
@@ -429,7 +430,7 @@ export default function KbDocumentList({
               )}
             </div>
           </button>
-          {fileKey && confirmDeleteFor === fileKey ? (
+          {confirmDeleteFor === fileKey ? (
             <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
               <span className="px-0.5 text-[10px] font-medium text-destructive-surface-foreground">
                 {t("Delete?")}
@@ -456,7 +457,7 @@ export default function KbDocumentList({
                 </button>
               </Tooltip>
             </div>
-          ) : readOnly || !fileKey ? null : (
+          ) : readOnly ? null : (
             <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/row:opacity-100">
               <Tooltip label={t("Move to…")} side="top">
                 <button
@@ -488,7 +489,7 @@ export default function KbDocumentList({
           )}
         </div>
 
-        {fileKey && moveMenuFor === fileKey && (
+        {moveMenuFor === fileKey && (
           <>
             <div
               className="fixed inset-0 z-10"
@@ -621,7 +622,7 @@ export default function KbDocumentList({
           if (readOnly) return;
           e.preventDefault();
           const docId = e.dataTransfer.getData("text/plain");
-          const entry = fileEntries.find((f) => Boolean(f.document_id) && f.document_id === docId);
+          const entry = fileEntries.find((f) => f.document_id === docId);
           if (entry) void handleMove(entry, "");
         }}
       >

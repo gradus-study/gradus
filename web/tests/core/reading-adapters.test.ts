@@ -12,6 +12,7 @@ import { encodeReaderAttachmentId } from '../../core/reading/attachment-id'
 import { encodeReaderBookId } from '../../core/reading/book-id'
 import {
   catalogRecord,
+  ExistingApiReaderDataSource,
   isPdfDocumentKey,
   rawFileUrl,
   ReaderBookCatalogHttpError,
@@ -148,6 +149,37 @@ test('sent attachments and library slides expose the correct file shape', async 
   const deleted = await source.getBook(deletedId)
   assert.equal(deleted.unavailable, 'deleted')
   assert.equal((await source.getToc(deletedId)).pages.length, 0)
+})
+
+test('a legacy library slide reference reports hidden when its document id is unavailable', async () => {
+  globalThis.fetch = (async (input) => {
+    if (String(input).includes('/api/kb-catalog/books?')) return new Response(null, { status: 404 })
+    return new Response(null, { status: 403 })
+  }) as typeof fetch
+  const source = new AttachmentReaderDataSource()
+  const book = await source.getBook(encodeReaderBookId('books', 'legacy/notes.pptx'))
+  assert.equal(book.unavailable, 'deletedOrHidden')
+})
+
+test('a legacy library slide reference surfaces catalogue lookup failures', async () => {
+  globalThis.fetch = (async () => new Response(null, { status: 500 })) as typeof fetch
+  const source = new AttachmentReaderDataSource()
+  await assert.rejects(
+    source.getBook(encodeReaderBookId('books', 'legacy/notes.pptx')),
+    /Catalog lookup failed \(500\)/,
+  )
+})
+
+test('an opaque id can open directly when the catalogue has no row', async () => {
+  globalThis.fetch = (async () =>
+    new Response(null, {
+      status: 206,
+      headers: { 'content-type': 'application/pdf', etag: '"synthetic-v1"' },
+    })) as typeof fetch
+  const source = new ExistingApiReaderDataSource(async () => null)
+  const book = await source.getBook(encodeReaderBookId('books', 'doc-opaque-1'))
+  assert.equal(book.title, 'doc-opaque-1')
+  assert.match(book.originalPdfUrl ?? '', /documents\/doc-opaque-1\/file/)
 })
 
 test('a missing sent attachment is reported as deleted after its file request returns 404', async () => {

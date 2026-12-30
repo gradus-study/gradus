@@ -4684,7 +4684,5 @@
   "Rebuilding…": "再構築中…",
   "Vector rebuild queued.": "ベクトルインデックスの再構築をキューに追加しました。",
   "Vector rebuild running.": "ベクトルインデックスの再構築を実行中です。",
-  "Refresh status": "状態を更新",
-  "Missing document id": "ドキュメント ID がありません",
-  "This file is missing a document id. Refresh the file list.": "このファイルにはドキュメント ID がありません。ファイル一覧を更新してください。"
+  "Refresh status": "状態を更新"
 }

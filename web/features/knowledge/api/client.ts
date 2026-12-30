@@ -132,13 +132,9 @@ export interface KnowledgeUploadPolicy {
   allow_any_extension?: boolean;
 }
 
-export interface KnowledgeBaseFile {
-  /** Stable service-issued document id (present for files, omitted for folders). */
-  document_id?: string;
+interface KnowledgeBaseEntry {
   /** POSIX path relative to the KB's raw/ root (display and organization only). */
   name: string;
-  /** "folder" entries are organizational only; default "file". */
-  type?: "file" | "folder";
   size?: number;
   modified?: number;
   mime_type?: string | null;
@@ -147,6 +143,11 @@ export interface KnowledgeBaseFile {
   /** A running task still has to read it. */
   processing?: boolean;
 }
+
+export type KnowledgeBaseFile =
+  | (KnowledgeBaseEntry & { type: "file"; document_id: string })
+  | (KnowledgeBaseEntry & { type: "folder"; document_id?: never });
+export type KnowledgeBaseDocument = Extract<KnowledgeBaseFile, { type: "file" }>;
 
 const IMAGE_UPLOAD_EXTENSIONS = [
   ".bmp",

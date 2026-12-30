@@ -4,7 +4,7 @@
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { useEffect, useMemo, useState } from "react";
 import { knowledgeBaseFilePath, knowledgeBaseFilePreviewTextPath } from "@/features/knowledge/api/client";
-import { type KnowledgeBaseFile } from "@/features/knowledge/model/types";
+import { type KnowledgeBaseDocument } from "@/features/knowledge/model/types";
 import type { KnowledgeBase } from "@/lib/knowledge-helpers";
 import type { TaskState } from "@/hooks/useKnowledgeProgress";
 import type { FilePreviewSource } from "@/components/chat/preview/previewerFor";
@@ -26,7 +26,7 @@ interface KbFilesTabProps {
  */
 export default function KbFilesTab({ kb, task }: KbFilesTabProps) {
   const kbRef = knowledgeBaseRef(kb);
-  const [selectedFile, setSelectedFile] = useState<KnowledgeBaseFile | null>(
+  const [selectedFile, setSelectedFile] = useState<KnowledgeBaseDocument | null>(
     null,
   );
   const fileListPanel = useCollapsiblePanel("knowledge-file-list");
@@ -43,7 +43,7 @@ export default function KbFilesTab({ kb, task }: KbFilesTabProps) {
   }, [taskExecuting]);
 
   const previewSource = useMemo<FilePreviewSource | null>(() => {
-    if (!selectedFile?.document_id) return null;
+    if (!selectedFile) return null;
     return {
       filename: selectedFile.name,
       mimeType: selectedFile.mime_type ?? undefined,
@@ -69,7 +69,7 @@ export default function KbFilesTab({ kb, task }: KbFilesTabProps) {
         readOnly={Boolean(kb.read_only)}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {selectedFile?.document_id && (
+        {selectedFile && (
           <KbVisualCoverage
             key={`${kbRef}/${selectedFile.document_id}`}
             kbName={kbRef}

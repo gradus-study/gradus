@@ -47,8 +47,8 @@ export interface ReaderReflowPagesLoader {
     ref: ReaderBookRef,
     first: number,
     count: number,
-    signal?: AbortSignal,
-    documentId?: string,
+    signal: AbortSignal | undefined,
+    documentId: string,
   ): Promise<unknown>;
 }
 
@@ -320,12 +320,9 @@ async function defaultReflowPagesLoader(
   ref: ReaderBookRef,
   first: number,
   count: number,
-  signal?: AbortSignal,
-  documentId?: string,
+  signal: AbortSignal | undefined,
+  documentId: string,
 ): Promise<unknown> {
-  if (!documentId) {
-    throw new Error("Document id is unavailable");
-  }
   const response = await apiFetch(
     reflowPagesUrl(ref.kbName, documentId, first, count),
     { cache: "no-store", signal },
@@ -800,8 +797,8 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
     ref: ReaderBookRef,
     first: number,
     count: number,
-    signal?: AbortSignal,
-    documentId?: string,
+    signal: AbortSignal | undefined,
+    documentId: string,
   ): Promise<unknown> {
     for (let attempt = 1; ; attempt += 1) {
       try {
