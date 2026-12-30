@@ -298,11 +298,7 @@ async def upload_note_asset(doc_id: str, file: UploadFile = File(...)):
     folder.mkdir(exist_ok=True)
     name = uuid.uuid4().hex + suffix
     (folder / name).write_bytes(data)
-    from deeptutor.services.workspace.context import current_workspace_id
-
-    return {
-        "url": f"/api/documents/{doc_id}/assets/{name}?dt_workspace={urllib.parse.quote(current_workspace_id() or '')}"
-    }
+    return {"url": f"/api/documents/{doc_id}/assets/{name}"}
 
 
 @router.get("/documents/{doc_id}/assets/{name}")

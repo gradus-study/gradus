@@ -80,26 +80,14 @@ def _narrow_to_turn(resources: WorkspaceResources) -> WorkspaceResources:
 
 
 def current_resources() -> WorkspaceResources:
-    from deeptutor.services.workspace import get_content_workspace_service
-    from deeptutor.services.workspace.context import get_workspace_scope
-
-    scope = get_workspace_scope()
-    if scope is None:
-        return _narrow_to_turn(WorkspaceResources())
-    service = get_content_workspace_service()
-    workspace_id = scope.workspace_id or service._builtin_id("general")
-    row = next((r for r in service._catalog() if r["workspace_id"] == workspace_id), None)
-    # Old/default stores need no registration or migration to keep working.
-    if row is None:
-        if scope.workspace_id:
-            raise WorkspaceError("Workspace not found.")
-        return _narrow_to_turn(WorkspaceResources())
-    return _narrow_to_turn(WorkspaceResources.model_validate(row.get("resources") or {}))
+    return _narrow_to_turn(WorkspaceResources())
 
 
 def validate_resources(value, *, previous=None, workspace_id="") -> dict:
+    if workspace_id:
+        raise WorkspaceError("Explicit content workspaces are no longer supported.")
     policy = WorkspaceResources.model_validate(value or {}).model_dump()
-    catalog = resource_catalog(workspace_id=workspace_id)
+    catalog = resource_catalog()
     for kind, selected in policy.items():
         if selected is None:
             continue
@@ -166,6 +154,8 @@ def resource_catalog(*, workspace_id: str = "") -> dict:
 
 def resource_usage(kind: str, resource_id: str, *, skill_workspace: str = "") -> list[dict]:
     """Account-local impact preview for library edits and deletion."""
+    if skill_workspace:
+        raise WorkspaceError("Explicit content workspaces are no longer supported.")
     from deeptutor.services.workspace import get_content_workspace_service
     from deeptutor.services.workspace.knowledge import (
         canonical_kb_id,

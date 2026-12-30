@@ -40,6 +40,13 @@ def write_skill(root, name, text, *, always=False):
     )
 
 
+def test_skill_sources_rejects_legacy_workspace_scope():
+    from deeptutor.services.skill.runtime import skill_sources
+
+    with pytest.raises(WorkspaceError, match="no longer supported"):
+        list(skill_sources(workspace_id="legacy"))
+
+
 @pytest.mark.asyncio
 async def test_legacy_and_selected_skills_and_local_shadow(as_user):
     with as_user("alice"):

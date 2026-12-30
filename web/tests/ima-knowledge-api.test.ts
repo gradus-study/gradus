@@ -61,7 +61,7 @@ test("listImaKnowledgeBases sends credentials and preserves pagination", async (
       limit: 20,
     });
 
-    assert.equal(captured.input, "/api/knowledge-bases/list-ima?dt_workspace=");
+    assert.equal(captured.input, "/api/knowledge-bases/list-ima");
     assert.equal(captured.init?.method, "POST");
     assert.deepEqual(JSON.parse(String(captured.init?.body)), {
       client_id: "cid",
@@ -144,7 +144,7 @@ test("connectImaKnowledgeBase sends the DeepTutor name and invalidates on succes
       knowledgeBaseId: "kb-1",
     });
 
-    assert.equal(captured.input, "/api/knowledge-bases/connect-ima?dt_workspace=");
+    assert.equal(captured.input, "/api/knowledge-bases/connect-ima");
     assert.deepEqual(captured.body, {
       name: "Study Notes",
       client_id: "cid",

@@ -58,7 +58,6 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     invalid("Turn content must not be empty");
   }
   return buildStartTurn({
-    ...(input.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
     content: input.content,
     ...(input.clientSubmissionId ? { client_submission_id: input.clientSubmissionId } : {}),
     capability: input.capability === undefined ? "chat" : input.capability,

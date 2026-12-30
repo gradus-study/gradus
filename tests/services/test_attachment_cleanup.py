@@ -29,7 +29,7 @@ async def test_cleanup_scheduler_runs_first_sweep_and_continues_after_error(monk
         yield user_id
 
     @contextmanager
-    def workspace_context(workspace_id):
+    def workspace_context(workspace_id=""):
         yield workspace_id
 
     monkeypatch.setattr("deeptutor.access.account.registered_users", lambda: users)
@@ -50,8 +50,8 @@ async def test_cleanup_scheduler_runs_first_sweep_and_continues_after_error(monk
         "deeptutor.services.rag.attachments.cleanup_inactive_attachment_products",
         cleanup,
     )
-    assert await attachment_cleanup.cleanup_all_accounts() == 4
-    assert len(visited) == 4
+    assert await attachment_cleanup.cleanup_all_accounts() == 2
+    assert len(visited) == 2
 
     calls = 0
     second_sweep = asyncio.Event()

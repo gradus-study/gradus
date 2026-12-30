@@ -2,7 +2,7 @@
 // Modified by the Gradus project, 2026.
 
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
-import { moveKnowledgeBase, resourceUsage } from "@/lib/workspaces-api";
+import { resourceUsage } from "@/lib/workspaces-api";
 import { apiFetch, apiUrl } from "@/core/http/client";
 
 import dynamic from "next/dynamic";
@@ -242,20 +242,6 @@ export default function KnowledgePage() {
     [createKb, openKb, setError],
   );
 
-  const handleMove = useCallback(
-    async (sourceId: string, targetWorkspaceId: string) => {
-      try {
-        const result = await moveKnowledgeBase(sourceId, targetWorkspaceId);
-        await refresh({ force: true });
-        openKb(result.target_id);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-        throw err;
-      }
-    },
-    [openKb, refresh, setError],
-  );
-
   const handleSetDefault = useCallback(
     async (name: string) => {
       try {
@@ -463,7 +449,6 @@ export default function KnowledgePage() {
               onRetry={handleRetry}
               onSetDefault={handleSetDefault}
               onDelete={handleDelete}
-              onMove={handleMove}
               onClearHistory={clearHistory}
               onBack={() => {
                 setHomeSection("knowledge-bases");

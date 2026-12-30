@@ -70,6 +70,24 @@ def test_workspace_folder_picker_browses_only_configured_server_roots(
     assert not (root / "outputs").exists()
 
 
+def test_resource_scope_selectors_reject_nonempty_workspace_ids(workspace_api) -> None:
+    client, _ = workspace_api
+
+    assert (
+        client.get(
+            "/api/settings/workspace/resources", params={"workspace_id": "legacy"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.get(
+            "/api/settings/workspace/resource-usage",
+            params={"kind": "skills", "resource_id": "research", "skill_workspace": "legacy"},
+        ).status_code
+        == 400
+    )
+
+
 def test_workspace_settings_select_and_reset(workspace_api, tmp_path: Path) -> None:
     client, service = workspace_api
     custom = tmp_path / "learning-materials"

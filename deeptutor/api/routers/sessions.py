@@ -122,17 +122,17 @@ async def list_sessions(
     all_workspaces: bool = False,
 ):
     if all_workspaces:
-        # Account management (Settings › Archive) only; every navigation
-        # surface lists the request's own workspace.
-        from deeptutor.services.workspace.navigation import session_index
-
-        return await session_index(limit, offset)
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit content workspaces are no longer supported.",
+        )
+    if workspace_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit content workspaces are no longer supported.",
+        )
     store = get_session_store()
-    sessions = await store.list_sessions(
-        limit=limit,
-        offset=offset,
-        **({"workspace_id": workspace_id} if workspace_id is not None else {}),
-    )
+    sessions = await store.list_sessions(limit=limit, offset=offset)
     return {"sessions": _with_source_workspace(sessions)}
 
 
@@ -337,50 +337,18 @@ async def update_session_organization(
     updates: dict[str, Any] = {}
     fields = payload.model_fields_set
     if "workspace_id" in fields:
-        from deeptutor.services.workspace import WorkspaceError, get_content_workspace_service
-
         workspace_id = str(payload.workspace_id or "").strip()
         if workspace_id:
-            try:
-                service = get_content_workspace_service()
-                service.validate_chat_binding(workspace_id)
-                if workspace_id == service.general_binding().workspace_id:
-                    workspace_id = ""
-            except WorkspaceError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=400,
+                detail="Explicit content workspaces are no longer supported.",
+            )
         if await store.get_active_turn(session_id) is not None:
             raise HTTPException(
                 status_code=409, detail="Wait for the active turn before moving this conversation."
             )
         if (session.get("preferences") or {}).get("parent_session_id"):
             raise HTTPException(status_code=400, detail="Move the parent conversation instead.")
-        from deeptutor.services.workspace.context import get_workspace_scope
-
-        current_scope = get_workspace_scope()
-        if current_scope is not None and current_scope.workspace_id != workspace_id:
-            # A move changes the store. Do not silently drop other fields or
-            # validate their foreign keys against the source and apply them in
-            # the destination. Reject the whole request before copying data.
-            if fields - {"workspace_id"}:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Move the conversation separately from other organization changes.",
-                )
-            from deeptutor.api.routers.workspace import _data_operation
-            from deeptutor.services.workspace.session_move import move_chat
-
-            # Upgrade this request's shared activity lease. The exclusive
-            # nonblocking lease rejects any concurrent writer before copying.
-            if request is not None:
-                handle = getattr(request.state, "workspace_activity", None)
-                if handle is not None:
-                    handle.close()
-                    request.state.workspace_activity = None
-            try:
-                moved = await _data_operation(move_chat, session_id, workspace_id)
-            except WorkspaceError as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            return {"session": moved}
         updates["workspace_id"] = workspace_id or None
     if "parent_session_id" in fields:
         parent_id = str(payload.parent_session_id or "").strip()

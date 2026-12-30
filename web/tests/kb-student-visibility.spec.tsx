@@ -14,7 +14,6 @@ const fixtures = vi.hoisted(() => ({
   auth: { isAdmin: true },
   getVisibility: vi.fn(),
   setVisibility: vi.fn(),
-  listWorkspaces: vi.fn(),
   t: (key: string) => key,
 }));
 
@@ -35,11 +34,6 @@ vi.mock("@/features/knowledge/api/client", () => ({
   }),
   triggerKnowledgeBaseVectorRebuild: vi.fn(),
 }));
-vi.mock("@/lib/workspaces-api", () => ({
-  listWorkspaces: fixtures.listWorkspaces,
-  previewKnowledgeMove: vi.fn(),
-}));
-
 const sharedKb = {
   name: "shared-x",
   source: "admin",
@@ -64,7 +58,6 @@ beforeEach(() => {
   );
   fixtures.getVisibility.mockReset().mockResolvedValue(true);
   fixtures.setVisibility.mockReset().mockImplementation(async (_name, value) => value);
-  fixtures.listWorkspaces.mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => vi.unstubAllGlobals());

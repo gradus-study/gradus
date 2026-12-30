@@ -75,6 +75,8 @@ class DeepTutorApp:
     """Facade around runtime, session, and capability contracts."""
 
     def __init__(self, *, workspace_id: str | None = None, account_id: str | None = None) -> None:
+        if workspace_id is not None and str(workspace_id).strip():
+            raise ValueError("Explicit content workspaces are no longer supported.")
         if account_id is not None:
             from deeptutor.access.account import resolve_user
 
@@ -96,12 +98,10 @@ class DeepTutorApp:
 
     @contextmanager
     def _workspace_context(self):
-        from deeptutor.services.workspace.context import current_workspace_id, workspace_context
+        from deeptutor.services.workspace.context import workspace_context
 
         with self._account_context():
-            with workspace_context(
-                self.workspace_id if self.workspace_id is not None else current_workspace_id()
-            ) as scope:
+            with workspace_context() as scope:
                 yield scope
 
     def resolve_capability(self, value: str | None) -> str:
@@ -157,51 +157,31 @@ class DeepTutorApp:
             request = TurnRequest(**request)
         await self.container.start()
         resolved_capability = self.resolve_capability(request.capability)
-        from deeptutor.services.workspace.context import current_workspace_id, workspace_context
-
-        workspace_id = (
-            request.workspace_id
-            if "workspace_id" in request.model_fields_set
-            else self.workspace_id
+        result = await self.turns.start_turn(
+            {
+                **request.to_payload(),
+                "capability": resolved_capability,
+                "workspace_id": "",
+            }
         )
-        if workspace_id is None:
-            workspace_id = current_workspace_id()
-        with workspace_context(workspace_id):
-            result = await self.turns.start_turn(
-                {
-                    **request.to_payload(),
-                    "capability": resolved_capability,
-                    "workspace_id": workspace_id,
-                }
-            )
-        self._turn_workspaces[result[1]["id"]] = workspace_id
+        self._turn_workspaces[result[1]["id"]] = ""
         return result
 
     @_in_account
     async def stream_turn(self, turn_id: str, after_seq: int = 0) -> AsyncIterator[dict[str, Any]]:
         await self.container.start()
-        from deeptutor.services.workspace.context import current_workspace_id, workspace_context
+        from deeptutor.services.workspace.context import workspace_context
 
-        with workspace_context(
-            self._turn_workspaces.get(
-                turn_id,
-                self.workspace_id if self.workspace_id is not None else current_workspace_id(),
-            )
-        ):
+        with workspace_context():
             async for item in self.turns.subscribe_turn(turn_id, after_seq=after_seq):
                 yield item
 
     @_in_account
     async def cancel_turn(self, turn_id: str) -> bool:
         await self.container.start()
-        from deeptutor.services.workspace.context import current_workspace_id, workspace_context
+        from deeptutor.services.workspace.context import workspace_context
 
-        with workspace_context(
-            self._turn_workspaces.get(
-                turn_id,
-                self.workspace_id if self.workspace_id is not None else current_workspace_id(),
-            )
-        ):
+        with workspace_context():
             return await self.turns.cancel_turn(turn_id)
 
     @_in_account
@@ -214,13 +194,7 @@ class DeepTutorApp:
     ) -> bool:
         """Deliver the user's reply to a turn paused on ``ask_user``."""
         await self.container.start()
-        from deeptutor.services.workspace.context import workspace_context
-
-        with (
-            workspace_context(self._turn_workspaces[turn_id])
-            if turn_id in self._turn_workspaces
-            else self._workspace_context()
-        ):
+        with self._workspace_context():
             return await self.turns.submit_user_reply(turn_id, text=text, answers=answers)
 
     @_in_app_workspace

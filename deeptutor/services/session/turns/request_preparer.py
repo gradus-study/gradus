@@ -298,43 +298,15 @@ class TurnRequestPreparer:
         # authenticated user and Accept-Language contexts. Workers use this value.
         payload["language"] = get_turn_response_language()
 
-        # Freeze the content binding at admission, before scheduling the turn.
-        # Existing conversations are moved through the organization endpoint;
-        # a stale tab must never move one by sending its cached preference.
-        from deeptutor.services.workspace import get_content_workspace_service
-        from deeptutor.services.workspace.context import get_workspace_scope
-
-        scope = get_workspace_scope()
-        if scope is not None:
-            requested = str(payload.get("workspace_id") or "")
-            if "workspace_id" in payload and requested != scope.workspace_id:
-                raise RuntimeError("The request workspace does not match its connection.")
-            stored = str(preferences.get("workspace_id") or "")
-            if "workspace_id" in preferences and stored != scope.workspace_id:
-                raise RuntimeError("The conversation belongs to another workspace.")
-            payload["workspace_id"] = scope.workspace_id
-
-        content_workspace_id = str(preferences.get("workspace_id") or "").strip()
-        if "workspace_id" in payload:
-            requested_workspace_id = str(payload.get("workspace_id") or "").strip()
-            if "workspace_id" in preferences and requested_workspace_id != content_workspace_id:
-                raise RuntimeError("The conversation workspace changed. Reload the conversation.")
-            content_workspace_id = requested_workspace_id
-        workspace_service = get_content_workspace_service()
-        if content_workspace_id == workspace_service.general_binding().workspace_id:
-            content_workspace_id = ""
-        binding = (
-            workspace_service.validate_chat_binding(
-                content_workspace_id,
-                existing=content_workspace_id == preferences.get("workspace_id"),
-            )
-            if content_workspace_id
-            else workspace_service.session_binding(session["id"])
-        )
-        payload["_content_workspace_id"] = binding.workspace_id
-        payload["_workspace_instructions"] = workspace_service.workspace_instructions(
-            binding.workspace_id
-        )
+        # Content folders are fixed to the account's default directory. Keep
+        # the persisted workspace_id column for compatibility, but refuse old
+        # non-default rows instead of silently reading another directory.
+        stored_workspace_id = str(preferences.get("workspace_id") or "").strip()
+        if stored_workspace_id:
+            raise RuntimeError("Conversations in explicit content workspaces are unsupported.")
+        payload["_content_workspace_id"] = ""
+        payload["_workspace_instructions"] = ""
+        content_workspace_id = ""
 
         requested_capability = str(payload.get("capability") or "chat")
         # Resolved before routing, and from the *requested* action: the
@@ -608,18 +580,10 @@ class TurnRequestPreparer:
                 except ValueError as exc:
                     raise RuntimeError(str(exc)) from exc
                 parent_preferences = parent_session.get("preferences") or {}
-                if "workspace_id" in parent_preferences:
-                    inherited_id = str(parent_preferences.get("workspace_id") or "")
-                    preference_update["workspace_id"] = inherited_id or None
-                    workspace_service = get_content_workspace_service()
-                    inherited_binding = (
-                        workspace_service.validate_chat_binding(inherited_id, existing=True)
-                        if inherited_id
-                        else workspace_service.session_binding(parent_session_id)
-                    )
-                    payload["_content_workspace_id"] = inherited_binding.workspace_id
-                    payload["_workspace_instructions"] = workspace_service.workspace_instructions(
-                        inherited_binding.workspace_id
+                inherited_id = str(parent_preferences.get("workspace_id") or "").strip()
+                if inherited_id:
+                    raise RuntimeError(
+                        "Conversations in explicit content workspaces are unsupported."
                     )
                 preference_update.update(
                     {

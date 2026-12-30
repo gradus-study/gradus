@@ -21,8 +21,6 @@ export default function SettingsReturnTracker() {
       return;
     if (pathname.startsWith("/login"))
       return;
-    // Without the workspace: returning from Settings stays in whichever
-    // workspace the tab is in by then, instead of switching back.
     const query = new URLSearchParams(window.location.search);
     query.delete("dt_workspace");
     query.delete("workspace");

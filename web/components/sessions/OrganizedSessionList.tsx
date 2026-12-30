@@ -18,7 +18,6 @@ import {
   SessionAvatar,
 } from "@/components/sidebar/SessionAvatar";
 import { useUnreadSessions } from "@/lib/session-unread";
-import type { ChatWorkspaceRegistration } from "@/lib/workspaces-api";
 import type { MasteryTopicLabel } from "@/lib/learning-api";
 import type {
   SessionOrganizationPatch,
@@ -56,12 +55,6 @@ import {
 
 interface OrganizedSessionListProps {
   sessions: SessionSummary[];
-  /**
-   * Workspaces a conversation can be filed into from its row menu. Omit where
-   * there is nothing to move between (the space history) and
-   * the menu keeps the block out.
-   */
-  workspaces?: ChatWorkspaceRegistration[];
   /** Fold every conversation under one "Recent" heading. */
   recents?: boolean;
   /**
@@ -109,7 +102,6 @@ interface OrganizedSessionListProps {
 
 export default function OrganizedSessionList({
   sessions,
-  workspaces = [],
   recents = false,
   timeline,
   times = false,
@@ -133,21 +125,7 @@ export default function OrganizedSessionList({
   // Backend writes the English sentinel "New conversation" until the LLM
   // title lands; mirror SessionList by showing a localized, breathing label.
   const placeholderLabel = t("New chat");
-  const [workspaceMoveError, setWorkspaceMoveError] = useState("");
-  const [movingWorkspace, setMovingWorkspace] = useState(false);
   const [groupLimits, setGroupLimits] = useState<Record<string, number>>({});
-  const moveToWorkspace = async (sessionId: string, workspaceId: string | null) => {
-    if (movingWorkspace) return;
-    setMovingWorkspace(true);
-    setWorkspaceMoveError("");
-    try {
-      await onOrganize(sessionId, { workspace_id: workspaceId });
-    } catch (err) {
-      setWorkspaceMoveError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setMovingWorkspace(false);
-    }
-  };
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -477,18 +455,12 @@ export default function OrganizedSessionList({
               >
                 <SessionActionsMenuItems
                   session={session}
-                  workspaces={workspaces}
-                  live={liveSessionIds?.has(session.session_id)}
-                  moving={movingWorkspace}
                   renaming={editing}
                   onRename={() => {
                     setDraftTitle(session.title);
                     setEditingId(session.session_id);
                   }}
                   onOrganize={(patch) => void onOrganize(session.session_id, patch)}
-                  onMoveWorkspace={(workspaceId) =>
-                    void moveToWorkspace(session.session_id, workspaceId)
-                  }
                   onDelete={() => void onDelete(session.session_id)}
                   onDone={() => {
                     setOpenMenuId(null);
@@ -641,7 +613,6 @@ export default function OrganizedSessionList({
     );
     return (
       <div className="py-0.5">
-        {workspaceMoveError && <p role="alert" className="px-2 py-1 text-xs text-[var(--destructive)]">{workspaceMoveError}</p>}
         <RecordGroups
           rows={found
             .filter((row) => !row.preferences?.pinned)
@@ -665,7 +636,6 @@ export default function OrganizedSessionList({
 
   return (
     <div className="py-0.5">
-      {workspaceMoveError && <p role="alert" className="px-2 py-1 text-xs text-[var(--destructive)]">{workspaceMoveError}</p>}
       {entries.map((entry) =>
         entry.kind === "group"
           ? renderGroup(entry)

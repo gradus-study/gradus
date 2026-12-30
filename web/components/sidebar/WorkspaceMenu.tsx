@@ -4,7 +4,7 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { useId, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, Settings, Settings2 } from 'lucide-react'
+import { Check, ChevronDown, Settings } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useMenuPopover } from '@/shared/ui/useMenuPopover'
 import Tooltip from '@/shared/ui/Tooltip'
@@ -58,17 +58,12 @@ export function WorkspaceChoiceList({ onChoose }: { onChoose?: () => void }) {
           {row.workspace_id === active && <Check size={15} strokeWidth={2} className="shrink-0" />}
         </button>
       ))}
-      <Link role="menuitem" href="/settings/workspace" prefetch={false} onClick={onChoose} className="dt-menu-item is-quiet">
-        <Settings2 size={16} strokeWidth={1.6} />
-        <span>{t('Manage workspaces')}</span>
-      </Link>
     </>
   )
 }
 
 /**
- * The sidebar's header: which workspace this is, and the account-level
- * places (workspaces, settings, profile) that used to sit in the footer.
+ * The sidebar's header and account-level places that used to sit in the footer.
  */
 export function WorkspaceMenu({
   accountSlot,
@@ -92,7 +87,7 @@ export function WorkspaceMenu({
   return (
     <div ref={rootRef} className={`dt-workspace-menu ${compact ? 'is-rail' : ''}`}>
       {compact ? (
-        <Tooltip label={currentName} description={t('Manage workspaces')} side="right" suppressed={open}>
+        <Tooltip label={currentName} description={t('Settings')} side="right" suppressed={open}>
           <button
             type="button"
             aria-haspopup="menu"

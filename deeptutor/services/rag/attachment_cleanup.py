@@ -29,34 +29,18 @@ def _interval_s() -> float:
 
 
 async def _each_workspace(run: Callable[[str, str], Awaitable[None]]) -> None:
-    """Await ``run(user_id, workspace_id)`` in the scope of every enabled account and workspace."""
+    """Await ``run(user_id, "")`` in each enabled account's default scope."""
     from deeptutor.access.account import account_context, registered_users
-    from deeptutor.services.workspace import get_content_workspace_service
     from deeptutor.services.workspace.context import workspace_context
 
     for user in registered_users():
         try:
             with account_context(user.id):
-                workspace_service = get_content_workspace_service()
-                workspace_ids = [
-                    "",
-                    *(
-                        row["workspace_id"]
-                        for row in workspace_service.registered_workspace_rows()
-                        if row.get("kind") == "workspace"
-                    ),
-                ]
+                with workspace_context():
+                    await run(user.id, "")
         except Exception:
             logger.exception("Attachment cleanup skipped account %s", user.id)
             continue
-        for workspace_id in dict.fromkeys(workspace_ids):
-            try:
-                with account_context(user.id), workspace_context(workspace_id):
-                    await run(user.id, workspace_id)
-            except Exception:
-                logger.exception(
-                    "Attachment cleanup skipped workspace %r of account %s", workspace_id, user.id
-                )
 
 
 async def cleanup_all_accounts() -> int:

@@ -95,7 +95,6 @@ it('creates managed folders and registers existing folders from settings', async
   expect(saveCalls()[0].method).toBe('POST')
   expect(saveCalls()[0].json()).toEqual({
     name: 'Geometry',
-    resources: { skills: null, mcp: null, knowledge_bases: null },
   })
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Create workspace' })).toBeNull())
   fireEvent.click(screen.getByRole('button', { name: 'New workspace' }))
@@ -111,7 +110,6 @@ it('creates managed folders and registers existing folders from settings', async
   expect(saveCalls()[1].json()).toEqual({
     name: 'Research',
     path: '/my/research',
-    resources: { skills: null, mcp: null, knowledge_bases: null },
   })
 })
 
@@ -159,15 +157,11 @@ it('keeps a failed migration form open with its destination and error', async ()
   expect(migrateCalls()[0].json()).toEqual({ path: '/existing' })
 })
 
-it('saves an explicit empty resource selection without changing other resource types', async () => {
+it('does not offer resource selection for a custom workspace', async () => {
   render(<WorkspaceSettingsSection />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Assigned resources' }))
-  fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'selected' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(saveCalls()).toHaveLength(1))
-  expect(saveCalls()[0].method).toBe('PATCH')
-  expect(saveCalls()[0].pathname).toBe('/api/settings/workspace/registrations/ws_a')
-  expect(saveCalls()[0].json()).toEqual({
-    resources: { skills: [], mcp: null, knowledge_bases: null },
-  })
+  await screen.findByText('/materials/algebra')
+  expect(screen.queryByRole('button', { name: 'Assigned resources' })).toBeNull()
+  expect(
+    recorded.some(call => call.pathname === '/api/settings/workspace/resources')
+  ).toBe(false)
 })

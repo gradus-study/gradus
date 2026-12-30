@@ -3,12 +3,11 @@
 
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 import json
 from pathlib import Path
-import sqlite3
 
 from deeptutor.core.errors import AccessError
 from deeptutor.services.path_service import PathService
@@ -25,44 +24,20 @@ def qualified_kb_id(name: str, workspace_id: str = "") -> str:
 
 
 def knowledge_metadata_candidates(account: PathService, owner_id: str) -> list[dict]:
-    """Enumerate an owner's account and workspace KB metadata without grants."""
+    """Enumerate an owner's account KB metadata without grants."""
     from deeptutor.knowledge.manager import KnowledgeBaseManager
-    from deeptutor.services.workspace.context import WorkspacePathService, WorkspaceScope
 
-    scopes = [("", account)]
-    catalog = account.get_runtime_state_dir() / "workspaces.sqlite3"
-    if not catalog.resolve().is_relative_to(account.workspace_root.resolve()):
-        raise ValueError("Workspace catalog escapes its account")
-    if catalog.exists():
-        with closing(sqlite3.connect(f"{catalog.as_uri()}?mode=ro", uri=True)) as conn:
-            bindings = [json.loads(row[0]) for row in conn.execute(
-                "SELECT payload FROM workspaces ORDER BY rowid"
-            )]
-        for binding in bindings:
-            if (
-                binding["owner_id"] != owner_id
-                or binding["kind"] != "workspace"
-                or binding.get("archived")
-            ):
-                continue
-            root = Path(binding["path"]).resolve()
-            if not root.is_dir():
-                raise OSError("Workspace directory unavailable")
-            workspace_id = binding["workspace_id"]
-            scope = WorkspaceScope(workspace_id, account.workspace_root, root)
-            scopes.append((workspace_id, WorkspacePathService(account, scope)))
-    for _, service in scopes:
-        if not service.get_knowledge_bases_root().resolve().is_relative_to(
-            service.workspace_root.resolve()
-        ):
-            raise ValueError("Knowledge catalog escapes its scope")
+    service = account
+    if not service.get_knowledge_bases_root().resolve().is_relative_to(
+        service.workspace_root.resolve()
+    ):
+        raise ValueError("Knowledge catalog escapes its account")
     return [
         {
-            "id": qualified_kb_id(name, workspace_id),
+            "id": qualified_kb_id(name),
             "name": name,
-            "workspace_id": workspace_id,
+            "workspace_id": "",
         }
-        for workspace_id, service in scopes
         for name in KnowledgeBaseManager.metadata_candidates(
             service.get_knowledge_bases_root()
         )
@@ -70,49 +45,17 @@ def knowledge_metadata_candidates(account: PathService, owner_id: str) -> list[d
 
 
 def library_roots(account: PathService, owner_id: str) -> dict[str, Path]:
-    """Where each workspace of an account keeps libraries, archived ones too; "" is the account.
-
-    The places are as registered: if one has since become a link, ``resolve()`` leads elsewhere.
-    """
-    from deeptutor.services.workspace.context import WorkspacePathService, WorkspaceScope
-
-    roots = {"": account.get_knowledge_bases_root()}
-    catalog = account.get_runtime_state_dir() / "workspaces.sqlite3"
-    if not catalog.exists():
-        return roots
-    with closing(sqlite3.connect(f"{catalog.absolute().as_uri()}?mode=ro", uri=True)) as conn:
-        rows = [json.loads(row[0]) for row in conn.execute("SELECT payload FROM workspaces")]
-    for row in rows:
-        if row["owner_id"] == owner_id and row["kind"] == "workspace":
-            registered = Path(row["path"])
-            content = registered.resolve()
-            scope = WorkspaceScope(row["workspace_id"], account.workspace_root, content)
-            libraries = WorkspacePathService(account, scope).get_knowledge_bases_root()
-            roots[row["workspace_id"]] = registered / libraries.relative_to(content)
-    return roots
+    """Return the account-owned knowledge-base root."""
+    return {"": account.get_knowledge_bases_root()}
 
 
 def workspace_id_for_kb_base_dir(base_dir: str | Path) -> str | None:
-    """Find the owned storage scope for a KB directory used by a background job."""
+    """Resolve the account KB root used by a background job."""
     from deeptutor.multi_user.paths import get_account_path_service
-    from deeptutor.services.path_service import get_path_service
-    from deeptutor.services.workspace import get_content_workspace_service
-    from deeptutor.services.workspace.context import workspace_context
-    from deeptutor.services.workspace.models import WorkspaceError
 
     root = Path(base_dir).resolve()
     if root == get_account_path_service().get_knowledge_bases_root().resolve():
         return ""
-    for row in get_content_workspace_service()._catalog():
-        if row.get("kind") != "workspace":
-            continue
-        try:
-            with workspace_context(row["workspace_id"]):
-                if root == get_path_service().get_knowledge_bases_root().resolve():
-                    return str(row["workspace_id"])
-        except WorkspaceError:
-            # A refused folder holds none of this account's libraries.
-            continue
     return None
 
 
@@ -164,6 +107,10 @@ def resolve_qualified(kb_ref: str, *, require_write=False):
     if parsed is None:
         return _resolve_kb(kb_ref, require_write=require_write)
     workspace_id, name = parsed
+    if workspace_id:
+        raise AccessError(
+            status_code=404, detail="Knowledge bases are only available in the account library"
+        )
     # Catalog lookup validates the current account's ownership. Do not accept
     # filesystem paths or switch authenticated users based on a reference.
     try:
@@ -189,26 +136,18 @@ def knowledge_catalog() -> list[dict]:
     from deeptutor.access.knowledge import (
         list_knowledge_bases_in_scope as _list_visible_knowledge_bases,
     )
-    from deeptutor.services.workspace import get_content_workspace_service
     from deeptutor.services.workspace.context import workspace_context
 
     rows = [{"workspace_id": "", "display_name": "Account library", "kind": "general"}]
-    rows += [
-        r
-        for r in get_content_workspace_service()._catalog()
-        if r["kind"] == "workspace" and not r.get("archived")
-    ]
     items, seen = [], set()
     token = library_request.set(False)
     try:
         for row in rows:
             # One missing folder must not hide the rest of the resource library.
-            from deeptutor.services.workspace.models import WorkspaceError
-
             try:
                 with workspace_context(row["workspace_id"]):
                     entries = _list_visible_knowledge_bases()
-            except (WorkspaceError, OSError):
+            except OSError:
                 continue
             for entry in entries:
                 rid = (
@@ -239,31 +178,20 @@ def knowledge_catalog_names() -> list[str]:
     from deeptutor.access.knowledge import (
         list_knowledge_bases_in_scope as _list_visible_knowledge_bases,
     )
-    from deeptutor.services.workspace import get_content_workspace_service
     from deeptutor.services.workspace.context import workspace_context
-    from deeptutor.services.workspace.models import WorkspaceError
 
-    rows = [{"workspace_id": ""}]
-    rows += [
-        {"workspace_id": r["workspace_id"]}
-        for r in get_content_workspace_service()._catalog()
-        if r["kind"] == "workspace" and not r.get("archived")
-    ]
     libraries: dict[str, str] = {}
     token = library_request.set(False)
     try:
-        for row in rows:
-            try:
-                with workspace_context(row["workspace_id"]):
-                    for item in _list_visible_knowledge_bases():
-                        resource_id = (
-                            item["id"]
-                            if item.get("assigned")
-                            else qualified_kb_id(item["name"], row["workspace_id"])
-                        )
-                        libraries.setdefault(resource_id, item["name"])
-            except (WorkspaceError, OSError):
-                continue
+        try:
+            with workspace_context():
+                for item in _list_visible_knowledge_bases():
+                    resource_id = (
+                        item["id"] if item.get("assigned") else qualified_kb_id(item["name"])
+                    )
+                    libraries.setdefault(resource_id, item["name"])
+        except OSError:
+            pass
     finally:
         library_request.reset(token)
     return list(libraries.values())
