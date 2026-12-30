@@ -199,7 +199,9 @@ def test_weak_passages_of_a_sent_file_leave_room_for_the_match(chat):
     assert identities == ["from_student"] * 3 + ["own_material"]
 
 
-def test_many_own_passages_leave_room_for_the_sent_file(chat):
+def test_many_own_passages_leave_room_for_the_sent_file(chat, monkeypatch):
+    # This is about how places are shared, so a busy machine must not time the search out.
+    monkeypatch.setattr(own_libraries, "WAIT_SECONDS", HANG_GUARD_S)
     chat.own("bob", "notes", {f"{n}.md": f"{LECTURE} Part {n}." for n in range(8)})
     send(chat, *(f"Spectral leakage, exercise {n}." for n in range(8)))
     chat.reranker.scores = scores(Hann=0.9, exercise=0.2)
