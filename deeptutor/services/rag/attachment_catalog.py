@@ -14,7 +14,7 @@ from typing import Iterator, Protocol
 from uuid import uuid4
 
 from deeptutor.access.account import current_principal
-from deeptutor.knowledge.metadata import read_library_metadata
+from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
 from deeptutor.multi_user.paths import get_account_path_service
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.rag.unsent_uploads import UnsentUpload, UnsentUploads
@@ -316,6 +316,9 @@ def _saved_path(recorded: Path, *, document_id: str) -> Path | None:
         return raw / document_path_for_id(raw.parent / "metadata.json", document_id)
     except KeyError:
         return None
+    except MetadataReadError:
+        # Damaged library records must not hide the student's own file.
+        return recorded
 
 
 def require_conversation_library(db: sqlite3.Connection, label: str) -> None:
