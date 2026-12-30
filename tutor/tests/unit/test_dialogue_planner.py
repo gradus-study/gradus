@@ -254,7 +254,7 @@ def test_index_is_resident_and_reading_pages_is_optional(model):
     assert PROMPTS.get(dp.INDEX_ASSET) in system and "{{wiki_index}}" not in system
     assert PROMPTS.get("dialogue/planner/wiki/A1-first-contact").strip() not in system
     assert "<reply_language>zh-TW</reply_language>" in str(args[3])
-    assert ("open_page, search_material, check_calculation, read_earlier_turn and turn_picture are unavailable" in system) == model.startswith("json")
+    assert ("open_page, search_material, check_calculation, read_earlier_turn, read_learner_record and turn_picture are unavailable" in system) == model.startswith("json")
     assert "<!--" not in system
 
 

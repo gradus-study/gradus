@@ -131,14 +131,11 @@ def list_visible_knowledge_bases(
     *, own_listing: Callable[[], list[dict[str, Any]]] | None = None
 ) -> list[dict[str, Any]]:
     """List visible KBs; ``own_listing`` replaces the per-scope listing (Casdoor mode)."""
-    from deeptutor.services.workspace.context import current_workspace_id
     from deeptutor.services.workspace.knowledge import (
         canonical_kb_id,
         knowledge_catalog,
         library_request,
         library_viewer,
-        move_aliases,
-        parse_kb_id,
     )
     from deeptutor.services.workspace.resources import current_resources
 
@@ -150,18 +147,7 @@ def list_visible_knowledge_bases(
         return [item for item in catalog_rows if item["workspace_id"] == viewer]
     selected = current_resources().knowledge_bases
     if selected is None:
-        own = (own_listing or _list_visible_knowledge_bases)()
-        origin = current_workspace_id()
-        moved_refs = {
-            canonical_kb_id(old_id)
-            for old_id in move_aliases()
-            if (parsed := parse_kb_id(old_id)) is not None and parsed[0] == origin
-        }
-        if not moved_refs:
-            return own
-        catalog = {item["id"]: item for item in knowledge_catalog()}
-        existing = {item["id"] for item in own}
-        return own + [catalog[rid] for rid in sorted(moved_refs - existing) if rid in catalog]
+        return (own_listing or _list_visible_knowledge_bases)()
     catalog = {item["id"]: item for item in knowledge_catalog()}
     return [
         catalog[rid]

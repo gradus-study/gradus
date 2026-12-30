@@ -106,9 +106,9 @@ python tests/support/prompt_golden_cases.py tests/fixtures/prompt_golden
 | `dialogue/planner/wiki/T6-using-retrieved-material` | `plugin/runtime/prompts/dialogue/planner/wiki/T6-using-retrieved-material.md` | 技法 T6 | — |
 | `dialogue/planner/wiki/T7-checking-calculations` | `plugin/runtime/prompts/dialogue/planner/wiki/T7-checking-calculations.md` | 技法 T7 | — |
 | `dialogue/planner/wiki/T8-analogies` | `plugin/runtime/prompts/dialogue/planner/wiki/T8-analogies.md` | 技法 T8 | — |
-| `dialogue/planner/runtime/turn_user` | `plugin/runtime/prompts/dialogue/planner/runtime/turn_user.md` | 检索状态占位与对话；代码前置学生资料、回复语言与记号事实 | `{sources}`、`{conversation}` |
-| `dialogue/planner/runtime/course_points` | `plugin/runtime/prompts/dialogue/planner/runtime/course_points.md` | 绑定课程时附上：可上报的知识点与 `turn_focus` 字段的填法 | `{points}` |
-| `dialogue/planner/runtime/json_mode` | `plugin/runtime/prompts/dialogue/planner/runtime/json_mode.md` | 无工具模式不能开页、检索或验算，直接提交 JSON | `{{handoff_field}}` |
+| `dialogue/planner/runtime/turn_user` | `plugin/runtime/prompts/dialogue/planner/runtime/turn_user.md` | 学生记录摘要（仅规划器）、检索状态占位与对话；代码前置学生资料、回复语言与记号事实 | `{learner_record}`、`{sources}`、`{conversation}` |
+| `dialogue/planner/runtime/course_points` | `plugin/runtime/prompts/dialogue/planner/runtime/course_points.md` | 绑定课程时附上：可上报的知识点、当前点逐条条件与 `turn_focus` 字段的填法 | `{points}` |
+| `dialogue/planner/runtime/json_mode` | `plugin/runtime/prompts/dialogue/planner/runtime/json_mode.md` | 无工具模式不能开页、检索、验算或读取历史及学生记录详情；仍可见学生记录摘要，直接提交 JSON | `{{handoff_field}}` |
 | `dialogue/planner/runtime/json_handoff` | `plugin/runtime/prompts/dialogue/planner/runtime/json_handoff.md` | 无工具模式下的转交字段说明 | — |
 | `dialogue/writer/core` | `plugin/runtime/prompts/dialogue/writer/core.md` | 写作、长度、形状、记号、引用规则 | — |
 | `dialogue/writer/voice/default` | `plugin/runtime/prompts/dialogue/writer/voice/default.md` | 每轮必带的默认口吻卡，只改措辞 | — |

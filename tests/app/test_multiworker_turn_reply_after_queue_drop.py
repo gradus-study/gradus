@@ -56,9 +56,6 @@ def _workspace_root(tmp_path, monkeypatch: pytest.MonkeyPatch):
     paths.ensure_all_directories()
     monkeypatch.setattr("deeptutor.multi_user.paths.get_account_path_service", lambda: paths)
     monkeypatch.setattr("deeptutor.services.workspace.service.get_path_service", lambda: paths)
-    monkeypatch.setattr(
-        "deeptutor.services.workspace.data_migration.get_account_path_service", lambda: paths
-    )
     root = tmp_path / "workspace"
     root.mkdir()
     monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ROOT", str(root))

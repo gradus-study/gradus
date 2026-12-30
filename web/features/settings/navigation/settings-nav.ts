@@ -6,7 +6,6 @@ import {
   Boxes,
   Brain,
   Database,
-  FolderOpen,
   Info,
   KeyRound,
   Library,
@@ -213,16 +212,6 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     href: "/settings#network",
   },
   {
-    key: "workspace",
-    label: { zh: "工作区", en: "Workspace" },
-    blurb: {
-      zh: "系统、通用与自建工作区，根目录与存储迁移",
-      en: "System, general and custom workspaces, root folder and storage migration",
-    },
-    icon: FolderOpen,
-    href: "/settings#workspace",
-  },
-  {
     key: "models",
     label: { zh: "模型", en: "Models" },
     blurb: {
@@ -278,13 +267,11 @@ export function settingsAnchorHref(key: string): string {
 const STORAGE_PATHS: Record<string, string> = {
   "/settings#appearance": "data/user/settings/interface.json",
   "/settings#network": "data/user/settings/system.json",
-  "/settings#workspace": "data/user/.runtime/workspaces.sqlite3",
   "/settings#llm": "data/user/settings/model_catalog.json",
   "/settings#embedding": "data/user/settings/model_catalog.json",
   "/settings#search": "data/user/settings/model_catalog.json",
   appearance: "data/user/settings/interface.json",
   network: "data/user/settings/system.json",
-  workspace: "data/user/.runtime/workspaces.sqlite3",
   voice: "data/user/settings/model_catalog.json",
   connections: "data/user/settings/model_catalog.json",
   "task-models": "data/user/settings/model_catalog.json",

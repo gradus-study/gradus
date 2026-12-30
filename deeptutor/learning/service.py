@@ -575,8 +575,6 @@ class LearningService:
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         return self._store._application.imported_path_state(path_id, event_type)
 
-    def rebind_workspace_urls(self, target_id: str) -> None:
-        self._store._application.rebind_workspace_urls(target_id)
 
     @property
     def store(self) -> LearningStore:

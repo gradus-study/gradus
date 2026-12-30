@@ -648,21 +648,7 @@ def _install_request_workspace(request) -> None:
                 detail="Workspace selection parameters are no longer supported.",
             )
         library_workspace.set("")
-        management = path.startswith(("/api/settings", "/api/auth", "/api/multi-user"))
-        selected = install_workspace_scope(None)
-        if (
-            not management
-            and selected.archived
-            and getattr(request, "method", "GET") not in {"GET", "HEAD", "OPTIONS"}
-        ):
-            raise WorkspaceError("Restore this workspace before changing its data.")
-        # Management/migration requests acquire their own exclusive lease.
-        if getattr(request, "method", None) is not None and not management:
-            from deeptutor.services.workspace.activity import acquire_activity
-
-            state = getattr(request, "state", None)
-            if state is not None and getattr(state, "workspace_activity", None) is None:
-                state.workspace_activity = acquire_activity()
+        install_workspace_scope(None)
     except WorkspaceError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

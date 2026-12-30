@@ -111,10 +111,7 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DeckWorkspace:
     runtime_paths = PathService(workspace_root=tmp_path / "runtime")
     runtime_paths.ensure_all_directories()
     monkeypatch.setattr(workspace_service_module, "get_path_service", lambda: runtime_paths)
-    root = tmp_path / "chosen-workspace"
-    root.mkdir()
-    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ROOT", str(root))
-    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS", str(tmp_path))
+    root = runtime_paths.get_workspace_dir()
     service = ContentWorkspaceService()
 
     class DirectSandboxService:

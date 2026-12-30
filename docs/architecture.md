@@ -236,8 +236,9 @@ sequenceDiagram
 | `user/ocr/` | 附件的识别任务、结果和花费 | 文字识别客户端 |
 | `user/usage.sqlite3` | 模型用量 | 后端 |
 | `users/<账号 ID>/` | 其他账号的数据，里面有自己的 `user/`、`knowledge_bases/` 等，结构和 `data/` 相同 | |
-| `knowledge_bases/` | 管理员账号的资料库：原文件和索引，每个版本一份 `fulltext_index.sqlite3`；`.opening/` 是让 PDF 很快打开的索引，删了会自动重建 | 证据 |
+| `knowledge_bases/` | 管理员账号的资料库：原文件、资料信息和解析产物；`.opening/` 是让 PDF 很快打开的索引，删了会自动重建。全文与向量检索索引由独立的 `library-search` 服务保存，不在这里 | 证据 |
 | `parse_cache/` | 文档解析的缓存 | 证据 |
+| （独立挂载目录） | `library-search` 服务的全文索引、向量索引和服务登记；由服务单独读写，备份时随服务数据目录一起备份 | 证据 |
 | `system/` | 全部账号共用：账号资料、登录会话（`account/sessions.db`）、审计、各人的凭据（`user-secrets/`）、已删除账号的删除时间（`auth/deleted_accounts.json`） | 账号与权限 |
 | `system/reading/positions.sqlite3` | 每个账号在每本书读到哪页 | 证据 |
 | `system/search_usage.json` | 网页搜索的用量 | 网页搜索 |
@@ -303,7 +304,7 @@ sequenceDiagram
 ### 三个程序、两个镜像，后端核对检索服务接口版本
 
 - **问题：** 讲解要和后端保持完全同一版接口，同时资料库检索服务依赖 CPython 3.14 和 FAISS，把 FAISS 塞进主镜像会让后端镜像臃肿，而且每次发布后端都会重建检索容器、重新载入内存里的索引。
-- **选了：** `app`（界面和后端）与 `tm-service`（讲解）共用一个镜像，同时发布、同时回退；接口换版本时删掉旧的，不留过渡。`library-search`（资料库检索服务）使用单独的镜像和生命周期，发布后端而服务镜像未变时不重建该容器；后端启动时调用 `/internal/lib/status` 核对接口版本，对不上就报错。
+- **选了：** `app`（界面和后端）与 `tm-service`（讲解）共用一个镜像，同时发布、同时回退；接口换版本时删掉旧的，不留过渡。`library-search`（资料库检索服务）使用单独的镜像和生命周期，发布后端而服务镜像未变时不重建该容器；后端启动时调用 `/internal/lib/status` 核对全部接口版本，每次调用也校验该操作请求和响应里的精确版本，对不上就报错。
 - **放弃：** 三个程序都塞进一个镜像（每次发后端都要重新载入 FAISS 索引，运行时也被绑在同一个 Python 版本上）；或者后端和讲解拆成两个镜像（接口一变本来就要一起换）。
 - **代价：** 部署多维护一个镜像、一个数据目录和一套版本核对逻辑。升级 `app`/`tm-service` 时先停后端，免得旧的后端调用新的讲解；备份时要连同 `library-search` 一起停。
 

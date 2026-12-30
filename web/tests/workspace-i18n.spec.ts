@@ -8,7 +8,5 @@ it('loads current workspace translations in the runtime namespace', async () => 
   await ensureLanguage('zh')
   const t = i18n.getFixedT('zh', 'app')
   expect(t('MCP services')).toBe('MCP 服务')
-  expect(t('Workspace instructions')).toBe('工作区提示词')
-  expect(t('Clear instructions')).toBe('清空提示词')
   expect(t('contextBudget.segment.workspace_instructions')).toBe('工作区提示词')
 })

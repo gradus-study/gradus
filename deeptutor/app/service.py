@@ -18,7 +18,6 @@ from deeptutor.services.session.protocol import ActiveTurnConflict, SessionStore
 from deeptutor.services.session.raw_logs import blank_raw_log
 from deeptutor.services.session.stored_failures import with_shown_failure
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
-from deeptutor.services.workspace.activity import workspace_writer
 
 
 class TurnApplicationService:
@@ -35,7 +34,6 @@ class TurnApplicationService:
             json.dumps(identity, sort_keys=True, default=str).encode()
         ).hexdigest()
 
-    @workspace_writer
     async def replace_submission(
         self,
         original_id: str,
@@ -175,7 +173,6 @@ class TurnApplicationService:
         store = self.store_provider.get()
         return store, self.runtime_registry.get(store)
 
-    @workspace_writer
     async def start_turn(
         self, payload: TurnRequest | dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -481,7 +478,6 @@ class TurnApplicationService:
             "owner_id": lease.owner_id if lease else str(turn.get("owner_id") or ""),
         }
 
-    @workspace_writer
     async def cancel_turn(self, turn_id: str, *, command_id: str | None = None) -> bool:
         store, _runtime = self._resolve()
         turn = await store.get_turn(turn_id)
@@ -504,7 +500,6 @@ class TurnApplicationService:
         # that lost the first ACK can retire its durable outbox entry.
         return True
 
-    @workspace_writer
     async def cancel_turn_and_wait(
         self,
         turn_id: str,
@@ -540,7 +535,6 @@ class TurnApplicationService:
             await asyncio.sleep(self._CANCEL_WAIT_INTERVAL_SECONDS)
         return released
 
-    @workspace_writer
     async def submit_user_reply(
         self,
         turn_id: str,

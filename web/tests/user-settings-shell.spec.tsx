@@ -57,11 +57,7 @@ let discoverStatus = 200;
 let sessions: SessionSummary[] = [];
 let calls: RecordedFetch[] = [];
 
-const discoverPayload = {
-  features: [
-    { feature: "knowledge_bases", bytes: 1073741824, files: 3, error: "" },
-  ],
-};
+const discoverPayload = { bytes: 1073741824 };
 
 beforeEach(() => {
   nav.pathname = "/settings/general";
@@ -94,7 +90,7 @@ beforeEach(() => {
         user_id: role === "admin" ? "u_admin" : "u_student",
       });
     }
-    if (req.pathname === "/api/settings/workspace/data/discover") {
+    if (req.pathname === "/api/settings/library-storage") {
       return discoverStatus === 200
         ? jsonResponse(discoverPayload)
         : jsonResponse({ detail: "Forbidden" }, discoverStatus);

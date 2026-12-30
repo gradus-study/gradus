@@ -45,6 +45,7 @@ from tm.services.dialogue_focus import FIELD as FOCUS_FIELD
 from tm.services.dialogue_focus import CoursePoints, plan_schema
 from tm.services.dialogue_memory import EarlierTurns, SessionMemory
 from tm.services.discipline import DisciplineVerdict
+from tm.services.learner_records import LearnerRecords
 from tm.services.plan_claims import CHECK_POOL, CLAIM_SECONDS, ClaimRunner
 from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, TOOL_NAMES, PlanDrafting
 from tm.services.retrieval_types import VALID_TYPES
@@ -76,6 +77,7 @@ ATTACHED_PAGE_LABEL = ("Teaching wiki page on using what a search returns, or it
                        "pages you may open.")
 ALREADY_GIVEN_PAGE = "Already given this turn, in wiki_page with the first search result. This call does not count."
 EARLIER_TURN_TOOL_NAME = "read_earlier_turn"
+LEARNER_RECORD_TOOL_NAME = "read_learner_record"
 PICTURE_TOOL_NAME = "turn_picture"
 MATERIAL_KINDS = get_args(MaterialKind)
 MAX_SEARCH_CHARS = 800
@@ -339,6 +341,17 @@ def search_tool_definition(protocol: str) -> Dict[str, Any]:
                         "sub": {"enum": [None, *sorted(DisciplineVerdict.VALID_SUB)]}}}]},
             }},
         }})
+
+
+def learner_record_tool_definition(protocol: str) -> Dict[str, Any]:
+    return _tool(protocol, LEARNER_RECORD_TOOL_NAME,
+                 "Open a mastery entry, trait or conversation by its `ref` from this turn’s learner record. For a conversation, "
+                 "`page` starts at 1; if `has_more` is true, request the next page with the same "
+                 "`ref`. You have three calls per turn, separate from `read_earlier_turn`. "
+                 "Failed calls, repeats and additional pages each count.", {
+        "type": "object", "additionalProperties": False, "required": ["ref"],
+        "properties": {"ref": {"type": "string", "pattern": r"^[mtc][0-9]{1,3}$"},
+                       "page": {"type": "integer", "minimum": 1}}})
 
 
 def earlier_turn_tool_definition(protocol: str) -> Dict[str, Any]:
@@ -775,6 +788,7 @@ class PlannerContext:
     known_answer: Callable[[RetrievalRequest], Optional[Tuple[str, Mapping[str, Any]]]] = lambda request: None
     memory: SessionMemory = SessionMemory()
     earlier_turns: Optional[EarlierTurns] = None
+    learner_records: Optional["LearnerRecords"] = None
     #: The points of the student's course this turn may report; ``None`` without a course.
     course: Optional[CoursePoints] = None
     #: What the student attached; its pictures go with the first message.
@@ -891,9 +905,11 @@ async def _together(*jobs: Awaitable[Any]) -> List[Any]:
 
 
 class _CallError(Exception):
-    def __init__(self, reason: FailureReason, detail: str, *, retry: bool = False) -> None:
+    def __init__(self, reason: FailureReason, detail: str, *, retry: bool = False,
+                 pictures_refused: bool = False) -> None:
         super().__init__(detail)
         self.reason, self.detail, self.retry = reason, detail, retry
+        self.pictures_refused = pictures_refused
 
 
 async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], user_text: str,
@@ -970,6 +986,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             context.prompts, context.prompts.get("dialogue/planner/runtime/json_mode").strip(), context.may_hand_off)
     can_search = mode != "json" and context.search is not None
     can_read = mode != "json" and context.earlier_turns is not None
+    can_read_records = mode != "json" and context.learner_records is not None
     # The caller's list grows with every search; the first message keeps what it began with.
     context = dataclasses.replace(context, sources=tuple(context.sources))
     turner = PictureTurner(context.attachments if mode != "json" else None)
@@ -1005,6 +1022,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                        + searcher.MAX_CALLS + searcher.MAX_FORMAT_ERRORS + 1
                        + (1 if can_search else 0)
                        + (4 if can_read else 0)
+                       + (4 if can_read_records else 0)
                        + (MAX_PICTURE_TURNS + 1 if turner.labels() else 0))
     # Page/check/search exchanges (including refusals) have their own budget, apart from the plan's.
     try:
@@ -1029,7 +1047,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 last = not exc.retry or call_retries >= MAX_CALL_RETRIES
                 if (exc.reason == "call_failed" and context.attachments is not None
                         and context.attachments.pictures and call.can_retry()
-                        and (refuses_pictures(exc.detail)
+                        and (exc.pictures_refused
                              or last and not exc.detail.startswith("HTTP 429"))):
                     # A relay may also answer a picture with a 404, a 500 or a broken stream.
                     context.attachments.hide_pictures("refused")
@@ -1069,9 +1087,11 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                             if (c.get("function") or {}).get("name") == SEARCH_TOOL_NAME]
             earlier_calls = [c for c in reply.calls
                              if (c.get("function") or {}).get("name") == EARLIER_TURN_TOOL_NAME]
+            record_calls = [c for c in reply.calls
+                            if (c.get("function") or {}).get("name") == LEARNER_RECORD_TOOL_NAME]
             picture_calls = [c for c in reply.calls
                              if (c.get("function") or {}).get("name") == PICTURE_TOOL_NAME]
-            auxiliary_calls = page_calls + calculation_calls + search_calls + earlier_calls + picture_calls
+            auxiliary_calls = page_calls + calculation_calls + search_calls + earlier_calls + picture_calls + record_calls
             over_limit = auxiliary_calls_used + len(auxiliary_calls) > auxiliary_limit
             if plan_only or over_limit:
                 for c in search_calls:
@@ -1081,6 +1101,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 # Only the plan tools were offered: a call to anything else counts as none.
                 page_calls = calculation_calls = search_calls = earlier_calls = auxiliary_calls = []
                 picture_calls = []
+                record_calls = []
             elif over_limit:
                 auxiliary_calls_used = auxiliary_limit
                 if not plan_calls:
@@ -1088,6 +1109,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     continue
                 page_calls = calculation_calls = search_calls = earlier_calls = auxiliary_calls = []
                 picture_calls = []
+                record_calls = []
             auxiliary_calls_used += len(auxiliary_calls)
             results = {}
 
@@ -1116,17 +1138,27 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 # One after another: a second turn of a picture starts from the first.
                 return [await turner.invoke(arguments(c), deadline=limit) for c in picture_calls]
 
+            async def read_records() -> List[Dict[str, Any]]:
+                if not can_read_records:
+                    return [{"error": "Learner record reading is unavailable."} for _c in record_calls]
+                return [
+                    await context.learner_records.read(arguments(c), tools_end)
+                    for c in record_calls
+                ]
+
             with clock.tools():
                 for c in page_calls:
                     results[str(c.get("id") or "")] = json.dumps(wiki.invoke(arguments(c)), ensure_ascii=False)
                 # The calls of one reply wait together, so a reply with two searches waits for the slower.
-                *done, read, turns = await _together(
+                *done, read, turns, records = await _together(
                     *(check(c) for c in calculation_calls),
                     *(searcher.invoke(arguments(c), deadline=limit) for c in search_calls),
-                    read_all(), turn_all())
+                    read_all(), turn_all(), read_records())
             for c, result in zip(calculation_calls, done):
                 record(c, result)
             for c, result in zip(earlier_calls, read):
+                record(c, result)
+            for c, result in zip(record_calls, records):
                 record(c, result)
             for c, result in zip(search_calls, done[len(calculation_calls):]):
                 shown |= _shown_sources(result.get("sources"))
@@ -1146,7 +1178,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 stale = []
                 drafting.forget()
                 rest = reply.only({PAGE_TOOL_NAME, CALCULATION_TOOL_NAME, SEARCH_TOOL_NAME,
-                                   EARLIER_TURN_TOOL_NAME})
+                                   EARLIER_TURN_TOOL_NAME, LEARNER_RECORD_TOOL_NAME})
                 if rest is not None:
                     conversation = rest.replay(conversation, results)
                 continue
@@ -1369,6 +1401,7 @@ class _Caller:
         self._calculation_enabled = context.calculation_enabled
         self._search_enabled = context.search is not None
         self._earlier_turns_enabled = context.earlier_turns is not None
+        self._learner_records_enabled = context.learner_records is not None
         self._course = context.course
         self._may_hand_off = context.may_hand_off
         self._turner = turner
@@ -1505,6 +1538,8 @@ class _Caller:
             tools.append(calculation_tool_definition(protocol))
         if self._earlier_turns_enabled:
             tools.append(earlier_turn_tool_definition(protocol))
+        if self._learner_records_enabled:
+            tools.append(learner_record_tool_definition(protocol))
         if labels := self._turner.labels():
             tools.append(picture_tool_definition(protocol, labels))
         return tools
@@ -1603,11 +1638,21 @@ def _refuses_named_choice(error: Optional[str]) -> bool:
 
 def _raise_on(error: Optional[str]) -> None:
     if error:
-        detail = str(error)[:200]
+        raw = str(error)[:200]
+        # Providers may echo the entire planner input, including private learner records.
+        # Only local classifications leave this boundary; the body is used for retry decisions.
+        status = re.match(r"^HTTP ([1-5][0-9]{2})(?=:|$)", raw)
+        detail = f"HTTP {status[1]}" if status else "model_error"
+        for category in (STREAM_INCOMPLETE, "tool_response_incomplete", "output_too_long",
+                         "JSONDecodeError", "content_filtered"):
+            if raw.startswith(category):
+                detail = category
+                break
         # A cut-off, failed or unparseable response has no plan in it; asking again usually brings
         # one. A filtered one (``content_filtered``) would only be filtered again.
-        raise _CallError("call_failed", detail, retry=is_transient(detail) or detail.startswith(
-            ("tool_response_incomplete", "output_too_long", "JSONDecodeError")))
+        raise _CallError("call_failed", detail, retry=is_transient(raw) or raw.startswith(
+            ("tool_response_incomplete", "output_too_long", "JSONDecodeError")),
+            pictures_refused=refuses_pictures(raw))
 
 
 def _output_text(items: Sequence[Mapping[str, Any]]) -> str:
@@ -1631,7 +1676,7 @@ _SPEAKERS = {"user": "Student: ", "assistant": "Tutor: ", POINTS_ROLE: ""}
 #: The tags this message is built from. Written in the conversation they would pass for the program's; any other
 #: ``<`` is the student's mathematics or code.
 _OWN_TAG = re.compile(r"<(?=/?(?:sources|earlier_points|missing_turn|session_summary|attachments|student_information"
-                      r"|about_me|reply_language|notation_context|course_points|turn_focus)\b"
+                      r"|about_me|reply_language|notation_context|course_points|turn_focus|learner_record)\b"
                       r"|source\s+id\b|/source\b)", re.I)
 
 
@@ -1667,7 +1712,9 @@ def _user_message(prompts: PromptRegistry, history: Sequence[Mapping[str, Any]],
     if attached:
         prefix += attached + "\n"
     return prefix + prompts.render(
-        USER_ASSET, conversation="\n\n".join(lines), sources=sources + "\n\n").rstrip("\n")
+        USER_ASSET, conversation="\n\n".join(lines), sources=sources + "\n\n",
+        learner_record=(context.learner_records.prompt() + "\n\n"
+                        if context.learner_records is not None else "")).rstrip("\n")
 
 
 def _add_usage(total: Dict[str, int], usage: Optional[Mapping[str, Any]]) -> None:

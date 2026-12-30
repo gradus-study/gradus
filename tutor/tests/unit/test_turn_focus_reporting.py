@@ -95,7 +95,7 @@ def test_relay_preserves_last_focus_and_rejects_duplicates_immediate_and_old_ing
     assert not old.enabled and not old.add(focus)
 
 
-def test_candidate_adapter_freezes_the_v3_points_with_their_objectives():
+def test_candidate_adapter_freezes_the_v4_points_with_objectives_and_current_conditions():
     import snapshot_v4 as V3
 
     from tm.services.snapshot_view import MasterySnapshotView
@@ -107,18 +107,27 @@ def test_candidate_adapter_freezes_the_v3_points_with_their_objectives():
             "name": "Sample space",
             "current": False,
             "objective": "List the outcomes of a finite random experiment.",
+            "conditions": [],
         },
         "kp_1": {
             "id": "SYNTH-kp-2",
             "name": "Event intersection",
             "current": False,
             "objective": None,
+            "conditions": [],
         },
         "kp_2": {
             "id": "SYNTH-kp-3",
             "name": "Conditional probability",
             "current": True,
             "objective": "Calculate a conditional probability by restricting the sample space.",
+            "conditions": [{
+                "condition_id": "cond-1",
+                "text": "Count outcomes meeting both events.",
+                "attainment": "met_with_help",
+                "evidence_count": 2,
+                "last_date": "2026-12-20",
+            }],
         },
     }
     assert focus_candidates(MasterySnapshotView(V3.example("unavailable"))) == {}

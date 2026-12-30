@@ -34,29 +34,17 @@ def _in_account(method):
 
 
 def _in_app_workspace(method):
-    from deeptutor.services.workspace.activity import data_activity
-    from deeptutor.services.workspace.models import WorkspaceError
-
-    def validate(scope):
-        if scope.archived and method.__name__ in {
-            "rename_session",
-            "delete_session",
-        }:
-            raise WorkspaceError("Restore this workspace before changing its data.")
-
     if inspect.iscoroutinefunction(method):
 
         @wraps(method)
         async def call(self, *args, **kwargs):
-            with self._workspace_context() as scope, data_activity():
-                validate(scope)
+            with self._workspace_context():
                 return await method(self, *args, **kwargs)
     else:
 
         @wraps(method)
         def call(self, *args, **kwargs):
-            with self._workspace_context() as scope, data_activity():
-                validate(scope)
+            with self._workspace_context():
                 return method(self, *args, **kwargs)
 
     return call

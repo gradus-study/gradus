@@ -18,10 +18,8 @@ const loading = () => (
 );
 
 const Usage = dynamic(() => import("@/features/settings/sections/UsageSettingsSection"), { loading });
-const DataMigration = dynamic(() => import("@/features/settings/sections/DataMigrationSettingsSection"), { loading });
 const Status = dynamic(() => import("./SettingsRuntimePage"), { loading });
 const Network = dynamic(() => import("@/features/settings/sections/NetworkSettingsSection"), { loading });
-const Workspace = dynamic(() => import("@/features/settings/sections/WorkspaceSettingsSection"), { loading });
 const Connections = dynamic(() => import("@/features/settings/sections/models/ConnectionsSettingsSection"), { loading });
 const Llm = dynamic(() => import("@/features/settings/sections/models/LlmSettingsSection"), { loading });
 const Task = dynamic(() => import("@/features/settings/sections/models/TaskModelsSettingsSection"), { loading });
@@ -35,12 +33,10 @@ const Attachments = dynamic(() => import("@/features/settings/sections/Attachmen
 const Voice = dynamic(() => import("@/features/settings/sections/models/VoiceSettingsSection"), { loading });
 
 export const UPSTREAM_PAGES: Record<string, React.ComponentType> = {
-  "data-migration": DataMigration,
   voice: Voice,
   status: Status,
   usage: Usage,
   network: Network,
-  workspace: Workspace,
   connections: Connections,
   llm: Llm,
   "task-models": Task,

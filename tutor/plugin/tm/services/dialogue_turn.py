@@ -560,6 +560,7 @@ class _Turn:
         self.declared_focus: Any = None
         self.earlier_history = False
         self.earlier_turns: Optional[EarlierTurns] = None
+        self.learner_records = None
         self.writer_id = ""
         self.writer_deadline: Optional[float] = None
         self.planner_overrun = 0.0
@@ -581,6 +582,10 @@ class _Turn:
     async def _run(self) -> Union[DialogueReply, DialogueHandoff]:
         owner, inputs = self.owner, self.inputs
         self.prompts = owner._prompt_registry()
+        from .learner_records import LearnerRecords
+
+        if isinstance(inputs.contract.get("_learner_record"), Mapping):
+            self.learner_records = LearnerRecords(owner, inputs.contract["_learner_record"])
         self.writer_id = owner._writer_id(inputs.user_valves, inputs.model_in, inputs.discipline)
         focus = getattr(owner, "_turn_focus", None)
         self.course = CoursePoints.from_view(focus.view) if focus is not None else None
@@ -848,6 +853,7 @@ class _Turn:
             search=self._search_material if self._search_enabled() else None,
             known_answer=self._known_answer,
             memory=self.memory, earlier_turns=self.earlier_turns, course=self.course,
+            learner_records=self.learner_records,
             attachments=self.attachments, may_hand_off=self.inputs.handoff_allowed,
             calculation=CalculationChecker(),
             calculation_enabled=bool(getattr(self.valves, "planner_calculation_check", True)),

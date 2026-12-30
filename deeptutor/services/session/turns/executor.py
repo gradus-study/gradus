@@ -26,7 +26,6 @@ from deeptutor.services.session.provider_response_state import (
 from deeptutor.services.session.workspace_preferences import (
     WORKSPACE_MODE_MASTERY,
 )
-from deeptutor.services.workspace.activity import workspace_writer
 
 from .._turn_runtime_shared import (
     _assemble_persisted_answer,
@@ -182,7 +181,6 @@ class TurnExecutor:
             ui_language: str,
         ) -> None: ...
 
-    @workspace_writer
     async def _read_new_files(
         self, session_id: str, records: list[dict[str, Any]], new_ids: set[str]
     ) -> None:

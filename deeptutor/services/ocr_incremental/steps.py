@@ -117,19 +117,10 @@ def job_context(job: IngestJob) -> Iterator[None]:
 
         token = set_current_user(resolve_user(str(job.owner or "")))
         stack.callback(reset_current_user, token)
-        try:
-            from deeptutor.services.workspace.knowledge import workspace_id_for_kb_base_dir
+        from deeptutor.services.workspace.knowledge import library_request
 
-            workspace_id = workspace_id_for_kb_base_dir(job.kb_base)
-        except Exception:
-            workspace_id = None
-        if workspace_id is not None:
-            from deeptutor.services.workspace.context import workspace_context
-            from deeptutor.services.workspace.knowledge import library_request
-
-            stack.enter_context(workspace_context(workspace_id))
-            token2 = library_request.set(False)
-            stack.callback(library_request.reset, token2)
+        token2 = library_request.set(False)
+        stack.callback(library_request.reset, token2)
         yield
 
 

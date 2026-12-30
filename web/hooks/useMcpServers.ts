@@ -1,6 +1,6 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { resourceUsage } from "@/lib/workspaces-api";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -125,10 +125,7 @@ export function useMcpServers(surface: McpSurface) {
     async (name: string) => {
       if (!servers || saving) return;
       try {
-        const origin = surface.writes === "per-server" ? "account" : "deployment";
-        const workspaces = await resourceUsage("mcp", `${origin}:${name}`);
-        const impact = workspaces.length ? "\n\n" + t("Used by workspaces: {{names}}", { names: workspaces.join(", ") }) : "";
-        if (typeof window !== "undefined" && !window.confirm(t('Delete MCP server "{{name}}"?', { name }) + impact)) return;
+        if (typeof window !== "undefined" && !window.confirm(t('Delete MCP server "{{name}}"?', { name }))) return;
       } catch (err) {
         setSaveError(describeMcpError(err, t));
         return;

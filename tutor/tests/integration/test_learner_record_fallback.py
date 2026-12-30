@@ -13,7 +13,11 @@ from test_dialogue_turn import Script, _dialogue, _turn, plan
 from test_tm_bridge import (  # noqa: F401
     TOKEN,
     FakeRetrieval,
+    _bridge_factory,
+    _configure_service_valves,
     _events,
+    _LoopbackRetrieval,
+    _success_payload,
     _turn_body,
     create_app,
     model_backend,
@@ -26,6 +30,184 @@ PRIVATE = "Synthetic-private-learner-record-不可外传"
 BODY = "这是编的二次函数讲解：平方项的系数不能为零。"
 TURN_SCHEMA = CONTRACTS / "tm.turn_request.v10.json"
 RECORD_SCHEMA = CONTRACTS / "deeptutor.learner_record.v1.json"
+DETAIL_PRIVATE = "Synthetic-private-opened-detail"
+
+
+class OpenRecordScript(Script):
+    opened = False
+
+    def planning_events(self, body):
+        named = body.get("tool_choice")
+        forced = isinstance(named, dict) and named.get("name") == "search_material"
+        offered = any(t.get("name") == "read_learner_record" for t in body.get("tools", []))
+        if offered and not forced and not self.opened:
+            self.opened = True
+            self.calls.append(("record", json.dumps(body, ensure_ascii=False)))
+            item = {
+                "type": "function_call", "id": "fc_record", "call_id": "call_record",
+                "name": "read_learner_record", "arguments": '{"ref":"t1"}',
+            }
+            return [
+                {"type": "response.output_item.done", "output_index": 0, "item": item},
+                {"type": "response.completed",
+                 "response": {"status": "completed", "output": [item]}},
+            ]
+        return super().planning_events(body)
+
+
+def record_detail():
+    detail = json.loads(
+        (CONTRACTS / "examples/dt.learner_record_detail.v1/response.trait.json").read_text()
+    )
+    detail["detail"]["situation"] = DETAIL_PRIVATE
+    return detail
+
+
+@pytest.mark.parametrize("with_summary", [True, False], ids=["valid-summary", "no-summary"])
+def test_real_courseless_turn_opens_only_an_offered_record(
+    service_files, monkeypatch, caplog, with_summary
+):
+    caplog.set_level(logging.INFO)
+    body = _turn_body(knowledge_bases=[])
+    body["metadata"] = {
+        "tm_params": {},
+        "deeptutor": {"learner_record": summary()} if with_summary else {},
+    }
+    script = OpenRecordScript([plan()], writer=[BODY])
+    _configure_service_valves(service_files, **_dialogue())
+    monkeypatch.setattr("local_teaching_backend._model_reply", script.model_reply)
+    monkeypatch.setattr("dialogue_tool_protocol.planning_events", script.planning_events)
+    before = len(service_files.backend.model_requests())
+    with _LoopbackRetrieval(_success_payload(1), responder=lambda path, _body: (
+        record_detail() if path == "/internal/tm/learning/record" else _success_payload(1)
+    )) as endpoint:
+        with TestClient(create_app(
+            service_files.config, retrieval=FakeRetrieval(), bridge=_bridge_factory(endpoint.url)
+        )) as client:
+            response = client.post(
+                "/v1/turns", json=body, headers={"Authorization": f"Bearer {TOKEN}"}
+            )
+    assert response.status_code == 200
+    events = _events(response.text)
+    assert "".join(e["data"]["content"] for e in events if e["type"] == "content") == BODY
+    assert events[-1]["type"] == "done"
+    assert not any(e["type"] == "error" for e in events)
+    planner = "".join(script.bodies("planner"))
+    assert "<course_points>" not in planner
+    assert (PRIVATE in planner) == with_summary
+    assert (DETAIL_PRIVATE in planner) == with_summary
+    assert script.opened == with_summary
+    record_requests = [r for r in endpoint.requests if r["path"] == "/internal/tm/learning/record"]
+    assert len(record_requests) == int(with_summary)
+    offered = [
+        tool["name"]
+        for request in service_files.backend.model_requests()[before:]
+        for tool in request["body"].get("tools", [])
+    ]
+    assert ("read_learner_record" in offered) == with_summary
+    if with_summary:
+        assert record_requests[0]["body"]["ref"] == "t1"
+    log = (service_files.config.runtime_dir / "logs/tm.log").read_text()
+    for private in (PRIVATE, DETAIL_PRIVATE):
+        assert private not in "".join(script.bodies("writer"))
+        assert private not in response.text
+        assert private not in caplog.text
+        assert private not in log
+
+
+@pytest.mark.parametrize("echo", ["summary", "opened-detail"])
+def test_real_model_http_error_echoing_private_records_never_reaches_logs(
+    service_files, monkeypatch, caplog, echo
+):
+    caplog.set_level(logging.INFO)
+    body = _turn_body()
+    body["metadata"]["deeptutor"] = {"learner_record": summary()}
+    script = OpenRecordScript([plan()], writer=[BODY])
+    echoed = []
+
+    def model_response(request):
+        blob = json.dumps(request, ensure_ascii=False)
+        private = PRIVATE if echo == "summary" else DETAIL_PRIVATE
+        if request.get("tools") and private in blob:
+            echoed.append(private)
+            return 400, {"error": {"message": private}}
+        return None
+
+    monkeypatch.setattr(service_files.backend, "model_response", model_response)
+    monkeypatch.setattr("local_teaching_backend._model_reply", script.model_reply)
+    monkeypatch.setattr("dialogue_tool_protocol.planning_events", script.planning_events)
+    _configure_service_valves(service_files, **_dialogue())
+    with _LoopbackRetrieval(_success_payload(1), responder=lambda path, _body: (
+        record_detail() if path == "/internal/tm/learning/record" else _success_payload(1)
+    )) as endpoint:
+        with TestClient(create_app(
+            service_files.config, retrieval=FakeRetrieval(), bridge=_bridge_factory(endpoint.url)
+        )) as client:
+            response = client.post(
+                "/v1/turns", json=body, headers={"Authorization": f"Bearer {TOKEN}"}
+            )
+    assert response.status_code == 200
+    events = _events(response.text)
+    assert events[-1]["type"] == "done"
+    assert any(e["type"] == "error" for e in events)
+    assert echoed == [PRIVATE if echo == "summary" else DETAIL_PRIVATE]
+    assert script.opened == (echo == "opened-detail")
+    log = (service_files.config.runtime_dir / "logs/tm.log").read_text()
+    assert not script.bodies("writer")
+    for private in (PRIVATE, DETAIL_PRIVATE):
+        assert private not in response.text
+        assert private not in caplog.text
+        assert private not in log
+    assert '"detail": "HTTP 400"' in log
+
+
+@pytest.mark.parametrize("reason", ["PRIVATE_LEARNER_SUMMARY", PRIVATE])
+def test_real_json_responses_incomplete_reason_cannot_echo_summary_into_logs(
+    service_files, monkeypatch, caplog, reason
+):
+    caplog.set_level(logging.INFO)
+    record = summary()
+    record["traits"][0]["situation"] = reason
+    body = _turn_body()
+    body["metadata"]["deeptutor"] = {"learner_record": record}
+    model_id = "synthetic-json-record-planner"
+    registry_path = service_files.config.model_registry_path
+    registry = json.loads(registry_path.read_text())
+    registry["models"].append({
+        **registry["models"][0], "id": model_id, "model": model_id,
+        "tools": False, "protocol": "responses",
+    })
+    registry_path.write_text(json.dumps(registry))
+    _configure_service_valves(service_files, **_dialogue(planner_model=model_id))
+    echoed = []
+
+    def model_response(request):
+        if request.get("model") != model_id:
+            return None
+        assert not request.get("tools")
+        assert request["stream"] is False
+        assert reason in json.dumps(request, ensure_ascii=False)
+        echoed.append(reason)
+        return 200, {
+            "status": "incomplete", "incomplete_details": {"reason": reason}, "output": [],
+        }
+
+    monkeypatch.setattr(service_files.backend, "model_response", model_response)
+    with TestClient(create_app(service_files.config, retrieval=FakeRetrieval())) as client:
+        response = client.post(
+            "/v1/turns", json=body, headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+    assert response.status_code == 200
+    events = _events(response.text)
+    assert events[-1]["type"] == "done"
+    assert any(e["type"] == "error" for e in events)
+    assert echoed == [reason]
+    log = (service_files.config.runtime_dir / "logs/tm.log").read_text()
+    assert reason not in caplog.text
+    assert reason not in log
+    assert reason not in response.text
+    assert "response.incomplete (unknown)" in caplog.text
+    assert '"detail": "model_error"' in log
 
 
 def summary():

@@ -64,6 +64,11 @@ def _safe_event_type(value: Any) -> str:
     return _EVENT_TYPE_RE.sub("", str(value))[:60] or "unknown"
 
 
+def _incomplete_reason(value: Any) -> str:
+    """Only known terminal reasons may enter diagnostics; unknown values can echo prompts."""
+    return value if value in ("content_filter", "max_output_tokens", "length", "incomplete") else "unknown"
+
+
 def _final_output_text(response: dict[str, Any]) -> str | None:
     """Message output_text of a terminal response object, or None when it lists no output."""
     output = response.get("output")
@@ -130,7 +135,7 @@ def _output_summary(response: dict[str, Any]) -> dict[str, Any]:
             summary["response_status"] = _safe_event_type(response.get("status"))
         details = response.get("incomplete_details")
         if isinstance(details, dict) and details.get("reason") is not None:
-            summary["incomplete_reason"] = _safe_event_type(details.get("reason"))
+            summary["incomplete_reason"] = _incomplete_reason(details.get("reason"))
         output = response.get("output")
         if isinstance(output, list):
             types: dict[str, int] = {}
@@ -1292,7 +1297,8 @@ class ModelGateway:
     def _incomplete_error(
         buf: List[str], caller: str, model: str, reason: str
     ) -> Tuple[str, str]:
-        """按结束原因映射流式未完成错误：content_filter / length 不可重试，其余返回原因。"""
+        """按已知结束原因映射未完成错误；未知原因不进入日志或错误正文。"""
+        reason = _incomplete_reason(reason)
         if reason == "content_filter":
             return ModelGateway._stream_rejected(
                 buf, caller, model, "content_filtered", f"content_filter ({reason})"

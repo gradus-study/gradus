@@ -80,8 +80,6 @@ def test_default_scope_does_not_consult_registration(account, monkeypatch):
     def unavailable(*args, **kwargs):
         raise AssertionError("Default scope must not consult workspace registration")
 
-    monkeypatch.setattr(ContentWorkspaceService, "_catalog", unavailable)
-    monkeypatch.setattr(ContentWorkspaceService, "assert_available", unavailable)
     with workspace_context() as scope:
         assert scope.content_root == account.get_workspace_dir()
         with turn_resource_selection(skills=["selected"], mcp=["one-server"]):

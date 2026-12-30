@@ -985,9 +985,9 @@ def get_admin_skill_service() -> SkillService:
 
 
 def get_skill_service() -> SkillService:
-    from deeptutor.services.workspace import get_content_workspace_service
+    from deeptutor.multi_user.paths import get_account_path_service
 
-    root = (get_content_workspace_service().system_binding().root / "skills").resolve()
+    root = (get_account_path_service().get_workspace_dir() / "skills").resolve()
     key = str(root)
     if key not in _instances:
         _instances[key] = SkillService(root=root)
