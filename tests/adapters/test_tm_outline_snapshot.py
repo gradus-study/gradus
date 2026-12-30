@@ -7,6 +7,7 @@ Synthetic data only. No network, no model.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import sqlite3
 from typing import Any
 
@@ -15,6 +16,7 @@ import pytest
 from deeptutor.adapters.tm_service.capability import TmMasteryCapability
 from deeptutor.adapters.tm_service.learning_draft_contract import MasterySnapshotV4
 from deeptutor.adapters.tm_service.snapshot import MasterySnapshotBuilder
+from deeptutor.learning.condition_store import ConditionRecord, ConditionRecordStore, SelfReport
 from deeptutor.learning.models import (
     KnowledgeKind,
     KnowledgePoint,
@@ -25,7 +27,9 @@ from deeptutor.learning.models import (
     QuizAttempt,
 )
 from deeptutor.learning.outline_graph import OutlineFields, OutlineGraph
+from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
+from deeptutor.services.session.events import SessionScope
 from tests.contracts.helpers import CONTRACTS, errors
 
 
@@ -159,6 +163,274 @@ def _conforms(snapshot: dict[str, Any]) -> None:
     MasterySnapshotV4.model_validate(snapshot)
 
 
+def _conditioned(point_id: str, *requires: str, version: str | None = "v1") -> KnowledgePoint:
+    return _kp(point_id, *requires).model_copy(
+        update={
+            "objective_conditions": ["Identify the sample space.", "List a subset of outcomes."],
+            "objective_conditions_status": "ok",
+            "objective_conditions_version": version,
+        }
+    )
+
+
+def _evidence(
+    point_id: str, number: str = "1", *, session: str = "s1", at: float = 1.0, **changes
+) -> ConditionRecord:
+    record = ConditionRecord(
+        knowledge_point_id=point_id,
+        conditions_version="v1",
+        condition_number=number,
+        condition_text="Synthetic condition",
+        result="met",
+        independent="independent",
+        learner_quote="Synthetic learner answer",
+        evidence_description="Synthetic observed outcome",
+        session_id=session,
+        turn_id=f"t-{at}",
+        turn_date="2026-01-01",
+        turn_at=at,
+        assessed_at=at,
+        next_check="Use a different sample space.",
+    )
+    return replace(record, **changes)
+
+
+@pytest.fixture
+def measured_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEEPTUTOR_STUDENT_MODEL_ENABLED", "true")
+    return LearningStore(tmp_path, scope=SessionScope("student", "workspace"))
+
+
+class TestMeasuredSnapshot:
+    def test_each_point_is_read_once_per_snapshot_and_next_snapshot_refreshes(
+        self, measured_store, monkeypatch
+    ):
+        store = measured_store
+        store.save(_progress(_conditioned("a"), _conditioned("c", "a")))
+        records = LearningService(store).condition_records
+        records.replace_turn([_evidence("a")], conditions=("1", "2"))
+        loaded = store.load("p1")
+        loaded._point_records = [_turn("a", 1, coverage="complete")]
+        original_read = ConditionRecordStore.read_mastery
+        reads = []
+
+        def read(self, point_id, version, *, conditions=()):
+            reads.append((point_id, version))
+            return original_read(self, point_id, version, conditions=conditions)
+
+        monkeypatch.setattr(ConditionRecordStore, "read_mastery", read)
+        builder = MasterySnapshotBuilder(store)
+        first = builder.from_progress(loaded)
+        _conforms(first)
+        assert sorted(reads) == [("a", "v1"), ("c", "v1")]
+        assert first["current"]["mastery"] == {"status": "unassessed"}
+        assert first["current"]["conditions"][0]["attainment"] == "no_evidence"
+        assert first["previous"]["kp_id"] == first["prerequisites"][0]["kp_id"] == "a"
+        assert (
+            first["previous"]["mastery"]
+            == first["prerequisites"][0]["mastery"]
+            == {"status": "partial"}
+        )
+        records.replace_turn([_evidence("c")], conditions=("1", "2"))
+        second = builder.from_progress(loaded)
+        _conforms(second)
+        assert sorted(reads) == [("a", "v1"), ("a", "v1"), ("c", "v1"), ("c", "v1")]
+        assert second["current"]["mastery"] == {"status": "partial"}
+        assert second["current"]["conditions"][0]["attainment"] == "met_independently"
+        assert second["current"]["conditions"][0]["evidence_count"] == 1
+
+    def test_current_prerequisite_and_previous_use_real_mastery(self, measured_store):
+        store = measured_store
+        progress = _progress(_conditioned("a"), _conditioned("b"), _conditioned("c", "a"))
+        store.save(progress)
+        records = LearningService(store).condition_records
+        records.replace_turn([_evidence("a", n) for n in ("1", "2")], conditions=("1", "2"))
+        records.replace_turn(
+            [_evidence("a", n, session="s2", at=2.0) for n in ("1", "2")],
+            conditions=("1", "2"),
+        )
+        records.replace_turn(
+            [_evidence("b", result="not_met", independent=None)], conditions=("1", "2")
+        )
+        records.replace_turn([_evidence("c", independent="prompted")], conditions=("1", "2"))
+        loaded = store.load("p1")
+        loaded._point_records = [
+            _turn("a", 1, coverage="complete"),
+            _turn("b", 2, coverage="complete"),
+            _turn("c", 3),
+        ]
+        snapshot = MasterySnapshotBuilder(store).from_progress(loaded)
+        _conforms(snapshot)
+        assert snapshot["current"]["kp_id"] == "c"
+        assert snapshot["current"]["mastery"] == {"status": "partial"}
+        assert snapshot["prerequisites"][0]["mastery"] == {"status": "mastered"}
+        assert snapshot["previous"]["kp_id"] == "b"
+        assert snapshot["previous"]["mastery"] == {"status": "not_mastered"}
+        assert snapshot["current"]["recent_turns"] == [
+            {
+                "turn_id": "t3",
+                "session_id": "s1",
+                "at": 1003.0,
+                "relation": "teach",
+                "coverage": "partial",
+                "learner_said": "The learner asked question 3.",
+                "taught": "Explained part 3.",
+            }
+        ]
+
+    def test_conditions_have_attainment_counts_dates_and_no_evidence(self, measured_store):
+        store = measured_store
+        point = _conditioned("a").model_copy(
+            update={"objective_conditions": ["Independent.", "With help.", "Not met.", "Unseen."]}
+        )
+        store.save(_progress(point))
+        records = LearningService(store).condition_records
+        records.replace_turn(
+            [
+                _evidence("a"),
+                _evidence("a", "2", independent="prompted"),
+                _evidence("a", "3", result="not_met", independent=None),
+            ],
+            conditions=("1", "2", "3", "4"),
+        )
+        records.replace_turn(
+            [_evidence("a", session="s2", at=2.0, turn_date="2026-01-02")],
+            conditions=("1", "2", "3", "4"),
+        )
+        snapshot = MasterySnapshotBuilder(store).build_strict("p1")
+        _conforms(snapshot)
+        assert snapshot["current"]["conditions"] == [
+            {
+                "condition_id": "1",
+                "text": "Independent.",
+                "attainment": "met_independently",
+                "evidence_count": 2,
+                "last_date": "2026-01-02",
+            },
+            {
+                "condition_id": "2",
+                "text": "With help.",
+                "attainment": "met_with_help",
+                "evidence_count": 1,
+                "last_date": "2026-01-01",
+            },
+            {
+                "condition_id": "3",
+                "text": "Not met.",
+                "attainment": "not_met",
+                "evidence_count": 1,
+                "last_date": "2026-01-01",
+            },
+            {
+                "condition_id": "4",
+                "text": "Unseen.",
+                "attainment": "no_evidence",
+                "evidence_count": 0,
+                "last_date": None,
+            },
+        ]
+
+    @pytest.mark.parametrize(
+        "outcomes",
+        [
+            [("met", "independent"), ("not_met", None), ("met", "prompted")],
+            [("met", "prompted"), ("met", "independent"), ("not_met", None)],
+            [("not_met", None), ("met", "prompted"), ("met", "independent")],
+        ],
+    )
+    def test_same_turn_keeps_strongest_attainment_but_later_turn_can_refute(
+        self, measured_store, outcomes
+    ):
+        store = measured_store
+        store.save(_progress(_conditioned("a")))
+        records = LearningService(store).condition_records
+        records.replace_turn(
+            [_evidence("a", result=result, independent=helped) for result, helped in outcomes],
+            conditions=("1", "2"),
+        )
+        builder = MasterySnapshotBuilder(store)
+        condition = builder.build_strict("p1")["current"]["conditions"][0]
+        assert condition == {
+            "condition_id": "1",
+            "text": "Identify the sample space.",
+            "attainment": "met_independently",
+            "evidence_count": 3,
+            "last_date": "2026-01-01",
+        }
+        records.replace_turn(
+            [_evidence("a", at=2.0, result="not_met", independent=None, turn_date="2026-01-02")],
+            conditions=("1", "2"),
+        )
+        condition = builder.build_strict("p1")["current"]["conditions"][0]
+        assert condition["attainment"] == "not_met"
+        assert condition["evidence_count"] == 4
+        assert condition["last_date"] == "2026-01-02"
+
+    @pytest.mark.parametrize("version", ["v2", None])
+    def test_old_condition_version_does_not_supply_mastery_or_evidence(
+        self, measured_store, version
+    ):
+        store = measured_store
+        store.save(_progress(_conditioned("a", version=version)))
+        LearningService(store).condition_records.replace_turn(
+            [_evidence("a")], conditions=("1", "2")
+        )
+        current = MasterySnapshotBuilder(store).build_strict("p1")["current"]
+        assert current["mastery"] == {"status": "unassessed"}
+        expected = (
+            []
+            if version is None
+            else [
+                {
+                    "condition_id": "1",
+                    "text": "Identify the sample space.",
+                    "attainment": "no_evidence",
+                    "evidence_count": 0,
+                    "last_date": None,
+                },
+                {
+                    "condition_id": "2",
+                    "text": "List a subset of outcomes.",
+                    "attainment": "no_evidence",
+                    "evidence_count": 0,
+                    "last_date": None,
+                },
+            ]
+        )
+        assert current["conditions"] == expected
+
+    def test_disabled_switch_does_not_read_student_model_records(self, measured_store, monkeypatch):
+        store = measured_store
+        store.save(_progress(_conditioned("a")))
+        LearningService(store).condition_records.replace_turn(
+            [_evidence("a")], conditions=("1", "2")
+        )
+        monkeypatch.setenv("DEEPTUTOR_STUDENT_MODEL_ENABLED", "false")
+
+        def forbidden(self):
+            pytest.fail("Disabled snapshots must not open condition records")
+
+        monkeypatch.setattr(LearningService, "condition_records", property(forbidden))
+        snapshot = MasterySnapshotBuilder(store).build_strict("p1")
+        _conforms(snapshot)
+        assert snapshot["current"]["mastery"] == {"status": "unassessed"}
+        assert snapshot["current"]["conditions"] == []
+
+    def test_broken_mastery_read_still_stops_the_turn(self, measured_store, monkeypatch):
+        store = measured_store
+        store.save(_progress(_conditioned("a")))
+
+        def broken(self, *args, **kwargs):
+            raise sqlite3.OperationalError("synthetic unavailable condition table")
+
+        monkeypatch.setattr(ConditionRecordStore, "read_mastery", broken)
+        monkeypatch.setattr(MasterySnapshotBuilder, "_learning_store", lambda self: store)
+        handled, stream, payload = TestSnapshotGate._gate("en")
+        assert handled is True
+        assert stream.events[0].metadata == {"replan_required": True}
+        assert "mastery_snapshot" not in payload["metadata"]["deeptutor"]
+
+
 class TestSnapshotV4:
     def test_an_old_outline_without_objectives_gives_a_valid_view(self, tmp_path) -> None:
         """Outlines are not regenerated: no objective means null, no record means not_started."""
@@ -267,43 +539,27 @@ class TestSnapshotV4:
         _conforms(snapshot)
         assert [p["kp_id"] for p in snapshot["prerequisites"]] == [f"p{i}" for i in range(8)]
 
-    def test_existing_score_does_not_leak_into_the_v4_snapshot(self) -> None:
-        progress = _progress(_kp("a"))
-        progress.mastery_theta["a"] = 1100.0
-        progress.quiz_attempts.append(_attempt("a"))
-        fact = MasterySnapshotBuilder.mastery_fact(
-            progress, progress.modules[0].knowledge_points[0]
-        )
-        assert fact == {"status": "unassessed"}
-
-    def test_a_voided_only_attempt_does_not_change_the_unassessed_stub(self) -> None:
-        progress = _progress(_kp("a"))
-        progress.mastery_theta["a"] = 1000.0
-        progress.quiz_attempts.append(_attempt("a", voided=True))
-        fact = MasterySnapshotBuilder.mastery_fact(
-            progress, progress.modules[0].knowledge_points[0]
-        )
-        assert fact == {"status": "unassessed"}
-
-    def test_old_retry_data_does_not_change_the_unassessed_stub(self) -> None:
-        progress = _progress(_kp("a"))
-        progress.quiz_attempts.extend([_attempt("a", voided=True), _attempt("a")])
-        fact = MasterySnapshotBuilder.mastery_fact(
-            progress, progress.modules[0].knowledge_points[0]
-        )
-        assert fact == {"status": "unassessed"}
-
-    def test_a_learner_claim_does_not_change_the_unassessed_stub(self) -> None:
+    @pytest.mark.parametrize("voided", [False, True])
+    def test_scores_and_learner_claims_are_not_condition_measurements(
+        self, tmp_path, monkeypatch, voided
+    ) -> None:
         from deeptutor.learning.models import LearnerMasteryOverride
 
-        progress = _progress(_kp("a"))
+        monkeypatch.setenv("DEEPTUTOR_STUDENT_MODEL_ENABLED", "true")
+        progress = _progress(_conditioned("a"))
+        progress.mastery_theta["a"] = 1500.0
+        progress.quiz_attempts.append(_attempt("a", voided=voided))
         progress.learner_mastery_overrides["a"] = LearnerMasteryOverride(
             knowledge_point_id="a", note="I know this"
         )
-        fact = MasterySnapshotBuilder.mastery_fact(
-            progress, progress.modules[0].knowledge_points[0]
-        )
-        assert fact == {"status": "unassessed"}
+        store = LearningStore(tmp_path, scope=SessionScope("student", "workspace"))
+        store.save(progress)
+        records = LearningService(store).condition_records
+        records.add_self_report(SelfReport("a", None, "I know this", "s1", "t1", 1.0))
+        current = MasterySnapshotBuilder(store).build_strict("p1")["current"]
+        assert current["mastery"] == {"status": "unassessed"}
+        assert all(c["attainment"] == "no_evidence" for c in current["conditions"])
+        assert all(c["evidence_count"] == 0 for c in current["conditions"])
 
     @pytest.mark.parametrize(
         "points",
