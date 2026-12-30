@@ -1,3 +1,5 @@
+// Modified by the Gradus project, 2026.
+
 import { expect, it } from 'vitest'
 import { ensureLanguage, initI18n } from '@/i18n/init'
 
