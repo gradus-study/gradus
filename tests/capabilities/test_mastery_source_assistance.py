@@ -3,7 +3,6 @@
 
 import asyncio
 import json
-import logging
 from types import SimpleNamespace
 
 import pytest
@@ -158,36 +157,6 @@ def test_unexposed_source_still_earns_independent_credit(service):
     assert progress.quiz_attempts[0].independent is True
     assert graded.result["independent"] is True
     assert progress.learning_evidence[0].quality == 1
-
-
-def test_group_assistance_is_per_leaf_and_survives_correction_replay(service):
-    service.present_sources("p", [source()], "teaching", session_id="s", turn_id="t")
-    service.register_question(
-        "p",
-        PendingQuestion(
-            question_id="group",
-            knowledge_point_id="one",
-            question_type="group",
-            questions=[question(), question("two", 1)],
-        ),
-        session_id="s",
-        turn_id="t",
-    )
-    progress, graded, _ = service.grade_interaction(
-        "p", question_id="group", answer="", answers={"one": "B", "two": "A"}
-    )
-    assert [a.independent for a in progress.quiz_attempts] == [False, True]
-    service.repair_question(
-        "p", "one", action="correct", expected_answer="B", reason="Synthetic correction"
-    )
-    progress, replay, replayed = service.grade_interaction("p", question_id="group", answer="")
-    assert replayed
-    assert [a.independent for a in progress.quiz_attempts] == [False, True]
-    assert [row["independent"] for row in replay.result["results"]] == [False, True]
-    assert progress.learning_evidence[0].quality <= 0.6
-    assert progress.mastery_theta["one"] == pytest.approx(1000.0)
-    assert progress.mastery_levels["one"] == pytest.approx(0.26666666666666666)
-    assert len(progress.quiz_attempts) == 2
 
 
 def test_unrelated_teaching_image_allowed_while_question_pending(service):

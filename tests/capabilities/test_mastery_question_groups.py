@@ -66,10 +66,6 @@ def _semantic(svc, *args, **kwargs):
     return asyncio.run(svc.grade_interaction_semantic(*args, **kwargs))
 
 
-def _semantic_repair(svc, *args, **kwargs):
-    return asyncio.run(svc.repair_question_semantic(*args, **kwargs))
-
-
 def leaf(question_id="q1", kp_id="kp1", expected="alpha"):
     return PendingQuestion(
         question_id=question_id,
@@ -198,30 +194,6 @@ def test_changed_partial_reply_rolls_back_without_affecting_siblings(service):
             "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "beta"}
         )
     assert service._store.load("p").model_dump() == before
-
-
-def test_partial_leaf_repair_updates_parent_without_inventing_sibling_reply(service, judge):
-    service.register_question("p", group())
-    _semantic(service, "p", answer="", question_id="g", answers={"q2": "wrong"})
-    _semantic_repair(
-        service,
-        "p",
-        "q2",
-        action="correct",
-        expected_answer="wrong",
-        reason="Verified key correction",
-    )
-    parent = service._store.get_interaction("p", "g")
-    assert parent.result["results"][0]["is_correct"] is True
-    assert parent.result["results"][0].get("result") != "incorrect"
-    assert parent.result["complete"] is False
-    assert parent.question.questions[0].question_id == "q1"
-    assert parent.question.questions[1].expected_answer == "wrong"
-    assert parent.answers == {"q2": "wrong"}
-    assert service._store.load("p").pending_question.questions[1].expected_answer == "wrong"
-    service.repair_question("p", "q2", action="void", reason="Uncertain key")
-    assert service._store.get_interaction("p", "g").result["results"][0]["is_correct"] is None
-    assert service._store.load("p").pending_question.question_id == "g"
 
 
 def test_third_answer_first_does_not_score_unanswered_questions(service):
@@ -360,43 +332,6 @@ def test_committed_group_answers_are_authoritative_after_reload(service, judge):
         _semantic(reloaded, "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "beta"})
     _, interaction, _ = _semantic(reloaded, "p", answer="", question_id="g")
     assert [r["is_correct"] for r in interaction.result["results"]] == [True, False]
-
-
-def test_leaf_history_repair_does_not_change_sibling_credit(service, judge):
-    service.register_question("p", group())
-    _semantic(service, "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "wrong"})
-    assert service._store.get_interaction("p", "q2").question.expected_answer == "beta"
-    progress, _ = _semantic_repair(
-        service,
-        "p",
-        "q2",
-        action="correct",
-        expected_answer="wrong",
-        reason="Verified key correction",
-    )
-    assert len(progress.quiz_attempts) == 2
-    assert all(attempt.is_correct for attempt in progress.quiz_attempts)
-    assert all(r["is_correct"] for r in service._store.get_interaction("p", "g").result["results"])
-    assert service._store.get_interaction("p", "g").question.questions[1].expected_answer == "wrong"
-    progress, _ = service.repair_question("p", "q2", action="void", reason="Uncertain key")
-    assert progress.quiz_attempts[0].is_correct and not progress.quiz_attempts[0].voided
-    assert progress.quiz_attempts[1].voided
-    parent = service._store.get_interaction("p", "g")
-    assert parent.result["results"][1]["is_correct"] is None
-    assert parent.result["is_correct"] is None
-
-
-def test_parent_repair_cannot_grant_aggregate_credit(service):
-    service.register_question("p", group())
-    with pytest.raises(MasteryInteractionError):
-        service.repair_question(
-            "p",
-            "g",
-            action="correct",
-            expected_answer="anything",
-            reason="Cannot apply aggregate key",
-        )
-    assert not service._store.load("p").quiz_attempts
 
 
 def test_removing_second_objective_abandons_whole_group(service):

@@ -237,93 +237,6 @@ def test_loop_seed_preserves_partial_and_clarification_receipts(grouped):
 
 
 @pytest.mark.asyncio
-async def test_corrected_key_does_not_inherit_old_aliases(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    question = leaf(expected="alpha")
-    question.accepted_answers = ["alpha", "first letter"]
-    service.register_question("p", question)
-
-    async def first_judge(config, items):
-        # An alias is no longer an exact shortcut; the stub judge accepts it.
-        assert items[0]["answer"] == "first letter"
-        return {"q1": semantic.Verdict(result="correct", confidence=0.99, feedback="Alias.")}
-
-    model_judge(monkeypatch, first_judge)
-    await service.grade_interaction_semantic("p", answer="first letter", question_id="q1")
-
-    async def judge(config, items):
-        assert items[0]["expected_answer"] == "beta"
-        assert items[0]["accepted_answers"] == []
-        return {
-            "q1": semantic.Verdict(
-                result="incorrect",
-                confidence=0.99,
-                feedback="The corrected question asks for beta.",
-            )
-        }
-
-    model_judge(monkeypatch, judge)
-    progress, receipt = await service.repair_question_semantic(
-        "p", "q1", action="correct", expected_answer="beta", reason="Corrected the mistaken key."
-    )
-    assert receipt["is_correct"] is False
-    assert progress.quiz_attempts[0].result == "incorrect"
-
-
-@pytest.mark.asyncio
-async def test_challenged_group_grade_reassesses_saved_answer_and_repairs_all_receipts(
-    service, monkeypatch
-):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    service.register_question("p", group())
-
-    # This stub wrongly rejects a correct explanation. Both
-    # short leaves reach the judge.
-    async def historical_judge(config, items):
-        verdicts = {"q1": "incorrect", "q2": "correct"}
-        return {
-            item["question_id"]: semantic.Verdict(
-                result=verdicts[item["question_id"]], confidence=0.99, feedback="Historical."
-            )
-            for item in items
-        }
-
-    model_judge(monkeypatch, historical_judge)
-    await service.grade_interaction_semantic(
-        "p",
-        answer="",
-        question_id="g",
-        answers={"q1": "The first Greek letter is alpha.", "q2": "beta"},
-    )
-
-    async def judge(config, items):
-        assert items[0]["answer"] == "The first Greek letter is alpha."
-        return {
-            "q1": semantic.Verdict(
-                result="correct", confidence=0.99, feedback="The longer explanation is equivalent."
-            )
-        }
-
-    model_judge(monkeypatch, judge)
-    progress, receipt = await service.repair_question_semantic(
-        "p",
-        "q1",
-        action="correct",
-        expected_answer="alpha",
-        reason="The learner challenged the lexical rejection.",
-    )
-    assert receipt["is_correct"] is True and receipt["result"] == "correct"
-    assert progress.quiz_attempts[0].result == "correct"
-    assert progress.learning_evidence[0].result == "correct"
-    parent = service.store.get_interaction("p", "g")
-    assert parent.result["result"] == "correct"
-    assert parent.result["results"][0]["feedback"] == "The longer explanation is equivalent."
-    assert len(progress.quiz_attempts) == 2
-
-
-@pytest.mark.asyncio
 async def test_paraphrase_is_semantic_and_replay_is_free(service, monkeypatch):
     from deeptutor.learning import semantic_assessment as semantic
 
@@ -568,7 +481,6 @@ async def test_partial_packet_binds_only_exact_question_and_rejects_forged_origi
 
 @pytest.mark.asyncio
 async def test_question_support_must_quote_real_evidence(service, monkeypatch):
-    from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
 
     progress = service.store.load("p")
@@ -598,7 +510,6 @@ async def test_restated_correct_question_is_refused_without_spending_a_request(
     That is not fresh evidence, so ``bind_questions`` refuses the restatement
     before the bounded source request is even attempted.
     """
-    from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
 
     progress = service.store.load("p")
@@ -643,7 +554,6 @@ async def test_restated_correct_question_is_refused_without_spending_a_request(
 
 @pytest.mark.asyncio
 async def test_distinct_question_on_the_same_objective_is_not_refused(service, monkeypatch):
-    from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
 
     progress = service.store.load("p")
@@ -667,7 +577,6 @@ async def test_distinct_question_on_the_same_objective_is_not_refused(service, m
 
 @pytest.mark.asyncio
 async def test_same_answer_key_with_a_different_stem_is_not_refused(service, monkeypatch):
-    from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
 
     progress = service.store.load("p")
@@ -712,7 +621,6 @@ async def test_same_answer_key_with_a_different_stem_is_not_refused(service, mon
 async def test_faithful_citation_tolerates_formatting_only_differences(
     service, monkeypatch, source_text, quote
 ):
-    from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
 
     progress = service.store.load("p")
@@ -736,7 +644,6 @@ async def test_faithful_citation_tolerates_formatting_only_differences(
 
 @pytest.mark.asyncio
 async def test_whitespace_only_quote_still_rejected_after_normalization(service, monkeypatch):
-    from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
 
     progress = service.store.load("p")
@@ -753,7 +660,6 @@ async def test_whitespace_only_quote_still_rejected_after_normalization(service,
 
 @pytest.mark.asyncio
 async def test_group_source_binding_is_one_call_with_individual_contracts(service, monkeypatch):
-    from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
 
     progress = service.store.load("p")
@@ -913,7 +819,6 @@ async def test_scoped_group_clarification_resume_and_exactly_once_credit(service
 async def test_citation_normalization_does_not_accept_changed_math_or_words(
     service, monkeypatch, source_text, quote
 ):
-    from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
 
     progress = service.store.load("p")
@@ -954,7 +859,6 @@ def test_repeated_prompt_on_another_objective_or_source_is_allowed():
 
 @pytest.mark.asyncio
 async def test_review_stage_can_repeat_an_answered_question(service, monkeypatch):
-    from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
 
     progress = service.store.load("p")

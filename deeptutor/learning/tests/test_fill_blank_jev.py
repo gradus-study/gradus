@@ -222,49 +222,6 @@ def test_unretrieved_future_is_cancelled_and_retrieved_when_the_batch_fails(serv
     assert not any("never retrieved" in m for m in messages), messages
 
 
-def test_repair_path_uses_jev_then_falls_back_to_judge(service, monkeypatch):
-    service.register_question("p", blank("q1", "x^2", prompt="f(x)=____"))
-    stub_judge(monkeypatch, result="incorrect")
-    asyncio.run(service.grade_interaction_semantic("p", answer="x", question_id="q1"))
-
-    calls = stub_jev(monkeypatch, result="correct")
-    seen = stub_judge(monkeypatch)
-    _, receipt = asyncio.run(
-        service.repair_question_semantic(
-            "p", "q1", action="correct", expected_answer="y", reason="the key was wrong"
-        )
-    )
-    assert calls == [["q1"]] and seen == []
-    assert receipt["is_correct"] is True
-
-    stub_jev(monkeypatch, result=None)
-    seen = stub_judge(monkeypatch, result="correct")
-    _, receipt = asyncio.run(
-        service.repair_question_semantic(
-            "p", "q1", action="correct", expected_answer="z", reason="again"
-        )
-    )
-    assert [item["question_id"] for item in seen] == ["q1"]
-    assert seen[0]["fallback_reason"] in fb.FALLBACK_REASONS
-
-
-def test_repair_path_vetoed_profile_is_dropped_when_the_key_changes(service, monkeypatch):
-    question = blank("q1", "x^2")
-    question.grading_profile = profile(det=0.1)
-    service.register_question("p", question)
-    stub_judge(monkeypatch, result="incorrect")
-    asyncio.run(service.grade_interaction_semantic("p", answer="x", question_id="q1"))
-    stub_jev(monkeypatch, result=None)
-    seen = stub_judge(monkeypatch, result="correct")
-    asyncio.run(
-        service.repair_question_semantic(
-            "p", "q1", action="correct", expected_answer="5", reason="new key"
-        )
-    )
-    # the stale 'vetoed' route belonged to the old key: the new key is checked deterministically ("5" vs "x")
-    assert seen[0]["fallback_reason"] != "jev_vetoed"
-
-
 def test_route_and_grade_use_the_library_search_environment(monkeypatch):
     monkeypatch.setenv("DEEPTUTOR_JEV_URL", "https://jev.example.invalid/v1")
     monkeypatch.setenv("DEEPTUTOR_JEV_MODEL", "stub/model")
@@ -635,21 +592,6 @@ def test_busy_and_jev_failures_are_logged_without_answer_text(monkeypatch, caplo
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "JEV grading unavailable" in text and "pool busy" in text
     assert secret not in text
-
-
-def test_correct_path_resets_stale_profile_when_the_key_changes(service, monkeypatch):
-    question = blank("q1", "x^2")
-    question.grading_profile = profile(det=0.1)
-    service.register_question("p", question)
-    stub_judge(monkeypatch, result="incorrect")
-    asyncio.run(service.grade_interaction_semantic("p", answer="x", question_id="q1"))
-    stub_jev(monkeypatch, result=None)
-    stub_judge(monkeypatch, result="correct")
-    asyncio.run(
-        service.repair_question_semantic("p", "q1", action="correct", expected_answer="5", reason="k")
-    )
-    stored = service.store.get_interaction("p", "q1")
-    assert stored.question.grading_profile.get("deterministic") != "vetoed"
 
 
 # --- more edge cases ---------------------------------------------------------------------------------

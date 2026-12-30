@@ -5,14 +5,11 @@ import pytest
 
 from deeptutor.learning.models import (
     InteractionStatus,
-    LearningEvidence,
     LearningProgress,
-    QuizAttempt,
 )
 from deeptutor.learning.service import (
     LearningService,
     MasteryInteractionError,
-    _update_quiz_evidence_for_attempts,
 )
 from deeptutor.learning.storage import LearningStore
 from tests.learning.grading_support import (
@@ -38,34 +35,6 @@ def test_apply_grade_uses_the_routed_partial_score_fraction(tmp_path):
     attempt = progress.quiz_attempts[-1]
     assert attempt.score_fraction == pytest.approx(0.25)
     assert attempt.mastery_estimate == pytest.approx(0.25)
-
-
-def test_quiz_evidence_repair_keeps_the_partial_score_fraction():
-    """The public LearningService path does not expose evidence-repair inputs."""
-
-    progress = LearningProgress(book_id="path")
-    progress.learning_evidence.append(
-        LearningEvidence(
-            question_id="q",
-            knowledge_point_id="kp1",
-            assessment_type="quiz",
-            result="partial",
-            quality=0.5,
-        )
-    )
-    _update_quiz_evidence_for_attempts(
-        progress,
-        [
-            QuizAttempt(
-                question_id="q",
-                knowledge_point_id="kp1",
-                is_correct=False,
-                result="partial",
-                mastery_estimate=0.25,
-            )
-        ],
-    )
-    assert progress.learning_evidence[0].quality == pytest.approx(0.25)
 
 
 @pytest.mark.asyncio
