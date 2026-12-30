@@ -36,6 +36,10 @@
 
 ## 现状概览
 
+学务已按条件判定掌握度、总结学习特点，挂课和没挂课的课外提问都能留下记录。讲解从 `deeptutor.mastery_snapshot.v4` 读档位和条件，随请求接收 `deeptutor.learner_record.v1` 摘要；学务提供按当轮编号读取详情的接口。规划器使用摘要和点开详情留到 `SM-10`。课本习题卡已删除；旧判分、导航和复习仍用到的分数代码留到 `SM-23` 核对。
+
+### 开单时的情况（供核对旧入口）
+
 | 项目 | 现状 |
 |---|---|
 | 掌握度 | 还是按答题算的连续分数，参数在 `deeptutor/learning/elo.py`，经 `deeptutor/learning/policy.py` 的 `display_mastery` 读出。只有第一次、独立完成的作答计分（`LearningService.counted_attempts`，`service.py:955`）；对话里学生说的、做的都不算。三档掌握度和判定模型都还没做（[掌握度](../rules/academic-mastery.md#还没做到)） |
