@@ -56,12 +56,22 @@ _SCHEMAS = {
 
 def _validate(name: str, role: str, value: Any) -> dict[str, Any]:
     schema = _SCHEMAS[name]
+    definition = schema["$defs"][schema["x-roles"][role]]
+    version_field = definition.get("properties", {}).get("schema_version", {})
+    expected_version = version_field.get("const")
     target = {
         "$defs": schema["$defs"],
         "$ref": f"#/$defs/{schema['x-roles'][role]}",
     }
     errors = sorted(Draft202012Validator(target).iter_errors(value), key=lambda error: error.path)
     if errors:
+        if role == "response" and isinstance(value, Mapping) and expected_version:
+            actual_version = value.get("schema_version")
+            if actual_version != expected_version:
+                raise LibrarySearchContractMismatchError(
+                    "contract_version_mismatch: "
+                    f"{name} expected {expected_version} got {actual_version}"
+                )
         raise LibrarySearchServiceError(f"{name}_{role}_invalid")
     return value
 

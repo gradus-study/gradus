@@ -14,6 +14,7 @@ from deeptutor.knowledge.document_registry import (
 )
 from deeptutor.services.rag.library_search_client import (
     LibrarySearchClient,
+    LibrarySearchContractMismatchError,
     LibrarySearchServiceError,
     from_env,
     project_passage,
@@ -115,6 +116,44 @@ async def test_search_rejects_service_503() -> None:
     )
     with pytest.raises(LibrarySearchServiceError, match="search_http_503_storage_unavailable"):
         await client.search(example("search", "request.basic"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("operation", "request_name", "response_name"),
+    [
+        ("search", "request.basic", "response.ready"),
+        ("rerank", "request.basic", "response.failed"),
+        ("add_document", "request.basic", "response.queued"),
+        ("remove_document", "request.library", "response.removed"),
+        ("move_document", "request.basic", "response.moved"),
+        ("delete_library", "request.library", "response.deleted"),
+        ("read", "request.passages", "response.passages"),
+        ("status", "request.all", "response.disabled"),
+        ("rebuild", None, "response.queued"),
+    ],
+)
+async def test_each_operation_rejects_a_service_response_with_an_old_contract_version(
+    operation: str, request_name: str | None, response_name: str
+) -> None:
+    response = example(operation, response_name)
+    response["schema_version"] = f"lib.{operation}.v0"
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(
+        LibrarySearchContractMismatchError,
+        match=rf"{operation} expected lib\.{operation}\.v[12]",
+    ):
+        if operation == "rebuild":
+            await client.rebuild("synthetic-library")
+        else:
+            assert request_name is not None
+            await getattr(client, operation)(example(operation, request_name))
 
 
 @pytest.mark.asyncio
