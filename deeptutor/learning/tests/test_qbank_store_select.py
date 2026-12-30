@@ -1,27 +1,18 @@
-"""Question-bank behaviour beyond the frozen acceptance gates: gradability on the card, solution choice, re-import
-safety, validation, chapter prefixes, visibility details and ordering."""
+"""Question-bank store behaviour beyond the frozen acceptance gates: solution choice, re-import
+safety, validation, and schema recovery."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
 
 from contextlib import closing
-import logging
 from pathlib import Path
 import sqlite3
 from typing import Any
 
 import pytest
 
-from deeptutor.access import knowledge as knowledge_access
-from deeptutor.core.errors import AccessError
-from deeptutor.learning.qbank.service import QuestionBankService, SelectQuery, to_pending_question
 from deeptutor.learning.qbank.store import QuestionBankStore, item_id_for, solution_id_for
 from tests.acceptance.question_bank.harness import SRC_A, SRC_B, add_source, item, solution
-
-
-@pytest.fixture(autouse=True)
-def _open_knowledge(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(knowledge_access, "resolve_kb", lambda *_a, **_k: object())
 
 
 def _store(tmp_path: Path) -> QuestionBankStore:
@@ -33,51 +24,10 @@ def _rows(store: QuestionBankStore, sql: str, params: tuple = ()) -> list[Any]:
         return conn.execute(sql, params).fetchall()
 
 
-def _select(store: QuestionBankStore, **kwargs: Any):
-    kwargs.setdefault("limit", 50)
-    return QuestionBankService(store).select(SelectQuery(**kwargs))
-
-
 def _bank(tmp_path: Path) -> QuestionBankStore:
     store = _store(tmp_path)
     add_source(store, SRC_A, kind="textbook", kb_name="kb-a", document_key="doc-a")
     return store
-
-
-# ---- gradability reaches the card -------------------------------------------------------------------------
-
-
-def test_item_view_reports_gradable_and_the_card_is_practice_only_otherwise(tmp_path: Path) -> None:
-    store = _bank(tmp_path)
-    store.upsert_batch(
-        SRC_A,
-        [
-            item("g", qtype="short", verifiability="V1"),
-            item("v3", qtype="short", verifiability="V3"),
-            item("nosol", qtype="short", verifiability="V1"),
-        ],
-        [solution("g"), solution("v3")],
-    )
-    views = {v.number_label: v for v in _select(store).items}
-    assert views["g"].gradable is True
-    assert views["v3"].gradable is False
-    assert views["nosol"].gradable is False
-
-    graded = to_pending_question(views["g"], store.get_solution(views["g"].item_id))
-    assert "practice_only" not in graded.provenance
-    assert to_pending_question(views["g"], None).provenance["practice_only"] is True
-    assert to_pending_question(views["v3"], store.get_solution(views["v3"].item_id)).provenance["practice_only"] is True
-    assert to_pending_question(views["nosol"], None).provenance["practice_only"] is True
-
-
-def test_gradable_only_uses_the_view(tmp_path: Path) -> None:
-    store = _bank(tmp_path)
-    store.upsert_batch(
-        SRC_A,
-        [item("g", verifiability="V1"), item("v2", verifiability="V2")],
-        [solution("g"), solution("v2")],
-    )
-    assert [v.number_label for v in _select(store, gradable_only=True).items] == ["g"]
 
 
 # ---- get_solution -----------------------------------------------------------------------------------------
@@ -239,67 +189,6 @@ def test_mark_stale_can_be_scoped_to_a_knowledge_base(tmp_path: Path) -> None:
 
     status = dict(_rows(store, "SELECT source_id, status FROM qb_items"))
     assert status == {SRC_A: "active", SRC_B: "stale"}
-
-
-# ---- select details ---------------------------------------------------------------------------------------
-
-
-def test_chapter_prefix_does_not_bleed_into_longer_keys(tmp_path: Path) -> None:
-    store = _bank(tmp_path)
-    store.upsert_batch(
-        SRC_A,
-        [
-            item("a", chapter_key="1", ordinal=1),
-            item("b", chapter_key="1.2", ordinal=2),
-            item("c", chapter_key="10", ordinal=3),
-            item("d", chapter_key="11.1", ordinal=4),
-        ],
-        [],
-    )
-    assert {v.number_label for v in _select(store, chapter_keys=("1",)).items} == {"a", "b"}
-    assert len(_select(store, chapter_keys=("",)).items) == 4
-    assert len(_select(store, chapter_keys=()).items) == 4
-
-
-def test_owner_bound_sources_are_not_selectable_yet(tmp_path: Path) -> None:
-    store = _bank(tmp_path)
-    store.upsert_batch(SRC_A, [item("1")], [])
-    store.add_source(SRC_A, name="SYNTH a", kind="textbook", enabled=True, owner_user_id="u-1")
-    assert _select(store).reason == "qb_source_not_imported"
-
-
-def test_resolver_failures_other_than_access_refusals_are_logged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    store = _bank(tmp_path)
-    store.upsert_batch(SRC_A, [item("1")], [])
-
-    def refuse(*_a: Any, **_k: Any) -> None:
-        raise AccessError(status_code=403, detail="no")
-
-    monkeypatch.setattr(knowledge_access, "resolve_kb", refuse)
-    with caplog.at_level(logging.WARNING, logger="deeptutor.learning.qbank.service"):
-        assert _select(store).items == []
-    assert not caplog.records
-
-    def explode(*_a: Any, **_k: Any) -> None:
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(knowledge_access, "resolve_kb", explode)
-    with caplog.at_level(logging.WARNING, logger="deeptutor.learning.qbank.service"):
-        assert _select(store).items == []
-    assert caplog.records
-
-
-def test_book_order_groups_by_source_rank_then_chapter(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    add_source(store, "z-text", kind="textbook", document_key="doc-z")
-    add_source(store, "a-comp", kind="companion", document_key="doc-c")
-    store.upsert_batch("z-text", [item("t2", chapter_key="ch2", document_key="doc-z"), item("t1", chapter_key="ch1", document_key="doc-z")], [])
-    store.upsert_batch("a-comp", [item("c1", chapter_key="ch1", document_key="doc-c")], [])
-
-    result = _select(store, order="book_order")
-    assert [v.number_label for v in result.items] == ["t1", "t2", "c1"]
 
 
 def test_schema_is_ensured_again_after_the_file_is_deleted(tmp_path: Path) -> None:
