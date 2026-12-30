@@ -44,10 +44,10 @@ def _reject_constant(_value: str) -> None:
 
 
 def _read_json(path: Path, description: str) -> tuple[object, bytes]:
-    for ancestor in (path, *path.parents):
-        if ancestor.is_symlink():
-            raise PreflightError("inventory and metadata paths must not use symbolic links")
     try:
+        for ancestor in (path, *path.parents):
+            if ancestor.is_symlink():
+                raise PreflightError("inventory and metadata paths must not use symbolic links")
         content = path.read_bytes()
         value = json.loads(
             content, object_pairs_hook=_unique_object, parse_constant=_reject_constant

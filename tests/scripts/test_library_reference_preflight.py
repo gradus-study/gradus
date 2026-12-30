@@ -336,6 +336,36 @@ def test_preflight_refuses_non_absolute_or_symlink_input_paths(tmp_path):
         preflight.preflight(link)
 
 
+@pytest.mark.parametrize("input_kind", ["inventory", "metadata"])
+@pytest.mark.parametrize("check_parent", [False, True])
+def test_symlink_check_oserror_is_reported_without_paths_or_traceback(
+    tmp_path, monkeypatch, capsys, input_kind, check_parent
+):
+    inventory, metadata, _ = _inventory(tmp_path)
+    path = inventory if input_kind == "inventory" else metadata
+    failing_path = path.parent if check_parent else path
+    original = Path.is_symlink
+
+    def failed_check(self):
+        if self == failing_path:
+            raise OSError(13, "synthetic private symlink error", str(self))
+        return original(self)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "is_symlink", failed_check)
+        assert preflight.main(["--inventory", str(inventory)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"preflight refused: {input_kind} must contain readable, unique-key JSON\n"
+    )
+    assert str(tmp_path) not in captured.err
+    assert str(failing_path) not in captured.err
+    assert "synthetic private symlink error" not in captured.err
+    assert "Traceback" not in captured.err
+
+
 @pytest.mark.parametrize("link_parent", [False, True])
 def test_metadata_symlink_or_symlink_parent_is_refused(tmp_path, link_parent):
     inventory, metadata, payload = _inventory(tmp_path)
