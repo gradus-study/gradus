@@ -1,4 +1,4 @@
-"""Run post-commit condition writes without holding up teaching replies."""
+"""Run post-commit condition writes and judgements without holding up teaching replies."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class ConditionJobs:
-    """Keep one writer per student and point, including across backend workers."""
+    """Keep one worker per student and path, including across backend workers."""
 
     _shared: ConditionJobs | None = None
     _shared_lock = threading.Lock()
