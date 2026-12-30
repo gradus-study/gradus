@@ -335,22 +335,8 @@ def prepare_cli_reader_scope(world, tmp_path, make_user):
     app, course, _ = world
     request(world)
     user, workspace = "cli-learner", "cli-workspace"
-    legacy = {
-        "kp-0": {
-            "session_id": "s1",
-            "turn_id": "t1",
-            "coverage": "partial",
-            "learner_said": "A question",
-            "explanation_quote": "An explanation",
-        }
-    }
     with app._database.connect(initialize=False) as conn:
         conn.execute("UPDATE tm_courses SET user_id=? WHERE course_id=?", (user, course.course_id))
-        conn.execute(
-            "UPDATE mastery_paths SET state_json=json_set(state_json, "
-            "'$.explained_objectives',json(?)) WHERE path_id=?",
-            (json.dumps(legacy), course.path_id),
-        )
     account = make_user(user)
     account_sessions(account)
     with user_context(account):

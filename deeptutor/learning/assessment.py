@@ -39,7 +39,7 @@ class RecordAssessmentError(RuntimeError):
 
 
 class AssessmentOutcome(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     entry_id: int | None = None
     upserted: bool = False
@@ -77,7 +77,7 @@ def build_grade_result(
 class AssessmentRecord(BaseModel):
     """Normalized payload for one review upsert."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     session_id: str = ""
     origin_type: QuestionOriginType = "conversation"
@@ -106,7 +106,11 @@ class AssessmentRecord(BaseModel):
     confidence: float | None = None
     response_time: float | None = None
     quality: float | None = None
+    # Unix seconds when the record was constructed.
     created_at: float = Field(default_factory=time.time)
+    # Unix seconds of the submission, not its later replay or persistence time.
+    # Older callers only supplied created_at, which remains the default event time.
+    occurred_at: float = Field(default_factory=lambda data: data["created_at"])
     updated_at: float = Field(default_factory=time.time)
     bookmarked: bool = False
     resolved: bool | None = None
@@ -116,7 +120,9 @@ class AssessmentRecord(BaseModel):
     @classmethod
     def _normalize_source(cls, value: object) -> str:
         raw = str(value or "").strip()
-        return raw if raw in ASSESSMENT_SOURCES else "deep_question"
+        if raw not in ASSESSMENT_SOURCES:
+            raise ValueError(f"Unknown assessment source: {raw!r}")
+        return raw
 
     @field_validator("origin_type", mode="before")
     @classmethod
@@ -311,7 +317,7 @@ def _apply_linked_retention(
         evidence_id=attempt_id,
         question_id=record.question_id,
         knowledge_point_id=record.knowledge_point_id,
-        timestamp=record.created_at,
+        timestamp=record.occurred_at,
         source=record.source,
         assessment_type="quiz" if record.assessment_type in {"quiz", "focus_check"} else "review",
         result=event_result,
@@ -449,7 +455,6 @@ async def record_assessment(record: AssessmentRecord) -> AssessmentOutcome:
                 "result": item["result"],
                 "mastery_path_id": item["mastery_path_id"],
                 "knowledge_point_id": item["knowledge_point_id"],
-                "occurred_at": record.created_at,
             },
         )
     except Exception as exc:

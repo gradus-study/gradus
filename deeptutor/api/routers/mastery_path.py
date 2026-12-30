@@ -76,7 +76,17 @@ def _parse_modules(body_modules: list[dict]) -> list[LearningModule]:
     for i, m in enumerate(body_modules):
         kps_data = m.get("knowledge_points", [])
         try:
-            kps = [KnowledgePoint(**kp) for kp in kps_data]
+            # Request-local aliases are not fields of the persisted objective.
+            kps = [
+                KnowledgePoint(
+                    **{
+                        key: value
+                        for key, value in kp.items()
+                        if key not in {"client_ref", "prerequisite_refs", "topic_source_refs"}
+                    }
+                )
+                for kp in kps_data
+            ]
         except PydanticValidationError as exc:
             raise HTTPException(
                 status_code=422,

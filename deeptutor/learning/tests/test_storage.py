@@ -43,7 +43,7 @@ def store(tmp_path):
 
 class TestSaveLoad:
     @pytest.mark.parametrize("legacy_mode", ["standard", "explore_first", "unknown", None])
-    def test_legacy_point_mode_is_ignored_and_not_written(self, store, legacy_mode):
+    def test_unmigrated_point_mode_is_rejected(self, store, legacy_mode):
         progress = LearningProgress(
             book_id="legacy-mode",
             modules=[
@@ -76,17 +76,8 @@ class TestSaveLoad:
                 "UPDATE mastery_paths SET state_json = ? WHERE path_id = ?",
                 (json.dumps(state), progress.book_id),
             )
-        loaded = store.load(progress.book_id)
-        assert loaded is not None and not loaded.replan_required
-        assert "mode" not in loaded.modules[0].knowledge_points[0].model_dump()
-        store.save(loaded)
-        with sqlite3.connect(store.db_path) as conn:
-            saved = json.loads(
-                conn.execute(
-                    "SELECT state_json FROM mastery_paths WHERE path_id = ?", (progress.book_id,)
-                ).fetchone()[0]
-            )
-        assert "mode" not in saved["modules"][0]["knowledge_points"][0]
+        with pytest.raises(ValidationError, match="mode"):
+            store.load(progress.book_id)
 
     def test_save_and_load(self, store):
         lp = LearningProgress(book_id="book1")

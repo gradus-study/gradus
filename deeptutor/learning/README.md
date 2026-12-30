@@ -25,6 +25,9 @@
 - 每张表只由一个 repository 写，跨表读取可以。repository 借用连接，不自己提交。
 - 要一起成功或失败的写入放在 `application.py`，不要拆开。模型和网络请求不放进事务。
 - `tests/learning/test_db_boundary.py` 检查这些规则，没有例外名单。
+- `models.py` 和 `assessment.py` 的记录拒绝未声明的字段。路径状态里的旧键须先经 `scripts/migrate/drop_legacy_learning_path_keys.py` 清理；脚本默认只预览，生产执行仍需项目负责人确认。
+
+作答记录的 `created_at` 是记录构造时间，`occurred_at` 是作答发生时间，两者都是 Unix 秒数（`float`）。未传 `occurred_at` 的调用和缺少这个字段的旧记录取 `created_at`。会话库按 `occurred_at` 排序作答；恢复保留状态时也使用这个发生时间，不使用恢复时的时间。
 
 ## 知识点学习记录
 
