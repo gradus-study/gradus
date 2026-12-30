@@ -98,7 +98,7 @@ def test_qa_before_teach_selector_mixed_coverage_and_envelope_validator():
     assert [(p["relation"], p["coverage"]) for p in event["payload"]["points"]] == [
         ("qa", "complete"), ("teach", "partial")]
     assert event["kp_id"] == "kp-mean"
-    envelope = dict(schema="tm.learning_event.v5", session_id="s", turn_id="t", course_id="", seq=1, **event)
+    envelope = dict(schema="tm.learning_event.v5", session_id="s", turn_id="t", course_id="course-synthetic", seq=1, **event)
     LearningEvent.model_validate(envelope)
     with pytest.raises(ValueError):
         LearningEvent.model_validate({**envelope, "kp_id": "kp-chain"})
