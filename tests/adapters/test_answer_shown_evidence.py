@@ -227,7 +227,7 @@ def test_answer_shown_event_is_stored_with_its_exercise_ids(store: LearningStore
     assert json.loads(payload_json)["exercise_ids"] == [SHOWN]
 
 
-def test_shown_item_is_seen_and_excluded_from_later_cards(
+def test_shown_item_is_recorded_as_seen_across_paths(
     store: LearningStore, tmp_path: Path
 ) -> None:
     bank = QuestionBankStore(tmp_path / "qb" / "qb.sqlite3")
@@ -235,21 +235,15 @@ def test_shown_item_is_seen_and_excluded_from_later_cards(
     bank.upsert_batch(
         SRC_A, [item("39.4"), item("39.5", ordinal=2)], [solution("39.4"), solution("39.5")]
     )
-    by_label = {"39.4": item_id_for(SRC_A, "39.4"), "39.5": item_id_for(SRC_A, "39.5")}
+    shown_id = item_id_for(SRC_A, "39.4")
 
-    assert seen_exercise_ids(store, "path1") == set()
-    _ingest(store, [by_label["39.4"]])
-    seen = seen_exercise_ids(store, "path1")
-    assert seen == {by_label["39.4"]}
+    assert LearningService(store).seen_exercises(path_id="path1") == (set(), set())
+    _ingest(store, [shown_id])
+    seen, chapters = LearningService(store).seen_exercises(path_id="path1")
+    assert seen == {shown_id}
+    assert chapters == set()
     # The answer was shown on any path: every path of this learner treats the item as seen.
-    assert seen_exercise_ids(store, "another-path") == {by_label["39.4"]}
-
-    remaining = [
-        row["number_label"]
-        for row in bank.query_items(source_ids=[SRC_A])
-        if row["item_id"] not in seen
-    ]
-    assert remaining == ["39.5"]
+    assert LearningService(store).seen_exercises(path_id="another-path") == ({shown_id}, set())
 
 
 def test_seen_ids_still_include_this_paths_attempts(store: LearningStore) -> None:
@@ -515,7 +509,7 @@ def _chapter_bank(tmp_path: Path) -> tuple[QuestionBankStore, dict[str, str]]:
     return bank, ids
 
 
-def test_chapter_scope_excludes_its_items_without_scoring_change(
+def test_chapter_scope_resolves_its_items_without_scoring_change(
     store: LearningStore, tmp_path: Path
 ) -> None:
     bank, ids = _chapter_bank(tmp_path)
@@ -523,16 +517,11 @@ def test_chapter_scope_excludes_its_items_without_scoring_change(
     assert result.events_count == 1 and result.rejected_count == 0
     assert _exposures(store) == [("chapter_answers_seen", "", "doc-a", "ch39", LEARNER)]
 
-    seen = seen_exercise_ids(store, "path1", bank=bank)
+    seen, chapters = LearningService(store).seen_exercises(path_id="path1")
+    assert seen == set()
+    assert chapters == {("doc-a", "ch39")}
     # Exact chapter key: not the sub-chapter ch39.2, not ch390, ch40 or the same key in doc-b.
-    assert seen == {ids["39.1"]}
-    assert seen_exercise_ids(store, "path1") == set()  # chapters resolve only against a bank
-    remaining = sorted(
-        row["number_label"]
-        for row in bank.query_items(source_ids=[SRC_A])
-        if row["item_id"] not in seen
-    )
-    assert remaining == ["39.2", "39.9", "390.1", "40.1"]
+    assert bank.item_ids_in_chapters(sorted(chapters)) == {ids["39.1"]}
 
     # Scoring is unchanged: a later attempt on an item of that chapter is still independent.
     assert _attempt_independent(store, ids["39.1"]) == 1
