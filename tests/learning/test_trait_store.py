@@ -107,6 +107,28 @@ def draft(*evidence, **changes):
     )
 
 
+def test_list_traits_returns_all_confidences_across_workspaces_but_not_students(database, store):
+    assert store.list_traits() == []
+    weak = store.create(draft(observation()), now=20)
+    sibling = TraitStore(database, scope=SessionScope("student-a", "workspace-b"))
+    confirmed = sibling.create(
+        draft(observation(), observation("session-b", "support_worked")), now=10
+    )
+    foreign = TraitStore(database, scope=SessionScope("student-b", "workspace-a"))
+    other = foreign.create(draft(observation()), now=5)
+    removed = store.create(draft(observation("removed-session")), now=30)
+    store.confirm_alternative(removed["id"], 0, now=40)
+    # More than five traits must survive: this list is not a summary budget.
+    extra = [store.create(draft(observation()), now=50 + i) for i in range(6)]
+    expected = [confirmed, weak, *extra]
+    assert [row["confidence"] for row in expected[:2]] == ["confirmed", "weak"]
+    assert store.list_traits() == sibling.list_traits() == expected
+    assert foreign.list_traits() == [other]
+    detached = store.list_traits()
+    detached[0]["evidence"].clear()
+    assert store.list_traits() == expected
+
+
 @pytest.mark.parametrize("target", ["missing", "foreign"])
 def test_add_support_rejects_missing_or_foreign_traits_without_writing(store, database, target):
     other = TraitStore(database, scope=SessionScope("student-b", "workspace-b"))

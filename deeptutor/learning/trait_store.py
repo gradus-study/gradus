@@ -404,6 +404,15 @@ class TraitStore:
             rows = self._traits_in(conn, trait_id=trait_id)
             return rows[0] if rows else None
 
+    def list_traits(self) -> list[dict[str, Any]]:
+        """Return all live own traits, weak and confirmed, in creation/ID order.
+
+        Includes full content, evidence and support dates, without a row limit.
+        Like read(), this is student-scoped rather than workspace-scoped.
+        """
+        with self._database.connect() as conn:
+            return self._traits_in(conn)
+
     def summary_context(self, *, record_limit: int) -> dict[str, Any]:
         """Read all own traits/removals and a bounded chronological turn index.
 
