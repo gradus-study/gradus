@@ -9,7 +9,14 @@ import pytest
 
 from deeptutor.adapters.tm_service.about_me_v1_contract import AboutMeResponse
 from deeptutor.multi_user.about_me import AboutMe
-from deeptutor.multi_user.identity import get_about_me, load_users, save_user, set_about_me
+from deeptutor.multi_user.identity import (
+    AboutMeReplaceResult,
+    get_about_me,
+    load_users,
+    replace_about_me_if_unchanged,
+    save_user,
+    set_about_me,
+)
 
 EMPTY = {"address": "", "free_text": ""}
 WRITTEN = {"address": "小林", "free_text": "  我学数学。\n喜欢先看定义。  "}
@@ -132,6 +139,47 @@ def test_change_event_is_published_only_after_a_successful_save(mu_isolated_root
         set_about_me("root", {"address": " padded", "free_text": ""})
     set_about_me("missing", WRITTEN)
     assert len(calls) == 1
+
+
+def test_compare_replace_saves_and_publishes_after_matching_value(mu_isolated_root, monkeypatch):
+    from deeptutor.access import account
+
+    user = save_user("student", "unused")
+    events = []
+    monkeypatch.setattr(
+        account,
+        "emit_account_event",
+        lambda event, uid, at: events.append((event, uid, at, get_about_me("student"))),
+    )
+
+    assert replace_about_me_if_unchanged("student", EMPTY, WRITTEN) is AboutMeReplaceResult.SAVED
+    assert get_about_me("student") == WRITTEN
+    assert events == [(account.AccountEvent.about_me_changed, user["id"], events[0][2], WRITTEN)]
+    assert events[0][2]
+
+
+def test_compare_replace_does_not_write_or_publish_after_concurrent_edit(
+    mu_isolated_root, monkeypatch
+):
+    from deeptutor.access import account
+
+    save_user("student", "unused")
+    set_about_me("student", WRITTEN)
+    events = []
+    monkeypatch.setattr(account, "emit_account_event", lambda *args: events.append(args))
+
+    result = replace_about_me_if_unchanged("student", EMPTY, {"address": "小李", "free_text": ""})
+
+    assert result is AboutMeReplaceResult.CHANGED
+    assert get_about_me("student") == WRITTEN
+    assert events == []
+
+
+def test_compare_replace_reports_missing_account(mu_isolated_root):
+    assert (
+        replace_about_me_if_unchanged("missing", EMPTY, WRITTEN)
+        is AboutMeReplaceResult.ACCOUNT_MISSING
+    )
 
 
 @pytest.mark.asyncio
