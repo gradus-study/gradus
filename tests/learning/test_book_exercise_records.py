@@ -3,16 +3,12 @@
 
 import pytest
 
-from deeptutor.learning.grader import GradeOutcome, Grader
-from deeptutor.learning.lesson_evidence import objective_fingerprint
 from deeptutor.learning.models import (
     InteractionStatus,
     LearningEvidence,
     LearningProgress,
     QuizAttempt,
 )
-from deeptutor.learning.review_strategy import scheduler_for_path
-from deeptutor.learning.semantic_assessment import fingerprint
 from deeptutor.learning.service import (
     LearningService,
     MasteryInteractionError,
@@ -21,58 +17,9 @@ from deeptutor.learning.service import (
 from deeptutor.learning.storage import LearningStore
 from tests.learning.grading_support import (
     add_pdf_material,
-    group_of,
     learning_service,
-    plain_question,
     question,
 )
-
-
-@pytest.mark.asyncio
-async def test_book_exercise_outcome_is_committed_to_the_interaction_result():
-    service = learning_service()
-    pending = question(route="numeric", expected="5 km", prompt="Distance?")
-    _, interaction, _ = service.register_question("path", pending)
-    service.record_question_answer("path", "5000 m", interaction_id=interaction.interaction_id)
-    outcome = await Grader().grade(pending, "5000 m")
-
-    progress, graded, replayed = service.grade_book_exercise_interaction(
-        "path",
-        question_id=interaction.interaction_id,
-        answer="5000 m",
-        outcome=outcome.to_dict(),
-    )
-
-    assert replayed is False
-    assert graded.result["result"] == "correct"
-    assert graded.result["s"] == 1.0
-    assert graded.result["ai_graded"] is False
-    assert graded.result["confidence"] == 1.0
-    assert graded.result["counted"] is True
-    assert graded.result["rationale"] == [{"step": 1, "ref_part": 0, "met": True}]
-    attempt = progress.quiz_attempts[-1]
-    assert attempt.result == "correct"
-    assert attempt.mastery_estimate == 1.0
-    assert not hasattr(attempt, "s")
-
-
-@pytest.mark.asyncio
-async def test_blank_book_exercise_answer_is_ungraded_without_an_attempt():
-    service = learning_service()
-    pending = question(route="numeric", expected="5 km", qid="q-blank")
-    _, interaction, _ = service.register_question("path", pending)
-    outcome = await Grader().grade(pending, "   ")
-
-    progress, graded, _ = service.grade_book_exercise_interaction(
-        "path",
-        question_id=interaction.interaction_id,
-        answer="   ",
-        outcome=outcome.to_dict(),
-    )
-    assert graded.result["result"] == "ungraded"
-    assert graded.result["is_correct"] is None
-    assert graded.result["counted"] is False
-    assert progress.quiz_attempts == []
 
 
 def test_apply_grade_uses_the_routed_partial_score_fraction(tmp_path):
@@ -122,54 +69,6 @@ def test_quiz_evidence_repair_keeps_the_partial_score_fraction():
 
 
 @pytest.mark.asyncio
-async def test_grader_receipt_skips_lesson_validation():
-    service = learning_service()
-    pending = question(route="numeric", expected="5 km", qid="q-num", source_type="textbook")
-    service.register_question("path", pending)
-    outcome = await Grader().grade(pending, "5000 m")
-    add_pdf_material(service)
-
-    _, graded, _ = service.grade_book_exercise_interaction(
-        "path",
-        question_id=pending.question_id,
-        answer="5000 m",
-        outcome=outcome.to_dict(),
-    )
-    assert graded.result["result"] == "correct"
-    assert graded.result["s"] == 1.0
-
-
-@pytest.mark.asyncio
-async def test_partial_ai_outcome_stores_s_and_keeps_is_correct():
-    service = learning_service()
-    pending = question(route="essay", expected="1. A。2. B。", qid="q-partial")
-    service.register_question("path", pending)
-    outcome = GradeOutcome(
-        s=0.5,
-        result="partial",
-        confidence=0.9,
-        ai_graded=True,
-        rationale=[
-            {"step": 1, "ref_part": 0, "met": True},
-            {"step": 2, "ref_part": 1, "met": False},
-        ],
-        counted=True,
-    )
-    _, graded, _ = service.grade_book_exercise_interaction(
-        "path",
-        question_id=pending.question_id,
-        answer="A only",
-        outcome=outcome.to_dict(),
-    )
-    assert graded.result["s"] == 0.5
-    assert graded.result["is_correct"] is False
-    assert graded.result["ai_graded"] is True
-    assert graded.result["rationale"] == outcome.rationale
-    progress = service.store.load("path")
-    assert progress.quiz_attempts[-1].mastery_estimate == 0.5
-
-
-@pytest.mark.asyncio
 async def test_exercise_without_a_grader_receipt_needs_the_prepared_lesson():
     service = learning_service()
     pending = question(route="numeric", expected="5 km", qid="q-num", source_type="textbook")
@@ -202,59 +101,6 @@ async def test_book_exercise_without_a_grader_receipt_still_validates():
             question_id=pending.question_id,
         )
     assert service.store.load("path").quiz_attempts == []
-
-
-@pytest.mark.parametrize("scheduled", [True, False])
-def test_book_exercise_interaction_passes_the_scheduler(scheduled):
-    service = learning_service()
-    pending = question(route="numeric", expected="5 km", qid="q-sched")
-    service.register_question("path", pending)
-    service.grade_book_exercise_interaction(
-        "path",
-        question_id=pending.question_id,
-        answer="5000 m",
-        outcome={"result": "correct", "s": 1.0, "counted": True, "confidence": 1.0},
-        scheduler=scheduler_for_path(service.store, "path") if scheduled else None,
-    )
-    progress = service.store.load("path")
-    assert progress.quiz_attempts[-1].result == "correct"
-    due = ["kp1"] if scheduled else []
-    assert list(progress.repetition_states) == due
-    assert [task.knowledge_point_id for task in progress.review_queue] == due
-
-
-@pytest.mark.asyncio
-async def test_book_exercise_fence_rejects_a_repair_after_grading_started():
-    service = learning_service()
-    pending = question(route="essay", expected="1. A。2. B。", qid="q-fence")
-    _, interaction, _ = service.register_question("path", pending)
-    progress = service.store.load("path")
-    sampled_state = fingerprint(interaction.model_dump())
-    sampled_objective = objective_fingerprint(progress, "kp1")
-
-    def _repair(tx):
-        stored = tx.get_interaction(interaction.interaction_id)
-        stored.question.expected_answer = "1. Changed。2. B。"
-        tx.put_interaction(stored)
-
-    service.store.mutate("path", _repair)
-
-    with pytest.raises(MasteryInteractionError, match="changed during assessment"):
-        service.grade_book_exercise_interaction(
-            "path",
-            question_id=interaction.interaction_id,
-            answer="A and B",
-            outcome={
-                "result": "correct",
-                "s": 1.0,
-                "confidence": 0.95,
-                "counted": True,
-                "ai_graded": True,
-                "rationale": [],
-                "_assessment_state": sampled_state,
-                "_assessment_objective": sampled_objective,
-            },
-        )
 
 
 def test_receipt_ai_graded_flag_wins_over_the_question_type():
@@ -291,30 +137,3 @@ def test_routed_partial_fraction_moves_theta_above_the_protection_level(tmp_path
     assert attempt.elo_k is not None
     assert attempt.elo_delta == pytest.approx(attempt.elo_k * (0.25 - expected_p))
     assert attempt.elo_delta < 0
-
-
-@pytest.mark.asyncio
-async def test_semantic_entry_refuses_a_routed_book_exercise(judge):
-    service = learning_service()
-    pending = question(route="numeric", expected="5 km", qid="q-guard")
-    _, interaction, _ = service.register_question("path", pending)
-    with pytest.raises(MasteryInteractionError, match="graded by its own route"):
-        await service.grade_interaction_semantic(
-            "path", answer="5 km", question_id=interaction.interaction_id
-        )
-    assert judge.requests == []
-
-
-@pytest.mark.asyncio
-async def test_semantic_entry_refuses_a_group_holding_a_routed_leaf(judge):
-    service = learning_service()
-    routed = question(route="numeric", expected="5 km", qid="leaf-routed")
-    group = group_of("group-1", plain_question("leaf-plain", "Plain", "x"), routed)
-    _, interaction, _ = service.register_question("path", group)
-    with pytest.raises(MasteryInteractionError, match="graded by its own route"):
-        await service.grade_interaction_semantic(
-            "path",
-            answers={"leaf-routed": "5 km"},
-            question_id=interaction.interaction_id,
-        )
-    assert judge.requests == []

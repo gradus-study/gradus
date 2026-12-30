@@ -249,7 +249,6 @@ async def test_card_outcome_keeps_exact_structured_seed_and_ordered_trace(
 
     monkeypatch.setattr("deeptutor.capabilities.mastery.tools.MasteryGradeTool.execute", grade)
     adapter = LearningTurnAdapter()
-    adapter._book_exercise_outcome = AsyncMock(return_value=None)
     adapter._publish_live_event = AsyncMock()
     outcome = await adapter._grade_or_skip(
         SimpleNamespace(session_id="session", turn_id="turn"),
