@@ -471,9 +471,6 @@ class LearningDatabase:
             );
             CREATE INDEX IF NOT EXISTS idx_point_receipt_session
                 ON point_learning_record_receipts(user_id,workspace_id,session_id);
-            CREATE TABLE IF NOT EXISTS point_learning_legacy_migrations (
-                user_id TEXT PRIMARY KEY NOT NULL, applied_at REAL NOT NULL
-            );
         """)
         misconception_columns = {
             str(row["name"]) for row in conn.execute("PRAGMA table_info(condition_misconceptions)")
