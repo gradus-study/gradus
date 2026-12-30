@@ -9,10 +9,11 @@ from typing import Any
 
 from deeptutor.learning.condition_pair_repository import ConditionRef
 from deeptutor.learning.condition_store import ConditionRecordStore
+from deeptutor.learning.learner_record_sources import LearnerRecordSources
 from deeptutor.learning.recent_conversations import RecentConversation
 from deeptutor.learning.trait_store import TraitStore
 from deeptutor.learning.turn_record_repository import TurnRecordRef
-from deeptutor.services.session.ports import session_reader
+from deeptutor.services.session.ports import session_source_reader
 
 
 @dataclass(frozen=True)
@@ -76,52 +77,35 @@ class LearnerRecordBuilder:
         }
         if not pairs:
             return set()
-        reader = await asyncio.to_thread(session_reader)
-        sessions = sorted({session for session, _ in pairs})
+        targets: dict[str, set[str]] = {}
+        for session, turn in pairs:
+            targets.setdefault(session, set()).add(turn)
+        reader = await asyncio.to_thread(session_source_reader)
+        sources = LearnerRecordSources(
+            reader,
+            self._store._application.record_detail_live_turns,
+            target_turn_ids=targets,
+        )
         live = set()
-        for start in range(0, len(sessions), 1000):
-            summaries = await reader.get_session_summaries(sessions[start:start + 1000])
-            for summary in summaries:
-                session = summary["id"]
-                if "deleted_at" not in summary or summary["deleted_at"] is not None:
-                    continue
-                messages = await reader.get_messages(session)
-                students = {
-                    str((message.get("metadata") or {}).get("turn_id") or "")
-                    for message in messages if message["role"] == "user"
-                }
-                turns = {
-                    str((message.get("metadata") or {}).get("turn_id") or "")
-                    for message in messages if message["role"] in {"user", "assistant"}
-                }
-                for turn_id in turns:
-                    if (session, turn_id) not in pairs:
-                        continue
-                    turn = await reader.get_turn(turn_id)
-                    if turn is None or turn["session_id"] != session:
-                        continue
-                    if turn_id in students:
-                        live.add((session, turn_id))
-                        continue
-                    # Regeneration reuses a question tagged with its original turn ID.
-                    for message in messages:
-                        if message["role"] != "assistant" or (
-                            message.get("metadata") or {}
-                        ).get("turn_id") != turn_id:
-                            continue
-                        branch = await reader.get_messages_for_context(
-                            session, leaf_message_id=message["id"]
-                        )
-                        if any(row["role"] == "user" for row in branch):
-                            live.add((session, turn_id))
-                            break
+        for session in sorted(targets):
+            source = await sources.session(session)
+            if source is None:
+                continue
+            live.update(
+                (session, turn_id)
+                for row in source[1]
+                for turn_id in row["turn_ids"]
+                if (session, turn_id) in pairs
+            )
         return live
 
     def _filter_sources(self, value: dict[str, Any], live: set[tuple[str, str]]) -> None:
         sources = {
             ref: [
-                row for row in rows
-                if any((row["session_id"], turn) in live for turn in row["turn_ids"])
+                row
+                for row in rows
+                if row["turn_ids"]
+                and all((row["session_id"], turn) in live for turn in row["turn_ids"])
             ]
             for ref, rows in self._sources.items()
         }

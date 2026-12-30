@@ -22,9 +22,22 @@ class LearnerRecordSources:
         self,
         reader: SessionReadPort,
         live_turns: Callable[[str, dict[str, list[str]]], set[str]],
+        *,
+        target_turn_ids: dict[str, set[str]] | None = None,
     ) -> None:
+        """Optionally restrict this request's source checks to named turns per session.
+
+        Targets are copied for the lifetime of the session cache. None keeps full
+        conversation and legacy-group checks; an empty mapping selects no turns.
+        Ownership, current branch, timestamps and revocation checks still apply.
+        """
         self.reader = reader
         self._live_turns = live_turns
+        self._target_turn_ids = (
+            None
+            if target_turn_ids is None
+            else {session: frozenset(turns) for session, turns in target_turn_ids.items()}
+        )
         self._sources: dict[str, tuple[dict, list[dict]] | None] = {}
 
     async def live_session(self, session_id: str) -> dict[str, Any] | None:
@@ -50,6 +63,11 @@ class LearnerRecordSources:
         owner_messages = {
             str(message["id"]): message for message in await self.reader.get_messages(session_id)
         }
+        targets = (
+            None
+            if self._target_turn_ids is None
+            else self._target_turn_ids.get(session_id, frozenset())
+        )
         rows = []
         for message in messages:
             if message["role"] == "user":
@@ -82,6 +100,8 @@ class LearnerRecordSources:
             # Until the new answer is saved, a reused user row still names the revoked old turn.
             for message in answers:
                 tid = str(message["metadata"]["turn_id"])
+                if targets is not None and tid not in targets:
+                    continue
                 if not message.get("_metadata_error"):
                     turn = await self.reader.get_turn(tid)
                     if (
@@ -92,9 +112,11 @@ class LearnerRecordSources:
                         messages_by_turn.setdefault(tid, [str(group[0]["id"])]).append(
                             str(message["id"])
                         )
-            if not has_identity:
+            if targets is None and not has_identity:
                 # No turn ID exists in legacy transcripts; check every message's receipt instead.
                 messages_by_turn[""] = [str(message["id"]) for message in group]
+            if targets is not None and not messages_by_turn:
+                continue
             live = await asyncio.to_thread(self._live_turns, session_id, messages_by_turn)
             row["turn_ids"] = live - {""}
             row["legacy_live"] = "" in live

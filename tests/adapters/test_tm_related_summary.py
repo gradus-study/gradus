@@ -661,9 +661,10 @@ async def test_unconfirmed_source_visibility_fails_closed(learning, monkeypatch,
     store, service = learning
     add_trait(store)
     import deeptutor.learning.learner_record as builder_module
-    from deeptutor.services.session.ports import session_reader
+    from deeptutor.learning.learner_record_sources import RecordSourceUnavailable
+    from deeptutor.services.session.ports import session_source_reader
 
-    delegate = session_reader()
+    delegate = session_source_reader()
 
     class UnconfirmedReader:
         async def get_session_summaries(self, ids):
@@ -674,14 +675,9 @@ async def test_unconfirmed_source_visibility_fails_closed(learning, monkeypatch,
                 for row in await delegate.get_session_summaries(ids)
             )
 
-    monkeypatch.setattr(builder_module, "session_reader", lambda: UnconfirmedReader())
-    if state == "read_error":
-        with pytest.raises(OSError, match="Synthetic owner read failure"):
-            await build(service, None)
-    else:
-        built = await build(service, None)
-        assert built.summary["traits"] == []
-        assert not any(row.kind == "trait" for row in built.entries)
+    monkeypatch.setattr(builder_module, "session_source_reader", lambda: UnconfirmedReader())
+    with pytest.raises(RecordSourceUnavailable):
+        await build(service, None)
 
 
 @pytest.mark.asyncio

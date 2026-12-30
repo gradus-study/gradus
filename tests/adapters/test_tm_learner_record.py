@@ -73,6 +73,9 @@ def seed_source(session_id, *turn_ids):
         sessions._add_message_sync(
             session_id, "user", "Synthetic source", metadata={"turn_id": turn_id}
         )
+        sessions._add_message_sync(
+            session_id, "assistant", "Synthetic answer", metadata={"turn_id": turn_id}
+        )
     with sessions._connect() as conn:
         conn.execute("UPDATE sessions SET updated_at=0 WHERE id=?", (session_id,))
 
