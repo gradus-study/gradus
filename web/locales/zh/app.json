@@ -4586,6 +4586,8 @@
   "Works out how a registered question book prints its exercises, once per book.": "为每本已登记的题目书识别习题的排版方式，每本书只做一次。",
   "Learning objective conditions": "学习目标的条件",
   "Off-course knowledge points": "课外知识点",
+  "Learning trait summary": "学习特点总结",
+  "Summarizes learning traits from tutoring conversations.": "从学习对话中总结学习特点。",
   "Identifies the knowledge point learned outside the course outline.": "识别在课程大纲之外学到的知识点。",
   "Writes the checkable conditions for a knowledge point the first time it is taught.": "知识点第一次讲到时，写出能客观判定的条件。",
   "Condition review": "条件检查",

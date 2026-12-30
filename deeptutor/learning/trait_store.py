@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 import json
+import os
 import sqlite3
 from typing import Annotated, Any, Literal, Self
 from uuid import uuid4
@@ -25,6 +26,10 @@ TraitKind = Literal[
     "justification",
 ]
 NonemptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+# Long-lived operational configuration for summary batch size.
+TRAIT_SUMMARY_TURNS = int(os.environ.get("DEEPTUTOR_TRAIT_SUMMARY_TURNS", "10"))
+TRAIT_SUMMARY_MAX_FAILURES = 3
 
 
 @dataclass(frozen=True)
@@ -61,8 +66,9 @@ class TraitPendingTurns:
         with self._database.connect() as conn:
             rows = conn.execute(
                 """SELECT * FROM learning_trait_pending_turns
-                   WHERE user_id=? AND status='pending' ORDER BY turn_at,id""",
-                (self._user_id,),
+                   WHERE user_id=? AND status='pending' AND failures<?
+                   ORDER BY turn_at,id""",
+                (self._user_id, TRAIT_SUMMARY_MAX_FAILURES),
             ).fetchall()
         grouped: dict[str, list[dict[str, Any]]] = {}
         for row in rows:
@@ -169,17 +175,7 @@ class TraitStore:
         supplied route is discarded; no remaining support or a removal blacklist match
         rejects the whole trait. The caller supplies the write timestamp.
         """
-        evidence = [
-            item
-            for item in draft.evidence
-            if not (
-                item.role == "support_worked"
-                and item.paths_offered == 1
-                and item.hint_level in ("route_given", "full_derivation")
-            )
-        ]
-        if not evidence:
-            raise ValueError("No support evidence remains after removing single-route following")
+        evidence = self._accepted_support(draft.evidence)
         with self._database.transaction() as conn:
             sessions = {item.session_id for item in evidence}
             for removal in self._removals_in(conn, kind=draft.kind):
@@ -212,31 +208,7 @@ class TraitStore:
                 ),
             )
             for item in evidence:
-                cursor = conn.execute(
-                    """INSERT INTO learning_trait_evidence
-                       (trait_id,user_id,role,source,session_id,hint_level,
-                        paths_offered,same_problem,occurred_at,learner_quote,quote_turn_id,note)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (
-                        trait_id,
-                        self._user_id,
-                        item.role,
-                        item.source,
-                        item.session_id,
-                        item.hint_level,
-                        item.paths_offered,
-                        item.same_problem,
-                        item.occurred_at,
-                        item.learner_quote,
-                        item.quote_turn_id,
-                        item.note,
-                    ),
-                )
-                conn.executemany(
-                    """INSERT INTO learning_trait_evidence_turns(evidence_id,turn_id)
-                       VALUES (?,?)""",
-                    [(cursor.lastrowid, turn_id) for turn_id in dict.fromkeys(item.turn_ids)],
-                )
+                self._insert_evidence(conn, trait_id, item, excluded=0)
             confidence = self.confidence_in(conn, trait_id)
             conn.execute(
                 """UPDATE learning_traits SET confidence=?
@@ -244,6 +216,45 @@ class TraitStore:
                 (confidence, trait_id, self._user_id),
             )
             return self._traits_in(conn, trait_id=trait_id)[0]
+
+    def add_support(
+        self, trait_id: str, evidence: list[TraitEvidenceInput], *, now: float
+    ) -> dict[str, Any]:
+        """Append support and recompute confidence atomically.
+
+        Only support roles are accepted. Single-route following is discarded just
+        as for create; no remaining support, a missing trait or a foreign ID raises
+        ValueError without writing.
+        """
+        accepted = self._accepted_support(evidence)
+        with self._database.transaction() as conn:
+            if self._owned_trait_in(conn, trait_id) is None:
+                raise ValueError("Trait not found")
+            for item in accepted:
+                self._insert_evidence(conn, trait_id, item, excluded=0)
+            confidence = self.confidence_in(conn, trait_id)
+            conn.execute(
+                """UPDATE learning_traits SET confidence=?,updated_at=?
+                   WHERE id=? AND user_id=?""",
+                (confidence, now, trait_id, self._user_id),
+            )
+            return self._traits_in(conn, trait_id=trait_id)[0]
+
+    def _accepted_support(self, evidence: list[TraitEvidenceInput]) -> list[TraitEvidenceInput]:
+        accepted = []
+        for item in evidence:
+            if item.role not in ("support_stuck", "support_worked"):
+                raise ValueError("Trait evidence role must be support_stuck or support_worked")
+            if (
+                item.role == "support_worked"
+                and item.paths_offered == 1
+                and item.hint_level in ("route_given", "full_derivation")
+            ):
+                continue
+            accepted.append(item)
+        if not accepted:
+            raise ValueError("No support evidence remains after removing single-route following")
+        return accepted
 
     def confidence_in(self, conn: sqlite3.Connection, trait_id: str) -> str:
         """Calculate confidence from live scoped evidence in the caller's transaction.
@@ -392,6 +403,65 @@ class TraitStore:
         with self._database.connect() as conn:
             rows = self._traits_in(conn, trait_id=trait_id)
             return rows[0] if rows else None
+
+    def summary_context(self, *, record_limit: int) -> dict[str, Any]:
+        """Read all own traits/removals and a bounded chronological turn index.
+
+        Learning records are only an index, not evidence. Multiple knowledge points
+        on the same turn share one index entry. Scope is the student, across workspaces.
+        """
+        with self._database.connect() as conn:
+            traits = self._traits_in(conn)
+            removals = [
+                dict(row)
+                for row in conn.execute(
+                    """SELECT kind,statement,situation,reason FROM learning_trait_removals
+                       WHERE user_id=? ORDER BY removed_at,id""",
+                    (self._user_id,),
+                )
+            ]
+            rows = conn.execute(
+                """WITH recent AS (
+                       SELECT session_id,turn_id,MAX(occurred_at) AS occurred_at
+                       FROM point_learning_records WHERE user_id=?
+                       GROUP BY session_id,turn_id
+                       ORDER BY occurred_at DESC,session_id,turn_id LIMIT ?
+                   )
+                   SELECT r.session_id,r.turn_id,r.occurred_at,r.kp_id,r.learner_said,
+                          r.taught,r.answer_ref,p.state_json
+                   FROM recent
+                   JOIN point_learning_records r USING(session_id,turn_id)
+                   LEFT JOIN mastery_paths p ON p.path_id=r.path_id
+                   WHERE r.user_id=?
+                   ORDER BY recent.occurred_at,r.session_id,r.turn_id,r.id""",
+                (self._user_id, record_limit, self._user_id),
+            ).fetchall()
+        index: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in rows:
+            key = (row["session_id"], row["turn_id"])
+            entry = index.setdefault(
+                key,
+                dict(
+                    session_id=key[0],
+                    turn_id=key[1],
+                    occurred_at=row["occurred_at"],
+                    knowledge_points=[],
+                    notes=[],
+                ),
+            )
+            state = json.loads(row["state_json"] or "{}")
+            names = {
+                point["id"]: point["name"]
+                for module in state.get("modules", [])
+                for point in module.get("knowledge_points", [])
+            }
+            name = names.get(row["kp_id"], row["kp_id"])
+            note = row["taught"] or row["learner_said"] or row["answer_ref"] or ""
+            if name not in entry["knowledge_points"]:
+                entry["knowledge_points"].append(name)
+            if note not in entry["notes"]:
+                entry["notes"].append(note)
+        return {"traits": traits, "removals": removals, "index": list(index.values())}
 
     def submit_counterexample(
         self,

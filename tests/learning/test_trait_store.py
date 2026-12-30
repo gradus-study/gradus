@@ -14,7 +14,12 @@ from deeptutor.learning.application import LearningApplication
 from deeptutor.learning.db import LearningDatabase
 from deeptutor.learning.session_cleanup import AcademicSessionCleanup
 from deeptutor.learning.storage import LearningStore
-from deeptutor.learning.trait_store import CounterexampleInput, TraitInput, TraitStore
+from deeptutor.learning.trait_store import (
+    CounterexampleInput,
+    TraitEvidenceInput,
+    TraitInput,
+    TraitStore,
+)
 from deeptutor.learning.turn_operations import AcademicTurnService
 from deeptutor.multi_user.paths import user_context
 from deeptutor.services.session.events import SessionEvent, SessionScope
@@ -100,6 +105,53 @@ def draft(*evidence, **changes):
         }
         | changes
     )
+
+
+@pytest.mark.parametrize("target", ["missing", "foreign"])
+def test_add_support_rejects_missing_or_foreign_traits_without_writing(store, database, target):
+    other = TraitStore(database, scope=SessionScope("student-b", "workspace-b"))
+    saved = other.create(draft(observation()), now=20)
+    with pytest.raises(ValueError, match="Trait not found"):
+        store.add_support(
+            saved["id"] if target == "foreign" else "missing",
+            [TraitEvidenceInput.model_validate(observation("session-b", "support_worked"))],
+            now=30,
+        )
+    assert other.read(saved["id"]) == saved
+    assert trait_count(store) == 0
+
+
+def test_add_support_rejects_counterexamples_atomically(store):
+    saved = store.create(draft(observation()), now=20)
+    with pytest.raises(ValueError, match="role must be support_stuck or support_worked"):
+        store.add_support(
+            saved["id"],
+            [
+                TraitEvidenceInput.model_validate(observation("session-b", "support_worked")),
+                counterexample(),
+            ],
+            now=30,
+        )
+    assert store.read(saved["id"]) == saved
+
+
+def test_add_support_discards_single_route_and_keeps_other_support(store):
+    saved = store.create(draft(observation()), now=20)
+    updated = store.add_support(
+        saved["id"],
+        [
+            TraitEvidenceInput.model_validate(
+                observation(
+                    "session-b", "support_worked", paths_offered=1, hint_level="route_given"
+                )
+            ),
+            TraitEvidenceInput.model_validate(observation("session-c", "support_worked")),
+        ],
+        now=30,
+    )
+    assert updated["confidence"] == "confirmed"
+    assert [row["session_id"] for row in updated["evidence"]] == ["session-a", "session-c"]
+    assert store.read(saved["id"]) == updated
 
 
 @pytest.mark.parametrize(
