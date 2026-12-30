@@ -7,10 +7,32 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from urllib.parse import urlsplit
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from tests.api.test_workspace_router import workspace_api as workspace_api
+from deeptutor.access.account import account_context
+from deeptutor.api.routers import workspace
+from deeptutor.services.path_service import PathService
+from deeptutor.services.workspace import ContentWorkspaceService
+from tests._support.auth import signed_session_token
+
+
+@pytest.fixture
+def workspace_api(tmp_path, monkeypatch, mu_isolated_root, make_user):
+    paths = PathService(workspace_root=tmp_path / "runtime")
+    paths.ensure_all_directories()
+    service = ContentWorkspaceService()
+    monkeypatch.setattr(
+        "deeptutor.services.workspace.service.get_path_service", lambda: paths
+    )
+    app = FastAPI()
+    app.include_router(workspace.files_router, prefix="/files/workspace-items")
+    user = make_user("render-reader", username="render-reader")
+    headers = {"Authorization": f"Bearer {signed_session_token(user.id)}"}
+    with TestClient(app, headers=headers) as client:
+        with account_context(user.id):
+            yield client, service
 
 
 @pytest.fixture
