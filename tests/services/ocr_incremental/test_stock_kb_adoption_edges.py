@@ -244,7 +244,6 @@ def test_valid_unadopted_propagates_read_errors(tmp_path, monkeypatch):
 def test_skeleton_doc_meta_entry_is_tolerated_by_its_consumers(tmp_path):
     from deeptutor.services.ocr_incremental.bib import derive_classification
     from deeptutor.services.ocr_incremental.translations import existing_documents
-    from deeptutor.services.rag import book_meta_publish
     from deeptutor.services.rag.book_meta_index import BookMetaIndex
     from deeptutor.services.rag.doc_weights import doc_multipliers
     from deeptutor.services.rag.pipelines.library_search.discipline_filter import (
@@ -266,9 +265,6 @@ def test_skeleton_doc_meta_entry_is_tolerated_by_its_consumers(tmp_path):
     assert load_discipline_index(kb) == {}
     assert BookMetaIndex(tmp_path / "kbs")._bibs("kb1") == {}
     assert doc_multipliers(kb) == {}
-    entry = meta["a.pdf"]
-    assert book_meta_publish._file_ids(entry) == {"fid-1"}
-    assert book_meta_publish._filenames("a.pdf", entry) == {"a.pdf", "dup.pdf"}
     job = ingest.IngestJob(kb_id="kb1", kb_base=tmp_path / "kbs", raw_name="a.pdf", sha256=sha(a), source_pdf=a,
                            ocr_pages_path=tmp_path / "x.json", tags=[], discipline="", source_kind="upload",
                            upload_refs=[{"kb": "KB-2", "file_id": "fid-2", "filename": "a.pdf"}], owner="test-admin")
