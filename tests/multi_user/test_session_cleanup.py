@@ -12,15 +12,10 @@ def test_delete_session_cleans_only_current_user_artifacts(as_user, monkeypatch)
     from deeptutor.api.routers import sessions as sessions_router
     from deeptutor.learning.models import LearningProgress
     from deeptutor.learning.storage import LearningStore
-    from deeptutor.services.rag.attachment_store import (
-        get_attachment_store,
-        reset_attachment_store,
-    )
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     session_id = "shared-session-id"
     attachment_id = "upload-1"
-
-    reset_attachment_store()
 
     async def _seed(uid: str) -> None:
         with as_user(uid):

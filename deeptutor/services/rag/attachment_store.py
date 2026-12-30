@@ -185,8 +185,3 @@ def get_attachment_store() -> LocalDiskAttachmentStore:
     if root not in _stores:
         _stores[root] = LocalDiskAttachmentStore(root)
     return _stores[root]
-
-
-def reset_attachment_store() -> None:
-    """Discard cached storage instances between isolated application lifetimes."""
-    _stores.clear()

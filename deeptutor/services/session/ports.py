@@ -563,9 +563,8 @@ async def shared_admin_migration_readers() -> dict[str, SessionReadPort]:
             reader = AsyncSessionReader(SQLiteSessionReader(paths.get_chat_history_db()))
             await reader.list_sessions(limit=1, include_deleted=True, include_imported=True)
         except Exception as exc:
-            raise ValueError(
-                f"Workspace {scope.workspace_id!r} cannot produce a usable reader: {exc}"
-            ) from exc
+            raise ValueError(f"Workspace {scope.workspace_id!r} cannot produce a usable reader: "
+                             f"{exc}") from exc
         readers[scope.workspace_id] = reader
     return readers
 
