@@ -4521,6 +4521,8 @@
   "Works out how a registered question book prints its exercises, once per book.": "登録された問題集が演習問題をどう印刷しているかを、本ごとに一度だけ調べます。",
   "Learning objective conditions": "学習目標の条件",
   "Off-course knowledge points": "コース外の知識項目",
+  "Learning trait summary": "学習特性の要約",
+  "Summarizes learning traits from tutoring conversations.": "学習対話から学習特性を要約します。",
   "Identifies the knowledge point learned outside the course outline.": "コースの学習項目以外で学んだ知識項目を識別します。",
   "Writes the checkable conditions for a knowledge point the first time it is taught.": "知識項目を初めて教えるときに、客観的に判定できる条件を書きます。",
   "Condition review": "条件チェック",
