@@ -232,36 +232,3 @@ async def register_quiz(**kwargs: Any) -> ToolResult:
             QUESTION_CARD_KEY: card,
         },
     )
-
-
-def bank_quiz_definition():
-    """The tool schema a bank-backed ``mastery_quiz`` will expose (test stand-in).
-
-    Loop tests that script a model calling ``mastery_quiz`` with a question contract use this
-    schema so their arguments are not filtered out; registration goes through ``register_quiz``.
-    """
-    from deeptutor.core.tool_protocol import ToolDefinition, ToolParameter
-
-    leaf = [
-        ToolParameter(name="knowledge_point_id", type="string", required=False),
-        ToolParameter(name="question", type="string", required=False),
-        ToolParameter(name="expected_answer", type="string", required=False, sensitive=True),
-        ToolParameter(name="question_type", type="string", required=False),
-        ToolParameter(name="options", type="array", required=False, items={"type": "object"}),
-        ToolParameter(name="explanation", type="string", required=False, sensitive=True),
-        ToolParameter(name="difficulty", type="string", required=False),
-    ]
-    extra = [
-        ToolParameter(name="questions", type="array", required=False, sensitive=True,
-                      items={"type": "object"}),
-        ToolParameter(name="pending_action", type="string", required=False,
-                      enum=["retain", "replace", "resume"]),
-        ToolParameter(name="resume_question_id", type="string", required=False),
-        ToolParameter(name="replace_question_id", type="string", required=False),
-        ToolParameter(name="replacement_request", type="string", required=False),
-    ]
-    return ToolDefinition(
-        name="mastery_quiz",
-        description="Register a synthetic question for grading and skipping tests.",
-        parameters=[*leaf, *extra],
-    )
