@@ -46,18 +46,17 @@ def test_missing_mcp_package_reports_real_cause_without_waiting_out_timeout(
     _no_mcp_package: None,
 ) -> None:
     """The connect fails fast, names the module, and orphans no task exception."""
-    # The built-in pageindex entry's shape: a remote streamableHttp server. The
-    # transport is never opened, so no network is involved.
+    # Use a remote streamableHttp shape without opening the transport.
     cfg = MCPServerConfig(
         type="streamableHttp",
-        url="https://api.pageindex.ai/mcp",
+        url="https://documents.example.invalid/mcp",
         headers={"Authorization": "Bearer test-key"},
     )
 
     async def scenario() -> manager_mod._ServerConnection:
         mgr = MCPConnectionManager()
-        await mgr._connect("pageindex", cfg)
-        conn = mgr._connections[(SHARED_OWNER, "pageindex")]
+        await mgr._connect("document-server", cfg)
+        conn = mgr._connections[(SHARED_OWNER, "document-server")]
         assert conn.task is not None
         await conn.task
         return conn
