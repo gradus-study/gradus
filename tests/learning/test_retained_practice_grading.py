@@ -8,8 +8,7 @@ import pytest
 from deeptutor.learning.models import PendingQuestion
 from deeptutor.learning.question_card import build_question_card
 from deeptutor.learning.scheduler import SpacedRepetitionScheduler
-from deeptutor.learning.semantic_assessment import Verdict
-from deeptutor.learning.service import LearningService, MasteryInteractionError
+from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 from tests._support.learning_progress import learning_progress
 from tests.learning.exercise_fakes import single_exercise_picker
@@ -63,24 +62,6 @@ def test_card_carries_source_but_no_answer():
     assert all(secret not in text for secret in ("ANS-UNIT", "EXPL-UNIT", "doc-1"))
 
 
-def test_short_answer_without_verdict_is_never_credited(service):
-    progress = service.store.load("path")
-    assert (
-        service.grade_and_record(
-            progress,
-            question_id="q1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            user_answer="paris",
-            expected_answer="paris",
-        )
-        is None
-    )
-    stored = service.store.load("path")
-    assert stored.quiz_attempts == [] and stored.error_records == []
-    assert stored.learning_evidence == []
-
-
 def test_practice_only_keeps_history_but_no_evidence_schedule_or_errors(service):
     for index, answer in enumerate(("B", "A")):
         pending = question(
@@ -103,49 +84,6 @@ def test_practice_only_keeps_history_but_no_evidence_schedule_or_errors(service)
     assert progress.learning_evidence == [] and progress.error_records == []
     assert progress.repetition_states == {} and progress.review_queue == []
     assert progress.mastery_levels == {} and progress.qualitative_mastery == {}
-
-
-def test_retry_weakening_only_for_judged_short_answers(service):
-    qualities = {}
-    for kind in ("choice", "short"):
-        progress = learning_progress()
-        progress.book_id = kind
-        service.save(progress)
-        for result in ("incorrect", "correct"):
-            service.grade_and_record(
-                service.store.load(kind),
-                question_id="q1",
-                knowledge_point_id="kp1",
-                module_id="m1",
-                user_answer="x",
-                expected_answer="A",
-                question_type=kind,
-                verdict=Verdict(
-                    result=result, confidence=1.0, feedback="Synthetic verdict"
-                ).receipt(),
-            )
-        qualities[kind] = service.store.load(kind).learning_evidence[-1].quality
-    assert qualities == {"choice": 1.0, "short": 0.6}
-
-
-def test_orphan_record_regrade_only_for_bare_labels(service):
-    service.grade_and_record(
-        service.store.load("path"),
-        question_id="q9",
-        knowledge_point_id="kp1",
-        module_id="m1",
-        user_answer="the first letter",
-        expected_answer="beta",
-        question_type="choice",
-    )
-    with pytest.raises(MasteryInteractionError, match="void"):
-        service.repair_question(
-            "path",
-            "q9",
-            action="correct",
-            expected_answer="the first letter",
-            reason="Synthetic repair",
-        )
 
 
 def test_judge_payload_carries_retrieval_refs_without_touching_source_evidence():

@@ -1066,68 +1066,6 @@ class LearningService:
             k=attempt.elo_k,
         )
 
-    def grade_and_record(
-        self,
-        progress: LearningProgress,
-        *,
-        question_id: str,
-        knowledge_point_id: str,
-        module_id: str,
-        user_answer: str,
-        expected_answer: str,
-        question_type: str = "short",
-        self_attribution: str = "",
-        scheduler: SpacedRepetitionScheduler | None = None,
-        session_id: str = "",
-        turn_id: str = "",
-        verdict: dict[str, Any] | None = None,
-        difficulty_level: Any = None,
-        ai_graded: bool | None = None,
-        grade_confidence: float | None = None,
-        score_fraction: float | None = None,
-        grade_rationale: str = "",
-        exercise_id: str = "",
-    ) -> bool | None:
-        """Grade one answer and fold it through the full post-answer pipeline.
-
-        record attempt -> recompute mastery -> advance the spaced-repetition
-        state -> rebuild the review queue -> persist. This is the single source
-        of truth for what happens when a student answers, shared by every
-        interactive stage. Grading is fail-closed: with no stored expected
-        answer the attempt is recorded wrong, never right. A non-blank
-        short/open answer without a semantic ``verdict`` receipt is ungraded:
-        nothing is recorded and ``None`` is returned.
-        """
-        if (
-            verdict is None
-            and question_type != "choice"
-            and str(expected_answer or "").strip()
-            and str(user_answer or "").strip()
-        ):
-            return None
-        is_correct = self._apply_grade(
-            progress,
-            question_id=question_id,
-            knowledge_point_id=knowledge_point_id,
-            module_id=module_id,
-            user_answer=user_answer,
-            expected_answer=expected_answer,
-            question_type=question_type,
-            self_attribution=self_attribution,
-            scheduler=scheduler,
-            session_id=session_id,
-            turn_id=turn_id,
-            verdict=verdict,
-            difficulty_level=difficulty_level,
-            ai_graded=ai_graded,
-            grade_confidence=grade_confidence,
-            score_fraction=score_fraction,
-            grade_rationale=grade_rationale,
-            exercise_id=exercise_id,
-        )
-        self.save(progress)
-        return is_correct
-
     def _apply_grade(
         self,
         progress: LearningProgress,

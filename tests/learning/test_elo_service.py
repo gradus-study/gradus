@@ -178,50 +178,6 @@ class TestRecording:
         p = 1 / (1 + 10 ** ((1200 - theta) / 400))
         assert progress.quiz_attempts[5].elo_delta == pytest.approx(48 * (1 - p))
 
-    def test_grade_and_record_passes_level_and_applies_the_ai_noise_band(self, tmp_path):
-        service = _service(tmp_path)
-        progress = _progress()
-        progress.theta_seed["kp1"] = 800.0
-        service.grade_and_record(
-            progress,
-            question_id="q1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            user_answer="SYNTH answer",
-            expected_answer="SYNTH key",
-            question_type="short",
-            verdict={
-                "result": "partial",
-                "final": True,
-                "confidence": 0.9,
-                "feedback": "SYNTH feedback",
-                "judge": {"engine": "jev", "s": 0.55},
-            },
-            difficulty_level=1,
-        )
-        attempt = progress.quiz_attempts[-1]
-        assert attempt.difficulty_level == 1
-        assert attempt.ai_graded is True
-        assert attempt.score_fraction == pytest.approx(0.55)
-        assert attempt.elo_delta == 0.0
-
-        deterministic = _progress()
-        deterministic.theta_seed["kp1"] = 800.0
-        service._apply_grade(
-            deterministic,
-            question_id="q1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            user_answer="SYNTH answer",
-            expected_answer="SYNTH key",
-            question_type="short",
-            difficulty_level=1,
-            ai_graded=False,
-            score_fraction=0.55,
-        )
-        assert deterministic.quiz_attempts[-1].elo_delta == pytest.approx(4.8)
-
-
 class TestLegacySeed:
     def test_seed_comes_from_legacy_mastery_once(self, tmp_path):
         service = _service(tmp_path)
@@ -312,21 +268,6 @@ class TestSecondReviewRegressions:
         _record(service, progress, question_id="q9", exercise_id="ex1")
         assert progress.quiz_attempts[2].elo_delta is None
         assert len(service.counted_attempts(progress.quiz_attempts, "kp1")) == 1
-
-    def test_grade_and_record_threads_exercise_id(self, tmp_path):
-        service = _service(tmp_path)
-        progress = _progress()
-        service.grade_and_record(
-            progress,
-            question_id="q1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            user_answer="A",
-            expected_answer="A",
-            question_type="choice",
-            exercise_id="ex7",
-        )
-        assert progress.quiz_attempts[0].exercise_id == "ex7"
 
     def test_retry_after_the_claiming_attempt_was_voided_stays_uncounted(self, tmp_path):
         service = _service(tmp_path)
