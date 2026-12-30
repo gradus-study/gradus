@@ -4,21 +4,8 @@
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal
-import warnings
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, model_validator
-
-_LEGACY_RUNTIME_CONFIG_KEYS: dict[str, str] = {
-    "_persist_user_message": "persist_user_message",
-    "_regenerate": "regenerate",
-    "_regenerated_from_message_id": "regenerated_from_message_id",
-    "_superseded_turn_id": "superseded_turn_id",
-    "followup_question_context": "followup_question_context",
-    "selection_tutor_context": "selection_tutor_context",
-    "subagent_consult_budget": "subagent_consult_budget",
-    "answer_by": "answer_by",
-    "auto_route": "auto_route",
-}
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
 
 class LLMSelection(BaseModel):
@@ -118,12 +105,7 @@ MemoryReference = Literal["recent", "profile", "scope", "preferences", "summary"
 
 
 class TurnRequest(BaseModel):
-    """Validated turn input; ``config`` contains capability options only.
-
-    The model keeps the historical keyword construction style. Runtime-only
-    keys nested in ``config`` are translated for one major version so older
-    clients continue to work while receiving a deprecation warning.
-    """
+    """Validated turn input; ``config`` contains capability options only."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -208,33 +190,19 @@ class TurnRequest(BaseModel):
             return None
         return value
 
-    @model_validator(mode="before")
+    @field_validator("config")
     @classmethod
-    def _translate_legacy_runtime_config(cls, value: Any) -> Any:
-        if not isinstance(value, dict):
-            return value
-        result = dict(value)
-        config = result.get("config")
-        if config is None or not isinstance(config, dict):
-            return result
-        public_config = dict(config)
-        translated: list[str] = []
-        for legacy_key, field_name in _LEGACY_RUNTIME_CONFIG_KEYS.items():
-            if legacy_key not in public_config:
-                continue
-            legacy_value = public_config.pop(legacy_key)
-            if field_name not in result:
-                result[field_name] = legacy_value
-            translated.append(legacy_key)
-        result["config"] = public_config
-        if translated:
-            warnings.warn(
-                "Runtime turn options in config are deprecated; use explicit TurnRequest "
-                f"fields instead ({', '.join(sorted(translated))})",
-                DeprecationWarning,
-                stacklevel=3,
+    def _forbid_runtime_keys_in_config(cls, value: dict[str, Any]) -> dict[str, Any]:
+        # A request field, or one spelled with a leading underscore, belongs on
+        # the request itself. Other underscore keys such as ``_resource_reuse``
+        # are turn-runtime hints the composer sends and the preparer pops.
+        forbidden = sorted(key for key in value if key.lstrip("_") in cls.model_fields)
+        if forbidden:
+            raise ValueError(
+                "Runtime turn options are not allowed in config; use explicit TurnRequest "
+                f"fields instead ({', '.join(forbidden)})"
             )
-        return result
+        return value
 
     def to_payload(self) -> dict[str, Any]:
         """Return an execution payload while preserving omitted-field semantics."""
