@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Exact recall must not archive its own output again (#2032)."""
 
 from copy import deepcopy
@@ -7,8 +8,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from deeptutor.capabilities.mastery.history import project_mastery_replay
-from deeptutor.capabilities.mastery.memory import MasteryContextBuilder, archive_text
+from deeptutor.learning.explanation_memory import ExplanationArchive, MasteryContextBuilder
+from deeptutor.learning.explanation_replay import ExplanationReplay
 from deeptutor.services.session.model_history import normalize_model_turn
 from deeptutor.tools.builtin import ReadSourceTool
 
@@ -58,7 +59,7 @@ async def test_repeated_recall_archive_cycles_do_not_nest_or_grow_exponentially(
         assert read.success
         rows = exchange(number, previous, read.content)
         original = deepcopy(rows)
-        archived = archive_text(rows)
+        archived = ExplanationArchive.archive_text(rows)
         messages = json.loads(archived)["messages"]
         assert normalize_model_turn({"version": 1, "messages": messages}) is not None
         assert f"Learner correction {number}" in archived
@@ -111,8 +112,8 @@ async def test_legacy_oversized_recall_is_projected_without_rewriting_saved_turn
 def test_other_evidence_and_failed_reads_stay_verbatim(source_id, tool_name, content):
     rows = exchange(2, source_id, content, tool_name=tool_name)
     messages = rows[-1]["metadata"]["model_turn"]["messages"]
-    assert project_mastery_replay(messages) == messages
-    assert json.loads(archive_text(rows))["messages"] == messages
+    assert ExplanationReplay.project_mastery_replay(messages) == messages
+    assert json.loads(ExplanationArchive.archive_text(rows))["messages"] == messages
 
 
 def test_reused_call_ids_in_separate_turns_reference_the_correct_archive():
@@ -123,20 +124,20 @@ def test_reused_call_ids_in_separate_turns_reference_the_correct_archive():
         *second[-1]["metadata"]["model_turn"]["messages"],
     ]
     original = deepcopy(messages)
-    projected = project_mastery_replay(messages)
+    projected = ExplanationReplay.project_mastery_replay(messages)
     references = [json.loads(m["content"])["archive_id"] for m in projected if m["role"] == "tool"]
     assert references == ["hs-tutor-2", "hs-tutor-2", "hs-tutor-4", "hs-tutor-4"]
-    assert project_mastery_replay(projected) == projected
+    assert ExplanationReplay.project_mastery_replay(projected) == projected
     assert messages == original
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", ["read_source", "pdf"])
 async def test_inferred_single_history_source_does_not_reenter_archive(tool_name):
-    original = archive_text(exchange(1, "nb-1", "Original notebook evidence"))
+    original = ExplanationArchive.archive_text(exchange(1, "nb-1", "Original notebook evidence"))
     read = await ReadSourceTool().execute(source_index={"hs-tutor-2": original})
     rows = exchange(2, "", read.content, tool_name=tool_name)
-    archived = json.loads(archive_text(rows))
+    archived = json.loads(ExplanationArchive.archive_text(rows))
     results = [m["content"] for m in archived["messages"] if m["role"] == "tool"]
     assert all(json.loads(result)["archive_id"] == "hs-tutor-2" for result in results)
     assert all("Original notebook evidence" not in result for result in results)

@@ -4,7 +4,6 @@
 /** Bringing what the server saved of a conversation onto the page: when it is opened, when another
  *  page has added to it, and before a request that depends on what the student has seen. */
 import type { AnswerSteps } from "./answer-steps";
-import { parseAnswerBy } from "./answerer";
 import type { Conversations } from "./conversation-reducer";
 import type { MessageItem, SessionEntry, SessionRuntimeStatus } from "./conversation-state";
 import {
@@ -129,7 +128,6 @@ export function createConversationReader({
       session.preferences?.workspace_mode,
       session.preferences?.capability,
     );
-    const storedAnswerBy = session.preferences?.answer_by;
     // A stored `running` is only believable while it is recent — see
     // `resolveLoadedRunStatus`. A turn the backend never got to close out
     // (crash, restart) would otherwise open the conversation into a
@@ -254,7 +252,6 @@ export function createConversationReader({
           typeof session.preferences?.persona === "string"
             ? session.preferences.persona
             : "",
-        answerBy: parseAnswerBy(storedAnswerBy) ? storedAnswerBy : null,
         resourceSelection: {
           skills: asStringArray(session.preferences?.skills),
           mcp: asStringArray(session.preferences?.mcp),

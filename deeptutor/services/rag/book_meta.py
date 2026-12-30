@@ -213,14 +213,6 @@ def find_isbns_detail(text: str) -> list[dict[str, Any]]:
     return sorted(found.values(), key=lambda d: d["pos"])
 
 
-def find_isbns(text: str, *, require_keyword: bool = False) -> list[str]:
-    """Unique ISBN-13 strings in order of first appearance.
-
-    With ``require_keyword`` only numbers starting within 25 characters after "ISBN" or "书号".
-    """
-    return [d["isbn"] for d in find_isbns_detail(text) if d["keyword"] or not require_keyword]
-
-
 # --- context, qualifier class, volume
 
 _MARKER_RE = re.compile(
@@ -725,15 +717,6 @@ def _doi_matches(text: str) -> list[tuple[str, bool]]:
     return out
 
 
-def find_dois(text: str) -> list[str]:
-    """DOIs in order of appearance, lowercase, trailing punctuation stripped, unique."""
-    out: list[str] = []
-    for d, _ in _doi_matches(text):
-        if d not in out:
-            out.append(d)
-    return out
-
-
 def select_dois(
     meta_text: str, pages_text: list[str], source: str = "text_layer"
 ) -> tuple[str | None, list[dict[str, Any]]]:
@@ -908,11 +891,6 @@ def clean_filename(name: str) -> dict[str, Any]:
     return {k: d[k] for k in ("title", "author", "edition", "ordinal")}
 
 
-def clean_filename_extra(name: str) -> dict[str, Any]:
-    """Like :func:`clean_filename` plus ``year`` and ``publisher`` when the name carries them."""
-    return _clean_filename_full(name)
-
-
 # ---------------------------------------------------------------------------- PDF metadata
 
 _PLACEHOLDERS = {
@@ -1005,11 +983,6 @@ def classify_document_detail(doc: dict[str, Any]) -> tuple[str, str | None]:
     if kind in ("book", "other") and sub is None and _VENDOR_NAME_RE.match(name):
         kind = "manual"
     return kind, sub
-
-
-def classify_document(doc: dict[str, Any]) -> str:
-    """kb_plan document -> ``note`` | ``book`` | ``paper`` | ``manual`` | ``other``."""
-    return classify_document_detail(doc)[0]
 
 
 # ---------------------------------------------------------------------------- manuals

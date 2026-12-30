@@ -182,7 +182,6 @@ import {
   type OutlineItem,
 } from "@/lib/research-types";
 import { isKnowledgeBaseGone, listKnowledgeBases } from "@/features/knowledge/api/catalog";
-import { getSubagentSettings } from "@/lib/subagents-api";
 import { useLLMOptions } from "@/hooks/useLLMOptions";
 import {
   getEnabledOptionalTools,
@@ -209,7 +208,6 @@ import {
   isQuoteAttachment,
   quoteAttachment,
 } from "@/core/turn/quote-attachments";
-import type { SideChatResponder } from "@/lib/side-chat";
 import QueuedMessages from "@/features/chat/components/QueuedMessages";
 import SelectionActions, {
   type SelectionAnchor,
@@ -258,10 +256,8 @@ interface KnowledgeBase {
   name: string;
   is_default?: boolean;
   metadata?: {
-    /** Connected-source kind, e.g. "obsidian" | "subagent". */
+    /** Connected-source kind, e.g. "obsidian". */
     type?: string;
-    /** Backend of a connected subagent: "claude_code" | "codex" | other supported agent kinds. */
-    agent_kind?: string;
     rag_provider?: string;
   };
   statistics?: {
@@ -303,7 +299,6 @@ export default function ChatWorkspace() {
     setLLMSelection,
     setPersonaSelection,
     setMasteryPathId,
-    setAnswerBy,
     setResourceSelection,
     setCreateTarget,
     sendMessage,
@@ -378,14 +373,6 @@ export default function ChatWorkspace() {
   const handleRouteSearchChange = useCallback((search: string) => {
     setRouteSearch((prev) => (prev === search ? prev : search));
   }, []);
-  // A connected agent to preselect once it loads, from `?agent=<name>` on the
-  // URL. Captured on initial render and updated on client-side navigation
-  // back to `/chat` — the URL is rewritten to `/chat/<sessionId>` as soon as
-  // the new session is created, dropping the query.
-  const pendingAgentRef = useRef<string | null | undefined>(undefined);
-  if (pendingAgentRef.current === undefined) {
-    pendingAgentRef.current = new URLSearchParams(routeSearch).get("agent");
-  }
   // Which workspace's files this conversation shares. The list is shared with
   // the sidebar groups and the settings page through one hook, so a workspace
   // created or renamed elsewhere shows up here without a reload.
@@ -394,7 +381,6 @@ export default function ChatWorkspace() {
   // conversation's workspace already allows.
   const resourceCatalog = useComposerResources(state.workspaceId, workspaces);
   const appliedLaunchKeyRef = useRef<string | null>(null);
-  const agentPreselectKeyRef = useRef<string | null>(null);
   const {
     options: llmOptions,
     activeDefault: activeLLMDefault,
@@ -1664,11 +1650,6 @@ export default function ChatWorkspace() {
     }
   }, [draftConfiguration, requestedWorkspaceId, sessionIdParam, newSession, state.workspaceId]);
 
-  // How many times DeepTutor may consult the selected agent this turn. Seeded
-  // from the configured default; the composer's stepper overrides it per turn.
-  const [subagentBudget, setSubagentBudget] = useState<number | null>(null);
-  const defaultSubagentBudgetRef = useRef<number | null>(null);
-
   const [conversationEpoch, setConversationEpoch] = useState(0);
   const showAttachmentError = useCallback((message: string) => {
     setAttachmentError(message);
@@ -1722,8 +1703,6 @@ export default function ChatWorkspace() {
       browserStorage.readRaw("local", "dt:chat:viewer-panel") === "1";
     if (!preferredViewerOpen) clearSidebarReaderState();
     setViewerPanelOpen(preferredViewerOpen);
-    setSubagentBudget(defaultSubagentBudgetRef.current);
-    pendingAgentRef.current = null;
     setWelcomeGreeting(pickWelcomeGreeting());
     returnedResearchTurnRef.current = null;
     setPersonaNote(null);
@@ -2242,10 +2221,9 @@ export default function ChatWorkspace() {
   }, [dismissSelectedPassage, selectedPassage]);
 
   const askAboutSelectedPassage = useCallback(
-    (responder: SideChatResponder) => {
+    () => {
       if (selectedPassage) {
         viewerPanelRef.current?.openSideChatTab({
-          responder,
           quote: selectedPassage.text,
           sourceMessageId: selectedPassage.messageId,
         });
@@ -2309,36 +2287,6 @@ export default function ChatWorkspace() {
     [handleAddFiles],
   );
 
-
-  // Connected subagents are stored as ``type: subagent`` KBs. Derive the
-  // selected one before the send callback so the callback can depend on the
-  // current selection instead of capturing an undeclared-later value.
-  const agentNameSet = useMemo(
-    () =>
-      new Set(
-        knowledgeBases
-          .filter((kb) => kb.metadata?.type === "subagent" && kb.metadata?.agent_kind !== "partner")
-          .map((kb) => kb.name),
-      ),
-    [knowledgeBases],
-  );
-  const selectedAgent = useMemo(
-    () => state.knowledgeBases.find((name) => agentNameSet.has(name)) ?? null,
-    [state.knowledgeBases, agentNameSet],
-  );
-  // Who answers instead of DeepTutor. The conversation holds it, so a
-  // hand-over lasts until the learner takes it back, survives the draft
-  // becoming a session, and never follows them to another chat.
-  const answerBy = state.answerBy;
-
-  useEffect(() => {
-    void getSubagentSettings()
-      .then((settings) => {
-        defaultSubagentBudgetRef.current = settings.consult_budget;
-        setSubagentBudget((prev) => (prev === null ? settings.consult_budget : prev));
-      })
-      .catch(() => undefined);
-  }, []);
 
   // A finished turn taken back into the composer. What is sent next is a new
   // attempt at that turn — a sibling under the same parent, so the earlier
@@ -2477,14 +2425,9 @@ export default function ChatWorkspace() {
         if (!researchValidation.valid) return;
         config = buildResearchWSConfig(researchConfig);
       }
-      // When a connected agent is selected, carry the per-turn consult budget
-      // (how many times DeepTutor may ask it) so the subagent capability uses it.
-      if (selectedAgent && subagentBudget) {
-        config = { ...(config ?? {}), subagent_consult_budget: subagentBudget };
-      }
       config = { ...(config ?? {}),
         _resource_reuse: resourceReuse.policy,
-        _persistent_knowledge_bases: isLearning ? [] : retainedKnowledgeBases(state.knowledgeBases, agentNameSet, resourceReuse.policy),
+        _persistent_knowledge_bases: isLearning ? [] : retainedKnowledgeBases(state.knowledgeBases, resourceReuse.policy),
       };
 
       const messageContent =
@@ -2532,7 +2475,7 @@ export default function ChatWorkspace() {
         setRetryingTurn(null);
       }
       // A course path's sources stay with every learning turn.
-      if (!isLearning) setKBs(retainedKnowledgeBases(state.knowledgeBases, agentNameSet, resourceReuse.policy));
+      if (!isLearning) setKBs(retainedKnowledgeBases(state.knowledgeBases, resourceReuse.policy));
       if (!resourceReuse.policy.persona) setPersonaSelection("");
       setResourceSelection({skills: resourceReuse.policy.skills ? state.resourceSelection.skills : [], mcp: resourceReuse.policy.mcp ? state.resourceSelection.mcp : []});
       shouldAutoScrollRef.current = true;
@@ -2544,14 +2487,13 @@ export default function ChatWorkspace() {
       if (!resourceReuse.policy.my_agents) setSelectedAgentSessions([]);
     },
     [
-      state.sessionId, resourceReuse, state.knowledgeBases, state.resourceSelection, agentNameSet, setKBs, setPersonaSelection, setResourceSelection,
+      state.sessionId, resourceReuse, state.knowledgeBases, state.resourceSelection, setKBs, setPersonaSelection, setResourceSelection,
       isLearning,
       attachments,
       historyReferencesPayload,
       isResearchMode,
       researchConfig,
       researchValidation,
-      selectedAgent,
       selectedHistorySessions.length,
       selectedAgentSessions.length,
       sendMessage,
@@ -2560,7 +2502,6 @@ export default function ChatWorkspace() {
       retrying,
       shouldAutoScrollRef,
       isAnswering,
-      subagentBudget,
       submitUserReply,
       t,
     ],
@@ -2677,56 +2618,6 @@ export default function ChatWorkspace() {
     [setKBs, state.knowledgeBases],
   );
 
-  // Real knowledge bases and connected subagents render as separate composer
-  // controls even though both travel through the knowledge_bases request path.
-  const kbOptions = useMemo(
-    () => knowledgeBases.filter((kb) => kb.metadata?.type !== "subagent"),
-    [knowledgeBases],
-  );
-  const agentOptions = useMemo(
-    () =>
-      knowledgeBases
-        .filter((kb) => kb.metadata?.type === "subagent" && kb.metadata?.agent_kind !== "partner")
-        .map((kb) => ({ name: kb.name, kind: kb.metadata?.agent_kind })),
-    [knowledgeBases],
-  );
-  const selectedKbOnly = useMemo(
-    () => state.knowledgeBases.filter((n) => !agentNameSet.has(n)),
-    [state.knowledgeBases, agentNameSet],
-  );
-  const handleSelectAgent = useCallback(
-    (name: string | null) => {
-      // Single-select: clear any selected agent, then set the new one (if any).
-      const withoutAgents = state.knowledgeBases.filter(
-        (n) => !agentNameSet.has(n),
-      );
-      setKBs(name ? [...withoutAgents, name] : withoutAgents);
-    },
-    [setKBs, state.knowledgeBases, agentNameSet],
-  );
-  // Asking someone and handing the turn to someone exclude each other, and
-  // so do the three ways of asking: one helper per turn.
-  const handleAnswerBy = useCallback((value: string | null) => {
-    setAnswerBy(value);
-    if (value) handleSelectAgent(null);
-  }, [handleSelectAgent, setAnswerBy]);
-
-  // Honor `?agent=<name>` once its connection KB has loaded: preselect it so a
-  // chat starts with the requested connected agent selected.
-  useEffect(() => {
-    if (sessionIdParam || state.sessionId) return;
-    const requestedAgent = new URLSearchParams(routeSearch).get("agent");
-    if (requestedAgent !== null) {
-      pendingAgentRef.current = requestedAgent;
-    }
-    const name = pendingAgentRef.current;
-    const agentKey = `${state.sessionKey}:${name ?? ""}`;
-    if (!name || agentPreselectKeyRef.current === agentKey) return;
-    if (!agentNameSet.has(name)) return;
-    agentPreselectKeyRef.current = agentKey;
-    pendingAgentRef.current = null;
-    handleSelectAgent(name);
-  }, [agentNameSet, handleSelectAgent, routeSearch, sessionIdParam, state.sessionId, state.sessionKey]);
   const handleSelectHistoryPicker = useCallback(() => {
     setShowHistoryPicker(true);
   }, []);
@@ -2782,15 +2673,6 @@ export default function ChatWorkspace() {
     downloadChatMarkdown(state.messages, { title });
   }, [state.messages]);
 
-  const handleComposerSelectAgent = useCallback(
-    (name: string | null) => {
-      if (name) {
-        setAnswerBy(null);
-      }
-      handleSelectAgent(name);
-    },
-    [handleSelectAgent, setAnswerBy],
-  );
   const handleRefreshLLMOptions = useCallback(() => {
     void refreshLLMOptions({ force: true });
   }, [refreshLLMOptions]);
@@ -2862,10 +2744,6 @@ export default function ChatWorkspace() {
         <ReaderTabBridge
           viewerPanelRef={viewerPanelRef}
           onOpenPanel={openViewerPanel}
-        />
-        <SubagentTabWatcher
-          messages={state.messages}
-          viewerPanelRef={viewerPanelRef}
         />
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {replyAnnouncement}
@@ -3164,13 +3042,6 @@ export default function ChatWorkspace() {
                         onRetryTurn={handleRetryTurn}
                         onConfirmOutline={handleConfirmOutline}
                         onPreviewAttachment={handlePreviewMessageAttachment}
-                        onOpenConsultation={(events) => {
-                          const meta = events[0]?.metadata ?? {};
-                          const key = String(meta.turn_id || meta.call_id || meta.trace_id || "");
-                          if (key) viewerPanelRef.current?.openSubagentTab(
-                            key, String(meta.subagent_name || t("Subagent")), events, true,
-                          );
-                        }}
                         onDeleteTurn={handleDeleteTurn}
                         onDiscardFailedSubmission={discardFailedSubmission}
                         onRetryFailedSubmission={retryFailedSubmission}
@@ -3218,7 +3089,6 @@ export default function ChatWorkspace() {
                   {selectedPassage ? (
                     <SelectionActions
                       anchor={selectedPassage.anchor}
-                      agents={agentOptions}
                       onAddToChat={addSelectedPassageToChat}
                       onAsk={askAboutSelectedPassage}
                       onDismiss={dismissSelectedPassage}
@@ -3324,14 +3194,7 @@ export default function ChatWorkspace() {
                 attachmentError={attachmentError}
                 attachmentProcessing={attachmentProcessing}
                 activeCap={activeCap}
-                knowledgeBases={isLearning ? [] : kbOptions}
-                connectedAgents={agentOptions}
-                selectedAgent={selectedAgent}
-                onSelectAgent={handleComposerSelectAgent}
-        answerBy={answerBy}
-        onAnswerByChange={handleAnswerBy}
-                subagentBudget={subagentBudget}
-                onSubagentBudgetChange={setSubagentBudget}
+                knowledgeBases={isLearning ? [] : knowledgeBases}
                 llmOptions={llmOptions}
                 activeLLMDefault={activeLLMDefault}
                 llmSelection={state.llmSelection}
@@ -3342,7 +3205,7 @@ export default function ChatWorkspace() {
                 selectedHistorySessions={selectedHistorySessions}
                 selectedAgentSessions={selectedAgentSessions}
                 selectedPersona={null}
-                selectedKnowledgeBases={isLearning ? [] : selectedKbOnly}
+                selectedKnowledgeBases={isLearning ? [] : state.knowledgeBases}
                 isStreaming={isAnswering}
                 prepareSend={prepareSend}
                 capabilityNeedsConfig={capabilityNeedsConfig}
@@ -3454,7 +3317,6 @@ export default function ChatWorkspace() {
               workspaceId={sessionStoreId}
               threads={threads}
               resourceCatalog={resourceCatalog}
-              agents={agentOptions}
               activity={sessionActivity}
               configSection={capabilityConfigSection}
               onComposeTabStateChange={setComposeTab}
@@ -3558,49 +3420,5 @@ export function ReaderTabBridge({
       controller.setWebOpenHandler(null);
     };
   }, [controller, onOpenPanel, viewerPanelRef]);
-  return null;
-}
-
-/**
- * Watches the turn's messages for connected-subagent runs and mirrors each
- * (grouped by the consult's call id) into its own side-viewer tab — opening +
- * focusing the panel when a consult starts, then live-refreshing as the
- * agent's native events stream in. Keeps the chat trace compact while the full
- * run shows in the sidebar.
- */
-function SubagentTabWatcher({
-  messages,
-  viewerPanelRef,
-}: {
-  messages: { events?: StreamEvent[] }[];
-  viewerPanelRef: React.MutableRefObject<SessionViewerPanelHandle | null>;
-}) {
-  useEffect(() => {
-    // Group by turn so all of one turn's consults (DeepTutor may ask the agent
-    // several questions in a row, each its own tool call) land in one tab as a
-    // single running dialogue; fall back to the call id when no turn is set.
-    const groups = new Map<string, { label: string; events: StreamEvent[] }>();
-    for (const msg of messages) {
-      for (const ev of msg.events ?? []) {
-        const meta = (ev.metadata ?? {}) as Record<string, unknown>;
-        if (meta.trace_kind !== "subagent_event") continue;
-        const key = String(meta.turn_id || meta.call_id || meta.trace_id || "");
-        if (!key) continue;
-        const existing = groups.get(key);
-        const label = String(
-          meta.subagent_name || existing?.label || "Subagent",
-        );
-        if (existing) {
-          existing.label = label;
-          existing.events.push(ev);
-        } else {
-          groups.set(key, { label, events: [ev] });
-        }
-      }
-    }
-    for (const [key, group] of groups) {
-      viewerPanelRef.current?.openSubagentTab(key, group.label, group.events);
-    }
-  }, [messages, viewerPanelRef]);
   return null;
 }

@@ -116,90 +116,8 @@ def test_paper_crossref_authors_kept_as_dicts_and_reject_ignored():
 
 def test_overrides_update_label_and_ignore_unknown_paths():
     note = mm.merge_document(_doc("note"))
-    out = mm.apply_overrides([note], {"s/a.pdf": {"title": "New"}, "nope": {"title": "X"}})
+    out, _ = mm.apply_overrides_checked([note], {"s/a.pdf": {"title": "New"}, "nope": {"title": "X"}})
     assert out[0]["display_label"] == "New（笔记）" and note["display_label"] == "Synthetic Alpha（笔记）"
-
-
-def _inputs(tmp_path):
-    docs = [_doc(), _doc(source_path="s/b.pdf", isbn_primary=B, isbn_alternates=[])]
-    cache = lk.LookupCache(tmp_path / "c.sqlite")
-    cache.put("isbn", A, {"status": "hit", **_ol()})
-    cache.close()
-    cand = tmp_path / "c.json"
-    cand.write_text(json.dumps({"documents": docs}))
-    res = tmp_path / "r.json"
-    res.write_text(json.dumps({"per_document": []}))  # no per-document data: fall back to the cache
-    return cand, res, tmp_path / "c.sqlite"
-
-
-def _run(script, args, capsys):
-    path = ROOT / "scripts" / script
-    old = sys.argv
-    sys.argv = [str(path), *[str(a) for a in args]]
-    try:
-        try:
-            runpy.run_path(str(path), run_name="__main__")
-            code = 0
-        except SystemExit as exc:
-            code = exc.code if isinstance(exc.code, int) else 1
-    finally:
-        sys.argv = old
-    return code, capsys.readouterr()
-
-
-def test_cli_falls_back_to_cache_and_reports_counts(tmp_path, capsys):
-    cand, res, cache = _inputs(tmp_path)
-    out = tmp_path / "o"
-    code, _ = _run("book_meta_merge.py", ["--candidates", cand, "--lookup-result", res, "--cache", cache, "--out", out], capsys)
-    assert code == 0
-    docs = json.loads((out / "book_meta.json").read_text())["documents"]
-    assert docs[0]["fields"]["publisher"]["value"] == "P1; P2"
-    queue = json.loads((out / "review_queue.json").read_text())
-    assert [i["source_path"] for i in queue["items"]] == ["s/b.pdf"] and "generated_at" in queue
-    report = (out / "merge_report.md").read_text()
-    assert "no_bibliographic_source: 1" in report and "title:" in report
-
-
-def test_cli_missing_cache_and_bad_inputs_exit_2(tmp_path, capsys):
-    cand, res, cache = _inputs(tmp_path)
-    base = ["--candidates", cand, "--lookup-result", res, "--out", tmp_path / "o"]
-    assert _run("book_meta_merge.py", [*base, "--cache", tmp_path / "none.sqlite"], capsys)[0] == 2
-    cand.write_text("[]")
-    assert _run("book_meta_merge.py", [*base, "--cache", cache], capsys)[0] == 2
-
-
-def test_cache_records_are_not_modified(tmp_path, capsys):
-    cand, res, cache = _inputs(tmp_path)
-    before = lk.LookupCache(cache)
-    rec = before.get("isbn", A)
-    before.close()
-    _run("book_meta_merge.py", ["--candidates", cand, "--lookup-result", res, "--cache", cache, "--out", tmp_path / "o"], capsys)
-    after = lk.LookupCache(cache)
-    assert after.get("isbn", A) == rec
-    after.close()
-
-
-def test_review_page_has_export_script_escaped_attributes_and_no_wildcard_bind(tmp_path, capsys):
-    q = tmp_path / "q.json"
-    item = mm.merge_document(_doc(source_path='s/"><script>x</script>.pdf'))
-    q.write_text(json.dumps({"items": [item]}))
-    code, _ = _run("book_meta_review_page.py", ["--queue", q, "--out", tmp_path / "p"], capsys)
-    assert code == 0
-    html = (tmp_path / "p" / "review.html").read_text()
-    assert "<script>x</script>" not in html and "&lt;script&gt;x&lt;/script&gt;" in html
-    assert "doExport" in html and "data-accept" in html and 'data-field="title"' in html
-    assert "http://" not in html.replace("</script>", "") or "src=" not in html
-    src = (ROOT / "scripts" / "book_meta_review_page.py").read_text()
-    assert "0.0.0.0" not in src and '"127.0.0.1"' in src
-
-
-def test_review_page_empty_queue_and_bad_queue(tmp_path, capsys):
-    q = tmp_path / "q.json"
-    q.write_text(json.dumps({"items": []}))
-    assert _run("book_meta_review_page.py", ["--queue", q, "--out", tmp_path / "p"], capsys)[0] == 0
-    assert "queue is empty" in (tmp_path / "p" / "review.html").read_text()
-    q.write_text('"x"')
-    assert _run("book_meta_review_page.py", ["--queue", q, "--out", tmp_path / "p2"], capsys)[0] == 2
 
 
 # ---------------------------------------------------------------- junk titles and author lists
@@ -435,84 +353,6 @@ def _run2(script, args, capsys):
     return code, capsys.readouterr()
 
 
-def test_cli_multiple_override_files_later_wins_and_report_lists_duplicates(tmp_path, capsys):
-    cand, res, cache = _inputs(tmp_path)
-    data = json.loads(cand.read_text())
-    data["documents"][0]["sha256"] = "sha-a"
-    cand.write_text(json.dumps(data))
-    o1, o2 = tmp_path / "o1.json", tmp_path / "o2.json"
-    o1.write_text(json.dumps({"sha-a": {"title": "First", "publisher": "P1"}}))
-    o2.write_text(json.dumps({"sha-a": {"title": "Second"}}))
-    out = tmp_path / "o"
-    code, _ = _run2("book_meta_merge.py", ["--candidates", cand, "--lookup-result", res, "--cache", cache, "--out", out,
-                                           "--overrides", o1, "--overrides", o2], capsys)
-    assert code == 0
-    f = json.loads((out / "book_meta.json").read_text())["documents"][0]["fields"]
-    assert f["title"]["value"] == "Second" and f["publisher"]["value"] == "P1"
-    assert "剩余标签冲突组" in (out / "merge_report.md").read_text()
-
-
-def _page_item(**kw):
-    item = mm.merge_document(_doc(sha256="sha-x", volume="2", **kw), ol_record=_ol(number_of_pages=10))
-    item["fields"]["subtitle"] = "not a dict"  # a malformed cell must not crash the page
-    return item
-
-
-def test_review_page_roundtrip_features(tmp_path, capsys):
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("rp", ROOT / "scripts" / "book_meta_review_page.py")
-    rp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(rp)
-    item = _page_item()
-    item["fields"]["title"]["source"] = "user"
-    html = rp.render_page([item])
-    for needle in ('data-sha="sha-x"', 'data-user="1"', 'data-clear="volume"', 'data-clear="container_title"',
-                   'data-field="subtitle"', 'data-field="edition"', "data-uselookup", "use lookup record"):
-        assert needle in html, needle
-    assert "volume_unverified" in html
-    lk = rp.lookup_overrides({"lookup": {"openlibrary": {"title": "T", "authors": ["A"], "publishers": ["P"],
-                                                          "publish_date": "May 1999", "edition_name": "2nd"}}})
-    assert lk == {"title": "T", "authors": ["A"], "publisher": "P", "year": "1999", "edition": "2nd"}
-    cr = rp.lookup_overrides({"lookup": {"crossref": {"title": "T", "authors": [{"family": "Doe", "given": "J"}], "issued_year": 2020}}})
-    assert cr["authors"] == "J Doe" and cr["year"] == 2020
-    assert "if (v === '') { return; }" in html and "clr.checked" in html
-
-
-def test_review_server_serves_only_review_page_for_loopback_hosts(tmp_path):
-    import http.client
-    import importlib.util
-    import threading
-    from http.server import ThreadingHTTPServer
-
-    spec = importlib.util.spec_from_file_location("rp2", ROOT / "scripts" / "book_meta_review_page.py")
-    rp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(rp)
-    page = tmp_path / "review.html"
-    page.write_text("<html>ok</html>")
-    (tmp_path / "secret.txt").write_text("secret")
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), lambda *a, **k: None)  # port probe only
-    port = srv.server_address[1]
-    srv.server_close()
-    srv = ThreadingHTTPServer(("127.0.0.1", port), rp.make_handler(page, port))
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
-    t.start()
-    try:
-        def get(path, host):
-            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-            c.request("GET", path, headers={"Host": host})
-            r = c.getresponse()
-            return r.status, r.read()
-
-        assert get("/review.html", f"127.0.0.1:{port}") == (200, b"<html>ok</html>")
-        assert get("/", f"localhost:{port}")[0] == 200
-        assert get("/secret.txt", f"127.0.0.1:{port}")[0] == 404
-        assert get("/review.html", "evil.example")[0] == 403
-    finally:
-        srv.shutdown()
-        srv.server_close()
-
-
 # ---------------------------------------------------------------- anchors and title agreement
 
 
@@ -638,28 +478,6 @@ def test_volume_suffix_skipped_when_title_has_marker():
         d = _doc(volume=vol, candidates={"filename_title": [{"value": title}]})
         assert mm.merge_document(d)["display_label"] == title, title
     assert mm.merge_document(_doc(volume="2", candidates={"filename_title": [{"value": "Algebra Volume 3"}]}))["display_label"] == "Algebra Volume 3, Vol. 2"
-
-
-def test_duplicate_groups_split_into_same_id_files_and_collisions():
-    def d(path, label, doi=None, isbn=None, sha=None):
-        return {"source_path": path, "display_label": label, "sha256": sha,
-                "fields": {"doi": {"value": doi}, "isbn": {"value": isbn}}}
-
-    docs = [d("a", "X", doi="10.1/a"), d("b", "X", doi="10.1/A"), d("c", "Y", isbn=A), d("e", "Y", isbn=B),
-            d("f", "Z", sha="s"), d("g", "Z", sha="s")]
-    left = [["a", "b"], ["c", "e"], ["f", "g"]]
-    same, coll = mm.classify_duplicate_groups(docs, left)
-    assert same == [["a", "b"], ["f", "g"]] and coll == [["c", "e"]]
-
-
-def test_review_page_year_validation_and_clear_in_script():
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("rp3", ROOT / "scripts" / "book_meta_review_page.py")
-    rp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(rp)
-    html = rp.render_page([])
-    assert "1[4-9]" in html and "20\\d\\d|2100" in html and "year ignored" in html and 'id="warn"' in html
 
 
 def test_doc_numbers_and_single_letters_are_not_authors():

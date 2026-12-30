@@ -14,10 +14,9 @@ from typing import Any
 import pytest
 
 from deeptutor.adapters.tm_service.turn_points import MAX_BYTES
-from deeptutor.capabilities.mastery.memory import (
+from deeptutor.learning.explanation_memory import (
+    ExplanationArchive,
     MasteryContextBuilder,
-    earlier_turn_points,
-    turn_focus_note,
 )
 from deeptutor.services.session.ports import TURN_POINTS_METADATA_KEY, adapt_session_store
 from tests.services.session.test_tm_turn_attachments import (
@@ -185,7 +184,7 @@ async def test_only_the_tutors_history_reads_points_and_focus(lesson: Lesson) ->
     # The history builder reads the store itself, so the summary still gets the focus.
     rows = await store.get_messages_for_context(session["id"])
     assert rows[-1]["metadata"] == private
-    assert turn_focus_note(rows) == {"kp_id": "kp-1", "relation": "teach"}
+    assert ExplanationArchive.turn_focus_note(rows) == {"kp_id": "kp-1", "relation": "teach"}
     shown = await adapt_session_store(store).reader.get_messages(session["id"])
     assert shown[-1]["content"] == "A" and shown[-1]["metadata"] == {}
 
@@ -229,7 +228,7 @@ def branch(turns: int) -> list[dict[str, Any]]:
 
 
 async def test_the_last_four_turns_are_listed_even_when_the_summary_has_them() -> None:
-    found = earlier_turn_points(branch(8), {16: 2}, summarized=14)
+    found = ExplanationArchive.earlier_turn_points(branch(8), {16: 2}, summarized=14)
     assert [(i["turns_ago"], i["reply_index"], i["student"]) for i in found] == [
         (4, None, "Q5"),
         (3, None, "Q6"),
@@ -239,7 +238,7 @@ async def test_the_last_four_turns_are_listed_even_when_the_summary_has_them() -
 
 
 async def test_older_turns_outside_the_summary_are_not_lost() -> None:
-    found = earlier_turn_points(branch(8), {}, summarized=4)
+    found = ExplanationArchive.earlier_turn_points(branch(8), {}, summarized=4)
     assert [item["turns_ago"] for item in found] == [6, 5, 4, 3, 2, 1]
     assert found[0]["student"] == "Q3"
 
@@ -249,20 +248,22 @@ async def test_turns_without_points_still_count() -> None:
     rows[3]["metadata"] = {}
     # A failed turn leaves a question on its own; academic affairs' answers have no points either.
     rows.append({"id": 7, "role": "user", "content": "Q4", "metadata": {}})
-    assert [i["turns_ago"] for i in earlier_turn_points(rows, {}, summarized=0)] == [4, 2]
+    assert [
+        i["turns_ago"] for i in ExplanationArchive.earlier_turn_points(rows, {}, summarized=0)
+    ] == [4, 2]
 
 
 async def test_a_question_with_two_answers_is_listed_once() -> None:
     rows = branch(1)
     rows.append({**rows[1], "id": 3, "metadata": {TURN_POINTS_METADATA_KEY: points("later")}})
-    [item] = earlier_turn_points(rows, {}, summarized=0)
+    [item] = ExplanationArchive.earlier_turn_points(rows, {}, summarized=0)
     assert item["points"] == points("later")
 
 
 async def test_long_questions_are_cut() -> None:
     rows = branch(1)
     rows[0]["content"] = "长" * 5000
-    [item] = earlier_turn_points(rows, {}, summarized=2)
+    [item] = ExplanationArchive.earlier_turn_points(rows, {}, summarized=2)
     assert len(item["student"]) == 4000 and item["student"].endswith("…")
 
 

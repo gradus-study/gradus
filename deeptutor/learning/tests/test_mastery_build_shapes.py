@@ -10,7 +10,7 @@ error the learner could see.
 
 from __future__ import annotations
 
-from deeptutor.capabilities.mastery.tools import _parse_modules
+from deeptutor.capabilities.academic.outline_parsing import _parse_modules
 
 #: A model-written node states its role; a node without these is refused (planner fields contract 6.2).
 FIELDS = {"kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}

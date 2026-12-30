@@ -1,7 +1,7 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 """What dialogue tutoring knows about the turns that no longer fit the conversation.
 
-The app condenses older turns into one JSON summary (``deeptutor/capabilities/mastery/memory.py``)
+The app condenses older turns into one JSON summary (``deeptutor/learning/explanation_memory.py``)
 and keeps every exchange word for word. The planner reads the notes with the id of the exchange
 each rests on and may open one (``read_earlier_turn``); the writer reads the notes without ids.
 Neither is given them as something the student said this turn or as a source to cite.

@@ -203,12 +203,3 @@ def bank_items() -> list[dict[str, Any]]:
 def bank_source_names() -> list[str]:
     return [f"SYNTH {SRC_A}", f"SYNTH {SRC_B}", f"SYNTH {SRC_C}", f"SYNTH {SRC_D}"]
 
-
-def select(store: Any, **kwargs: Any) -> Any:
-    """Run one select through the service; limit defaults to 50 and order to priority_random."""
-    service = qbank_module("service")
-    kwargs.setdefault("limit", 50)
-    kwargs.setdefault("order", "priority_random")
-    kwargs.setdefault("seed", SEED_ONE)
-    return service.QuestionBankService(store).select(service.SelectQuery(**kwargs))
-

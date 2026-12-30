@@ -397,10 +397,6 @@ def clean_ol_authors(names: list[str]) -> tuple[list[str], list[str]]:
     return dedupe_names(list(dict.fromkeys(out))), list(dict.fromkeys(translators))
 
 
-def _clean_ol_authors(names: list[str]) -> list[str]:
-    return clean_ol_authors(names)[0]
-
-
 # ---------------------------------------------------------------------------- editions
 
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7,
@@ -1708,35 +1704,3 @@ def apply_overrides_checked(
             d["review"] = []
         out.append(d)
     return out, warnings
-
-
-def classify_duplicate_groups(
-    docs: list[dict[str, Any]], groups: list[list[str]]
-) -> tuple[list[list[str]], list[list[str]]]:
-    """Split remaining duplicate-label groups into true duplicate files (same DOI, ISBN or sha256)
-    and genuine label collisions."""
-    by_path = {d["source_path"]: d for d in docs}
-    same_id: list[list[str]] = []
-    collisions: list[list[str]] = []
-    for g in groups:
-        ds = [by_path[p] for p in g if p in by_path]
-        def uniform(get: Any) -> bool:
-            vals = {get(d) for d in ds}
-            return len(vals) == 1 and None not in vals
-        if ds and (uniform(lambda d: (d["fields"]["doi"]["value"] or "").lower() or None)
-                   or uniform(lambda d: d["fields"]["isbn"]["value"])
-                   or uniform(lambda d: d.get("sha256"))):
-            same_id.append(g)
-        else:
-            collisions.append(g)
-    return same_id, collisions
-
-
-def apply_overrides(merged_docs: list[dict[str, Any]], overrides: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Apply user overrides ``{sha256 or source_path: {field: value, ..., "accept": true}}`` to a copy."""
-    return apply_overrides_checked(merged_docs, overrides)[0]
-
-
-def esc(text: Any) -> str:
-    """HTML-escape any value (review page)."""
-    return html.escape(str(text if text is not None else ""), quote=True)

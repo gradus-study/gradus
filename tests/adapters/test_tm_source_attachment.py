@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
-from deeptutor.adapters.tm_service import retrieval_endpoint, source_attachment
+from deeptutor.adapters.tm_service import retrieval_endpoint, source_text
 from deeptutor.adapters.tm_service.retrieval_endpoint import mount_tm_retrieval
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantSigner
 from deeptutor.adapters.tm_service.retrieval_scope import InternalUserScope
@@ -40,7 +40,7 @@ from tests.contracts.helpers import CONTRACTS, errors
 SECRET = "synthetic-source-attachment-secret-0123456789"
 TOKEN = "synthetic-source-attachment-token-0123456789"
 ROUTE = "/internal/tm/source/text"
-SCHEMA = CONTRACTS / "dt.source_text.v2.json"
+SCHEMA = CONTRACTS / "dt.source_text.v3.json"
 MARKER = "Synthetic private sentence"
 pytestmark = pytest.mark.usefixtures("library_search")
 
@@ -96,18 +96,13 @@ class SyntheticOcr:
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch):
+def world(tmp_path, monkeypatch, make_user, synthetic_casdoor):
     monkeypatch.setattr(paths, "ADMIN_WORKSPACE_ROOT", tmp_path / "admin")
     monkeypatch.setattr(paths, "USERS_ROOT", tmp_path / "users")
     monkeypatch.setattr(paths, "SYSTEM_ROOT", tmp_path / "system")
     monkeypatch.setattr(paths, "_path_services", {})
-    monkeypatch.setattr(
-        identity,
-        "get_user_by_id",
-        lambda uid: (
-            (uid, {"role": "user"}) if uid in {"student-a", "student-b", "test-admin"} else None
-        ),
-    )
+    for name in ("student-a", "student-b", "test-admin"):
+        make_user(name)
     ocr = SyntheticOcr()
     monkeypatch.setattr("deeptutor.services.ocr.get_ocr_service", lambda: ocr)
     app = FastAPI()
@@ -163,11 +158,11 @@ class World:
 
     def read(self, aid, *, session="s", turn="t", user="student-a", **patch):
         body = dict(
-            schema_version="dt.source_text.v2",
+            schema_version="dt.source_text.v3",
             turn_id=turn,
             user_id=user,
-            grant=RetrievalGrantSigner(SECRET).issue(user, "", [], turn, 300),
-            material=dict(kind="attachment", session_id=session, attachment_id=aid),
+            grant=RetrievalGrantSigner(SECRET).issue(user, "", [], turn, 300, session_id=session),
+            material=dict(document_id=aid),
             range=dict(kind="all"),
             include_page_images=True,
         )
@@ -290,7 +285,7 @@ def test_a_limit_failure_without_a_usable_page_count_stays_a_failure(world, monk
 
 PHOTO = ("p", "photo.jpg", "image/jpeg", photo(6))
 NOT_READABLE = {
-    "schema_version": "dt.source_text.v2",
+    "schema_version": "dt.source_text.v3",
     "outcome": "refused",
     "reason_code": "not_readable",
     "notes": [],
@@ -304,10 +299,9 @@ def test_photo_is_returned_upright_without_text(world):
     world.turn("s", "t", [PHOTO])
     result = world.read("p")
     assert result["material"] == {
-        "kind": "attachment",
         "source_type": "chat_attachment",
         "title": "photo.jpg",
-        "attachment_id": "p",
+        "document_id": "p",
         "page_count": 1,
     }
     [page] = result["pages"]
@@ -373,15 +367,16 @@ def test_photo_has_one_page_and_no_headings(world, scope):
 # ---- ownership ----------------------------------------------------------------------------------
 
 
-def test_follow_up_reads_the_earlier_photo_but_not_a_later_one(world):
+def test_signed_conversation_can_read_all_its_documents_without_turn_lookup(world):
     world.turn("s", "t", [PHOTO])
     world.turn("s", "t2")
     world.turn("s", "t3", [("later", "later.jpg", "image/jpeg", photo())])
     assert world.read("p", turn="t2")["reason_code"] == "returned"
-    assert world.read("later", turn="t2") == NOT_READABLE
+    assert world.read("later", turn="t2")["reason_code"] == "returned"
+    assert world.read("p", turn="not-in-session-storage")["reason_code"] == "returned"
 
 
-def test_unknown_foreign_and_other_branch_answers_are_identical(world):
+def test_unknown_foreign_and_other_conversation_answers_are_identical(world):
     _, reply = world.turn("s", "t", [PHOTO])
     world.turn("s", "branch-1", [("b1", "b1.jpg", "image/jpeg", photo())], parent_message_id=reply)
     world.turn("s", "branch-2", parent_message_id=reply)
@@ -389,15 +384,12 @@ def test_unknown_foreign_and_other_branch_answers_are_identical(world):
     world.turn("foreign", "tf", [("f", "f.jpg", "image/jpeg", photo())], user="student-b")
     assert world.read("p", turn="branch-2")["reason_code"] == "returned"
     assert world.read("b1", turn="branch-1")["reason_code"] == "returned"
+    assert world.read("b1", turn="branch-2")["reason_code"] == "returned"
     for refused in (
         world.read("missing", turn="branch-2"),
-        world.read("b1", turn="branch-2"),
         world.read("o", turn="branch-2"),
-        world.read("o", session="own-other", turn="branch-2"),
-        world.read("f", session="foreign", turn="branch-2"),
         world.read("f", session="foreign", turn="tf"),
         world.read("p", session="own-other", turn="branch-2"),
-        world.read("p", turn="unknown-turn"),
     ):
         assert refused == NOT_READABLE
 
@@ -423,7 +415,7 @@ def test_regenerated_turn_follows_the_original_message(world):
     assert world.read("p", turn="again")["reason_code"] == "returned"
 
 
-def test_quotes_generated_files_and_deleted_sessions_are_not_attachments(world):
+def test_message_references_without_evidence_documents_are_not_readable(world):
     async def seed():
         store = get_session_store()
         await store.create_session(session_id="s")
@@ -444,16 +436,24 @@ def test_quotes_generated_files_and_deleted_sessions_are_not_attachments(world):
 
     world.turn("gone", "tg", [PHOTO])
 
-    async def recycle():
-        with get_session_store()._connect() as conn:
-            conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='gone'")
+    async def remove():
+        from deeptutor.services.rag.attachment_catalog import delete_conversation_library
 
-    world.run(recycle)
+        await asyncio.to_thread(delete_conversation_library, "gone")
+
+    world.run(remove)
     assert world.read("p", session="gone", turn="tg") == NOT_READABLE
 
 
 def test_missing_original_is_unavailable(world):
-    world.turn("s", "t", [PHOTO], upload=False)
+    world.turn("s", "t", [PHOTO])
+
+    async def lose():
+        get_attachment_store().resolve_path(
+            session_id="s", attachment_id="p", filename="photo.jpg"
+        ).unlink()
+
+    world.run(lose)
     assert world.read("p")["reason_code"] == "dependency_unavailable"
 
 
@@ -477,13 +477,16 @@ def test_short_pdf_returns_text_and_images_of_pages_with_figures(world):
     assert world.ocr.submitted == []
 
 
-@pytest.mark.parametrize("pages,reason", [(20, "returned"), (21, "too_long")])
-def test_twenty_pages_is_the_limit(world, pages, reason):
+@pytest.mark.parametrize("pages", [20, 21])
+def test_full_attachment_read_limit_is_twenty_pages(world, pages):
     world.turn("s", "t", [("d", "notes.pdf", "application/pdf", pdf(pages))])
-    result = world.read("d", range=dict(kind="pages", page_start=0, page_end=1))
-    assert result["reason_code"] == reason
-    if reason == "too_long":
-        assert result["page_count"] == 21
+    result = world.read("d")
+    assert result["reason_code"] == ("returned" if pages == 20 else "too_long")
+    if pages == 21:
+        assert "按页范围或按节读取" in result["notes"][0]
+        part = world.read("d", range=dict(kind="pages", page_start=0, page_end=2))
+        assert part["reason_code"] == "returned"
+        assert [page["page_index"] for page in part["pages"]] == [0, 1]
 
 
 def test_scan_goes_pending_parsing_then_text(world):
@@ -587,14 +590,14 @@ def test_lost_page_product_is_never_an_empty_page(world):
 
 def test_a_page_that_cannot_be_rendered_costs_only_itself(world, monkeypatch):
     world.turn("s", "t", [("d", "n.pdf", "application/pdf", pdf(5, figure=range(5)))])
-    real = source_attachment.pdf_page_jpeg
+    real = source_text.pdf_page_jpeg
 
     async def second_fails(original, index, *rest):
         if index == 1:
             raise ValueError("x")
         return await real(original, index, *rest)
 
-    monkeypatch.setattr(source_attachment, "pdf_page_jpeg", second_fails)
+    monkeypatch.setattr(source_text, "pdf_page_jpeg", second_fails)
     result = world.read("d", max_page_images=3)
     assert [p["page_index"] for p in result["pages"] if "image" in p] == [0, 2]
     assert result["images_omitted"] == 2
@@ -604,7 +607,7 @@ def test_a_page_that_cannot_be_rendered_costs_only_itself(world, monkeypatch):
 
 def test_page_images_stop_at_the_time_limit(world, monkeypatch):
     world.turn("s", "t", [("d", "n.pdf", "application/pdf", pdf(3, figure=range(3)))])
-    real = source_attachment.pdf_page_jpeg
+    real = source_text.pdf_page_jpeg
 
     async def slow_after_first(original, index, *rest):
         if index:
@@ -624,9 +627,9 @@ def test_page_images_stop_at_the_time_limit(world, monkeypatch):
                 return _ImmediateTimeout()
             return asyncio.timeout_at(deadline)
 
-    monkeypatch.setattr(source_attachment, "pdf_page_jpeg", slow_after_first)
+    monkeypatch.setattr(source_text, "pdf_page_jpeg", slow_after_first)
     monkeypatch.setattr(
-        source_attachment,
+        source_text,
         "asyncio",
         AsyncioWithSelectedImmediateTimeout(),
     )
@@ -760,9 +763,9 @@ def test_logs_hold_no_content_even_when_reading_breaks(world, monkeypatch, caplo
     async def broken_page(*_args):
         broken()
 
-    monkeypatch.setattr(source_attachment, "pdf_page_visuals", broken_page)
+    monkeypatch.setattr(source_text, "pdf_page_visuals", broken_page)
     assert world.read("d")["notes"]
-    monkeypatch.setattr(source_attachment, "photo_jpeg", broken)
+    monkeypatch.setattr(source_text, "photo_jpeg", broken)
     assert world.read("p")["reason_code"] == "dependency_unavailable"
     logged = caplog.text + json.dumps([str(record.__dict__) for record in caplog.records])
     assert "RuntimeError" in logged

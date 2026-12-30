@@ -403,9 +403,9 @@ class TurnRequestPreparer:
             from deeptutor.modules.catalog import require_module
 
             require_module("mastery")
-            from deeptutor.capabilities.mastery.mode import enforced_mode
+            from deeptutor.learning.session_mode import SessionMode
 
-            mastery_session_mode = enforced_mode(raw_mastery_mode)
+            mastery_session_mode = SessionMode.enforced_mode(raw_mastery_mode)
         payload = {
             **payload,
             "mastery_path_id": mastery_path_id,

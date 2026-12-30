@@ -32,21 +32,12 @@ it("keeps repeat choices per conversation when switching back", () => {
   view.rerender(<Harness scope="first" />);
   expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
-it("retains knowledge and collaborating agents independently", () => {
-  const names = ["book", "agent"];
+it("retains knowledge bases only while their reuse is on", () => {
+  const names = ["book", "notes"];
   expect(
-    retainedKnowledgeBases(names, new Set(["agent"]), {
-      ...DEFAULT_RESOURCE_REUSE,
-      knowledge: false,
-    }),
-  ).toEqual(["agent"]);
-  expect(
-    retainedKnowledgeBases(names, new Set(["agent"]), {
-      ...DEFAULT_RESOURCE_REUSE,
-      agent: false,
-    }),
-  ).toEqual(["book"]);
-  expect(names).toEqual(["book", "agent"]);
+    retainedKnowledgeBases(names, { ...DEFAULT_RESOURCE_REUSE, knowledge: false }),
+  ).toEqual([]);
+  expect(retainedKnowledgeBases(names, DEFAULT_RESOURCE_REUSE)).toEqual(["book", "notes"]);
 });
 
 it("preserves repeat policy when a sent draft receives its server ID", () => {

@@ -103,50 +103,21 @@ describe("ChatWorkspace persistent session switching", () => {
     expect(await screen.findByText("The chart was unavailable.")).toBeInTheDocument();
   });
 
-  it("restores the configured subagent budget and rotates the welcome greeting when switching conversations", async () => {
+  it("rotates the welcome greeting when switching conversations", async () => {
     let hour = 9;
     vi.spyOn(Date.prototype, "getHours").mockImplementation(() => hour);
     vi.spyOn(Math, "random").mockReturnValue(0);
     localStorage.setItem(UI_LAYOUT_STORAGE_KEY, "classic");
-    server.knowledgeList = () => jsonResponse([{ name: "agent-alpha", metadata: { type: "subagent" } }]);
     saveSession("session-b");
-
-    /** Ask agent-alpha, and say how many rounds Gradus may ask it. */
-    async function askAlpha() {
-      const agents = await screen.findByRole("button", { name: /^Agents/ });
-      await act(async () => {
-        fireEvent.click(agents);
-      });
-      const option = await screen.findByRole("option", { name: /agent-alpha/ });
-      if (option.getAttribute("aria-selected") !== "true") {
-        await act(async () => {
-          fireEvent.click(option);
-        });
-      }
-    }
-    const rounds = () => document.querySelector(".dt-tray-budget-value")?.textContent;
 
     await openChat();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Good morning.");
-    await askAlpha();
-    await waitFor(() => expect(rounds()).toBe("3"));
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "More rounds" }));
-    });
-    expect(rounds()).toBe("4");
-    // Closed again before leaving.
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /^Agents/ }));
-    });
-    expect(screen.queryByRole("option", { name: /agent-alpha/ })).toBeNull();
 
     hour = 20;
     await goTo("session-b");
     await waitFor(() => expect(chat.state.sessionId).toBe("session-b"));
     await waitFor(() =>
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Good evening."));
-    await askAlpha();
-    await waitFor(() => expect(rounds()).toBe("3"));
   });
 
   it("keeps the side panel open across conversation switches when its preference is on, without writing the preference", async () => {

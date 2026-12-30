@@ -9,6 +9,7 @@ from .attachment_catalog import (
     owned_document,
     resolve_attachment_original,
     return_uploads,
+    saved_document,
 )
 from .attachment_execution import parse_attachment_records
 from .attachment_images import UnreadableImage, check_photo, on_picture_thread, photo_jpeg
@@ -58,6 +59,7 @@ __all__ = [
     "install_attachment_activity_lookup",
     "resolve_attachment_original",
     "owned_document",
+    "saved_document",
     "claim_uploads",
     "return_uploads",
     "get_attachment_store",

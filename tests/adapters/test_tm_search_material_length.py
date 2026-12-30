@@ -6,10 +6,7 @@ from types import SimpleNamespace
 from pydantic import ValidationError
 import pytest
 
-from deeptutor.adapters.tm_service.source_text_v2_contract import (
-    LibraryMaterialInfo,
-    SourceTextTooLong,
-)
+from deeptutor.adapters.tm_service.source_text_v3_contract import MaterialInfo
 from tests.contracts.examples_builder import NOW, SEARCH_ROUTE, SECRET, TOKEN, _client
 
 
@@ -41,34 +38,22 @@ def test_same_material_search_and_source_text(monkeypatch, tmp_path, count):
     )
     client = _client(monkeypatch, tmp_path, searcher=FirstPageSearcher())
     grant = RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(
-        "local-admin", "", ["kb-a"], "turn-1", 300
+        "local-admin", "", ["kb-a"], "turn-1", 300, session_id="s"
     )
     material = {
-        "kind": "library",
         "source_type": "textbook",
         "title": "Synthetic notes",
-        "document_key": "doc-synthetic-a",
+        "document_id": "doc-synthetic-a",
         "page_count": count,
     }
     known = type(count) is int and count > 0
-    if known and count <= 20:
-        original = LibraryMaterialInfo.model_validate(material)
-        expected = (original.page_count, True)
-    elif known:
-        original = SourceTextTooLong(
-            schema_version="dt.source_text.v2",
-            outcome="refused",
-            reason_code="too_long",
-            page_count=count,
-            notes=[],
-        )
-        expected = (original.page_count, False)
-        with pytest.raises(ValidationError):
-            LibraryMaterialInfo.model_validate(material)
+    if known:
+        original = MaterialInfo.model_validate(material)
+        expected = (original.page_count, count <= 20)
     else:
         expected = (None, None)
         with pytest.raises(ValidationError):
-            LibraryMaterialInfo.model_validate(material)
+            MaterialInfo.model_validate(material)
     # Both ordinary and solutions documents remain searchable. Length metadata
     # belongs to the whole document, not the retrieved page or another hit.
     for query in ("mean value theorem", "continuity hypothesis"):
@@ -89,7 +74,7 @@ def test_same_material_search_and_source_text(monkeypatch, tmp_path, count):
         sources = response.json()["sources"]
         assert sources
         material_sources = [
-            source for source in sources if source["document_key"] == material["document_key"]
+            source for source in sources if source["document_key"] == material["document_id"]
         ]
         assert material_sources
         for source in material_sources:
@@ -98,7 +83,9 @@ def test_same_material_search_and_source_text(monkeypatch, tmp_path, count):
             source for source in sources if source["document_key"] == "doc-synthetic-solutions"
         ]
         assert solutions
-        assert all((source["page_count"], source["is_short"]) == (None, None) for source in solutions)
+        assert all(
+            (source["page_count"], source["is_short"]) == (None, None) for source in solutions
+        )
 
 
 def test_web_sources_have_explicit_unknown_length():

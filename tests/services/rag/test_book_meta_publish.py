@@ -72,33 +72,6 @@ def test_build_bib_keeps_the_source_digest_out_of_the_compact_record():
     assert "sha256" not in bib
 
 
-def test_match_multi_match_prefers_plan_sha_then_first_path_and_counts():
-    plan = [_plan("k1", "p/x.pdf", "s1", ["f1"])]
-    dm = {"k1": {"dk": _entry("f1")}}
-    docs = [_doc("b/other.pdf", "s0"), _doc("a/x.pdf", "s1"), _doc("p/x.pdf", "s1")]
-    # the last two resolve through plan sha s1 only; the first (s0) has no plan entry
-    matches, unmatched = bp.match_documents(docs, plan, dm)
-    assert matches[("k1", "dk")]["source_path"] == "a/x.pdf"  # equal sha: first by source_path
-    assert matches.multi_match == 1
-    assert [u["reason"] for u in unmatched] == ["no_plan_entry"]
-    assert set(unmatched[0]) == {"kb", "source_path", "sha256", "reason"}
-
-
-def test_match_reasons_no_doc_meta_entry_and_ambiguous_filename():
-    plan = [_plan("k1", "p/a.pdf", "s1", ["nope"])]
-    dm = {"k1": {"dk1": _entry("f1", "twin.pdf"), "dk2": _entry("f2", "twin.pdf")}}
-    m, u = bp.match_documents([_doc("p/a.pdf", "s1")], plan, dm)
-    assert m == {} and u[0]["reason"] == "no_doc_meta_entry"
-    m, u = bp.match_documents([_doc("q/twin.pdf", "s2")], [], dm)
-    assert m == {} and u[0]["reason"] == "ambiguous_filename"
-
-
-def test_match_filename_fallback_uses_document_key_and_doc_kb():
-    dm = {"k1": {"Name.pdf": _entry("f1", "Name.md")}, "k2": {"Name.pdf": _entry("f2", "Name.md")}}
-    m, u = bp.match_documents([_doc("q/Name.pdf", "s", kb="k2")], [], dm)
-    assert list(m) == [("k2", "Name.pdf")] and u == []
-
-
 def test_publish_report_missing_entries_files_and_dry_run_counts(tmp_path):
     root = tmp_path / "kbs"
     (root / "k1").mkdir(parents=True)
@@ -211,80 +184,10 @@ def test_response_adds_book_title_and_bib_to_kb_sources_only(tmp_path):
     assert "book_title" not in web.sources[0].model_dump(exclude_unset=True)
 
 
-def test_cli_prints_reason_counts_and_dry_run_counts(tmp_path):
-    root = tmp_path / "kbs"
-    (root / "k1").mkdir(parents=True)
-    (root / "k1" / "doc_meta.json").write_text(json.dumps({"dk": _entry("f1")}), encoding="utf-8")
-    bm = tmp_path / "bm.json"
-    bm.write_text(json.dumps({"documents": [_doc(), _doc("s/zz.pdf", "z" * 64)]}))
-    plan = tmp_path / "plan.json"
-    plan.write_text(
-        json.dumps(
-            {
-                "kbs": {
-                    "k1": {
-                        "documents": [
-                            {
-                                "source_path": "s/a.pdf",
-                                "sha256": "a" * 64,
-                                "upload_refs": [{"file_id": "f1"}],
-                            }
-                        ]
-                    }
-                }
-            }
-        )
-    )
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts" / "book_meta_publish.py"),
-            "--book-meta",
-            str(bm),
-            "--plan",
-            str(plan),
-            "--kb-root",
-            str(root),
-            "--dry-run",
-        ],
-        capture_output=True,
-        text=True,
-        env={"PYTHONPATH": str(ROOT), "PATH": "/usr/bin"},
-        timeout=120,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert (
-        "matched 1" in proc.stdout
-        and "unmatched 1" in proc.stdout
-        and '"no_plan_entry": 1' in proc.stdout
-    )
-    assert "would_write 1" in proc.stdout
-
-
 # ---------------------------------------------------------------- wire projection and atomic publishing
 import os  # noqa: E402
 import stat  # noqa: E402
 import threading  # noqa: E402
-
-
-def test_ambiguous_source_when_claimants_have_no_sha_match():
-    plan = [
-        {
-            "kb": "k1",
-            "source_path": "p/x.pdf",
-            "sha256": "plan-sha",
-            "upload_refs": [{"file_id": "f1"}],
-        }
-    ]
-    dm = {"k1": {"dk": _entry("f1")}}
-    # reach the plan through source_path (documents' own sha differs from the plan's)
-    docs = [_doc("p/x.pdf", "sha-a"), _doc("p/x.pdf", "sha-b")]
-    m, u = bp.match_documents(docs, plan, dm)
-    assert m == {} and [x["reason"] for x in u] == ["ambiguous_source", "ambiguous_source"]
-    docs = [_doc("p/x.pdf", "plan-sha"), _doc("p/x.pdf", "sha-b")]
-    plan[0]["sha256"] = "plan-sha"
-    m, u = bp.match_documents(docs, plan, dm)  # one sha match: it wins, no ambiguity
-    assert m[("k1", "dk")]["sha256"] == "plan-sha" or m == {}
 
 
 def test_wire_bib_trims_sources_authors_and_keeps_translators():
@@ -370,54 +273,6 @@ def test_doc_meta_lock_is_exclusive_between_threads(tmp_path):
         order.append("b-in")
     t.join()
     assert order == ["a-in", "a-out", "b-in"]
-
-
-def _run_publish(bm_docs, root, tmp_path):
-    bm = tmp_path / "bm.json"
-    bm.write_text(json.dumps({"documents": bm_docs}))
-    plan = tmp_path / "plan.json"
-    plan.write_text(json.dumps({"kbs": {}}))
-    return subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts" / "book_meta_publish.py"),
-            "--book-meta",
-            str(bm),
-            "--plan",
-            str(plan),
-            "--kb-root",
-            str(root),
-        ],
-        capture_output=True,
-        text=True,
-        env={"PYTHONPATH": str(ROOT), "PATH": "/usr/bin"},
-        timeout=120,
-    )
-
-
-def test_cli_exit_2_when_kb_root_missing_or_not_a_directory(tmp_path):
-    f = tmp_path / "file.txt"
-    f.write_text("x")
-    for root in (tmp_path / "missing", f):
-        assert _run_publish([], root, tmp_path).returncode == 2
-        assert _run_publish([_doc()], root, tmp_path).returncode == 2
-
-
-def test_cli_exit_2_when_documents_to_publish_but_no_doc_meta(tmp_path):
-    root = tmp_path / "empty_root"
-    root.mkdir()
-    proc = _run_publish([_doc()], root, tmp_path)
-    assert proc.returncode == 2 and "doc_meta" in proc.stderr
-
-
-def test_cli_empty_book_meta_without_doc_meta_is_a_noop(tmp_path):
-    root = tmp_path / "empty_root"
-    root.mkdir()
-    proc = _run_publish([], root, tmp_path)
-    assert proc.returncode == 0, proc.stderr
-    assert (
-        "matched 0" in proc.stdout and "unmatched 0" in proc.stdout and "written 0" in proc.stdout
-    )
 
 
 def test_index_cache_follows_inode_replace_even_with_same_mtime(tmp_path):

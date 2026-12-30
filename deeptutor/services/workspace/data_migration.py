@@ -936,13 +936,11 @@ def _clear_store_caches(*workspace_ids: str) -> None:
     from deeptutor.access.account import current_principal
     from deeptutor.learning.service import LearningService
     from deeptutor.services.session.ports import session_reader_factory
-    from deeptutor.services.storage import file_library
 
     factory = session_reader_factory()
     for workspace_id in dict.fromkeys(workspace_ids):
         factory.reset_scope(workspace_id)
         LearningService.reset_scope(current_principal().user_id, workspace_id)
-    file_library.reset_file_library_store()
 
 
 def export_path(operation_id: str) -> Path:

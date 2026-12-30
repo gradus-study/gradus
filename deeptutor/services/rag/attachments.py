@@ -883,7 +883,7 @@ def _awaits_charge(scope: str, request_id: str) -> bool:
 async def _retain_products(
     session_id, attachment_id, old, task, service, attachment_store, *, retry_of=None
 ):
-    from deeptutor.adapters.tm_service.source_text_v2_contract import SHORT_MATERIAL_MAX_PAGES
+    from deeptutor.adapters.tm_service.source_text_v3_contract import SHORT_MATERIAL_MAX_PAGES
     from deeptutor.services.ocr import discard_ocr_scopes
     from deeptutor.services.rag.attachment_store import get_attachment_store
 
@@ -1160,7 +1160,7 @@ def attachment_search_state(
 
     The records outlive a deleted or reworded message, so an answer for a student names the files.
     """
-    from deeptutor.adapters.tm_service.source_text_v2_contract import SHORT_MATERIAL_MAX_PAGES
+    from deeptutor.adapters.tm_service.source_text_v3_contract import SHORT_MATERIAL_MAX_PAGES
 
     if not session_id:
         return AttachmentSearchState()
