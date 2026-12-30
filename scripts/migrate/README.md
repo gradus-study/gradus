@@ -22,6 +22,29 @@ database numbers, table presence, row counts and totals. `--apply` drops only
 tables and their rows are left untouched. Repeating after removal reports zero
 rows. Restore the backup if rollback is needed.
 
+## Remove obsolete learning-path keys
+
+Back up first, rehearse on a staging copy of the data, and obtain the project
+owner's confirmation before running in production. Stop backend writers for
+the cleanup. Use the backend Python environment and the deployment's
+`DEEPTUTOR_HOME` to select its runtime home:
+
+```bash
+python scripts/migrate/drop_legacy_learning_path_keys.py
+python scripts/migrate/drop_legacy_learning_path_keys.py --dry-run
+python scripts/migrate/drop_legacy_learning_path_keys.py --apply
+```
+
+The default preview opens learning databases read-only. Discovery uses existing
+account directories and workspace catalogs, including archived workspaces;
+it does not scan the data tree recursively or initialize missing stores.
+Each physical database is processed once. Output contains only anonymous
+database numbers and counts. `--apply` removes only the four obsolete keys
+from `mastery_paths.state_json` at their corresponding model levels, in one
+transaction per database; other JSON keys, columns and rows are left untouched.
+Rows with invalid JSON are skipped and counted. Repeating the cleanup is safe.
+Restore the backup if rollback is needed.
+
 ## Import library vectors
 
 Run the format-2 dense vector import with the service Python environment:
