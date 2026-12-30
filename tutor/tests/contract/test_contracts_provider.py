@@ -345,10 +345,14 @@ class LearningEventTests(unittest.TestCase):
 
     def test_turn_focus_null_kp_survives_the_wire(self) -> None:
         off = {**self.FOCUS, "kp_id": None,
+               "course_id": None,
                "payload": focus_payload(relation="off_syllabus", navigation="none")}
         wire = contracts.LearningEvent.model_validate(off).to_wire()
         self.assertIn("kp_id", wire)
         self.assertIsNone(wire["kp_id"])
+        self.assertIn("course_id", wire)
+        self.assertIsNone(wire["course_id"])
+        self.assertEqual(wire["payload"], {"points": [], "navigation": "none"})
         self.assertEqual(errors(LEARNING, "event", wire), [])
         # Every other event type still omits a None kp_id (absent ≠ null on the receiver).
         other = contracts.LearningEvent.model_validate({**self.BASE, "kp_id": None}).to_wire()
