@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Composition and maintenance of scoped session-deletion consumers.
 
 Entry-specific routing preserves purge-only task links. SQLite keeps permanent
@@ -61,7 +62,6 @@ class SessionDeletionLifecycle:
             lambda after, limit: academic_consumer().references(after, limit),
             module="mastery",
         )
-        self._subscribe("attachments", self._attachments, self._attachment_references)
         self._subscribe(
             "loaded-tools",
             self._loaded_tools,
@@ -146,16 +146,6 @@ class SessionDeletionLifecycle:
                     subscriber_id=subscriber_id, enabled=enabled(), reconcile=False
                 )
             self.outbox.deliver_pending()
-
-    def _attachments(self, event: SessionDeleted) -> None:
-        from deeptutor.services.rag.attachment_store import get_attachment_store
-
-        get_attachment_store().delete_session_sync(event.session_id)
-
-    def _attachment_references(self, after: str, limit: int) -> tuple[str, ...]:
-        from deeptutor.services.rag.attachment_store import get_attachment_store
-
-        return get_attachment_store().session_references(after=after, limit=limit)
 
     def _loaded_tools(self, event: SessionDeleted) -> None:
         from deeptutor.services.mcp import delete_loaded_tools

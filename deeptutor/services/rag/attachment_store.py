@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Evidence-owned originals keyed by document id, with separate parse products."""
 
 from __future__ import annotations
@@ -7,7 +8,9 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 from urllib.parse import quote, unquote
+from uuid import uuid4
 
 from deeptutor.services.rag.attachment_catalog import (
     catalog,
@@ -124,6 +127,45 @@ class LocalDiskAttachmentStore:
 
         await asyncio.to_thread(persist)
         return url
+
+    async def put_file(
+        self,
+        *,
+        session_id: str,
+        filename: str,
+        original: Path,
+        mime_type: str = "",
+    ) -> tuple[str, str]:
+        """Copy a file into the conversation library and return its reference."""
+        attachment_id = uuid4().hex
+        target, url = self.place(
+            session_id=session_id, attachment_id=attachment_id, filename=filename
+        )
+
+        def persist() -> None:
+            with catalog() as db:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                temporary = target.with_name(target.name + ".tmp")
+                try:
+                    shutil.copyfile(original, temporary)
+                    os.replace(temporary, target)
+                    register_original(
+                        db,
+                        session_id,
+                        attachment_id,
+                        _coerce_filename(filename),
+                        mime_type,
+                        target.stat().st_size,
+                        hashlib.sha256(target.read_bytes()).hexdigest(),
+                        target,
+                    )
+                except BaseException:
+                    temporary.unlink(missing_ok=True)
+                    target.unlink(missing_ok=True)
+                    raise
+
+        await asyncio.to_thread(persist)
+        return attachment_id, url
 
     def find(self, *, session_id: str, attachment_id: str) -> tuple[str, str] | None:
         row = owned_document(session_id, attachment_id)

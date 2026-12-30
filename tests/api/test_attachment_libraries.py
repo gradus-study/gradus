@@ -15,6 +15,7 @@ from deeptutor.api.routers import attachments, file_preview, uploads
 from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.services.rag import owned_document, resolve_attachment_original, unsent_uploads
 from deeptutor.services.rag.attachment_catalog import catalog, require_conversation_library
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from deeptutor.services.rag.library_search_client import from_env
 from tests._support.chat import RecordingTutor
 from tests._support.libraries import create_library
@@ -162,6 +163,33 @@ async def test_saved_original_is_moved_and_survives_conversation_deletion(
         assert (
             await api.get(url.rsplit("/", 1)[0] + "/pages/1", params={"filename": "notes.pdf"})
         ).content[:2] == b"\xff\xd8"
+
+
+async def test_a_generated_file_outlives_the_cleared_workspace(
+    api,
+    open_chat,
+    students,
+    library_search,
+    tmp_path,
+):
+    with account_context("owner"):
+        chat, turn, _, _, _, _ = await send(api, open_chat)
+        workspace_file = tmp_path / "workspace" / "generated.txt"
+        workspace_file.parent.mkdir()
+        workspace_file.write_bytes(b"generated synthetic notes")
+        attachment_id, url = await get_attachment_store().put_file(
+            session_id=turn.session_id,
+            filename="generated.txt",
+            original=workspace_file,
+            mime_type="text/plain",
+        )
+        workspace_file.unlink()
+        workspace_file.parent.rmdir()
+        assert (await api.get(url)).content == b"generated synthetic notes"
+        copied = resolve_attachment_original(turn.session_id, attachment_id, "generated.txt")
+        assert copied is not None
+        assert await chat.store.delete_session(turn.session_id)
+        assert not copied.exists()
 
 
 async def test_foreign_original_preview_and_save_are_indistinguishable_from_missing(
