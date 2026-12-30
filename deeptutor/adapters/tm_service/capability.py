@@ -633,9 +633,9 @@ class TmMasteryCapability(TurnCapability):
 
         metadata = payload["metadata"]["deeptutor"]
         metadata.pop("learner_record", None)
-        if not ObjectiveConditions.enabled():
-            return
         try:
+            if not ObjectiveConditions.enabled():
+                return
             settings = TmRetrievalSettings.from_env()
             grant = RetrievalGrantVerifier(settings.secret).verify(payload["retrieval_grant"])
             if (
@@ -658,7 +658,7 @@ class TmMasteryCapability(TurnCapability):
             summary = LearnerRecordV1.model_validate(record.summary).model_dump(
                 mode="json", by_alias=True
             )
-            await asyncio.to_thread(
+            registered = await asyncio.to_thread(
                 service.register_turn_record_refs,
                 user_id=grant.user_id,
                 session_id=grant.session_id,
@@ -667,7 +667,8 @@ class TmMasteryCapability(TurnCapability):
                 expires_at=grant.exp,
                 now=time.time(),
             )
-            metadata["learner_record"] = summary
+            if registered and ObjectiveConditions.enabled():
+                metadata["learner_record"] = summary
         except Exception as exc:
             # Neither source text, identifiers, tokens nor validation input belongs in logs.
             logger.warning("learner summary omitted: error_type=%s", type(exc).__name__)

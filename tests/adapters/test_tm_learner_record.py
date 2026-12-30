@@ -45,15 +45,36 @@ def learning(make_user, monkeypatch):
 
 
 def add_trait(store, *, situation="Synthetic situation", how="Try a small case", n=1):
+    session = f"support-{n}"
+    turns = [f"{session}-a", f"{session}-b"]
+    seed_source(session, *turns)
     traits = TraitStore(store._db, scope=store.scope)
     return traits.create(
         draft(
-            observation(f"support-{n}"),
+            observation(session, turn_ids=turns, quote_turn_id=turns[0]),
             situation=situation,
             tutor_use=how,
         ),
         now=float(n),
     )
+
+
+def seed_source(session_id, *turn_ids):
+    """Persist real owner-side source turns without delivering academic cleanup."""
+    sessions = get_sqlite_session_store()
+    if sessions._get_session_sync(session_id) is None:
+        seed_conversation(sessions, session_id, at=0, turns=0)
+    for turn_id in turn_ids:
+        with sessions._connect() as conn:
+            conn.execute(
+                """INSERT INTO turns(id,session_id,status,created_at,updated_at)
+                   VALUES (?,?,'completed',0,0)""", (turn_id, session_id),
+            )
+        sessions._add_message_sync(
+            session_id, "user", "Synthetic source", metadata={"turn_id": turn_id}
+        )
+    with sessions._connect() as conn:
+        conn.execute("UPDATE sessions SET updated_at=0 WHERE id=?", (session_id,))
 
 
 def seed_points(store):
@@ -92,6 +113,8 @@ async def test_real_course_build_conditions_claims_traits_and_all_snapshot_keys(
     conditions.add_self_report(
         SelfReport("kp-synthetic", None, "I can do it", "claim", "claim-turn", 1.0)
     )
+    seed_source("evidence", "e1")
+    seed_source("claim", "claim-turn")
     trait = add_trait(store)
     # Freeze the same actual v4 projection that the capability attaches before summary reads.
     loaded = store.load("p1")
@@ -152,7 +175,7 @@ async def test_unbound_and_unavailable_include_all_traits_without_mastery(learni
         )
         assert len(built.summary["traits"]) == 21
         assert built.summary["mastery"] == built.summary["self_reports"] == []
-        assert len(built.entries) == 21
+        assert len([row for row in built.entries if row.kind == "trait"]) == 21
 
 
 def size(value):
@@ -268,14 +291,15 @@ async def test_real_capability_unbound_sends_each_turn_registers_exact_grant_and
     for request in requests:
         payload = request.body
         value = payload["metadata"]["deeptutor"]["learner_record"]
-        assert len(value["traits"]) == len(value["conversations"]) == 1
+        assert len(value["traits"]) == 1
+        assert len(value["conversations"]) == 2
         assert value["mastery"] == []
         grant = RetrievalGrantVerifier("synthetic-secret-for-summary").verify(payload["retrieval_grant"])
         with store._db.connect(read_only=True) as conn:
             refs = [dict(row) for row in conn.execute(
                 "SELECT * FROM turn_record_refs WHERE turn_id=? ORDER BY ref", (payload["turn_id"],)
             )]
-        assert [row["ref"] for row in refs] == ["c1", "t1"]
+        assert [row["ref"] for row in refs] == ["c1", "c2", "t1"]
         assert all(row["expires_at"] == grant.exp for row in refs)
         assert all(row["user_id"] == grant.user_id for row in refs)
         with store._db.connect(read_only=True) as conn:

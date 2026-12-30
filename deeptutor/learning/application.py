@@ -18,6 +18,7 @@ import uuid
 
 from pydantic import ValidationError
 
+from deeptutor.learning.condition_pair_repository import ConditionPairRepository, RelatedCondition
 from deeptutor.learning.course_config import CourseMatchSettings
 from deeptutor.learning.course_draft import (
     METADATA_KEYS,
@@ -127,6 +128,28 @@ class _CourseOperations:
     def course_for_path(self, path_id: str) -> Course | None:
         with self._read() as conn:
             return CourseRepository(conn).course_for_path(path_id)
+
+    def read_related_conditions(
+        self, path_id: str, kp_id: str
+    ) -> list[tuple[RelatedCondition, list[dict[str, Any]]]]:
+        """Read saved references for the scoped student's actual course, never match on read."""
+        if self.scope.workspace_id:
+            return []
+        with self._read() as conn:
+            course = CourseRepository(conn).course_for_path(path_id)
+            if course is None:
+                return []
+            repository = ConditionPairRepository(conn)
+            related = repository.list_related(
+                user_id=self.scope.user_id, course_id=course.course_id,
+                path_id=path_id, kp_id=kp_id,
+            )
+            return [
+                (row, [dict(evidence) for evidence in repository._evidence(
+                    self.scope.user_id, row.reference
+                )])
+                for row in related
+            ]
 
     def list_courses(
         self, *, q: str = "", discipline: str = "", status: str = "active"

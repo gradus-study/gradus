@@ -612,18 +612,19 @@ class LearningService:
     def register_turn_record_refs(
         self, *, user_id: str, session_id: str, turn_id: str, entries: Iterable[TurnRecordRef],
         expires_at: float, now: float,
-    ) -> None:
+    ) -> bool:
         """Publish only final readable refs, expiring with the actual turn grant."""
         from deeptutor.learning.objective_conditions import ObjectiveConditions
 
         if not ObjectiveConditions.enabled():
-            return
+            return False
         if user_id != self._point_scope[0]:
             raise ValueError("Foreign learner record scope")
         self._store._application.register_turn_record_refs(
             user_id=user_id, session_id=session_id, turn_id=turn_id,
             entries=entries, expires_at=expires_at, now=now,
         )
+        return True
 
     async def read_earlier_turn(self, session_id: str, turn_id: str) -> EarlierTurn | None:
         """Read one live transcript turn through the session owner's public port."""
