@@ -101,8 +101,12 @@ def _wire(data: dict[str, Any], seq: int = 0) -> dict[str, Any]:
     turn = SimpleNamespace(
         session_id="s1",
         turn_id="t1",
-        course_id="course-1",
-        metadata={"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v5"}}},
+        metadata={
+            "deeptutor": {
+                "course_id": "course-1",
+                "learning_ingest": {"schema": "tm.learning_event.v5"},
+            }
+        },
     )
     relay = LearningEventRelay(turn)
     assert relay.add({"type": "learning_event", "data": data}) is True
