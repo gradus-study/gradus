@@ -958,9 +958,7 @@ async def test_source_deleted_then_new_evidence_can_schedule_same_version_again(
         await drain(world)
         assert len(decisions(world)) == 2
     store.delete_session("chat")
-    with world.db.transaction() as conn:
-        # Source-deletion integration removes decisions; it does not know about this queue.
-        conn.execute("DELETE FROM condition_pairs")
+    assert decisions(world) == []
     assert store.records(REFERENCE.kp_id, "v1") == []
     assert world.app.pending_condition_similarity() == []
     with world.db.connect() as conn:
