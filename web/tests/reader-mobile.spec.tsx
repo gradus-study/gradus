@@ -28,6 +28,7 @@ const BOOK_ID = encodeReaderBookId("books", "unit/source.pdf");
 const RECORD = {
   kbName: "books",
   documentKey: "unit/source.pdf",
+  documentId: "doc-source-1",
   title: "合成书",
   authors: [],
   language: null,

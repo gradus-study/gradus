@@ -420,9 +420,12 @@ def test_move_is_rejected_while_library_search_reindex_owns_library(
 
     with working_on(manager.base_dir / "kb"):
         with TestClient(_build_app(), headers=auth_headers()) as client:
+            listing = client.get("/api/knowledge-bases/kb/files")
+            assert listing.status_code == 200, listing.text
+            [document] = [f for f in listing.json()["files"] if f["type"] == "file"]
             response = client.post(
                 "/api/knowledge-bases/kb/files/move",
-                json={"source": source.name, "dest_folder": target.name},
+                json={"document_id": document["document_id"], "dest_folder": target.name},
             )
 
     assert response.status_code == 409

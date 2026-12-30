@@ -57,7 +57,7 @@ def _insert_event(env: CourseEnv, *, cid: str, sid: str, tid: str, seq: int, eve
             """INSERT INTO tm_events (event_id, schema, producer, user_id, workspace_id, course_id, path_id,
                    binding_id, session_id, turn_id, seq, event_type, payload_json, voided, supersede_keep,
                    created_at, ingested_at)
-               VALUES (?, 'tm.learning_event.v3', ?, 'student-1', '', ?, '', '', ?, ?, ?, ?, '{}', 0, ?, 1.0, 1.0)""",
+               VALUES (?, 'tm.learning_event.v4', ?, 'student-1', '', ?, '', '', ?, ?, ?, ?, '{}', 0, ?, 1.0, 1.0)""",
             (f"fixture-{tid}-{seq}", producer, cid, sid, tid, seq, event_type, keep),
         )
         con.commit()
@@ -161,13 +161,13 @@ async def test_regeneration_leaves_answered_card_and_projection_byte_identical(c
         con.execute(
             "INSERT INTO tm_events (event_id, schema, producer, user_id, workspace_id, course_id, path_id, binding_id, "
             "session_id, turn_id, seq, event_type, payload_json, voided, supersede_keep, created_at, ingested_at) "
-            "VALUES ('fx-graded', 'tm.learning_event.v3', 'dt', 'student-1', '', ?, ?, '', ?, ?, 90, 'attempt_graded', '{}', 0, 1, 1.0, 1.0)",
+            "VALUES ('fx-graded', 'tm.learning_event.v4', 'dt', 'student-1', '', ?, ?, '', ?, ?, 90, 'attempt_graded', '{}', 0, 1, 1.0, 1.0)",
             (cid, pid, sid, tid),
         )
         con.execute(
             "INSERT INTO tm_events (event_id, schema, producer, user_id, workspace_id, course_id, path_id, binding_id, "
             "session_id, turn_id, seq, event_type, payload_json, voided, supersede_keep, created_at, ingested_at) "
-            "VALUES ('fx-unanswered', 'tm.learning_event.v3', 'dt', 'student-1', '', ?, ?, '', ?, ?, 91, 'practice_requested', '{}', 0, 0, 1.0, 1.0)",
+            "VALUES ('fx-unanswered', 'tm.learning_event.v4', 'dt', 'student-1', '', ?, ?, '', ?, ?, 91, 'practice_requested', '{}', 0, 0, 1.0, 1.0)",
             (cid, pid, sid, tid),
         )
         con.commit()
@@ -296,7 +296,7 @@ async def test_failed_turn_commits_no_ai_events_and_dt_rows_survive(course_env: 
         con.execute(
             "INSERT INTO tm_events (event_id, schema, producer, user_id, workspace_id, course_id, path_id, binding_id, "
             "session_id, turn_id, seq, event_type, payload_json, voided, supersede_keep, created_at, ingested_at) "
-            "VALUES ('fx-dt-on-failed', 'tm.learning_event.v3', 'dt', 'student-1', '', ?, ?, '', ?, ?, 80, 'attempt_graded', '{}', 0, 1, 1.0, 1.0)",
+            "VALUES ('fx-dt-on-failed', 'tm.learning_event.v4', 'dt', 'student-1', '', ?, ?, '', ?, ?, 80, 'attempt_graded', '{}', 0, 1, 1.0, 1.0)",
             (cid, pid, sid, tid),
         )
         con.commit()

@@ -69,8 +69,8 @@ beforeEach(() => {
   stubFetchWithAuth(() => signedIn());
   nav.search = "";
   vi.mocked(listKnowledgeBaseFiles).mockReset().mockResolvedValue([
-    { name: "scan.pdf", type: "file", textless: true },
-    { name: "notes.pdf", type: "file", textless: false },
+    { name: "scan.pdf", type: "file", document_id: "doc-scan", textless: true },
+    { name: "notes.pdf", type: "file", document_id: "doc-notes", textless: false },
   ]);
 });
 
@@ -158,7 +158,7 @@ it("asks a library again only when its books or recognition change, and uses slo
       new Promise((resolve, reject) => {
         answers.push((textless) =>
           act(async () =>
-            answers.length > 2 ? reject(new Error()) : resolve([{ name: "scan.pdf", type: "file", textless }]),
+            answers.length > 2 ? reject(new Error()) : resolve([{ name: "scan.pdf", type: "file", document_id: "doc-scan", textless }]),
           ),
         );
       }),
@@ -187,7 +187,7 @@ it("asks a library again only when its books or recognition change, and uses slo
 it("says that a file is still being read, and asks again until it has been", async () => {
   serve([scan()], []);
   vi.mocked(listKnowledgeBaseFiles).mockResolvedValue([
-    { name: "scan.pdf", type: "file", textless: false, processing: true },
+    { name: "scan.pdf", type: "file", document_id: "doc-scan", textless: false, processing: true },
   ]);
   const view = render(<TmKnowledgePage />);
   expect(await screen.findByRole("button", { name: /Scanned notes.*Processing/ })).toBeVisible();
@@ -206,7 +206,7 @@ it("says that a file is still being read, and asks again until it has been", asy
     initialProps: { catalog: snapshot() },
   });
   await vi.waitFor(() => expect(result.current?.processing).toBe(true));
-  vi.mocked(listKnowledgeBaseFiles).mockResolvedValue([{ name: "scan.pdf", type: "file" }]);
+  vi.mocked(listKnowledgeBaseFiles).mockResolvedValue([{ name: "scan.pdf", type: "file", document_id: "doc-scan" }]);
   await act(async () => rerender({ catalog: snapshot() }));
   expect(result.current?.processing).toBe(false);
 });
@@ -216,7 +216,7 @@ it("asks again after a minute, since a file is marked only once it has been read
   try {
     const now = Date.UTC(2026, 0, 2, 3, 4, 5);
     vi.setSystemTime(now);
-    vi.mocked(listKnowledgeBaseFiles).mockResolvedValue([{ name: "scan.pdf", type: "file" }]);
+  vi.mocked(listKnowledgeBaseFiles).mockResolvedValue([{ name: "scan.pdf", type: "file", document_id: "doc-scan" }]);
     const snapshot = () =>
       KnowledgeCatalog.fromResponse(
         rawCatalog({
@@ -230,7 +230,7 @@ it("asks again after a minute, since a file is marked only once it has been read
       initialProps: { catalog: snapshot() },
     });
     vi.mocked(listKnowledgeBaseFiles).mockResolvedValue([
-      { name: "scan.pdf", type: "file", textless: true },
+      { name: "scan.pdf", type: "file", document_id: "doc-scan", textless: true },
     ]);
     vi.setSystemTime(now + 50_000);
     await act(async () => rerender({ catalog: snapshot() }));

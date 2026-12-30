@@ -73,7 +73,7 @@ def test_v9_schema_requires_handoff_allowed_and_rejects_strings():
 
 def test_current_stream_contains_only_the_remaining_event_types():
     assert set(StreamEvent.model_json_schema()["properties"]["type"]["enum"]) == {
-        "status", "content", "sources", "practice_request", "learning_event", "turn_points", "handoff", "error",
+        "status", "content", "sources", "learning_event", "turn_points", "handoff", "error",
         "done",
     }
 

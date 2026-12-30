@@ -206,11 +206,20 @@ async def test_admin_still_sees_a_hidden_library(env) -> None:
 @pytest.mark.asyncio
 async def test_ranged_raw_file_read_keeps_library_visibility(env) -> None:
     """Range requests must not slip past the library access check."""
+    open_files = (
+        await request(env, env.admin, "GET", "/api/knowledge-bases/shared-open/files")
+    ).json()["files"]
+    open_id = next(row["document_id"] for row in open_files if row["name"] == "book.pdf")
+    hidden_files = (
+        await request(env, env.admin, "GET", "/api/knowledge-bases/shared-hidden/files")
+    ).json()["files"]
+    hidden_id = next(row["document_id"] for row in hidden_files if row["name"] == "book.pdf")
+
     allowed = await request(
         env,
         env.alice,
         "GET",
-        "/api/knowledge-bases/shared-open/files/book.pdf",
+        f"/api/knowledge-bases/shared-open/documents/{open_id}/file",
         headers={"Range": "bytes=0-3"},
     )
     assert allowed.status_code == 206
@@ -221,7 +230,7 @@ async def test_ranged_raw_file_read_keeps_library_visibility(env) -> None:
         env,
         env.alice,
         "GET",
-        "/api/knowledge-bases/shared-hidden/files/book.pdf",
+        f"/api/knowledge-bases/shared-hidden/documents/{hidden_id}/file",
         headers={"Range": "bytes=0-3"},
     )
     assert hidden.status_code == 404
@@ -230,7 +239,7 @@ async def test_ranged_raw_file_read_keeps_library_visibility(env) -> None:
         env,
         env.admin,
         "GET",
-        "/api/knowledge-bases/shared-hidden/files/book.pdf",
+        f"/api/knowledge-bases/shared-hidden/documents/{hidden_id}/file",
         headers={"Range": "bytes=0-3"},
     )
     assert admin.status_code == 206

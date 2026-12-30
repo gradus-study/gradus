@@ -4,7 +4,7 @@
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { useEffect, useMemo, useState } from "react";
 import { knowledgeBaseFilePath, knowledgeBaseFilePreviewTextPath } from "@/features/knowledge/api/client";
-import { type KnowledgeBaseFile } from "@/features/knowledge/model/types";
+import { type KnowledgeBaseDocument } from "@/features/knowledge/model/types";
 import type { KnowledgeBase } from "@/lib/knowledge-helpers";
 import type { TaskState } from "@/hooks/useKnowledgeProgress";
 import type { FilePreviewSource } from "@/components/chat/preview/previewerFor";
@@ -26,7 +26,7 @@ interface KbFilesTabProps {
  */
 export default function KbFilesTab({ kb, task }: KbFilesTabProps) {
   const kbRef = knowledgeBaseRef(kb);
-  const [selectedFile, setSelectedFile] = useState<KnowledgeBaseFile | null>(
+  const [selectedFile, setSelectedFile] = useState<KnowledgeBaseDocument | null>(
     null,
   );
   const fileListPanel = useCollapsiblePanel("knowledge-file-list");
@@ -47,13 +47,13 @@ export default function KbFilesTab({ kb, task }: KbFilesTabProps) {
     return {
       filename: selectedFile.name,
       mimeType: selectedFile.mime_type ?? undefined,
-      url: knowledgeBaseFilePath(kbRef, selectedFile.name),
+      url: knowledgeBaseFilePath(kbRef, selectedFile.document_id),
       extractedTextUrl: knowledgeBaseFilePreviewTextPath(
         kbRef,
-        selectedFile.name,
+        selectedFile.document_id,
       ),
       size: selectedFile.size,
-      id: `${kbRef}/${selectedFile.name}`,
+      id: `${kbRef}/${selectedFile.document_id}`,
     };
   }, [kbRef, selectedFile]);
 
@@ -62,14 +62,21 @@ export default function KbFilesTab({ kb, task }: KbFilesTabProps) {
       <KbDocumentList
         kbName={kbRef}
         refreshKey={refreshKey}
-        selectedFile={selectedFile?.name ?? null}
+        selectedFile={selectedFile?.document_id ?? null}
         onSelect={setSelectedFile}
         collapsed={fileListPanel.collapsed}
         onToggleCollapsed={fileListPanel.toggle}
         readOnly={Boolean(kb.read_only)}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {selectedFile && <KbVisualCoverage key={`${kbRef}/${selectedFile.name}`} kbName={kbRef} sourcePath={selectedFile.name} revision={refreshKey} />}
+        {selectedFile && (
+          <KbVisualCoverage
+            key={`${kbRef}/${selectedFile.document_id}`}
+            kbName={kbRef}
+            documentId={selectedFile.document_id}
+            revision={refreshKey}
+          />
+        )}
         <KbFilePreview
           source={previewSource}
           fileListCollapsed={fileListPanel.collapsed}

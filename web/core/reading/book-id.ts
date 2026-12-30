@@ -22,6 +22,7 @@ import { decodeIdParts, encodeIdParts } from "./id-parts";
 export interface ReaderBookRef {
   kbName: string;
   documentKey: string;
+  documentId?: string;
 }
 
 const BOOK_ID_PREFIX = "kb1";
@@ -57,16 +58,25 @@ export function savedLibraryName(kbId: string): string {
   return kbId.replace(/^.*?:kb:/, "");
 }
 
-export function encodeReaderBookId(kbName: string, documentKey: string): string {
+export function encodeReaderBookId(
+  kbName: string,
+  documentKey: string,
+  documentId?: string,
+): string {
   const kb = kbName.trim();
   const document = documentKey.trim();
   if (!kb || !document) {
     throw new Error("A reader book needs a knowledge base and a document key");
   }
-  return encodeIdParts(BOOK_ID_PREFIX, [kb, document]);
+  const id = documentId?.trim();
+  return encodeIdParts(BOOK_ID_PREFIX, id ? [kb, document, id] : [kb, document]);
 }
 
 export function decodeReaderBookId(bookId: string): ReaderBookRef | null {
-  const parts = decodeIdParts(bookId, BOOK_ID_PREFIX, 2);
-  return parts ? { kbName: parts[0], documentKey: parts[1] } : null;
+  const parts =
+    decodeIdParts(bookId, BOOK_ID_PREFIX, 3) ?? decodeIdParts(bookId, BOOK_ID_PREFIX, 2);
+  if (!parts) return null;
+  return parts.length === 3
+    ? { kbName: parts[0], documentKey: parts[1], documentId: parts[2] }
+    : { kbName: parts[0], documentKey: parts[1] };
 }

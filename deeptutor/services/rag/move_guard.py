@@ -5,25 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from deeptutor.knowledge.document_registry import document_registry
-
 
 def assert_raw_move_safe(kb_dir: Path, source: str) -> None:
-    """Reject before any mutation when the registry contains a moved document."""
+    """Reject before any mutation when path-keyed bibliography entries would break."""
     message = (
-        "Cannot move indexed files or folders: document_key is the path under raw/. "
-        "Retained indexes, bibliography and catalog references must keep that path."
+        "Cannot move indexed files or folders: bibliography metadata is still keyed by "
+        "path under raw/. Retained bibliography references must keep that path."
     )
     try:
-        metadata_file = kb_dir / "metadata.json"
-        if metadata_file.exists():
-            for entry in document_registry(metadata_file).values():
-                indexed_path = entry.get("path")
-                if isinstance(indexed_path, str) and (
-                    indexed_path == source or indexed_path.startswith(source + "/")
-                ):
-                    raise ValueError(message)
-
         bibliography_file = kb_dir / "doc_meta.json"
         if bibliography_file.exists():
             payload = json.loads(bibliography_file.read_text(encoding="utf-8"))

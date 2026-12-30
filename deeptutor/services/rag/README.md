@@ -2,6 +2,8 @@
 
 证据的主要代码：资料库、找材料、课本里的图。职责、接口和用词见 [AGENTS.md](AGENTS.md)。
 
+资料进入库的 `raw/` 时，经 `knowledge.staging.stage_source` 登记资料编号，不受解析结果影响；列文件和书目只读登记表，未登记的存量原文件须先运行资料编号迁移。移动和删除在同一个 `metadata.json` 锁内同步修改原文件和登记表，删除检索服务中的书在锁外执行。
+
 | 位置 | 内容 |
 |---|---|
 | `pipelines/` | 各种检索实现；讲解用的是资料库检索 `library_search`，它按页建的全文索引在 `library_search/fulltext_index/` |

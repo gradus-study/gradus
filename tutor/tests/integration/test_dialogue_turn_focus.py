@@ -15,7 +15,7 @@ from test_tm_bridge import model_backend, service_files  # noqa: F401
 
 from tm.services import dialogue_turn
 
-INGEST = {"learning_ingest": {"schema": "tm.learning_event.v3"}, "course_id": "crs-syn"}
+INGEST = {"learning_ingest": {"schema": "tm.learning_event.v4"}, "course_id": "crs-syn"}
 
 
 def _course(state: str = "in_progress") -> dict[str, Any]:
@@ -38,7 +38,7 @@ def _run(service_files, raw: Any, *, deeptutor: Any = None, **options: Any) -> t
                  deeptutor=_course() if deeptutor is None else deeptutor, **options)
     events = [e["data"] for e in turn.events if e["type"] == "learning_event"]
     for event in events:
-        assert errors(CONTRACTS / "tm.learning_event.v3.json", "event", event) == []
+        assert errors(CONTRACTS / "tm.learning_event.v4.json", "event", event) == []
     return turn, [e for e in events if e["event_type"] == "turn_focus"], script
 
 

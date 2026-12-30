@@ -136,8 +136,8 @@ def test_config_covers_every_mapped_python_file():
 def test_baseline_is_exact_dated_and_within_limit():
     content = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     baseline = [edge for rule in RULES for edge in rule.get("ignore_imports", [])]
-    assert [len(rule.get("ignore_imports", [])) for rule in RULES] == [10, 16, 0]
-    assert len(baseline) == 26
+    assert [len(rule.get("ignore_imports", [])) for rule in RULES] == [7, 16, 0]
+    assert len(baseline) == 23
     assert len(baseline) <= 60
     assert not any("*" in edge for edge in baseline)
     for edge in baseline:

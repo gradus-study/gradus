@@ -19,6 +19,7 @@ export const BOOK_ID = encodeReaderBookId("books", "unit/source.pdf");
 export const RECORD: CatalogBookRecord = {
   kbName: "books",
   documentKey: "unit/source.pdf",
+  documentId: "doc-source-1",
   title: "合成书",
   authors: [],
   language: null,

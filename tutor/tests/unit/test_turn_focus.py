@@ -14,8 +14,8 @@ from plugin.tm.services.turn_focus import TurnFocus
 from plugin.tm.services.turn_focus_reporting import focus_event
 from service.tm_service.learning import LearningEventRelay
 
-LEARNING = CONTRACTS / "tm.learning_event.v3.json"
-STREAM = CONTRACTS / "tm.stream_event.v7.json"
+LEARNING = CONTRACTS / "tm.learning_event.v4.json"
+STREAM = CONTRACTS / "tm.stream_event.v8.json"
 POINTS = [{"id": "kp-a", "name": "甲", "taught": True}, {"id": "kp-b", "name": "乙"}, {"id": "kp-c", "name": "丙"}]
 CURRENT = {"kp_id": "kp-b", "kp_name": "乙"}
 OFF_SYLLABUS = {"event_type": "turn_focus", "kp_id": None, "payload": {"points": [], "navigation": "none"}}
@@ -66,7 +66,7 @@ def _emit(focus, data, sent):
 def _wire(data: dict[str, Any], seq: int = 0) -> dict[str, Any]:
     """One pipe event through the real service relay: the exact wire the receiver sees."""
     turn = SimpleNamespace(session_id="s1", turn_id="t1",
-                           metadata={"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v3"}}})
+                           metadata={"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v4"}}})
     relay = LearningEventRelay(turn)
     assert relay.add({"type": "learning_event", "data": data}) is True
     flushed = relay.flush()

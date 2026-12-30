@@ -24,6 +24,10 @@ LARGE = update(book(), 5000, b"<</Length 1100000>>\nstream\n%s\nendstream" % (b"
 def library(tmp_path) -> Path:
     kb_dir = (tmp_path / "books").resolve()
     (kb_dir / "raw" / "unit").mkdir(parents=True)
+    (kb_dir / "metadata.json").write_text(
+        '{"library_search_label": "00000000-0000-4000-8000-000000000027"}',
+        encoding="utf-8",
+    )
     return kb_dir
 
 
@@ -297,7 +301,9 @@ def test_a_new_library_builds_for_the_files_it_starts_with(library, monkeypatch)
         raise Stop
 
     monkeypatch.setattr("deeptutor.knowledge.initializer.RAGService", stop)
-    made = KnowledgeBaseInitializer(library.name, base_dir=str(library.parent), rag_provider="library_search")
+    made = KnowledgeBaseInitializer(
+        library.name, base_dir=str(library.parent), rag_provider="library_search"
+    )
     with pytest.raises(Stop):
         asyncio.run(made.process_documents())
     assert [(kb.resolve(), [one.resolve() for one in paths]) for kb, paths in named] == [

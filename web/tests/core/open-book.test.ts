@@ -17,7 +17,7 @@ const says = (status: number): Answer => () => new Response(null, { status });
 const offline: Answer = () => Promise.reject(new TypeError("Failed to fetch"));
 
 /** What the server has, by the last word of the address; `asked` is what was asked of it. */
-let server: Record<"books" | "book-catalog" | "files" | "pdf" | "attachment", Answer>;
+let server: Record<"books" | "book-catalog" | "files" | "pdf" | "attachment" | "Mine", Answer>;
 let reflow: (first: number, count: number, signal: AbortSignal) => Response | Promise<Response>;
 let asked: string[];
 let row: Json;
@@ -29,13 +29,15 @@ const pagesFrom = (first: number, count: number) => Array.from({ length: count }
 
 beforeEach(() => {
   row = {
-    kb_id: "account:kb:Mine", kb_name: "Mine", kb_source: "user", document_key: "unit/signals.pdf",
+    kb_id: "account:kb:Mine", kb_name: "Mine", kb_source: "user",
+    document_id: "doc-signals-1", document_key: "unit/signals.pdf",
     title: "Signals", page_count: 30, ocr: { state: "done", gap_pages: 0 },
   };
   server = {
     books: () => json({ total: 1, items: [row] }),
     "book-catalog": () => json({ source: "none", sections: [] }),
     files: says(206), pdf: says(500), attachment: says(206),
+    Mine: () => json({ name: "Mine" }),
   };
   reflow = (first, count) => json({ pages: pagesFrom(first, count).map(block) });
   asked = [];
@@ -47,7 +49,8 @@ beforeEach(() => {
       return reflow(Number(url.searchParams.get("first")), Number(url.searchParams.get("count")), init.signal!);
     }
     const name = path.startsWith("/files/attachments/") ? "attachment"
-      : path.includes("/files/") ? "files" : path.split("/").at(-1) as keyof typeof server;
+      : path.includes("/documents/") && path.endsWith("/file") ? "files"
+      : path.split("/").at(-1) as keyof typeof server;
     return server[name]();
   }) as typeof fetch;
 });
@@ -91,9 +94,9 @@ const words = ({ text }: PageContent) => typeof text === "object" ? text.blocks[
 
 test("a file that is gone says so, and one that may only be closed to the student says that", async () => {
   server.files = says(404);
-  reflow = () => json({}, 422);
+  server.Mine = says(200);
   assert.deepEqual(why(await open()), ["deleted", false]);
-  reflow = () => json({}, 404);
+  server.Mine = says(404);
   assert.deepEqual(why(await open()), ["deletedOrNotAllowed", false]);
 
   const gone = await open({
@@ -390,7 +393,7 @@ test("a PDF is shown with its opening index, which is asked for in the first loo
   const addresses: string[] = [];
   const answer = globalThis.fetch;
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
-    if (input.includes("/files/")) addresses.push(input);
+    if (input.includes("/documents/") && input.includes("/file")) addresses.push(input);
     return answer(input, init);
   }) as typeof fetch;
   const shown = async () => opened(await open()).file;
@@ -403,15 +406,15 @@ test("a PDF is shown with its opening index, which is asked for in the first loo
   assert.equal(indexed!.kind === "pdf" && indexed!.hasOpeningIndex, true);
   const asksFor = (url: string) => {
     const { pathname, searchParams } = new URL(url, "http://localhost");
-    assert.equal(pathname, "/api/knowledge-bases/Mine/files/unit/signals.pdf");
+    assert.equal(pathname, "/api/knowledge-bases/Mine/documents/doc-signals-1/file");
     return searchParams.get("opening_index");
   };
   assert.deepEqual([indexed!.url, ...addresses].map(asksFor), ["a1", "latest", "latest"]);
 
-  row = { ...row, document_key: "unit/notes.md" };
+  row = { ...row, document_id: "doc-notes-2", document_key: "unit/notes.md" };
   const notes = opened(await open({ bookId: encodeReaderBookId("Mine", "unit/notes.md") }));
   assert.equal(notes.file, null);
-  assert.match(addresses.at(-1)!, /notes\.md(?!.*opening_index)/);
+  assert.match(addresses.at(-1)!, /\/documents\/doc-notes-2\/file(?!.*opening_index)/);
 });
 
 test("it opens at the page asked for, else where this account stopped", async () => {
@@ -422,7 +425,7 @@ test("it opens at the page asked for, else where this account stopped", async ()
     is: "open", title: "Signals", page: 12, pageCount: 30, views: ["text", "original"],
   });
   assert.equal(shown?.kind, "pdf");
-  assert.match(shown.url, /knowledge-bases\/Mine\/files\/unit\/signals\.pdf/);
+  assert.match(shown.url, /knowledge-bases\/Mine\/documents\/doc-signals-1\/file/);
   assert.equal(opened(await open()).page, 1, "only looking a page up is not reading");
   for (const wrong of [0, -1, 1.5, Number.NaN]) reading.goTo(wrong);
   assert.equal(opened(reading).page, 12);
@@ -445,9 +448,47 @@ test("a source opens its book at its page, also past the recorded count", async 
   assert.deepEqual([past.page, past.pageCount], [40, 40]);
   row.page_count = null;
   assert.equal(opened(await open({ ...at, page: 40 })).pageCount, null);
-  server.books = () => json({ total: 0, items: [] });
+  server.books = () => json({ total: 1, items: [{ ...row, title: "", display_label: "" }] });
   assert.equal(opened(await open()).title, "signals.pdf", "without a title it has its file name, not its path");
-  row.title = "TCP/IP";
+  server.books = () => json({ total: 0, items: [] });
+  server.Mine = says(200);
+  assert.deepEqual(why(await open()), ["deleted", false]);
+  server.Mine = says(404);
+  assert.deepEqual(why(await open()), ["deletedOrNotAllowed", false]);
+  // An opaque document_id absent from the catalog opens as PDF only for application/pdf.
+  server.files = () => new Response(null, { status: 206, headers: { "content-type": "application/pdf" } });
+  const beyondReading = await open({ bookId: encodeReaderBookId("Mine", "doc-outside-catalog") });
+  const beyondCatalog = opened(beyondReading);
+  assert.equal(beyondCatalog.title, "doc-outside-catalog");
+  assert.equal(beyondCatalog.file?.kind, "pdf");
+  const beyondPage = view(beyondReading, 1);
+  await settle(100);
+  assert.match(beyondPage.page.get().imageUrl!, /source-page\?document_id=doc-outside-catalog&page=1/);
+  assert.equal(words(beyondPage.page.get()), "<p>Page 1</p>");
+  server.files = () => new Response(null, { status: 206, headers: { "content-type": "application/epub+zip" } });
+  const beyondEpub = opened(await open({ bookId: encodeReaderBookId("Mine", "doc-outside-epub") }));
+  assert.equal(beyondEpub.title, "doc-outside-epub");
+  assert.equal(beyondEpub.file, null);
+  server.files = says(206);
+  server.Mine = () => json({ name: "Mine" });
+  row = { ...row, document_key: "renamed/moved.pdf", document_id: "doc-signals-1", title: "Moved Signals" };
+  server.books = () => json({ total: 1, items: [row] });
+  const seenUrls: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    seenUrls.push(String(input));
+    return origFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const reopened = opened(await open({ bookId: encodeReaderBookId("Mine", "doc-signals-1") }));
+    assert.equal(reopened.title, "Moved Signals");
+    assert.equal(reopened.file?.kind, "pdf");
+    assert.match(reopened.file.url, /\/documents\/doc-signals-1\/file/);
+    assert.ok(seenUrls.some((url) => url.includes("/documents/doc-signals-1/file?opening_index=latest")));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  row = { ...row, document_key: "unit/signals.pdf", title: "TCP/IP" };
   server.books = () => json({ total: 1, items: [row] });
   assert.equal(opened(await open()).title, "TCP/IP");
 });

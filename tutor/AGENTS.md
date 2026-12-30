@@ -9,13 +9,13 @@
 - 管规划、写作、回答的格式，以及材料够不够用、可不可信。
 - 不写学生的记录，只用事件报告这一轮讲了什么，怎么记由学务决定。不判分。
 - 不自己找材料、不抓网页，都向证据要。
-- 目录里有几个文件不归讲解：`plugin/tm/services/practice.py` 归学务，恢复练习时一起搬走；`plugin/tm/infra/model_gateway.py`、`judge.py` 是调用模型的通用代码。
+- 目录里有几个文件不归讲解：`plugin/tm/infra/model_gateway.py`、`judge.py` 是调用模型的通用代码。
 
 ## 2. 入口
 
 - 对外只有 `POST /v1/turns`，在 `service/tm_service/app.py`；`GET /healthz` 看是否在运行。没有给别人导入的 Python 接口。
 - 向后端要东西，只经 `service/tm_service/bridge.py`。它按接口文件核对请求和响应，别处不直接请求后端。
-- 接口都在仓库根目录的 [contracts/](../contracts/CONTRACTS.md)。`tm.*` 由讲解定，但 `tm.practice_request` 归学务；`dt.*` 和 `deeptutor.*` 由后端定。每份只接受当前版本，不留旧字段。
+- 接口都在仓库根目录的 [contracts/](../contracts/CONTRACTS.md)。`tm.*` 由讲解定；`dt.*` 和 `deeptutor.*` 由后端定。每份只接受当前版本，不留旧字段。
 - 词表是 [docs/domain/glossary.yml](docs/domain/glossary.yml)。
 
 ## 3. 容易踩的坑

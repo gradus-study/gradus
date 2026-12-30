@@ -27,7 +27,7 @@ from service.tm_service.bridge import (  # noqa: E402
 from tm.host.ports import BridgeError, BridgeFatalError  # noqa: E402
 from tm.services.bridge import BridgeRetrievalFlow, BridgeSource, TopKPolicy  # noqa: E402
 from tm.services.course_source import DeepTutorCourse  # noqa: E402
-from tm.services.practice import MasterySnapshotView  # noqa: E402
+from tm.services.snapshot_view import MasterySnapshotView  # noqa: E402
 
 SEARCH = CONTRACTS / "dt.retrieval_search.v5.json"
 FIGURES = CONTRACTS / "dt.retrieval_figures.v4.json"

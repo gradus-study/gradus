@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -18,6 +19,7 @@ from deeptutor.api.routers import ocr_queue
 from deeptutor.core.errors import AccessError
 from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.services.ocr_incremental import service as ocr_service
+from deeptutor.services.rag.factory import get_pipeline
 from tests._knowledge_router_import import import_knowledge_router
 
 kb_router = import_knowledge_router()
@@ -288,9 +290,7 @@ async def test_reindex_refusal_keeps_the_failed_row_and_its_files(env) -> None:
     }
     assert env.staged.exists()
     assert (env.kb / "raw" / "book.pdf").exists()
-    assert "row-failed" in {
-        row.file_id for row in ocr_service.get_queue().list_files("shared-x")
-    }
+    assert "row-failed" in {row.file_id for row in ocr_service.get_queue().list_files("shared-x")}
 
 
 @pytest.mark.asyncio
@@ -302,7 +302,9 @@ async def test_unreadable_metadata_keeps_queue_row_and_raw_for_retry(env) -> Non
     path.write_bytes(damaged)
     with pytest.raises(MetadataReadError):
         await request(
-            env, env.admin, "DELETE",
+            env,
+            env.admin,
+            "DELETE",
             "/api/knowledge-bases/shared-x/ocr-queue/row-failed",
         )
     assert path.read_bytes() == damaged
@@ -311,7 +313,9 @@ async def test_unreadable_metadata_keeps_queue_row_and_raw_for_retry(env) -> Non
     assert ocr_service.get_queue().status("row-failed").state == "failed_or_manual"
     path.write_text("{}")
     response = await request(
-        env, env.admin, "DELETE",
+        env,
+        env.admin,
+        "DELETE",
         "/api/knowledge-bases/shared-x/ocr-queue/row-failed",
     )
     assert response.status_code == 200
@@ -473,9 +477,7 @@ async def test_delete_file_id_belonging_to_another_kb_is_404(env) -> None:
     assert env.staged.exists()
     assert (env.kb / "raw" / "book.pdf").exists()
     assert env.pipeline.removed == []
-    assert "row-other-kb" in {
-        row.file_id for row in ocr_service.get_queue().list_files()
-    }
+    assert "row-other-kb" in {row.file_id for row in ocr_service.get_queue().list_files()}
 
 
 @pytest.mark.asyncio
@@ -498,9 +500,7 @@ async def test_delete_refuses_a_kb_that_needs_reindex(env) -> None:
     assert env.staged.exists()
     assert (env.kb / "raw" / "book.pdf").exists()
     assert env.pipeline.removed == []
-    assert "row-failed" in {
-        row.file_id for row in ocr_service.get_queue().list_files("shared-x")
-    }
+    assert "row-failed" in {row.file_id for row in ocr_service.get_queue().list_files("shared-x")}
 
 
 @pytest.mark.asyncio
@@ -523,14 +523,24 @@ async def test_delete_refuses_a_connected_kb(env) -> None:
     assert env.staged.exists()
     assert (env.kb / "raw" / "book.pdf").exists()
     assert env.pipeline.removed == []
-    assert "row-failed" in {
-        row.file_id for row in ocr_service.get_queue().list_files("shared-x")
-    }
+    assert "row-failed" in {row.file_id for row in ocr_service.get_queue().list_files("shared-x")}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("whole_library", [False, True])
-async def test_deleting_a_document_removes_its_ocr_records(env, whole_library) -> None:
+async def test_deleting_a_document_removes_its_ocr_records(
+    env, whole_library, library_search, monkeypatch
+) -> None:
+    from tests._support.library_seed import seed_library
+
+    await asyncio.to_thread(
+        seed_library,
+        env.kb,
+        library_search.fresh_label(),
+        {"book.pdf": {"text": "Synthetic book text.", "source_digest": SHA_FAILED}},
+    )
+    (env.kb / "raw" / "book.pdf").write_bytes(RAW_BYTES)
+    monkeypatch.setattr("deeptutor.services.rag.factory.get_pipeline", get_pipeline)
     write_queue(
         env.state_dir,
         [
@@ -548,9 +558,16 @@ async def test_deleting_a_document_removes_its_ocr_records(env, whole_library) -
     (book / "raw" / "vendor").mkdir(parents=True)
     (book / "meta.json").write_text(json.dumps({"sha256": SHA_FAILED}))
     path = "/api/knowledge-bases/shared-x"
+    listing = await request(env, env.admin, "GET", f"{path}/files")
+    assert listing.status_code == 200, listing.text
+    [document] = listing.json()["files"]
     response = await request(
-        env, env.admin, "DELETE", path if whole_library else f"{path}/files/book.pdf"
+        env,
+        env.admin,
+        "DELETE",
+        path if whole_library else f"{path}/documents/{document['document_id']}",
     )
     assert response.status_code == 200, response.text
+    assert not (env.kb / "raw" / "book.pdf").exists()
     assert ocr_service.get_queue().list_files() == []
     assert not book.exists()

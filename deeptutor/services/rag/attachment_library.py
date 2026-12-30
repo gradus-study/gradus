@@ -177,6 +177,9 @@ async def save_attachment_to_library(
             if created:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(unfinished, destination)
+            from deeptutor.knowledge.document_registry import register_library_document
+
+            register_library_document(metadata_path, material_id)
             return material_id, created
 
     material_id, created = await asyncio.to_thread(persist)

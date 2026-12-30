@@ -407,6 +407,7 @@ describe("the reader showing a sent file", () => {
     type: "rag",
     kb_name: "account:kb:我的资料",
     document_key: "第一章/培训.pptx",
+    document_id: "doc-training-pptx",
     file_name: "培训.pptx",
     page: 3,
   };
@@ -420,11 +421,44 @@ describe("the reader showing a sent file", () => {
     await waitFor(() => expect(pdf.documents[0]?.url).toBe("blob:converted"));
     const source = requests.at(-1)!.url.searchParams.get("source")!;
     expect(decodeURIComponent(new URL(source, "http://x").pathname)).toBe(
-      "/api/knowledge-bases/我的资料/files/第一章/培训.pptx",
+      "/api/knowledge-bases/我的资料/documents/doc-training-pptx/file",
     );
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("3"));
     expect(screen.getByRole("heading", { name: "培训.pptx" })).toBeInTheDocument();
     expect(requests.some(({ url }) => /source-page|book-catalog/.test(url.pathname))).toBe(false);
+  });
+
+  readerTest("resolves library slides without document_id via book-catalog", async () => {
+    respond = (url) => {
+      if (url.pathname === "/api/kb-catalog/books") {
+        return Response.json({
+          items: [
+            {
+              kb_name: "我的资料",
+              document_key: "第一章/培训.pptx",
+              document_id: "doc-from-catalog",
+            },
+          ],
+          total: 1,
+        });
+      }
+      if (url.pathname === "/api/file-preview/pdf") {
+        return new Response("%PDF", { headers: { "content-type": "application/pdf" } });
+      }
+      return new Response("x", { status: 206 });
+    };
+    const { document_id: _omitted, ...legacyLecture } = lecture;
+    openReader(targetOf(legacyLecture));
+    await waitFor(() => expect(pdf.documents[0]?.url).toBe("blob:converted"));
+    const source = requests.at(-1)!.url.searchParams.get("source")!;
+    expect(decodeURIComponent(new URL(source, "http://x").pathname)).toBe(
+      "/api/knowledge-bases/我的资料/documents/doc-from-catalog/file",
+    );
+    expect(
+      requests.some(({ url }) =>
+        decodeURIComponent(url.pathname).includes("/documents/第一章/培训.pptx/file"),
+      ),
+    ).toBe(false);
   });
 
   readerTest("shows the new slides after a file was replaced under its name", async () => {
@@ -477,7 +511,15 @@ describe("the reader showing a sent file", () => {
   });
 
   readerTest("says that the slides of a library are deleted", async () => {
-    respond = (url) => new Response("", { status: url.pathname.includes("/files/") ? 404 : 422 });
+    respond = (url) => {
+      if (url.pathname.includes("/documents/") && url.pathname.endsWith("/file")) {
+        return new Response("", { status: 404 });
+      }
+      if (url.pathname.startsWith("/api/knowledge-bases/")) {
+        return new Response(JSON.stringify({ name: "我的资料" }), { status: 200 });
+      }
+      return new Response("", { status: 404 });
+    };
     openReader(targetOf(lecture));
     expect(await screen.findByText("这份文件已经删除。")).toBeInTheDocument();
   });

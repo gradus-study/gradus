@@ -156,6 +156,9 @@ def test_a_file_the_shared_library_has_is_opened_there(chat):  # noqa: F811
     chat.world.textbook({"other.md": LECTURE})
     raw = get_admin_path_service().get_knowledge_bases_root() / "textbooks" / "raw"
     (raw / "guide.txt").write_bytes(GUIDE)
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(raw.parent / "metadata.json", "guide.txt")
     chat.send(("a", "mine.txt", GUIDE))
     place = saved(*save("a"))
     assert place == ("admin:kb:textbooks", "guide.txt")

@@ -7,10 +7,10 @@ import sqlite3
 import pytest
 
 from deeptutor.knowledge.document_registry import (
+    document_path_for_id,
     document_registry,
     move_library_document,
     register_library_document,
-    remove_library_document,
 )
 from deeptutor.services.rag.library_search_client import LibrarySearchClient
 from scripts.migrate.backfill_library_registry import backfill_registry, restore_registry
@@ -90,7 +90,12 @@ async def test_registered_document_id_is_used_by_real_service_across_path_move(
             "document_key": document_id,
         }
     )
-    remove_library_document(metadata, document_id)
+    from deeptutor.knowledge.add_documents import remove_raw_document
+
+    raw = tmp_path / "raw" / "nested" / "new.md"
+    raw.parent.mkdir(parents=True)
+    raw.write_text("synthetic raw file", encoding="utf-8")
+    remove_raw_document(tmp_path, raw)
     assert document_id not in document_registry(metadata)
 
 
@@ -106,6 +111,28 @@ def test_move_library_document_rejects_destination_collision(tmp_path) -> None:
     registry = document_registry(metadata)
     assert registry[first_id]["path"] == "first.md"
     assert registry[second_id]["path"] == "second.md"
+
+
+@pytest.mark.parametrize(
+    ("metadata", "document_id"),
+    [
+        (None, "missing"),
+        ({"library_search_documents": {}}, "missing"),
+        (
+            {"library_search_documents": {"doc": {"document_id": "doc", "path": ""}}},
+            "doc",
+        ),
+    ],
+)
+def test_document_path_for_id_rejects_missing_or_invalid_registry_entries(
+    tmp_path, metadata, document_id
+) -> None:
+    metadata_file = tmp_path / "metadata.json"
+    if metadata is not None:
+        metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
+
+    with pytest.raises(KeyError, match="Document is missing from the library registry"):
+        document_path_for_id(metadata_file, document_id)
 
 
 @pytest.mark.asyncio
