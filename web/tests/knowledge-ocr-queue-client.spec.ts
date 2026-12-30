@@ -34,8 +34,8 @@ afterEach(() => {
 });
 
 describe("OcrQueueClient", () => {
-  it("keeps the workspace scope outside the knowledge library", async () => {
-    window.history.replaceState(null, "", "/learning?dt_workspace=");
+  it("uses the default scope outside the knowledge library", async () => {
+    window.history.replaceState(null, "", "/learning");
 
     await OcrQueueClient.list(KB);
 
@@ -43,15 +43,11 @@ describe("OcrQueueClient", () => {
     expect(list.pathname).toBe(
       "/api/knowledge-bases/Textbooks%20%2F%202026/ocr-queue",
     );
-    expect(list.search).toBe("?dt_workspace=");
+    expect(list.search).toBe("");
   });
 
   it("adds the resource-library scope on the knowledge library page", async () => {
-    window.history.replaceState(
-      null,
-      "",
-      "/knowledge-bases?dt_workspace=",
-    );
+    window.history.replaceState(null, "", "/knowledge-bases");
 
     await OcrQueueClient.list(KB);
 
@@ -59,15 +55,11 @@ describe("OcrQueueClient", () => {
     expect(list.pathname).toBe(
       "/api/knowledge-bases/Textbooks%20%2F%202026/ocr-queue",
     );
-    expect(list.search).toBe("?dt_workspace=&resource_library=true");
+    expect(list.search).toBe("?resource_library=true");
   });
 
   it("deletes one file through the encoded path and keeps the query scope", async () => {
-    window.history.replaceState(
-      null,
-      "",
-      "/knowledge-bases?dt_workspace=",
-    );
+    window.history.replaceState(null, "", "/knowledge-bases");
 
     await OcrQueueClient.remove(KB, "row failed/2");
 
@@ -75,7 +67,7 @@ describe("OcrQueueClient", () => {
     expect(request.pathname).toBe(
       "/api/knowledge-bases/Textbooks%20%2F%202026/ocr-queue/row%20failed%2F2",
     );
-    expect(request.search).toBe("?dt_workspace=&resource_library=true");
+    expect(request.search).toBe("?resource_library=true");
     expect(requestInit(0)?.method).toBe("DELETE");
   });
 });

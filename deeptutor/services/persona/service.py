@@ -5,10 +5,8 @@ PersonaService
 
 Loads user-authored PERSONA.md files from ``data/user/workspace/personas/``.
 
-Personas belong to the account, not to a content workspace: a response style
-is part of how the learner is talked to, and it is the same in every
-workspace. Personas that were once written inside a workspace are adopted
-into the account on first access.
+Personas belong to the account: a response style is part of how the learner is
+talked to, and it is the same for every conversation.
 
 A persona is a behaviour/voice preset ("teacher", "peer", …) the user picks
 for a conversation. Unlike capability skills (see
@@ -25,9 +23,8 @@ The file starts with a YAML frontmatter block holding ``name``,
 ``description`` and an optional ``display_name``, followed by the Markdown body
 that becomes the system-prompt block when the persona is active.
 
-Legacy migration: persona-type entries that historically lived in the skills
-workspace (``peer`` / ``teacher`` / ``research-assistant``) are moved into the
-personas root on first service access for a workspace.
+Legacy migration: persona-type entries in the account's old skills directory
+are moved into the personas root on first service access.
 """
 
 from __future__ import annotations
@@ -114,7 +111,7 @@ class InvalidPersonaNameError(Exception):
 
 
 class PersonaService:
-    """CRUD + context rendering for PERSONA.md files under one workspace."""
+    """CRUD + context rendering for PERSONA.md files under one account."""
 
     def __init__(self, root: Path | None = None) -> None:
         self._root = root or (get_account_path_service().get_workspace_dir() / "personas")
@@ -442,40 +439,11 @@ class PersonaService:
 _instances: dict[str, PersonaService] = {}
 
 
-def _adopt_workspace_personas(root: Path) -> None:
-    """Personas were once stored per workspace; bring them into the account once.
-
-    A name the account already uses keeps the account's persona; the workspace
-    copy is left where it was rather than overwritten or lost.
-    """
-    from deeptutor.services.workspace import get_content_workspace_service
-    from deeptutor.services.workspace.context import workspace_context
-    from deeptutor.services.workspace.models import WorkspaceError
-
-    for row in get_content_workspace_service().list_workspaces():
-        if row["kind"] != "workspace" or row["status"] != "ready":
-            continue
-        try:
-            with workspace_context(row["workspace_id"]):
-                from deeptutor.multi_user.paths import get_current_path_service
-
-                legacy = get_current_path_service().get_workspace_dir() / "personas"
-        except WorkspaceError:
-            continue
-        if legacy.resolve() == root or not legacy.is_dir():
-            continue
-        for directory in legacy.iterdir():
-            if directory.is_dir() and not (root / directory.name).exists():
-                root.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(directory), str(root / directory.name))
-
-
 def get_persona_service() -> PersonaService:
     """Return the PersonaService for the active account.
 
-    First access for an account also runs the one-shot legacy migrations:
-    persona-type skills (see :meth:`PersonaService.migrate_legacy_skills`) and
-    personas written inside a content workspace. Both are idempotent.
+    First access also adopts persona-type skills from the account's default
+    directory (see :meth:`PersonaService.migrate_legacy_skills`).
     """
     workspace = get_account_path_service().get_workspace_dir()
     root = (workspace / "personas").resolve()
@@ -483,7 +451,6 @@ def get_persona_service() -> PersonaService:
     if key not in _instances:
         service = PersonaService(root=root)
         service.migrate_legacy_skills(workspace / "skills")
-        _adopt_workspace_personas(root)
         _instances[key] = service
     return _instances[key]
 

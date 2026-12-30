@@ -142,7 +142,7 @@ it('offers a new learning conversation card that opens the chat page in learning
   )
   const card = await screen.findByRole('button', { name: /^New learning conversation/ })
   fireEvent.click(card)
-  expect(nav.push).toHaveBeenCalledWith('/chat?mode=learning&dt_workspace=workspace-a')
+  expect(nav.push).toHaveBeenCalledWith('/chat?mode=learning')
 })
 
 it('leaves a way to restore choices when every learning method is hidden', async () => {

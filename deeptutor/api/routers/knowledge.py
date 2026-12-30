@@ -941,6 +941,8 @@ async def run_initialization_task(
     storage_workspace_id: str | None = None,
 ):
     """Background task for knowledge base initialization"""
+    if storage_workspace_id is not None and str(storage_workspace_id).strip():
+        raise ValueError("Explicit content workspaces are no longer supported.")
     owner = getattr(initializer, "owner", None)
     from deeptutor.access.account import resolve_user
 
@@ -1232,6 +1234,9 @@ async def run_upload_processing_task(
             from a folder sync. Preserves each file's path relative to it
             instead of flattening to the bare filename.
     """
+    if storage_workspace_id is not None and str(storage_workspace_id).strip():
+        raise ValueError("Explicit content workspaces are no longer supported.")
+
     from deeptutor.access.account import resolve_user
 
     owner = resolve_user(owner.id if owner is not None else "")
@@ -1829,32 +1834,17 @@ async def get_rag_model_options(kinds: str = "llm,embedding"):
 
 @router.get("/knowledge-bases/embedding-usage")
 async def get_embedding_usage():
-    """References in this account's workspaces; no provider secrets or other users' KBs."""
+    """References in the account library; no provider secrets or other users' KBs."""
     from deeptutor.multi_user.paths import get_account_path_service
     from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
-    from deeptutor.services.path_service import get_path_service
     from deeptutor.services.rag.embedding_binding import (
         load_catalog,
         migrate_binding,
         uses_bound_embedding,
     )
-    from deeptutor.services.workspace import get_content_workspace_service
-    from deeptutor.services.workspace.context import workspace_context
 
     roots = {str(await asyncio.to_thread(_current_kb_base_dir)): ""}
     roots[str(get_account_path_service().get_knowledge_bases_root())] = ""
-    for workspace in get_content_workspace_service().list_workspaces():
-        # System folders hold configuration, not learning data, and cannot be
-        # entered as an application data scope. Archived content still counts.
-        if (
-            workspace.get("kind") not in {"general", "workspace"}
-            or workspace.get("status") != "ready"
-        ):
-            continue
-        with workspace_context(workspace["workspace_id"]):
-            roots[str(get_path_service().get_knowledge_bases_root())] = (
-                workspace.get("display_name") or ""
-            )
     catalog = load_catalog()
     usage = []
     for root, workspace_name in roots.items():
@@ -4678,6 +4668,11 @@ async def create_knowledge_base(
     # field is omitted; only an actual submitted string selects a destination.
     if not isinstance(storage_workspace_id, str):
         storage_workspace_id = None
+    elif storage_workspace_id.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit content workspaces are no longer supported.",
+        )
     try:
         valid_name = validate_knowledge_base_name(name)
     except ValueError as exc:
@@ -4911,6 +4906,9 @@ async def run_reindex_task(
     A successful build publishes the new binding; a failed build leaves the
     previous binding and index versions intact.
     """
+    if storage_workspace_id is not None and str(storage_workspace_id).strip():
+        raise ValueError("Explicit content workspaces are no longer supported.")
+
     from deeptutor.access.account import resolve_user
 
     owner = resolve_user(owner.id if owner is not None else "")

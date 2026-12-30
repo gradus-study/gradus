@@ -33,7 +33,7 @@ let records: Map<string, unknown>;
 let writes: Array<{ key: string; value: unknown }>;
 
 const unavailable = () => new Error("indexeddb unavailable");
-const keyOf = (path = "/chat") => `u1:ws_test:${path}`;
+const keyOf = (path = "/chat") => `u1::${path}`;
 const draft = (text: string, attachments: WorkspaceDraft["attachments"] = []) => ({ text, attachments });
 function held() {
   let release!: (outcome?: Error) => void;
@@ -49,7 +49,7 @@ beforeEach(() => {
   next.readwrite = [];
   readsFail = false;
   writes = [];
-  window.history.replaceState(null, "", "/chat?dt_workspace=ws_test");
+  window.history.replaceState(null, "", "/chat");
   records = installDraftStore({
     writes,
     transaction: (mode) => {

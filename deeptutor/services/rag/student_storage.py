@@ -62,11 +62,21 @@ def account_storages() -> list[AccountStorage]:
 
 
 def workspace_storages(account: AccountStorage) -> Iterator[tuple[str, PathService]]:
-    """The account's own storage under the id "", then that of each of its workspaces."""
+    """The account's default storage; registered folders are no longer data scopes."""
+    yield "", account.paths
+
+
+def cleanup_workspace_storages(account: AccountStorage) -> Iterator[tuple[str, PathService]]:
+    """Read-only storage enumeration for cleanup of pre-retirement data.
+
+    Normal product access has one account scope.  Cleanup still has to inspect
+    registered folders left by an older deployment before deciding that an OCR
+    result is unused; otherwise a result referenced only there could be deleted.
+    """
+    yield "", account.paths
     from deeptutor.services.workspace import WorkspaceError
     from deeptutor.services.workspace.context import WorkspacePathService, WorkspaceScope
 
-    yield "", account.paths
     catalog = account.paths.get_runtime_state_dir() / "workspaces.sqlite3"
     who = f"account {account.owner_id}"
     try:
@@ -79,19 +89,43 @@ def workspace_storages(account: AccountStorage) -> Iterator[tuple[str, PathServi
     for row in rows:
         if row.get("owner_id") != account.owner_id or row.get("kind") != "workspace":
             continue
-        which = f"workspace {row['workspace_id']} of {who}"
-        root = Path(row["path"]).expanduser().resolve()
+        workspace_id = row.get("workspace_id")
+        root_value = row.get("path")
+        if not isinstance(workspace_id, str) or not isinstance(root_value, str):
+            raise StorageUnreadable(f"The list of workspaces of {who} is invalid")
+        which = f"workspace {workspace_id} of {who}"
         try:
+            root = Path(root_value).expanduser().resolve()
             if not is_directory(root):
                 raise StorageUnreadable(f"The folder of {which} is missing")
-            scope = WorkspaceScope(row["workspace_id"], account.paths.workspace_root, root)
-            yield row["workspace_id"], WorkspacePathService(account.paths, scope)
+            scope = WorkspaceScope(workspace_id, account.paths.workspace_root, root)
+            yield workspace_id, WorkspacePathService(account.paths, scope)
         except WorkspaceError as exc:
             raise StorageUnreadable(f"The folder of {which} cannot be used") from exc
         except StorageUnreadable:
             raise
         except OSError as exc:
             raise StorageUnreadable(f"The folder of {which} cannot be read") from exc
+
+
+def cleanup_library_directories() -> dict[Path, str]:
+    """Every library, including references from pre-retirement workspaces."""
+    found = {}
+    for account in account_storages():
+        for workspace_id, paths in cleanup_workspace_storages(account):
+            place = f"account {account.owner_id}"
+            if workspace_id:
+                place = f"workspace {workspace_id} of {place}"
+            root = paths.get_knowledge_bases_root()
+            try:
+                if not is_directory(root):
+                    continue
+                for name in sorted(os.listdir(root)):
+                    if not name.startswith((".", "__")) and is_directory(root / name):
+                        found[root / name] = place
+            except OSError as exc:
+                raise StorageUnreadable(f"The libraries of {place} cannot be read") from exc
+    return found
 
 
 def library_directories() -> dict[Path, str]:

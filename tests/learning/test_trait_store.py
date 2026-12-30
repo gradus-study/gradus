@@ -630,7 +630,7 @@ def deletion_entries(tmp_path, database, monkeypatch, make_user):
     # Deletion must still forget evidence when collection is switched off.
     monkeypatch.setenv("DEEPTUTOR_STUDENT_MODEL_ENABLED", "false")
     monkeypatch.setattr("deeptutor.learning.application.time", SimpleNamespace(time=lambda: 100.0))
-    scope = SessionScope("student-a", "workspace-a")
+    scope = SessionScope("student-a", "")
     learning = LearningStore(tmp_path / "learning", scope=scope)
     cleanup = AcademicSessionCleanup(scope, lambda: learning)
     application = LearningApplication(database, scope=scope)
@@ -653,7 +653,7 @@ def deletion_entries(tmp_path, database, monkeypatch, make_user):
     hooks = AcademicTurnService(scope, sessions.deletions.registry, lambda: application)
     sessions.turn_change_lifecycle = TurnChangeLifecycle(sessions, lambda: hooks, scope)
     user = make_user(scope.user_id)
-    workspace = WorkspaceScope(scope.workspace_id, user.scope.root, tmp_path / "content")
+    workspace = WorkspaceScope("", user.scope.root, tmp_path / "content")
     messages = {}
     with user_context(user), workspace_context(workspace):
         for session_id in ("session-a", "session-b", "counter-a", "counter-b"):

@@ -15,7 +15,7 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
-const url = `/files/workspace-items/ws_${'a'.repeat(32)}/wsi_${'b'.repeat(32)}?dt_workspace=course-one`
+const url = `/files/workspace-items/ws_${'a'.repeat(32)}/wsi_${'b'.repeat(32)}`
 const attachment = {
   generated: true,
   url,
@@ -69,10 +69,10 @@ it('shows the path, confirms removal, and keeps the chat attachment', async () =
     await screen.findByText('Workspace file removed. The chat attachment is still available.')
   ).toBeInTheDocument()
   expect(mocks.fetch.mock.calls[0][0]).toBe(
-    `${url.split('?')[0]}/file-storage?dt_workspace=course-one`
+    `${url}/file-storage`
   )
   expect(mocks.fetch).toHaveBeenCalledWith(
-    `${url.split('?')[0]}/remove-generated-output?dt_workspace=course-one`,
+    `${url}/remove-generated-output`,
     expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({ fingerprint: storage.fingerprint }),

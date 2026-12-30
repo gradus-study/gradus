@@ -49,7 +49,7 @@ test('surface stats count each kind and name the piece of it touched last', () =
     { mastery: 1 }
   )
   // Archived paths are not work in progress, so they are neither counted nor shown.
-  assert.equal(stats.mastery.latest?.href, '/learning/mastery/active?dt_workspace=')
+  assert.equal(stats.mastery.latest?.href, '/learning/mastery/active')
   const empty = learningSurfaceStats({ mastery: [] })
   assert.equal(empty.mastery.count, 0)
   assert.equal(empty.mastery.latest, undefined)

@@ -387,7 +387,7 @@ class WorkspaceCatalogMixin:
 
             previous = next((r for r in self._catalog() if r["workspace_id"] == workspace_id), {})
             resources = validate_resources(
-                resources, previous=previous.get("resources"), workspace_id=workspace_id
+                resources, previous=previous.get("resources")
             )
         if archived is False:
             row = next((r for r in self._catalog() if r["workspace_id"] == workspace_id), None)

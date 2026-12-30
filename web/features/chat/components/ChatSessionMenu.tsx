@@ -27,11 +27,9 @@ import { notify } from "@/lib/notifications";
 import {
   deleteSession,
   updateSessionOrganization,
-  type SessionDetail,
   type SessionOrganizationPatch,
 } from "@/lib/session-api";
 import type { SessionOrganization } from "@/hooks/useSessionOrganization";
-import type { ChatWorkspaceRegistration } from "@/lib/workspaces-api";
 
 interface ChatSessionMenuProps {
   /** Null for a draft: nothing to organize until the first turn. */
@@ -41,16 +39,12 @@ interface ChatSessionMenuProps {
   /** Its organization as last read; null before the first read lands. */
   row: SessionOrganization | null;
   title: string;
-  workspaces: ChatWorkspaceRegistration[];
   /** A turn is streaming. */
-  live: boolean;
   canExport: boolean;
   onExport: () => void;
   /** Start editing the title in place. */
   onRename: () => void;
   onOrganized: (row: SessionOrganization) => void;
-  /** It now lives in another workspace; the page should follow it there. */
-  onMoved: (row: SessionDetail) => void;
   onDeleted: () => void;
 }
 
@@ -59,20 +53,16 @@ export default memo(function ChatSessionMenu({
   workspaceId,
   row,
   title,
-  workspaces,
-  live,
   canExport,
   onExport,
   onRename,
   onOrganized,
-  onMoved,
   onDeleted,
 }: ChatSessionMenuProps) {
   const { t } = useTranslation();
   const anchorRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<FloatingMenuPosition | null>(null);
-  const [moving, setMoving] = useState(false);
   const open = position !== null;
 
   const close = useCallback(() => setPosition(null), []);
@@ -140,19 +130,6 @@ export default memo(function ChatSessionMenu({
       );
   };
 
-  const moveToWorkspace = (destination: string | null) => {
-    if (!sessionId || moving) return;
-    setMoving(true);
-    void updateSessionOrganization(sessionId, { workspace_id: destination }, workspaceId)
-      .then(onMoved)
-      .catch((error: unknown) =>
-        notify(error instanceof Error ? error.message : t("Couldn't update this chat"), {
-          tone: "error",
-        }),
-      )
-      .finally(() => setMoving(false));
-  };
-
   const remove = () => {
     if (!sessionId) return;
     if (
@@ -206,12 +183,8 @@ export default memo(function ChatSessionMenu({
             >
               <SessionActionsMenuItems
                 session={session}
-                workspaces={workspaces}
-                live={live}
-                moving={moving}
                 onRename={onRename}
                 onOrganize={organize}
-                onMoveWorkspace={moveToWorkspace}
                 onDelete={remove}
                 onDone={close}
                 extra={

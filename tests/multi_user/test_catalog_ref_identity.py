@@ -12,7 +12,6 @@ from deeptutor.access.knowledge import (
     list_visible_knowledge_bases,
     resolve_for_rag,
 )
-from deeptutor.services.workspace import ContentWorkspaceService
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.knowledge import learning_source_access, qualified_kb_id
 
@@ -40,13 +39,9 @@ def test_explicit_learning_source_outside_the_workspace_selection_grounds(
     with as_user("alice"):
         _linked("notes", tmp_path / "notes", {"lesson.md": "Type I and Type II error."})
         source = qualified_kb_id("notes")
-        target = ContentWorkspaceService().create_workspace(
-            "New course", resources={"knowledge_bases": []}
-        )["workspace_id"]
-        with workspace_context(target), learning_source_access([source]):
-            # Authorized by the explicit choice only, not by the workspace's selection.
+        with workspace_context(), learning_source_access([source]):
             assert source == "account:kb:notes"
-            assert source not in {row["id"] for row in list_visible_knowledge_bases()}
+            assert "notes" in {row["name"] for row in list_visible_knowledge_bases()}
             grounded = asyncio.run(
                 _ground_file_source(
                     TopicSource(
@@ -63,30 +58,29 @@ def test_explicit_learning_source_outside_the_workspace_selection_grounds(
     assert "Type I and Type II error" in grounded.excerpt
 
 
-def test_same_name_workspace_libraries_keep_their_workspace_refs(as_user, tmp_path, explicit_admin):
+def test_same_name_account_libraries_keep_their_owner_content(as_user, tmp_path, explicit_admin):
     from deeptutor.learning.course_draft import CandidateMatcher, CourseDraft, MatchContext
 
-    with as_user("alice"):
-        service = ContentWorkspaceService()
-        refs = []
-        for label in ("first", "second"):
-            other = service.create_workspace(label.title())["workspace_id"]
-            with workspace_context(other):
-                _linked("notes", tmp_path / label, {f"{label}.md": f"{label} notes"})
-            refs.append(qualified_kb_id("notes", other))
-        current = service.create_workspace("Course", resources={"knowledge_bases": refs})
-        with workspace_context(current["workspace_id"]):
+    observed = {}
+    for owner, label in (("alice", "first"), ("bob", "second")):
+        with as_user(owner), workspace_context():
+            _linked("notes", tmp_path / label, {f"{label}.md": f"{label} notes"})
+            assert qualified_kb_id("notes") == "account:kb:notes"
+            ref = "user:kb:notes"
             libraries = CourseDraft.accessible_libraries()
-            assert sorted(library.kb_ref for library in libraries) == sorted(refs)
-            assert all(ref.startswith("workspace:") for ref in refs)
+            assert [library.kb_ref for library in libraries] == ["user:kb:notes"]
             documents = {
                 library.kb_ref: CandidateMatcher.documents_keys(library) for library in libraries
             }
             candidates = CandidateMatcher(libraries).match(MatchContext())
-
-    assert documents == {refs[0]: {"first.md"}, refs[1]: {"second.md"}}
-    ids = [candidate["id"] for candidate in candidates]
-    assert len(ids) == len(set(ids)) == 2
+            assert documents == {ref: {f"{label}.md"}}
+            ids = [candidate["id"] for candidate in candidates]
+            assert len(ids) == len(set(ids)) == 1
+            observed[owner] = documents
+    assert observed == {
+        "alice": {"user:kb:notes": {"first.md"}},
+        "bob": {"user:kb:notes": {"second.md"}},
+    }
 
 
 def _pdf(path: Path, text: str) -> str:

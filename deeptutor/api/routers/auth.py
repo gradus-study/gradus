@@ -622,43 +622,34 @@ def _install_request_workspace(request) -> None:
     params = getattr(request, "query_params", {})
     header = headers.get("x-deeptutor-workspace")
     query = params.get("dt_workspace")
-    if header is not None and query is not None and header != query:
-        raise HTTPException(status_code=400, detail="Conflicting workspace scopes.")
+    legacy_query = params.get("workspace")
+    if header is not None or query is not None or legacy_query is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Workspace selection headers and parameters are no longer supported.",
+        )
     try:
         path = getattr(getattr(request, "url", None), "path", "")
-        from deeptutor.services.workspace.context import resolve_workspace_scope
         from deeptutor.services.workspace.knowledge import library_request, library_viewer
 
         library_request.set(
             path.startswith(("/api/knowledge-bases", "/ws/knowledge-bases"))
             and params.get("resource_library") == "true"
         )
-        library_viewer.set(
-            resolve_workspace_scope(header if header is not None else query).workspace_id
-            if library_request.get() and (header is not None or query is not None)
-            else None
-        )
+        library_viewer.set(None)
         from deeptutor.services.skill.runtime import library_workspace
 
         skill_workspace = (
             params.get("skill_workspace", "") if path.startswith("/api/skills") else ""
         )
-        library_workspace.set(skill_workspace)
-        catalog_management = library_request.get() or path.startswith(
-            ("/api/skills", "/api/space/mcp")
-        )
-        management = path.startswith(("/api/settings", "/api/auth", "/api/multi-user"))
-        selected = install_workspace_scope(
-            None if management or catalog_management else header if header is not None else query
-        )
         if skill_workspace:
-            from deeptutor.services.workspace import get_content_workspace_service
-
-            service = get_content_workspace_service()
-            service.validate_chat_binding(
-                skill_workspace,
-                existing=getattr(request, "method", "GET") in {"GET", "HEAD", "OPTIONS"},
+            raise HTTPException(
+                status_code=400,
+                detail="Workspace selection parameters are no longer supported.",
             )
+        library_workspace.set("")
+        management = path.startswith(("/api/settings", "/api/auth", "/api/multi-user"))
+        selected = install_workspace_scope(None)
         if (
             not management
             and selected.archived

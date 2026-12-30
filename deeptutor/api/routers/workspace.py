@@ -27,6 +27,14 @@ files_router.include_router(render_storage_router)
 logger = logging.getLogger(__name__)
 
 
+def _require_default_scope(value: str, name: str) -> None:
+    if value:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{name} must be empty; explicit content workspaces are no longer supported.",
+        )
+
+
 def _refusal(exc: Exception) -> str:
     shown_error = error_text(exc)
     if not isinstance(exc, WorkspaceError):  # its text can name a path on the server
@@ -232,6 +240,7 @@ async def system_workspace_snapshot() -> dict:
 async def workspace_resource_usage(kind: str, resource_id: str, skill_workspace: str = "") -> dict:
     from deeptutor.services.workspace.resources import resource_usage
 
+    _require_default_scope(skill_workspace, "skill_workspace")
     try:
         return {"workspaces": resource_usage(kind, resource_id, skill_workspace=skill_workspace)}
     except WorkspaceError as exc:
@@ -242,6 +251,7 @@ async def workspace_resource_usage(kind: str, resource_id: str, skill_workspace:
 async def workspace_resource_catalog(workspace_id: str = "") -> dict:
     from deeptutor.services.workspace.resources import resource_catalog
 
+    _require_default_scope(workspace_id, "workspace_id")
     try:
         return await asyncio.to_thread(resource_catalog, workspace_id=workspace_id)
     except WorkspaceError as exc:

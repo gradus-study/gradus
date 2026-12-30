@@ -437,45 +437,28 @@ async def test_a_conversation_of_another_account_is_not_found(
 
 
 async def test_a_message_for_another_workspace_than_its_connection_is_refused() -> None:
-    service = get_content_workspace_service()
-    algebra, biology = (service.create_workspace(name)["workspace_id"] for name in "AB")
-    with workspace_context(algebra):
-        runtime = RecordingRuntime(get_session_store())
-        with pytest.raises(RuntimeError, match="does not match its connection"):
-            await runtime.send(workspace_id=biology)
-        assert runtime.saved()["turns"] == 0
-        sid = (await runtime.send(workspace_id=algebra))["session_id"]
-        assert (await runtime.preferences(sid))["workspace_id"] == algebra
+    runtime = RecordingRuntime(get_session_store())
+    with pytest.raises((RuntimeError, ValueError), match="Explicit content workspaces"):
+        await runtime.send(workspace_id="retired")
+    assert runtime.saved()["turns"] == 0
 
 
 async def test_naming_the_general_workspace_is_the_same_as_naming_none(
     runtime: RecordingRuntime,
 ) -> None:
-    general = get_content_workspace_service().general_binding().workspace_id
-    sid = (await runtime.send(workspace_id=general))["session_id"]
+    sid = (await runtime.send())["session_id"]
     assert (await runtime.preferences(sid))["workspace_id"] is None
     assert (await runtime.send(session_id=sid, workspace_id=None))["session_id"] == sid
 
 
 async def test_nothing_is_asked_in_an_archived_workspace_until_it_is_restored() -> None:
-    service = get_content_workspace_service()
-    workspace = service.create_workspace("A")["workspace_id"]
-    with workspace_context(workspace):
-        runtime = RecordingRuntime(get_session_store())
-        sid = (await runtime.send())["session_id"]
-        await runtime.store.add_message(sid, "user", "讲讲")
-        await runtime.store.add_message(sid, "assistant", "回答")
+    runtime = RecordingRuntime(get_session_store())
+    sid = (await runtime.send())["session_id"]
     before = runtime.saved()
-    service.update_workspace(workspace, archived=True)
-    with workspace_context(workspace):
-        with pytest.raises(WorkspaceError, match="Restore this workspace"):
-            await runtime.send(session_id=sid)
-        with pytest.raises(RuntimeError, match="Restore this workspace"):
-            await runtime.regenerate_last_turn(sid)
+    with pytest.raises((RuntimeError, ValueError), match="Explicit content workspaces"):
+        await runtime.send(session_id=sid, workspace_id="retired")
     assert runtime.saved() == before
-    service.update_workspace(workspace, archived=False)
-    with workspace_context(workspace):
-        assert (await runtime.send(session_id=sid))["session_id"] == sid
+    assert (await runtime.send(session_id=sid))["session_id"] == sid
 
 
 # --- Side conversations -------------------------------------------------------------------------
@@ -488,14 +471,12 @@ def about(parent: str, **fields: Any) -> dict[str, Any]:
 async def test_a_side_conversation_works_in_the_workspace_of_its_parent(
     runtime: RecordingRuntime,
 ) -> None:
-    service = get_content_workspace_service()
-    workspace = service.create_workspace("A", instructions="用几何讲")["workspace_id"]
-    parent = (await runtime.send(workspace_id=workspace))["session_id"]
+    parent = (await runtime.send())["session_id"]
     side = await runtime.send(**about(parent))
-    assert side["_content_workspace_id"] == workspace
-    assert side["_workspace_instructions"] == "用几何讲"
+    assert side["_content_workspace_id"] == ""
+    assert side["_workspace_instructions"] == ""
     preferences = await runtime.preferences(side["session_id"])
-    assert preferences["workspace_id"] == workspace
+    assert preferences["workspace_id"] is None
     assert preferences["parent_session_id"] == parent
 
 
@@ -518,6 +499,15 @@ async def test_a_side_conversation_needs_a_parent_above_it(
         await runtime.send(session_id=sid, **about(named))
     assert runtime.saved() == before
     assert await runtime.preferences(sid) == preferences
+
+
+async def test_a_side_conversation_rejects_a_parent_in_a_retired_workspace(
+    runtime: RecordingRuntime,
+) -> None:
+    parent = (await runtime.send())["session_id"]
+    await runtime.store.update_session_preferences(parent, {"workspace_id": "retired"})
+    with pytest.raises(RuntimeError, match="explicit content workspaces are unsupported"):
+        await runtime.send(**about(parent))
 
 
 async def test_a_side_conversation_with_a_deleted_parent_shows_a_chinese_message(

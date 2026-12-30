@@ -24,7 +24,7 @@ it("clears only the deleted session after the server confirms deletion", async (
   }
   fixture.fetch.mockResolvedValue(new Response(JSON.stringify({ deleted: true }), { status: 200 }));
   await deleteSession("A", "workspace-A");
-  expect(fixture.fetch).toHaveBeenCalledWith("/api/sessions/A?dt_workspace=workspace-A", { method: "DELETE" });
+  expect(fixture.fetch).toHaveBeenCalledWith("/api/sessions/A", { method: "DELETE" });
   expect(readFailedSubmissions("A")).toEqual([]);
   expect(readFailedSubmissions("B")).toHaveLength(1);
 });

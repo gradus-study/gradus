@@ -97,7 +97,7 @@ test("settings-context: persistUiSettingsPatch sends only the changed code-block
     },
   );
 
-  assert.match(String(capturedInput), /\/api\/settings\/ui\?dt_workspace=$/);
+  assert.equal(String(capturedInput), "/api/settings/ui");
   assert.equal(capturedInit?.method, "PUT");
   assert.deepEqual(JSON.parse(String(capturedInit?.body)), {
     code_block_theme: "dracula",

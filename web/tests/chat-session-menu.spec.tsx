@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 
 import ChatSessionMenu from "@/features/chat/components/ChatSessionMenu";
-import type { ChatWorkspaceRegistration } from "@/lib/workspaces-api";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
@@ -22,18 +21,6 @@ afterEach(() => {
   api.deleteSession.mockReset();
 });
 
-const workspace: ChatWorkspaceRegistration = {
-  workspace_id: "algebra",
-  display_name: "Algebra",
-  kind: "workspace",
-  status: "ready",
-  archived: false,
-  follows_root: true,
-  path: "/algebra",
-  error: "",
-  created_at: "",
-};
-
 function show(overrides: Partial<Parameters<typeof ChatSessionMenu>[0]> = {}) {
   const props = {
     sessionId: "chat-1",
@@ -44,13 +31,11 @@ function show(overrides: Partial<Parameters<typeof ChatSessionMenu>[0]> = {}) {
       preferences: { workspace_id: "algebra" },
     },
     title: "Learning algebra",
-    workspaces: [workspace],
     live: false,
     canExport: false,
     onExport: vi.fn(),
     onRename: vi.fn(),
     onOrganized: vi.fn(),
-    onMoved: vi.fn(),
     onDeleted: vi.fn(),
     ...overrides,
   };
@@ -72,9 +57,10 @@ it("acts on the open conversation like its sidebar row, plus export but no favor
 
   fireEvent.click(trigger());
   expect(trigger()).toHaveAttribute("aria-expanded", "true");
-  for (const name of ["Rename chat", "Pin", "Archive", "General workspace", "Algebra", "Delete chat"]) {
+  for (const name of ["Rename chat", "Pin", "Archive", "Delete chat"]) {
     expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
   }
+  expect(screen.queryByRole("menuitem", { name: "Move to workspace" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "Save to Notebook" })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Download Markdown" })).toBeDisabled();
 
@@ -109,11 +95,11 @@ it("asks before deleting, then leaves the conversation", async () => {
   expect(props.onDeleted).toHaveBeenCalled();
 });
 
-it("keeps a running conversation where it is", () => {
-  show({ live: true });
+it("does not expose workspace moves for a running conversation", () => {
+  show();
   fireEvent.click(trigger());
-  expect(screen.getByRole("menuitem", { name: "General workspace" })).toBeDisabled();
-  expect(screen.getByRole("menuitem", { name: "Algebra" })).toBeDisabled();
+  expect(screen.queryByRole("menuitem", { name: "General workspace" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Algebra" })).toBeNull();
 });
 
 it("closes on Escape without letting the press reach the viewer panel", () => {

@@ -2323,7 +2323,7 @@ export interface paths {
     };
     /**
      * Get Embedding Usage
-     * @description References in this account's workspaces; no provider secrets or other users' KBs.
+     * @description References in the account library; no provider secrets or other users' KBs.
      */
     readonly get: operations["get_embedding_usage_api_knowledge_bases_embedding_usage_get"];
     readonly put?: never;

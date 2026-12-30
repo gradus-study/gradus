@@ -13,8 +13,6 @@ import {
   Archive,
   ArchiveRestore,
   Check,
-  Folder,
-  FolderOpen,
   Pencil,
   Pin,
   PinOff,
@@ -27,7 +25,6 @@ import type {
   SessionOrganizationPatch,
   SessionSummary,
 } from "@/lib/session-api";
-import type { ChatWorkspaceRegistration } from "@/lib/workspaces-api";
 
 /** The floating card both surfaces draw these items on. */
 export const SESSION_MENU_SURFACE =
@@ -87,34 +84,24 @@ export function SessionMenuCaption({ children }: { children: ReactNode }) {
  *  detail an organization write returns. */
 export type SessionMenuTarget = Pick<
   SessionSummary,
-  "session_id" | "preferences" | "status" | "content_workspace_id"
+  "session_id" | "preferences"
 >;
 
 export function SessionActionsMenuItems({
   session,
-  workspaces,
-  live = false,
-  moving = false,
   renaming = false,
   onRename,
   onOrganize,
-  onMoveWorkspace,
   onDelete,
   onDone,
   extra,
   footer,
 }: {
   session: SessionMenuTarget;
-  workspaces: ChatWorkspaceRegistration[];
-  /** A turn is streaming: the conversation cannot change stores mid-turn. */
-  live?: boolean;
-  /** A workspace move is already in flight. */
-  moving?: boolean;
   /** The title is being edited right now. */
   renaming?: boolean;
   onRename: () => void;
   onOrganize: (patch: SessionOrganizationPatch) => void;
-  onMoveWorkspace: (workspaceId: string | null) => void;
   onDelete: () => void;
   /** Close the menu once an action is taken. */
   onDone: () => void;
@@ -126,11 +113,6 @@ export function SessionActionsMenuItems({
   const { t } = useTranslation();
   const archived = Boolean(session.preferences?.archived);
   const pinned = Boolean(session.preferences?.pinned);
-  // Same reading as ``sessionWorkspaceId``: the store a row was read from
-  // wins over a preference that may predate a move.
-  const workspaceId =
-    session.content_workspace_id ?? session.preferences?.workspace_id ?? "";
-  const running = live || session.status === "running";
   // Close first: delete asks for confirmation, and that dialog should not
   // sit on top of a menu still hanging open behind it.
   const act = (run: () => void) => () => {
@@ -156,49 +138,6 @@ export function SessionActionsMenuItems({
         onClick={act(() => onOrganize({ archived: !archived }))}
       />
       {extra}
-      {/* Filing a conversation from the list it is filed in. Archived
-          workspaces are left out: they keep the conversations they have and
-          stop taking new ones. */}
-      {workspaceId ||
-      workspaces.some(
-        (workspace) => workspace.kind === "workspace" && !workspace.archived,
-      ) ? (
-        <>
-          <SessionMenuDivider />
-          <SessionMenuCaption>{t("Move to workspace")}</SessionMenuCaption>
-          <SessionMenuItem
-            icon={FolderOpen}
-            label={t("General workspace")}
-            disabled={moving || running}
-            checked={!workspaceId}
-            onClick={act(() => onMoveWorkspace(null))}
-          />
-          <div>
-            {workspaces
-              .filter(
-                (workspace) =>
-                  workspace.kind === "workspace" &&
-                  (!workspace.archived ||
-                    workspace.workspace_id === workspaceId),
-              )
-              .map((workspace) => (
-                <SessionMenuItem
-                  key={workspace.workspace_id}
-                  icon={Folder}
-                  label={workspace.display_name}
-                  disabled={
-                    moving ||
-                    workspace.archived ||
-                    workspace.status !== "ready" ||
-                    running
-                  }
-                  checked={workspaceId === workspace.workspace_id}
-                  onClick={act(() => onMoveWorkspace(workspace.workspace_id))}
-                />
-              ))}
-          </div>
-        </>
-      ) : null}
       {footer}
       <SessionMenuDivider />
       <SessionMenuItem

@@ -84,6 +84,17 @@ def test_markdown_crud_list_and_docx_export_work(client, storage):
     assert exported.content[:2] == b"PK"
 
     assert client.delete(f"/api/documents/{document_id}").json() == {"deleted": True}
+
+
+def test_note_asset_url_has_no_retired_workspace_selector(client):
+    document_id = client.post("/api/documents", json={"content": "note"}).json()["id"]
+    response = client.post(
+        f"/api/documents/{document_id}/assets",
+        files={"file": ("image.png", b"png", "image/png")},
+    )
+    assert response.status_code == 200
+    assert "dt_workspace" not in response.json()["url"]
+    assert "workspace" not in response.json()["url"]
 def test_backlinks_list_the_notes_that_link_here(client, storage):
     target = client.post("/api/documents", json={"title": "Target"}).json()["id"]
     source = client.post(

@@ -33,7 +33,6 @@ export default function WorkspaceSidebar() {
   const router = useRouter();
   const {
     newSession,
-    configureSession,
     cancelStreamingTurn,
     selectedSessionId,
     sessionStatuses,
@@ -187,27 +186,15 @@ export default function WorkspaceSidebar() {
   const handleOrganizeSession = useCallback(
     async (sessionId: string, patch: SessionOrganizationPatch) => {
       const updated = await updateSessionOrganization(sessionId, patch, sessionWorkspaceId(sessions.find(item => item.session_id === sessionId)));
-      if ("workspace_id" in patch) {
-        configureSession({ workspaceId: updated.preferences?.workspace_id ?? null }, sessionId);
-        if (selectedSessionId === sessionId) {
-          navigateTask(sessionRoute({ ...sessions.find(row => row.session_id === sessionId)!,
-            preferences: updated.preferences, content_workspace_id: updated.preferences?.workspace_id || "" }), router.push);
-        }
-      }
-      // A conversation moved to another workspace has left this list.
-      const movedAway = "workspace_id" in patch &&
-        (updated.preferences?.workspace_id || "") !== activeWorkspaceId();
       setSessions((previous) =>
-        movedAway
-          ? previous.filter((session) => session.session_id !== sessionId)
-          : previous.map((session) =>
+        previous.map((session) =>
               session.session_id === sessionId
                 ? { ...session, updated_at: updated.updated_at, preferences: updated.preferences }
                 : session,
             ),
       );
     },
-    [configureSession, sessions, selectedSessionId, router],
+    [sessions],
   );
 
   return (

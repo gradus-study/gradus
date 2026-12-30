@@ -32,24 +32,13 @@ class AccountSessionReaderFactory:
     def _resolve(self, workspace_id):
         from deeptutor.services.workspace.context import resolve_workspace_scope
 
-        if self._injected_account:
-            if not workspace_id:
-                root = getattr(self._account, "workspace_root", Path("."))
-                return WorkspaceScope("", root, root)
-            from deeptutor.services.workspace import get_content_workspace_service
+        if workspace_id:
             from deeptutor.services.workspace.models import WorkspaceError
 
-            binding = next(
-                (
-                    row
-                    for row in get_content_workspace_service().registered_bindings()
-                    if row.workspace_id == workspace_id
-                ),
-                None,
-            )
-            if binding is None:
-                raise WorkspaceError(f"Workspace is not registered: {workspace_id}")
-            return WorkspaceScope(workspace_id, self._account.workspace_root, binding.root)
+            raise WorkspaceError("Explicit content workspaces are no longer supported.")
+        if self._injected_account:
+            root = getattr(self._account, "workspace_root", Path("."))
+            return WorkspaceScope("", root, root)
         with self._user_context():
             return resolve_workspace_scope(workspace_id)
 

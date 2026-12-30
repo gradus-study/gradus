@@ -65,6 +65,9 @@ export function writeSidebarReaderState(target: ReaderTabTarget | null): void {
     READER_SIDEBAR_PAGE_PARAM,
     READER_SIDEBAR_CITED_PARAM,
     READER_SIDEBAR_SOURCE_PARAM,
+    "dt_workspace",
+    "workspace",
+    "skill_workspace",
   ]) {
     params.delete(key);
   }

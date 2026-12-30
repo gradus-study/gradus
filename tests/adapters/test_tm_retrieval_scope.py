@@ -141,17 +141,17 @@ def test_scope_restores_user_and_workspace_after_an_exception(
     user_token = set_current_user(ambient_user)
     try:
         with workspace_context(
-            WorkspaceScope("ambient-ws", tmp_path, tmp_path / "ambient-content")
+            WorkspaceScope("", tmp_path, tmp_path / "ambient-content")
         ):
             with pytest.raises(RuntimeError, match="boom"):
-                with InternalUserScope("u1", "ws_1") as installed:
+                with InternalUserScope("u1", "") as installed:
                     assert installed.id == "u1"
                     assert get_current_user_or_none() == installed
-                    assert current_workspace_id() == "ws_1"
+                    assert current_workspace_id() == ""
                     raise RuntimeError("boom")
 
             assert get_current_user_or_none() == ambient_user
-            assert current_workspace_id() == "ambient-ws"
+            assert current_workspace_id() == ""
     finally:
         reset_current_user(user_token)
 
@@ -191,18 +191,18 @@ def test_scope_is_visible_inside_asyncio_to_thread(
     )
 
     async def run() -> tuple[str, str]:
-        with InternalUserScope("u1", "ws_1"):
+        with InternalUserScope("u1", ""):
             installed = get_current_user_or_none()
             assert installed is not None
             return await asyncio.to_thread(lambda: (installed.id, current_workspace_id()))
 
-    assert asyncio.run(run()) == ("u1", "ws_1")
+    assert asyncio.run(run()) == ("u1", "")
     assert get_current_user_or_none() is None
 
 
 def test_env_bootstrap_admin_retrieval_is_allowed(env_admin_store: str) -> None:
     """The login identity ``env-admin`` must resolve in the tm bridge."""
-    with InternalUserScope("env-admin", "ws_1") as installed:
+    with InternalUserScope("env-admin", "") as installed:
         assert installed.id == "env-admin"
         assert installed.username == env_admin_store
         assert installed.role == "admin"
@@ -227,7 +227,7 @@ def test_ordinary_user_retrieval_is_unchanged(env_admin_store: str) -> None:
     record = identity.save_user("student1", "$2b$12$fixturehash", role="user")
     user_id = record["id"]
 
-    with InternalUserScope(user_id, "ws_2") as installed:
+    with InternalUserScope(user_id, "") as installed:
         assert installed.id == user_id
         assert installed.username == "student1"
         assert installed.role == "user"

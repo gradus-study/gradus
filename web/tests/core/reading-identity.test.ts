@@ -112,7 +112,7 @@ test('reader routes encode book and page while allowing an explicit source', () 
   const bookId = '知识 库/数据?#'
   assert.equal(
     readerPageRoute(bookId, '第 3 页', { source: 'synth', workspaceId: '秋季 1' }),
-    `/learning/reader/${encodeURIComponent(bookId)}?page=%E7%AC%AC+3+%E9%A1%B5&source=synth&dt_workspace=%E7%A7%8B%E5%AD%A3+1`
+    `/learning/reader/${encodeURIComponent(bookId)}?page=%E7%AC%AC+3+%E9%A1%B5&source=synth`
   )
   assert.equal(
     readerTargetRoute({ bookId: 'book', pageId: '2', citedPageId: '9' }),

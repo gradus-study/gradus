@@ -111,7 +111,7 @@ test('persistUiSettingsPatch PUTs the patch to the workspace-scoped ui endpoint'
 
   assert.equal(calls.length, 1)
   const { input, init } = calls[0]
-  assert.match(String(input), /\/api\/settings\/ui\?dt_workspace=$/)
+  assert.equal(String(input), "/api/settings/ui")
   assert.equal(init?.method, 'PUT')
   assert.equal((init?.headers as Record<string, string>)['Content-Type'], 'application/json')
   assert.deepEqual(JSON.parse(String(init?.body)), {
