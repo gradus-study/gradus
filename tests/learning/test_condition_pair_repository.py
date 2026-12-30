@@ -375,6 +375,27 @@ def test_limit_is_three_total_and_invalid_recent_pairs_do_not_starve_results(dat
     assert [item.reference for item in related(database)] == refs[1:4][::-1]
 
 
+def test_repeated_reference_cannot_crowd_out_other_reference_conditions(database):
+    change_point(database, TARGET, objective_conditions=["First", "Second", "Third"])
+    other = endpoint("other")
+    seed_course(database, other)
+    seed_evidence(database, other, turn="other")
+    second_condition = REFERENCE.model_copy(update={"condition_id": "2"})
+    seed_evidence(database, second_condition, turn="second-condition")
+    assert save(database, reference=other, now=0.0)
+    assert save(database, reference=second_condition, now=0.5)
+    for number in range(1, 4):
+        assert save(
+            database,
+            target=endpoint(condition=str(number)),
+            reference=REFERENCE,
+            now=float(number),
+        )
+    items = related(database)
+    assert [item.reference for item in items] == [REFERENCE, second_condition, other]
+    assert items[0].target.condition_id == "3"
+
+
 def test_new_versions_have_new_keys_and_only_current_version_returns(database):
     assert save(database)
     for ref in (TARGET, REFERENCE):

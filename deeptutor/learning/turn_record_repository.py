@@ -159,6 +159,74 @@ class TurnRecordRepository:
             "DELETE FROM turn_record_refs WHERE expires_at<=?", (now,)
         ).rowcount
 
+    def revoke_turns(self, *, user_id: str, session_id: str, turn_ids: Iterable[str]) -> int:
+        """Revoke grants issued in removed turns, not other grants to live sources."""
+        self._require_transaction()
+        removed = 0
+        for turn_id in set(turn_ids):
+            removed += self._connection.execute(
+                "DELETE FROM turn_record_refs WHERE user_id=? AND session_id=? AND turn_id=?",
+                (user_id, session_id, turn_id),
+            ).rowcount
+        return removed
+
+    def revoke_session(self, *, user_id: str, session_id: str) -> int:
+        """Revoke grants issued by, or pointing to, the deleted conversation."""
+        self._require_transaction()
+        return self._connection.execute(
+            """DELETE FROM turn_record_refs WHERE user_id=?
+               AND (session_id=? OR source_session_id=?)""",
+            (user_id, session_id, session_id),
+        ).rowcount
+
+    def prune_traits(self, *, user_id: str) -> int:
+        """Remove only pointers whose own trait has actually disappeared."""
+        self._require_transaction()
+        return self._connection.execute(
+            """DELETE FROM turn_record_refs WHERE user_id=? AND kind='trait'
+               AND NOT EXISTS (SELECT 1 FROM learning_traits t
+                   WHERE t.id=turn_record_refs.trait_id AND t.user_id=turn_record_refs.user_id)""",
+            (user_id,),
+        ).rowcount
+
+    def prune_mastery(self, *, user_id: str, path_id: str | None = None) -> int:
+        """Revoke removed points/versions/conditions in the caller's transaction.
+
+        Whole-point pointers survive evidence deletion: retained mastery is still
+        readable. Single-condition references additionally need a surviving
+        condition judgement and its learning-record source.
+        """
+        self._require_transaction()
+        return self._connection.execute(
+            """DELETE FROM turn_record_refs AS issued
+               WHERE user_id=? AND kind='mastery' AND (? IS NULL OR path_id=?)
+               AND (
+                 NOT EXISTS (
+                   SELECT 1 FROM mastery_paths p,
+                     json_each(p.state_json,'$.modules') m,
+                     json_each(m.value,'$.knowledge_points') k
+                   WHERE p.path_id=issued.path_id
+                     AND json_extract(k.value,'$.id')=issued.kp_id
+                     AND json_extract(k.value,'$.objective_conditions_version')
+                         =issued.conditions_version
+                     AND (issued.condition_id IS NULL OR EXISTS (
+                       SELECT 1 FROM json_each(k.value,'$.objective_conditions') d
+                       WHERE CAST(d.key+1 AS TEXT)=issued.condition_id)))
+                 OR (issued.condition_id IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM condition_records e
+                   WHERE e.user_id=issued.user_id AND e.workspace_id=''
+                     AND e.knowledge_point_id=issued.kp_id
+                     AND e.conditions_version=issued.conditions_version
+                     AND e.condition_number=issued.condition_id
+                     AND EXISTS (
+                       SELECT 1 FROM point_learning_records r
+                       WHERE r.user_id=e.user_id AND r.workspace_id=e.workspace_id
+                         AND r.path_id=issued.path_id AND r.kp_id=e.knowledge_point_id
+                         AND r.session_id=e.session_id AND r.turn_id=e.turn_id)))
+               )""",
+            (user_id, path_id, path_id),
+        ).rowcount
+
     def _require_transaction(self) -> None:
         if not self._connection.in_transaction:
             raise RuntimeError("turn record writes require a caller-owned transaction")

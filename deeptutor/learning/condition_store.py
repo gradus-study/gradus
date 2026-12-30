@@ -599,6 +599,9 @@ class ConditionRecordStore:
                     "AND knowledge_point_id=?",
                     (user_id, workspace_id, point_id),
                 )
+        from deeptutor.learning.record_cleanup import RecordCleanup
+
+        RecordCleanup(connection).prune_sources(user_id=user_id)
 
     @staticmethod
     def delete_turns_in(
@@ -636,6 +639,13 @@ class ConditionRecordStore:
             """,
             params,
         )
+        from deeptutor.learning.record_cleanup import RecordCleanup
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        TurnRecordRepository(connection).revoke_turns(
+            user_id=user_id, session_id=session_id, turn_ids=ids
+        )
+        RecordCleanup(connection).prune_sources(user_id=user_id)
 
     @staticmethod
     def delete_session_in(
@@ -662,6 +672,11 @@ class ConditionRecordStore:
             """,
             params,
         )
+        from deeptutor.learning.record_cleanup import RecordCleanup
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        TurnRecordRepository(connection).revoke_session(user_id=user_id, session_id=session_id)
+        RecordCleanup(connection).prune_sources(user_id=user_id)
 
     def delete_turns(self, session_id: str, turn_ids: Iterable[str]) -> None:
         ids = tuple(str(turn_id) for turn_id in turn_ids)

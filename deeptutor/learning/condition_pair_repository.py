@@ -136,15 +136,19 @@ class ConditionPairRepository:
             (user_id, course_id, path_id, kp_id),
         )
         result = []
+        seen: set[ConditionRef] = set()
         for row in rows:
             target = self._ref(row, "target")
             reference = self._ref(row, "reference")
+            if reference in seen:
+                continue
             definition = self._definition(user_id, reference)
             if self._definition(user_id, target) is None or definition is None:
                 continue
             evidence = self._evidence(user_id, reference)
             if not evidence:
                 continue
+            seen.add(reference)
             latest = ConditionRecordStore._latest_by_condition(evidence)[reference.condition_id]
             result.append(
                 RelatedCondition(
@@ -161,6 +165,40 @@ class ConditionPairRepository:
             if len(result) == 3:
                 break
         return result
+
+    def prune_invalid(self, *, user_id: str, path_id: str | None = None) -> int:
+        """Physically discard stale decisions, including negative ones.
+
+        Call after the source mutation in the same write transaction. A pair
+        survives while its reference has any live evidence, irrespective of
+        which conversation originally caused the similarity judgement.
+        """
+        if not self._connection.in_transaction:
+            raise RuntimeError("condition pair cleanup requires a caller-owned transaction")
+        rows = self._connection.execute(
+            """SELECT * FROM condition_pairs WHERE user_id=?
+               AND (? IS NULL OR target_path_id=? OR reference_path_id=?)""",
+            (user_id, path_id, path_id, path_id),
+        ).fetchall()
+        removed = 0
+        for row in rows:
+            target = self._ref(row, "target")
+            reference = self._ref(row, "reference")
+            if (
+                self._definition(user_id, target) is not None
+                and self._definition(user_id, reference) is not None
+                and self._evidence(user_id, reference)
+            ):
+                continue
+            removed += self._connection.execute(
+                """DELETE FROM condition_pairs WHERE user_id=?
+                   AND target_course_id=? AND target_path_id=? AND target_kp_id=?
+                   AND target_version=? AND target_condition_id=?
+                   AND reference_course_id=? AND reference_path_id=? AND reference_kp_id=?
+                   AND reference_version=? AND reference_condition_id=?""",
+                (user_id, *self._identity(target), *self._identity(reference)),
+            ).rowcount
+        return removed
 
     @staticmethod
     def _ref(row: sqlite3.Row, prefix: str) -> ConditionRef:

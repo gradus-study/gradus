@@ -74,6 +74,7 @@ from deeptutor.learning.path_repository import (
     LearningStoreError,
     PathRepository,
 )
+from deeptutor.learning.record_cleanup import RecordCleanup
 from deeptutor.learning.storage import LearningTransaction
 from deeptutor.learning.teaching_repository import TeachingRepository
 from deeptutor.learning.turn_focus import revoke_turn_focus
@@ -1747,6 +1748,7 @@ class _TeachingOperations:
             revision, reason = PathRepository(conn).save_with_event(
                 current, expected_revision=current.version, now=time.time()
             )
+            RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
             self._write_local.signals.append((path_id, revision, reason))
             if first_conditions and outcome == "ok":
                 self._enqueue_condition_similarity(
@@ -1939,6 +1941,7 @@ class _TeachingOperations:
             revision, reason = PathRepository(conn).save_with_event(
                 current, expected_revision=current.version, now=time.time()
             )
+            RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
             self._write_local.signals.append((path_id, revision, reason))
         return {
             "status": "ok",
@@ -2251,9 +2254,7 @@ class _TeachingOperations:
             session_id=session_id,
             turn_ids=targets,
         )
-        TraitStore.delete_turns_in(
-            conn, user_id=user_id, session_id=session_id, turn_ids=targets
-        )
+        TraitStore.delete_turns_in(conn, user_id=user_id, session_id=session_id, turn_ids=targets)
         cls.supersede_turns(
             conn, session_id=session_id, turn_ids=targets, by_turn_id=cls.DELETED_BY
         )
@@ -2686,6 +2687,7 @@ class _PathOperations:
                 PathRepository(conn).project_progress(
                     progress, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id
                 )
+                RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
         progress.version = revision
         progress.updated_at = now
         from deeptutor.learning.event_hub import publish_topic_signal
@@ -2786,6 +2788,7 @@ class _PathOperations:
                         user_id=scope.user_id,
                         workspace_id=scope.workspace_id,
                     )
+                    RecordCleanup(conn).prune_sources(user_id=scope.user_id, path_id=path_id)
         if committed_revision is not None and in_write:
             self._write_local.signals.append((path_id, committed_revision, committed_reason))
         elif committed_revision is not None:
@@ -2811,6 +2814,7 @@ class _PathOperations:
         with self._read() as conn:
             with self._db.transaction(connection=conn):
                 PathRepository(conn).path_delete_delete_paths((path_id,))
+                RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
         legacy = self._path(path_id)
         if legacy.exists():
             legacy.unlink()
@@ -3120,6 +3124,7 @@ class _PathOperations:
                         if remaining is None:
                             PathRepository(conn).path_detach_session_delete_paths((path_id,))
                             deleted_paths.append(path_id)
+                RecordCleanup(conn).prune_sources(user_id=user_id)
         for path_id in deleted_paths:
             legacy = self._path(path_id)
             if legacy.exists():

@@ -397,6 +397,9 @@ class TraitStore:
                     "UPDATE learning_traits SET confidence=? WHERE id=? AND user_id=?",
                     (confidence, trait_id, user_id),
                 )
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        TurnRecordRepository(conn).prune_traits(user_id=user_id)
 
     def read(self, trait_id: str) -> dict[str, Any] | None:
         """Return one own trait, or None for missing and foreign IDs alike."""
@@ -622,6 +625,9 @@ class TraitStore:
         conn.execute(
             "DELETE FROM learning_traits WHERE id=? AND user_id=?", (trait["id"], self._user_id)
         )
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        TurnRecordRepository(conn).prune_traits(user_id=self._user_id)
 
     def _traits_in(
         self, conn: sqlite3.Connection, *, trait_id: str | None = None
