@@ -15,7 +15,7 @@
 以根目录的 [contexts.yml](../../contexts.yml) 为准。容易弄错的几处：
 
 - 归证据：本目录的 `qbank/`、`book_exercise.py`、`exercise_index.py`、`lesson_evidence.py`。改它们先读[证据的说明](../services/rag/AGENTS.md)。
-- 归学务，但不在本目录：`deeptutor/capabilities/academic/`（学务 agent）、`deeptutor/capabilities/mastery/`、`deeptutor/services/practice/`、日历，以及 `deeptutor/adapters/tm_service/snapshot.py`。
+- 归学务，但不在本目录：`deeptutor/capabilities/academic/`（学务 agent）、`deeptutor/capabilities/mastery/`，以及 `deeptutor/adapters/tm_service/snapshot.py`。
 
 ## 3. 公开接口
 
