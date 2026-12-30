@@ -82,10 +82,24 @@ taskset -c 0-3 python -m library_search_service.benchmark \
   --concurrency 8 --thread-sweep 4:1,4:2,8:1 \
   --model-latency-ms 50 --repeats 2
 
+# 教材库规模的并发与线程扫描（330,000 段）
+taskset -c 0-3 python -m library_search_service.benchmark \
+  --passages 330000 --passages-per-doc 1000 \
+  --concurrency 8 --thread-sweep 4:1,4:2,8:1 \
+  --model-latency-ms 50 --repeats 4
+
 # 2 倍教材规模纯 FTS5 延迟检查（简洁查询与高频英文停用词长句；可加 --compare-unfiltered 对照未过滤版本）
 taskset -c 0-3 python -m library_search_service.benchmark \
   --passages 660000 --passages-per-doc 2000 \
   --scale-check --compare-unfiltered --scale-threshold-s 0.5 --repeats 2
+
+# 自动并发回归门槛（合并 5 轮 × 8 组查询 × 8 次重复 = 320 个样本）
+taskset -c 0-3 python -m library_search_service.benchmark \
+  --passages 330000 --passages-per-doc 1000 \
+  --concurrency 8 --thread-sweep 4:1 \
+  --model-latency-ms 50 --repeats 8 \
+  --check-rounds 5 --concurrency-check \
+  --concurrency-threshold-ms 680
 ```
 
 ### 实测结果（CPython 3.14，`taskset -c 0-3` 四核限制）
@@ -100,6 +114,42 @@ taskset -c 0-3 python -m library_search_service.benchmark \
 | 8 | 4 | 2 | 195.35 | 256.05 | 33.06 / 44.31 | 23.38 / 34.90 | 102.34 / 105.84 | 35.37 |
 | 1 | 8 | 1 | 146.62 | 154.58 | 26.26 / 34.14 | 7.90 / 8.67 | 100.29 / 100.40 | 6.75 |
 | 8 | 8 | 1 | 170.68 | 264.63 | 37.69 / 86.63 | 16.34 / 56.46 | 102.00 / 105.57 | 37.26 |
+
+教材库规模并发扫描（330,000 段合成语料，含 1024 维 SQ8 向量；embed 与 rerank 各模拟 50 ms；每种配置 `n=32`；同一组简洁查询）：
+
+| 并发 | `workers` | `omp` | 总 p50 (ms) | 总 p95 (ms) | FTS p50/p95 (ms) | FAISS p50/p95 (ms) | 模型 p50/p95 (ms) | QPS |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 4 | 1 | 185.81 | 193.16 | 16.96 / 19.39 | 57.50 / 64.52 | 100.30 / 100.36 | 5.37 |
+| 8 | 4 | 1 | 465.76 | 603.53 | 19.20 / 40.86 | 206.50 / 256.91 | 101.87 / 104.25 | 15.30 |
+| 1 | 4 | 2 | 186.61 | 199.07 | 17.44 / 19.96 | 58.10 / 71.33 | 100.31 / 100.37 | 5.31 |
+| 8 | 4 | 2 | 471.27 | 589.33 | 19.18 / 27.95 | 207.82 / 250.08 | 102.87 / 106.22 | 15.50 |
+| 1 | 8 | 1 | 186.06 | 193.19 | 17.05 / 20.27 | 58.00 / 65.21 | 100.29 / 100.48 | 5.36 |
+| 8 | 8 | 1 | 488.74 | 595.99 | 18.92 / 85.01 | 355.94 / 394.15 | 101.23 / 103.33 | 15.03 |
+
+该规模下三种线程配置的 8 路总 p95 接近（589–604 ms）；保留默认 `workers=4, omp=1`，因为与最快配置差异很小且不会让 FAISS/OpenMP 线程数超过四核预算。自动并发检查对 5 轮各自 64 个请求的逐请求端到端耗时做合并 nearest-rank p95，默认门槛为 **680 ms**；不能只看单轮 p95。此阈值是本机基准、同硬件和固定合成数据条件下的比较门槛，不是适用于所有生产硬件的 SLA。
+
+稳定性与坏路径对照（CPython 3.14、`taskset -c 0-3`、330,000 段、8 路并发、4:1、每次模型调用模拟 50 ms；每轮 `n=64`，合并 `n=320`）：
+
+| 路径 | 5 轮各自总 p95 (ms) | 合并总 p95 (ms) | 与 680 ms 门槛 | 结果 |
+|---|---|---:|---:|---|
+| FAISS 在线程池 | 610.97 / 632.55 / 610.43 / 582.81 / 669.13 | 624.16 | 55.84 ms 余量 | PASS |
+| FAISS 在线程池（独立复跑） | 685.00 / 648.35 / 611.27 / 644.50 / 594.92 | 642.45 | 37.55 ms 余量 | PASS |
+| benchmark-only 同步 FAISS 故障注入 | 714.80 / 702.63 / 726.19 / 735.32 / 715.60 | 725.90 | 超出 45.90 ms | FAIL（exit 1） |
+
+坏路径复现只在 benchmark `TimingRunner` 中把 FAISS 调用同步放到事件循环执行，不改生产检索代码。验证门槛失败路径时可在上面的命令后增加 `--inline-faiss`；预期打印 `concurrency-check inline-faiss FAIL` 并返回退出码 1。通过路径打印 `concurrency-check PASS` 并返回 0。检查聚合 320 个请求而非单轮 64 个请求，降低 nearest-rank p95 被单个尾部样本主导的波动。
+
+330,000 段、4:1 线程设置下，含向量导入、载入及 8 路检索的单进程峰值 RSS 为 1,319,428 KiB（约 1.26 GiB）；部署的 2 GiB 限额为进程和容器开销留出约 0.74 GiB。
+
+可用 `/usr/bin/time -v` 复核该峰值 RSS（单进程、330,000 段合成语料、默认 4:1 线程配置、8 路并发）：
+
+```bash
+/usr/bin/time -v taskset -c 0-3 python -m library_search_service.benchmark \
+  --passages 330000 --passages-per-doc 1000 \
+  --concurrency 8 --thread-sweep 4:1 \
+  --model-latency-ms 50 --repeats 4
+```
+
+在命令输出中读取 `Maximum resident set size`（单位 KiB）；该值应与上面的峰值 RSS 量级相符。语料由 benchmark 生成，保持为合成数据。
 
 多规模合成语料纯 FTS5 压测（均经同一条 `run_workload` + `TimingRunner` 路径，单路 `workers=4, omp=1` 无排队，模型延迟 0 ms；1×/2× 为 `n=16`，10× 为 `n=8`）：
 

@@ -346,10 +346,12 @@ class TimingRunner(BlockingWorkRunner):
         manager: VectorIndexManager,
         *,
         strip_stopwords: bool = True,
+        inline_faiss: bool = False,
     ) -> None:
         super().__init__(workers, omp_threads)
         self._faiss_search = manager.search
         self._strip_stopwords = strip_stopwords
+        self._inline_faiss = inline_faiss
         self._timing_lock = threading.Lock()
 
     async def run_blocking(self, function: Callable[..., T], *args: object) -> T:
@@ -357,6 +359,13 @@ class TimingRunner(BlockingWorkRunner):
         is_fts = function is recall.keyword
         is_faiss = function == self._faiss_search
         override_stopwords = is_fts and not self._strip_stopwords
+        if is_faiss and self._inline_faiss:
+            start = time.perf_counter()
+            try:
+                return function(*args)
+            finally:
+                if timings is not None:
+                    timings.faiss_seconds += time.perf_counter() - start
         if timings is None:
             if override_stopwords:
                 return await super().run_blocking(lambda: function(*args, strip_stopwords=False))
@@ -473,6 +482,7 @@ async def run_workload(
     strip_stopwords: bool = True,
     warmup: int = 2,
     repeats: int = 1,
+    inline_faiss: bool = False,
 ) -> LatencySummary:
     """Run a query workload at the given concurrency and return stage timings."""
     runner = TimingRunner(
@@ -480,6 +490,7 @@ async def run_workload(
         omp_threads,
         manager,
         strip_stopwords=strip_stopwords,
+        inline_faiss=inline_faiss,
     )
     transport = build_fake_transport(latency_ms=model_latency_ms)
     client = ModelClient(_model_settings(max(2, concurrency)), transport=transport)
@@ -575,6 +586,28 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Number of times to repeat the query set per workload.",
     )
     parser.add_argument(
+        "--concurrency-check",
+        action="store_true",
+        help="Run repeated default 4:1 concurrent workloads and fail if aggregate total p95 exceeds the threshold.",
+    )
+    parser.add_argument(
+        "--concurrency-threshold-ms",
+        type=float,
+        default=680.0,
+        help="Maximum aggregate total p95 latency in milliseconds for --concurrency-check.",
+    )
+    parser.add_argument(
+        "--check-rounds",
+        type=int,
+        default=5,
+        help="Independent workload rounds aggregated by --concurrency-check.",
+    )
+    parser.add_argument(
+        "--inline-faiss",
+        action="store_true",
+        help="Benchmark-only fault injection: run FAISS synchronously on the event loop.",
+    )
+    parser.add_argument(
         "--skip-vectors",
         action="store_true",
         help="Generate FTS5 text only without SQ8 FAISS vectors.",
@@ -605,6 +638,24 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def _run_suite(args: argparse.Namespace, data_dir: Path) -> int:
+    if args.repeats < 1:
+        raise ValueError("--repeats must be positive")
+    if args.concurrency_check:
+        if args.concurrency < 2:
+            raise ValueError("--concurrency-check requires --concurrency >= 2")
+        if parse_thread_pairs(args.thread_sweep) != [(4, 1)]:
+            raise ValueError("--concurrency-check uses the fixed --thread-sweep 4:1")
+        if args.check_rounds < 1:
+            raise ValueError("--check-rounds must be positive")
+        if args.concurrency_threshold_ms <= 0:
+            raise ValueError("--concurrency-threshold-ms must be positive")
+        if args.skip_vectors or args.scale_check:
+            raise ValueError(
+                "--concurrency-check requires vectors; remove --skip-vectors and --scale-check"
+            )
+    elif args.inline_faiss:
+        raise ValueError("--inline-faiss requires --concurrency-check")
+
     with_vectors = not (args.skip_vectors or args.scale_check)
     gen_start = time.perf_counter()
     registry = generate_corpus(
@@ -620,6 +671,49 @@ def _run_suite(args: argparse.Namespace, data_dir: Path) -> int:
 
     manager = VectorIndexManager(registry, expected_model_id=BENCH_MODEL_ID)
     manager.load_all()
+
+    if args.concurrency_check:
+        round_summaries: list[LatencySummary] = []
+        for round_index in range(1, args.check_rounds + 1):
+            summary = asyncio.run(
+                run_workload(
+                    registry,
+                    manager,
+                    label=f"concurrency-round-{round_index}",
+                    queries=CONCISE_QUERIES,
+                    concurrency=args.concurrency,
+                    worker_threads=4,
+                    omp_threads=1,
+                    model_latency_ms=args.model_latency_ms,
+                    vector_enabled=with_vectors,
+                    repeats=args.repeats,
+                    inline_faiss=args.inline_faiss,
+                )
+            )
+            round_summaries.append(summary)
+            print(format_summary(summary))
+        aggregate_samples = [
+            sample for summary in round_summaries for sample in summary.samples
+        ]
+        aggregate = summarize_timings(
+            label="concurrency-aggregate",
+            samples=aggregate_samples,
+            concurrency=args.concurrency,
+            worker_threads=4,
+            omp_threads=1,
+            wall_seconds=sum(summary.wall_seconds for summary in round_summaries),
+        )
+        ok = aggregate.total_p95_ms <= args.concurrency_threshold_ms
+        status = "PASS" if ok else "FAIL"
+        fault_mode = " inline-faiss" if args.inline_faiss else ""
+        print(format_summary(aggregate))
+        print(
+            f"concurrency-check{fault_mode} {status}: "
+            f"threshold={args.concurrency_threshold_ms:.2f}ms "
+            f"aggregate_total_p95={aggregate.total_p95_ms:.2f}ms "
+            f"rounds={args.check_rounds} samples={aggregate.queries}"
+        )
+        return 0 if ok else 1
 
     if args.scale_check:
         concise = asyncio.run(
