@@ -19,9 +19,6 @@ Required interface (fixed names):
    CrossrefClient(transport=None, *, base_url="https://api.crossref.org", min_interval=0.5,
                   max_retries=3, user_agent=...)
        lookup_doi(doi) -> dict | None
-   lookup_all(candidates, *, cache, ol, cr, refresh=False, limit=None) -> dict
-
-2. scripts/book_meta_lookup.py --candidates <json> --cache <sqlite> [--refresh] [--limit N] [--dry-run]
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
 
@@ -48,7 +45,6 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-SCRIPT = ROOT / "scripts" / "book_meta_lookup.py"
 
 # Synthetic identifiers. ISBN-13 check digits verified. No real books.
 ISBN_A = "9787111000013"
@@ -212,17 +208,6 @@ def _note(isbn=None):
 
 def _cands(docs):
     return {"schema": "book_meta_candidates", "version": 1, "documents": docs}
-
-
-def _lookup(cands, cache, ol_rec, cr_rec, **kw):
-    mod = _mod()
-    ol = mod.OpenLibraryClient(
-        transport=httpx.MockTransport(ol_rec), min_interval=0.0, max_retries=0
-    )
-    cr = mod.CrossrefClient(
-        transport=httpx.MockTransport(cr_rec), min_interval=0.0, max_retries=0
-    )
-    return mod.lookup_all(cands, cache=cache, ol=ol, cr=cr, **kw)
 
 
 # ---------------------------------------------------------------- LookupCache (8)

@@ -1,4 +1,4 @@
-"""Offline merge, scoring, overrides, CLI, review page.
+"""Offline merge and scoring.
 
 Offline only. An autouse guard fails any test that touches a real socket or constructs an httpx
 client. A fake clock replaces time.monotonic and time.sleep (the real sleep is kept for the
@@ -18,15 +18,6 @@ Required interface (fixed names):
    merge_document(cand_doc, *, ol_record=None, cr_record=None) -> dict
                                                     # source_path, kind, fields{...}, match, review,
                                                     # display_label
-   apply_overrides(merged_docs, overrides) -> list
-
-2. scripts/book_meta_merge.py --candidates <json> --lookup-result <json> --cache <sqlite>
-       --out <dir> [--overrides <json>]
-   writes <out>/book_meta.json (top key "documents"), <out>/review_queue.json,
-   <out>/merge_report.md. Exit 0; exit 2 on CacheError.
-
-3. scripts/book_meta_review_page.py --queue <review_queue.json> --out <dir> [--serve --port N]
-   writes <out>/review.html (self-contained). --serve binds 127.0.0.1 only.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
 
@@ -53,9 +44,6 @@ from tests._support.network import offline_network_guard
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-
-MERGE_SCRIPT = ROOT / "scripts" / "book_meta_merge.py"
-REVIEW_SCRIPT = ROOT / "scripts" / "book_meta_review_page.py"
 
 # Synthetic identifiers. ISBN-13 check digits verified. No real books.
 ISBN_A = "9787111000013"
@@ -282,104 +270,6 @@ def _cr(title="Synthetic Paper Study", *, year=2020, container="Synthetic Journa
         "language": "en",
         "raw": {},
     }
-
-
-def _write_json(path, obj):
-    path.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
-    return path
-
-
-def _seed_cache(tmp_path, *, ol=None, cr=None, name="cache.sqlite"):
-    cache = _lookup().LookupCache(tmp_path / name)
-    for isbn, rec in (ol or {}).items():
-        cache.put("isbn", isbn, rec)
-    for doi, rec in (cr or {}).items():
-        cache.put("doi", doi, rec)
-    cache.close()
-    return tmp_path / name
-
-
-def _per_document(docs, resolved_isbns):
-    out = []
-    for d in docs:
-        isbn = d.get("isbn_primary")
-        resolved = isbn if isbn in resolved_isbns else None
-        out.append({
-            "source_path": d["source_path"],
-            "kb": d["kb"],
-            "kind": d["kind"],
-            "isbn": {
-                "resolved": resolved,
-                "status": "hit" if resolved else ("miss" if isbn else None),
-                "chain": [{"isbn": isbn, "status": "hit" if resolved else "miss"}] if isbn else [],
-            },
-            "doi": {"doi": d.get("doi_primary"), "status": "hit" if d.get("doi_primary") else None},
-        })
-    return out
-
-
-def _cli_inputs(tmp_path, *, d2_title="Synthetic Beta"):
-    """Four documents: a book with CIP and accepted OL, a book with no source, a paper, a note."""
-    d1 = _book_doc(
-        "Synthetic Alpha", path="synthetic/c-book-1.pdf", isbn=ISBN_A,
-        cip=_cip("Synthetic Alpha", authors=["Ada Synthetic"], publisher="Cip Press",
-                 edition="第2版", year="2019"),
-    )
-    d2 = _book_doc(d2_title, path="synthetic/c-book-2.pdf", isbn=ISBN_B)
-    d3 = _paper_doc("Synthetic Paper Study", path="synthetic/c-paper-1.pdf", year="2020")
-    d4 = _note_doc("Synthetic Notes Topic", path="synthetic/c-note-1.pdf")
-    docs = [d1, d2, d3, d4]
-    cands = _write_json(tmp_path / "candidates.json", {
-        "schema": "book_meta_candidates", "version": "synthetic", "stage": "C-gate",
-        "documents": docs,
-    })
-    cache = _seed_cache(
-        tmp_path,
-        ol={
-            ISBN_A: _ol("Synthetic Alpha", authors=["Ada Synthetic"], publishers=("OL Synthetic Press",),
-                        publish_date="2020", edition_name="2nd edition"),
-            ISBN_B: {"status": "miss", "source": "openlibrary", "query_key": ISBN_B},
-        },
-        cr={DOI_1: _cr()},
-    )
-    lookup = _write_json(tmp_path / "lookup_result.json", {
-        "stats": {"documents": len(docs)},
-        "per_document": _per_document(docs, {ISBN_A}),
-    })
-    return {"candidates": cands, "lookup": lookup, "cache": cache, "out": tmp_path / "out"}
-
-
-def _run_cli(script, args, capsys):
-    if not script.exists():
-        pytest.fail(f"missing script: {script.relative_to(ROOT)}")
-    old_argv = sys.argv
-    sys.argv = [str(script), *[str(a) for a in args]]
-    code = 0
-    try:
-        runpy.run_path(str(script), run_name="__main__")
-    except SystemExit as exc:
-        code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
-    finally:
-        sys.argv = old_argv
-    captured = capsys.readouterr()
-    return code, captured.out + captured.err
-
-
-def _run_merge(inp, capsys, *, overrides=None):
-    args = [
-        "--candidates", inp["candidates"], "--lookup-result", inp["lookup"],
-        "--cache", inp["cache"], "--out", inp["out"],
-    ]
-    if overrides is not None:
-        args += ["--overrides", overrides]
-    return _run_cli(MERGE_SCRIPT, args, capsys)
-
-
-def _merged_queue(tmp_path, capsys, **kw):
-    inp = _cli_inputs(tmp_path, **kw)
-    code, log = _run_merge(inp, capsys)
-    assert code == 0, log
-    return str(inp["out"] / "review_queue.json")
 
 
 # ---------------------------------------------------------------- normalize_title

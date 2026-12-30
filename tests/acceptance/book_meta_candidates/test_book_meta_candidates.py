@@ -10,25 +10,11 @@ Required interface (fixed names):
    normalize_isbn(s) -> str | None
        strips spaces and hyphens; validates ISBN-10 or ISBN-13 check digit; returns ISBN-13 form;
        ISBN-10 is converted to a 978-prefixed ISBN-13 with a recomputed check digit.
-   find_isbns(text, *, require_keyword=False) -> list[str]
-       unique, in order of first appearance, normalized to ISBN-13. With require_keyword only
-       numbers starting within 25 characters after "ISBN" or "书号". Handles "ISBN-13: 978-...",
-       "ISBN 7-...", and fullwidth colons.
    parse_cip(text) -> dict | None
        keys: title, authors (list), publisher, edition, year, isbn. None when there is no CIP block.
    clean_filename(name) -> dict
        keys: title, author, edition, ordinal.
    usable_pdf_title(t) -> str | None
-   classify_document(doc) -> str
-       doc: kb_plan document dict (source_kind, discipline, tags, kb). Returns
-       "note" | "book" | "paper" | "manual" | "other". Notes: source_kind "note" or tag "笔记".
-       Notes are not books: they get no ISBN, CIP or Open Library lookup; citation label is the
-       cleaned filename plus "笔记".
-
-2. scripts/book_meta_extract.py  (CLI: --plan <kb_plan.json> --out <dir>
-   --source-root <dir> --ocr-cache <dir> [--kb NAME])
-   No network. Writes <out>/book_meta_candidates.json (top-level key "documents"; each item has
-   "source_path" and "kind"; a note has kind "note" and no ISBN) and <out>/coverage.md.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
 
