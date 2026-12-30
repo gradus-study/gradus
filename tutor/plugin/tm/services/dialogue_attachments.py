@@ -1,7 +1,7 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 """The photos and short files of a conversation, as the tutor sees them this turn.
 
-The request names attachments; the backend holds them and answers ``dt.source_text.v2``. An
+The request names attachments; the backend holds them and answers ``dt.source_text.v3``. An
 :class:`AttachmentSet` fetches them once per turn, keeps what became of each, and holds the
 pictures as they are shown now: the planner may turn one upright, and the writer then gets the
 turned one. Names, pictures and text are the student's material: they never reach a log, and a
@@ -43,7 +43,7 @@ TURN_DEGREES: Mapping[str, int] = {"left": 90, "bottom": 180, "right": 270}
 
 State = Literal["read", "partly_read", "unavailable", "gone", "parsing", "unreadable", "too_long",
                 "no_room", "not_shown"]
-#: What each answer of dt.source_text.v2 other than the pages themselves means for the turn.
+#: What each answer of dt.source_text.v3 other than the pages themselves means for the turn.
 _STATES: Mapping[str, State] = {
     "dependency_unavailable": "unavailable", "not_readable": "gone", "parsing": "parsing",
     "parse_failed": "unreadable", "too_long": "too_long"}
@@ -213,7 +213,7 @@ class AttachmentSet:
         read = getattr(self._port, "source_text", None)
         if not callable(read):
             raise BridgeError("source_text_unavailable")
-        return await read(attachment_id=ref.attachment_id, page_index=page_index, pictures=pictures,
+        return await read(document_id=ref.attachment_id, page_index=page_index, pictures=pictures,
                           rotation=rotation, timeout_seconds=timeout)
 
     def _memory_key(self, ref: AttachmentRef) -> Tuple[str, str]:

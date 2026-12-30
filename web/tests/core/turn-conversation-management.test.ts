@@ -176,7 +176,7 @@ test("takes a blank learning path or mode for none", async () => {
   const chosen = () => [at.open.masteryPathId, at.open.masterySessionMode];
   at.flow.change({ masteryPathId: " path ", masterySessionMode: " study " });
   assert.deepEqual(chosen(), ["path", "study"]);
-  at.flow.change({ answerBy: null });
+  at.flow.change({ personaSelection: "" });
   assert.deepEqual(chosen(), ["path", "study"]);
   at.flow.change({ masteryPathId: " ", masterySessionMode: "" });
   assert.deepEqual(chosen(), [null, null]);

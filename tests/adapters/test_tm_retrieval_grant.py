@@ -76,7 +76,8 @@ def _signed(payload: dict[str, object], secret: str) -> str:
 
 def _payload() -> dict[str, object]:
     return {
-        "v": 1,
+        "v": 2,
+        "session_id": "session-grant",
         "user_id": "u_retrieval",
         "workspace": "ws_a",
         "kb_names": ["calculus"],
@@ -171,6 +172,7 @@ def test_configured_adapter_issues_a_verifiable_turn_grant(monkeypatch) -> None:
     grant = RetrievalGrantVerifier(SYNTHETIC_RETRIEVAL_SECRET).verify(payload["retrieval_grant"])
     assert payload["workspace"] == "ws_a"
     assert grant.user_id == "u_retrieval"
+    assert grant.session_id == "session-grant"
     assert grant.workspace == "ws_a"
     assert grant.kb_names == ("calculus",)
     assert grant.turn_id == "turn-grant"
@@ -209,9 +211,12 @@ def test_learning_turn_ignores_client_knowledge_bases_for_body_and_grant(monkeyp
 
 def test_valid_hmac_grant_round_trips() -> None:
     signer = RetrievalGrantSigner(SYNTHETIC_RETRIEVAL_SECRET, clock=lambda: NOW)
-    token = signer.issue("u_retrieval", "ws_a", ["calculus"], "turn-grant", 125)
+    token = signer.issue(
+        "u_retrieval", "ws_a", ["calculus"], "turn-grant", 125, session_id="session-grant"
+    )
     grant = RetrievalGrantVerifier(SYNTHETIC_RETRIEVAL_SECRET, clock=lambda: NOW + 10).verify(token)
     assert grant.exp == NOW + 125
+    assert grant.session_id == "session-grant"
 
 
 def test_fractional_clock_grant_lifetime_is_not_truncated() -> None:
@@ -219,13 +224,26 @@ def test_fractional_clock_grant_lifetime_is_not_truncated() -> None:
         SYNTHETIC_RETRIEVAL_SECRET,
         clock=lambda: 100.9,
     )
-    token = signer.issue("u_retrieval", "ws_a", ["calculus"], "turn-grant", 10)
+    token = signer.issue(
+        "u_retrieval", "ws_a", ["calculus"], "turn-grant", 10, session_id="session-grant"
+    )
     grant = RetrievalGrantVerifier(
         SYNTHETIC_RETRIEVAL_SECRET,
         clock=lambda: 110.5,
     ).verify(token)
 
     assert grant.exp == 111
+
+
+@pytest.mark.parametrize("session_id", [None, "", 42])
+def test_missing_or_invalid_conversation_is_not_a_valid_grant(session_id) -> None:
+    payload = {**_payload(), "session_id": session_id}
+    if session_id is None:
+        del payload["session_id"]
+    token = _signed(payload, SYNTHETIC_RETRIEVAL_SECRET)
+    with pytest.raises(GrantError) as error:
+        RetrievalGrantVerifier(SYNTHETIC_RETRIEVAL_SECRET, clock=lambda: NOW).verify(token)
+    assert error.value.code == "grant_invalid"
 
 
 @pytest.mark.parametrize("variant", ["payload", "signature", "wrong_secret", "segments"])
@@ -249,12 +267,12 @@ def test_tampered_or_wrong_secret_grant_is_invalid(variant: str) -> None:
     assert exc_info.value.code == "grant_invalid"
 
 
-def test_version_two_and_expired_grants_are_rejected() -> None:
-    payload = {**_payload(), "v": 2}
-    version_two = _signed(payload, SYNTHETIC_RETRIEVAL_SECRET)
+def test_version_one_and_expired_grants_are_rejected() -> None:
+    payload = {**_payload(), "v": 1}
+    version_one = _signed(payload, SYNTHETIC_RETRIEVAL_SECRET)
     verifier = RetrievalGrantVerifier(SYNTHETIC_RETRIEVAL_SECRET, clock=lambda: NOW)
     with pytest.raises(GrantError) as version_error:
-        verifier.verify(version_two)
+        verifier.verify(version_one)
     assert version_error.value.code == "grant_invalid"
 
     expired = _signed({**_payload(), "exp": NOW}, SYNTHETIC_RETRIEVAL_SECRET)

@@ -56,9 +56,9 @@ class MasteryPathCapability(TurnCapability):
     manifest = builtin_capability_manifest("mastery_path")
 
     async def run(self, context: UnifiedContext, stream: StreamBusProtocol) -> None:
-        from deeptutor.capabilities.mastery.mode import OUTLINE, normalize_mode
+        from deeptutor.learning.session_mode import OUTLINE, SessionMode
 
-        if normalize_mode(context.metadata.get("mastery_session_mode")) != OUTLINE:
+        if SessionMode.normalize_mode(context.metadata.get("mastery_session_mode")) != OUTLINE:
             from deeptutor.core.stream import StreamEvent, StreamEventType
 
             await stream.emit(

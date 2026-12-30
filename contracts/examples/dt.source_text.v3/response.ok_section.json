@@ -1,0 +1,21 @@
+{
+  "images_omitted": 0,
+  "material": {
+    "document_id": "synthetic-notes",
+    "page_count": 2,
+    "source_type": "my_materials",
+    "title": "Synthetic notes"
+  },
+  "notes": [],
+  "outcome": "ok",
+  "pages": [
+    {
+      "page": "i",
+      "page_index": 0,
+      "text": "# Synthetic section\nSynthetic $x=1$."
+    }
+  ],
+  "reason_code": "returned",
+  "schema_version": "dt.source_text.v3",
+  "section_heading": "Synthetic section"
+}

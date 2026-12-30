@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from deeptutor.capabilities.mastery.mode import OUTLINE, STUDY, REVIEW, TOOL_MODES, tool_is_allowed
+from deeptutor.learning.session_mode import OUTLINE, REVIEW, STUDY, TOOL_MODES, SessionMode
 from tests.acceptance.course_draft.helpers import (
     candidate_source,
     candidates_of,
@@ -129,6 +129,6 @@ async def test_unknown_preview_id_is_refused(cc_env, library):
 def test_mode_table_limits_the_tool_to_outline(library):
     """The mode table lists mastery_sources with the same outline gate as mastery_build."""
     assert TOOL_MODES.get("mastery_sources") == frozenset({OUTLINE}), TOOL_MODES.get("mastery_sources")
-    assert tool_is_allowed("mastery_sources", OUTLINE) is True
-    assert tool_is_allowed("mastery_sources", STUDY) is False
-    assert tool_is_allowed("mastery_sources", REVIEW) is False
+    assert SessionMode.tool_is_allowed("mastery_sources", OUTLINE) is True
+    assert SessionMode.tool_is_allowed("mastery_sources", STUDY) is False
+    assert SessionMode.tool_is_allowed("mastery_sources", REVIEW) is False

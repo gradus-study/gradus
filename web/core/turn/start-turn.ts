@@ -49,9 +49,6 @@ export interface StartTurnInput {
   supersededTurnId?: string | null;
   followupQuestionContext?: Record<string, unknown> | null;
   selectionTutorContext?: Record<string, unknown> | null;
-  subagentConsultBudget?: number | null;
-  /** Hand the turn to a connected agent: `subagent:<name>`. */
-  answerBy?: string | null;
   autoRoute?: boolean | null;
   /** Run `capability` for this turn only; the session keeps its own mode. */
   capabilityOnce?: boolean;

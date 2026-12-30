@@ -21,6 +21,8 @@ import {
   formatKnowledgeTimestamp,
   isDefaultShareableKb,
   isMarginNoteKb,
+  kbProvider,
+  kbProviderMissing,
   providerUsesEmbeddingMetadata,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
@@ -49,7 +51,7 @@ export default function KbSettingsSection({
   // The flag only governs the shared-by-default read set, so the switch is an
   // admin affordance on admin (shared) libraries — never on a student's own KB
   // or on a read-only shared library a student is merely reading. Connected /
-  // pointer and subagent kinds are never default-shared, so the switch would
+  // pointer kinds are never default-shared, so the switch would
   // have no effect on them and stays hidden (matches DefaultSharedLibraries).
   const canManageStudents =
     auth.statusAvailable &&
@@ -126,11 +128,10 @@ export default function KbSettingsSection({
   // a name rather than a folder that exists — reporting the ordinary fields
   // described a pipeline and a directory it never has.
   const isMarginNote = isMarginNoteKb(kb);
-  const provider = isMarginNote
-    ? t("MarginNote 4")
-    : kb.statistics?.rag_provider || "library_search";
+  const resolvedProvider = kbProvider(kb);
+  const providerLabel = isMarginNote ? t("MarginNote 4") : resolvedProvider;
   const modelIndependentProvider =
-    isMarginNote || !providerUsesEmbeddingMetadata(provider);
+    isMarginNote || !providerUsesEmbeddingMetadata(resolvedProvider);
   const embeddingLabel = meta.embedding_model
     ? typeof meta.embedding_dim === "number"
       ? `${meta.embedding_model} · ${meta.embedding_dim}${t("d")}`
@@ -153,7 +154,16 @@ export default function KbSettingsSection({
         </div>
 
         <dl className="grid gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 sm:grid-cols-2">
-          <Field label={t("RAG provider")}>{provider}</Field>
+          <Field label={t("RAG provider")}>
+            {providerLabel ?? (kbProviderMissing(kb) ? (
+              <span
+                role="alert"
+                className="text-destructive-surface-foreground"
+              >
+                {t("Missing retrieval engine")}
+              </span>
+            ) : "—")}
+          </Field>
           {!modelIndependentProvider && (
             <Field label={t("Embedding")}>{embeddingLabel}</Field>
           )}

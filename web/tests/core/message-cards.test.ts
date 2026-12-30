@@ -186,94 +186,6 @@ test("says that a report has failed, and keeps what there is of it", () => {
   assert.equal(part(message, "text").text, "# Filters");
 });
 
-const consulted = (id: string, question: string) => [
-  event("tool_call", { call_id: id, args: { question } }, "consult_subagent"),
-  event("progress", {
-    call_id: id, trace_kind: "subagent_event", subagent_name: "Codex", subagent_kind: "codex",
-    subagent_channel: "question",
-  }, question),
-];
-const reply = (id: string, content: string, over: Json = {}) => tool(
-  { subagent_kind: "codex", consult_index: 1, consult_remaining: 2, ...over }, id, content);
-const left = "\n\n[2 consult(s) left with Codex this turn.]";
-
-test("says what an outside agent was asked and what it answered", () => {
-  const at = page();
-  const asked = consulted("a1", "What fails?");
-  const writing = { isStreaming: true, activeTurnId: "t1" };
-  const running = at(rowsOf({ content: "", events: asked }), writing);
-  const rest = (message: Message) => {
-    const { key: _key, kind: _kind, ...data } = part(message, "consultation");
-    return data;
-  };
-  const base = { isWork: true, agent: { name: "Codex", kind: "codex" }, question: "What fails?" };
-  assert.deepEqual(rest(running[1]), { ...base, answer: "", state: "asking" });
-  assert.deepEqual(kinds(running[1]), ["steps", "consultation"]);
-
-  const over = at(rowsOf({ events: [...asked, reply("a1", `The test.${left}`)] }));
-  assert.deepEqual(rest(over[1]), { ...base, answer: "The test.", state: "answered" });
-  assert.equal(part(over[1], "consultation").key, part(running[1], "consultation").key);
-
-  // Saved, it has only the call and its result, and the name stands in the result.
-  const [saved] = draw({ events: [asked[0], reply("a1", `The test.${left}`)] });
-  assert.deepEqual(rest(saved), rest(over[1]));
-  const [last] = draw({ events: [asked[0], reply("a1",
-    "Yes.\n\n[No consults left with Codex — answer the user now.]")] });
-  assert.deepEqual([rest(last).answer, rest(last).agent.name], ["Yes.", "Codex"]);
-  const [unanswered] = draw({ events: asked });
-  assert.equal(rest(unanswered).state, "stopped");
-});
-
-test("says the same of an outside agent when the answer is read again", () => {
-  const known = { subagent_name: "My helper", success: true };
-  const of = (...events: StreamEvent[]) => {
-    const { agent, state, answer, problem } = part(draw({ events })[0], "consultation");
-    return { agent, state, answer, problem };
-  };
-  const agent = { name: "My helper", kind: "codex" };
-  const [call] = consulted("a1", "What?");
-  const status = event("progress", { call_id: "a1", trace_kind: "call_status", call_state: "error" });
-  const half = reply("a1", `Half.${left}`, { ...known, success: false });
-  const failed = { agent, state: "failed", answer: "Half.", problem: undefined };
-  assert.deepEqual(of(call, status, half), failed);
-  assert.deepEqual(of(call, half), failed);
-
-  // However the server words what it adds for the tutor.
-  assert.deepEqual(of(call, reply("a1", "See [1].\n\n[1] A book\n\n[One more try.]", known)),
-    { agent, state: "answered", answer: "See [1].\n\n[1] A book", problem: undefined });
-  // Cut off for the short form, in its last line or before it.
-  const long = "Long. ".repeat(3_000);
-  for (const [content, answer] of [
-    [`${long.slice(0, 16_384)}...[truncated]`, `${long.slice(0, 16_384)}...[truncated]`],
-    [`${long}\n\n[2 cons...[truncated]`, long],
-  ]) {
-    assert.deepEqual(of(call, reply("a1", content, known)),
-      { agent, state: "answered", answer, problem: undefined });
-  }
-});
-
-test("says why an outside agent did not answer", () => {
-  const of = (...events: StreamEvent[]) => {
-    const [message] = draw({ events: [...consulted("a1", "What?"), ...events] });
-    const { state, answer, problem } = part(message, "consultation");
-    return { state, answer, problem };
-  };
-  assert.deepEqual(of(reply("a1", "[The agent returned no answer: it crashed]")),
-    { state: "failed", answer: "", problem: "it crashed" });
-  // The run broke off, and the server says so in words for the student.
-  assert.deepEqual(of(tool({ subagent_kind: "codex", consult_index: 1 }, "a1", "That failed.")),
-    { state: "failed", answer: "", problem: "That failed." });
-  // It was not asked at all: the result only tells the tutor what to do instead.
-  assert.deepEqual(of(tool({ subagent_name: "Codex", success: false }, "a1", "[Do not call again.]")),
-    { state: "failed", answer: "", problem: undefined });
-  assert.deepEqual(of(event("tool_result", { call_id: "a1" }, "Needs a question.")),
-    { state: "failed", answer: "", problem: undefined });
-  // It said something and still failed.
-  assert.deepEqual(of(event("progress", { call_id: "a1", trace_kind: "call_status",
-    call_state: "error" }), reply("a1", `Half.${left}`)),
-  { state: "failed", answer: "Half.", problem: undefined });
-});
-
 test("shows the text of a saved turn from a retired capability", () => {
   const drawing = event("result", { render_type: "svg", code: { language: "svg", content: "<svg/>" } });
   const [message] = draw({
@@ -285,17 +197,15 @@ test("shows the text of a saved turn from a retired capability", () => {
   assert.equal(part(message, "text").text, "The figure shows a rising trend.");
 });
 
-test("says who answered and what it cost", () => {
+test("says what each answer cost", () => {
   const spent = (total_tokens: number) => event("done", { usage_summary: { total_tokens } });
   const [first, second, third] = draw({ events: [spent(3)] }, { events: [
-    event("content", { delegate_kind: "subagent", delegate_name: "Codex", delegate_id: "x" }, "So."),
+    event("content", {}, "So."),
     spent(4),
   ] }, {});
   assert.deepEqual([first.usage?.answer.total_tokens, first.usage?.soFar.total_tokens], [3, 3]);
   assert.deepEqual([second.usage?.answer.total_tokens, second.usage?.soFar.total_tokens], [4, 7]);
   assert.equal(third.usage, undefined);
-  assert.equal(first.answeredBy, undefined);
-  assert.equal(second.answeredBy?.name, "Codex");
 });
 
 const listed = (...sources: Json[]) => event("sources", { sources });

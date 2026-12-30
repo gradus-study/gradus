@@ -380,7 +380,7 @@ def test_a_turn_that_teaching_passes_on_brings_new_and_earlier_files(world, monk
 
 def _history(world, client):
     """Save the turn as the executor does; return what teaching gets of the conversation next."""
-    from deeptutor.capabilities.mastery.memory import MasteryContextBuilder
+    from deeptutor.learning.explanation_memory import MasteryContextBuilder
     from deeptutor.services.session import get_session_store
     from deeptutor.services.session.ports import HistoryBudget
 

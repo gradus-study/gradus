@@ -46,7 +46,9 @@ def _same(path: Path, text: str, *, canonical: bool) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="fail when a file differs from its model")
+    parser.add_argument(
+        "--check", action="store_true", help="fail when a file differs from its model"
+    )
     parser.add_argument(
         "--contracts-dir",
         type=Path,
@@ -60,7 +62,9 @@ def main() -> int:
     target = args.contracts_dir.resolve()
     documents = {**build_schema_documents(), **build_draft_schema_documents()}
     files = {name: (render_schema(doc), True) for name, doc in documents.items()}
-    files.update({f"examples/{name}": (render_example(v), False) for name, v in build_examples().items()})
+    files.update(
+        {f"examples/{name}": (render_example(v), False) for name, v in build_examples().items()}
+    )
     drift: list[str] = []
     for name, (text, canonical) in files.items():
         path = target / name
@@ -73,6 +77,9 @@ def main() -> int:
     stale = [
         path for name, path in example_files(target).items() if f"examples/{name}" not in files
     ]
+    stale.extend(
+        path for path in target.glob("dt.source_text.*.json") if path.name not in documents
+    )
     if args.check:
         drift.extend(p.relative_to(target).as_posix() for p in stale)
     else:

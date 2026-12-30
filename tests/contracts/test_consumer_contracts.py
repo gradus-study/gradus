@@ -668,11 +668,12 @@ def _ingest_example(tmp_path: Any, name: str) -> tuple[Any, Any]:
 def test_published_answer_shown_example_is_stored_as_an_exposure(tmp_path: Any) -> None:
     from deeptutor.access.account import get_current_user
     from deeptutor.learning.learning_data import AttemptRecord, LearningDataStore
-    from deeptutor.learning.qbank.service import seen_exercise_ids
+    from deeptutor.learning.service import LearningService
 
     store, event = _ingest_example(tmp_path, "event.hint_given_answer_shown.json")
     ids = set(event["payload"]["exercise_ids"])
-    assert ids and seen_exercise_ids(store, "any-path") == ids
+    seen, _chapters = LearningService(store).seen_exercises(path_id="any-path")
+    assert ids and seen == ids
     LearningDataStore(store).record_attempts(
         session_id="session-2", turn_id="turn-2", path_id="path-1",
         attempts=[AttemptRecord(question_id="q", interaction_id="i", kp_id="kp1", result="correct",
@@ -685,7 +686,7 @@ def test_published_answer_shown_example_is_stored_as_an_exposure(tmp_path: Any) 
 
 def test_published_chapter_answers_seen_example_excludes_that_chapter_only(tmp_path: Any) -> None:
     from deeptutor.learning.learning_data import LearningDataStore
-    from deeptutor.learning.qbank.service import seen_exercise_ids
+    from deeptutor.learning.service import LearningService
 
     store, event = _ingest_example(tmp_path, "event.hint_given_chapter_answers_seen.json")
     payload = event["payload"]
@@ -693,12 +694,9 @@ def test_published_chapter_answers_seen_example_excludes_that_chapter_only(tmp_p
         assert LearningDataStore.answers_seen_chapters(conn) == {(payload["document_key"], payload["chapter_key"])}
         assert LearningDataStore.answer_shown_exercise_ids(conn) == set()  # no scoring change
 
-    class _Bank:
-        def item_ids_in_chapters(self, chapters: Any) -> set[str]:
-            assert list(chapters) == [(payload["document_key"], payload["chapter_key"])]
-            return {"item-in-chapter"}
-
-    assert seen_exercise_ids(store, "any-path", bank=_Bank()) == {"item-in-chapter"}
+    seen, chapters = LearningService(store).seen_exercises(path_id="any-path")
+    assert seen == set()
+    assert chapters == {(payload["document_key"], payload["chapter_key"])}
 
 
 def test_exercise_ids_limit_is_32_on_both_sides() -> None:
