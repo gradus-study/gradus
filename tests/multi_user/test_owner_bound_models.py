@@ -138,3 +138,57 @@ def test_is_owner_bound_depends_only_on_explicit_flag() -> None:
     assert model_access.is_owner_bound({"binding": "custom", "owner_bound": True}) is True
     for retired_binding in ("openai_codex", "codebuddy", "CodeBuddy", "github_copilot", "github-copilot", "claude_code"):
         assert model_access.is_owner_bound({"binding": retired_binding}) is False
+
+
+def test_owner_bound_provider_reference_keeps_models_private(tmp_path):
+    """A model referencing an owner-bound custom connection stays withheld."""
+    catalog = _catalog(owner_bound=False)
+    profile = catalog["services"]["llm"]["profiles"][0]
+    profile["models"][0]["provider_ref"] = {"connection_id": "private", "binding": "custom"}
+    catalog["connections"] = [
+        {"id": "private", "name": "Private endpoint", "provider": "custom", "owner_bound": True}
+    ]
+    _publish(catalog)
+    token = set_current_user(make_user(tmp_path))
+    try:
+        assert model_access.redacted_model_access()["llm"] == []
+        catalog["connections"][0]["owner_bound"] = False
+        _publish(catalog)
+        rows = model_access.redacted_model_access()["llm"]
+        assert rows[0]["provider"] == "custom"
+        assert rows[0]["profile_name"] == "OpenAI Codex"
+        assert rows[0]["model_id"] == "m-sol"
+    finally:
+        reset_current_user(token)
+
+
+@pytest.mark.parametrize(
+    "retired_binding",
+    ["codebuddy", "github_copilot", "openai_codex", "claude_code"],
+)
+def test_persisted_retired_binding_cannot_become_grantable(tmp_path, retired_binding: str):
+    """Legacy persisted catalogs with retired bindings are rejected and never grantable."""
+    from deeptutor.multi_user import paths
+    from deeptutor.services.config.model_catalog import ModelCatalogService
+
+    catalog = _catalog(owner_bound=False)
+    catalog["services"]["llm"]["profiles"][0]["binding"] = retired_binding
+    _publish(catalog)
+
+    catalog_path = paths.ADMIN_WORKSPACE_ROOT / "user" / "settings" / "model_catalog.json"
+    with pytest.raises(ValueError, match="only 'custom' is supported"):
+        ModelCatalogService(path=catalog_path).load()
+
+    token = set_current_user(make_user(tmp_path))
+    try:
+        assert model_access.redacted_model_access()["llm"] == []
+        allowed = model_access.allowed_llm_options()
+        assert allowed["options"] == []
+        assert allowed["active"] is None
+        assert model_access.has_capability_access("llm") is False
+        with pytest.raises(PermissionError):
+            model_access.apply_allowed_llm_selection(
+                {"profile_id": CODEX_PROFILE, "model_id": "m-sol"}
+            )
+    finally:
+        reset_current_user(token)
