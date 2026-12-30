@@ -129,22 +129,6 @@ class _Libraries:
     unresolved: bool = False
 
 
-async def _find_libraries(
-    service: TmRetrievalService, request_body: RetrievalSearchV5Request, grant: RetrievalGrant
-) -> _Libraries:
-    """The student's own libraries, and the textbook library, which is never searched here."""
-    from deeptutor.services.rag.hybrid.own_libraries import WAIT_SECONDS
-
-    own = await _find_own_materials(service)
-    try:
-        async with asyncio.timeout(WAIT_SECONDS):
-            _route, resource = await asyncio.to_thread(service._resolve_route, request_body, grant)
-        return _Libraries(own.own, resource, False)
-    except Exception as exc:
-        logger.warning("textbook_unresolved type=%s", type(exc).__name__)
-        return _Libraries(own.own, None, True)
-
-
 async def _find_own_materials(
     service: TmRetrievalService,
 ) -> _Libraries:
