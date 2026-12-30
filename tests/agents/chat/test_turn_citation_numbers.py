@@ -80,8 +80,8 @@ def scripted_tools() -> ToolRegistry:
         ],
     )
     page = ToolResult(
-        content='[{"page": 1, "title": "Chapter 1", "content": "PAGEINDEX-TEXT"}]',
-        sources=[{"type": "pageindex", "title": "Chapter 1"}],
+        content='[{"page": 1, "title": "Chapter 1", "content": "DOCUMENT-TEXT"}]',
+        sources=[{"type": "document", "title": "Chapter 1"}],
     )
     partial = ToolResult(
         content="[1] Only marker\n\nNO-SECOND-MARKER",
@@ -92,29 +92,29 @@ def scripted_tools() -> ToolRegistry:
     )
     registry = ToolRegistry()
     registry.register(_ScriptedTool("web_search", web=web, mismatch=mismatch, merged=merged))
-    registry.register(_ScriptedTool("pageindex_cloud_get_page_content", web=page))
+    registry.register(_ScriptedTool("document_cloud_get_page_content", web=page))
     registry.register(_ScriptedTool("partial_search", web=partial))
     return registry
 
 
 def test_json_result_is_left_byte_identical_and_unnumbered() -> None:
     ledger = TurnCitationLedger()
-    payload = '[{"page": 1, "title": "Chapter 1", "content": "[1] PAGEINDEX-TEXT"}]'
+    payload = '[{"page": 1, "title": "Chapter 1", "content": "[1] DOCUMENT-TEXT"}]'
     text, rows = ledger.number_tool_result(
         tool_name="web_search",
         text=payload,
-        sources=[{"title": "Chapter 1", "content": "PAGEINDEX-TEXT"}],
-        metadata={"provider": "pageindex"},
+        sources=[{"title": "Chapter 1", "content": "DOCUMENT-TEXT"}],
+        metadata={"provider": "document"},
     )
     assert text == payload
     assert rows and all("n" not in row for row in rows)
     assert ledger.next_number == 1
-    # A PageIndex row is outside the allow-list even when its text is not JSON.
+    # A document row is outside the allow-list even when its text is not JSON.
     page_text, page_rows = ledger.number_tool_result(
-        tool_name="pageindex_cloud_get_page_content",
+        tool_name="document_cloud_get_page_content",
         text="[1] Chapter 1",
         sources=[{"title": "Chapter 1"}],
-        metadata={"provider": "pageindex"},
+        metadata={"provider": "document"},
     )
     assert page_text == "[1] Chapter 1"
     assert page_rows == [{"title": "Chapter 1"}]
@@ -394,7 +394,7 @@ async def test_structured_result_consumes_no_numbers_for_the_next_tool() -> None
         tool_calls=[
             {
                 "id": "c1",
-                "name": "pageindex_cloud_get_page_content",
+                "name": "document_cloud_get_page_content",
                 "arguments": "{}",
             },
             {"id": "c2", "name": "web_search", "arguments": '{"query": "web"}'},
@@ -409,7 +409,7 @@ async def test_structured_result_consumes_no_numbers_for_the_next_tool() -> None
     )
 
     assert outcome.tool_messages[0]["content"] == (
-        '[{"page": 1, "title": "Chapter 1", "content": "PAGEINDEX-TEXT"}]'
+        '[{"page": 1, "title": "Chapter 1", "content": "DOCUMENT-TEXT"}]'
     )
     assert "[1]" not in outcome.tool_messages[0]["content"]
     assert "n" not in outcome.sources[0]

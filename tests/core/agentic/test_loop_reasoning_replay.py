@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The shared agentic loop must echo a round's reasoning on the next request.
 
 DeepSeek's thinking models reject a continuation whose history has lost the
@@ -6,7 +7,7 @@ previous assistant turn's reasoning:
     The `reasoning_content` in the thinking mode must be passed back to the API.
 
 Chat's own loop has always replayed it. The shared ``runtime/agentic`` loop —
-the one quiz, research, PageIndex and explore_context all run on — read
+the one several capabilities and explore_context run on — read
 ``reasoning_content`` off the stream, pushed it to the trace UI for display,
 and then dropped it. Round one could not fail (system + user only); round two
 always did.

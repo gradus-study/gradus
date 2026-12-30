@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Allowlist algebra: the unrestricted state must survive both operations."""
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ def test_widen_keeps_unrestricted_unrestricted() -> None:
     into *only* the widening names, silently stripping an administrator down
     to a single resource-derived grant.
     """
-    widened = Allowlist.unrestricted().widen(["mcp_pageindex_search"])
+    widened = Allowlist.unrestricted().widen(["mcp_document_search"])
     assert widened.is_unrestricted
     assert widened.allows("mcp_other_tool")
 
