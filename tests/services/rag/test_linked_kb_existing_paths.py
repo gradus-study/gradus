@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 from pathlib import Path
 
 from deeptutor.services.rag.linked_kb import reaches_other_account

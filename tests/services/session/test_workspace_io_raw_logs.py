@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 import json
 from pathlib import Path
 import sqlite3

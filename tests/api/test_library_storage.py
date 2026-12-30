@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 import os
 from pathlib import Path
 
