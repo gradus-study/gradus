@@ -35,7 +35,19 @@ from deeptutor.learning.exercise_index import (
     SampleLocator,
 )
 from deeptutor.learning.qbank.store import QuestionBankStore
-from tests.learning.exercise_fakes import ScriptedWriter
+
+
+class ScriptedWriter:
+    def __init__(self, replies: list[dict]) -> None:
+        self.replies = list(replies)
+        self.seen: list[list[dict[str, str]]] = []
+
+    async def reply(self, messages):
+        self.seen.append(list(messages))
+        if not self.replies:
+            raise RuntimeError("no scripted reply left")
+        return json.dumps(self.replies.pop(0), ensure_ascii=False)
+
 
 #: A synthetic book whose exercise block is headed by a coined name, 「虚构练兵场」 (no 「习题」 anywhere).
 QUESTION_PAGES = {
@@ -173,6 +185,20 @@ class TestRuleExecution:
         assert [p.answer for p in first.problems] == ["SYNTH-A1-1", "SYNTH-A1-2", "SYNTH-A1-3"]
         assert [p.answer for p in second.problems] == ["SYNTH-A2-1", "SYNTH-A2-2"]
         assert (first.status, second.status, third.status) == ("ok", "ok", "no_exercises")
+
+    def test_answer_labels_are_removed_before_storing_answers(self):
+        runs = _run(
+            answers={
+                0: "# 第1章\n1. 参考答案：SYNTH-A1-1\n2. 解答：SYNTH-A1-2\n3. 答：SYNTH-A1-3",
+                1: "# 第2章\n1. 解析：SYNTH-A2-1\n2. SYNTH-A2-2",
+            }
+        )
+        assert [p.answer for p in runs[0].problems] == [
+            "SYNTH-A1-1",
+            "SYNTH-A1-2",
+            "SYNTH-A1-3",
+        ]
+        assert [p.answer for p in runs[1].problems] == ["SYNTH-A2-1", "SYNTH-A2-2"]
 
     def test_numbered_prose_outside_the_block_is_not_a_problem(self):
         assert not any("正文里的编号列表" in p.stem for p in _run()[0].problems)
@@ -925,15 +951,6 @@ class FakeBooks:
         return None if book is None else book.fingerprint
 
 
-class DifficultyJev:
-    def __init__(self) -> None:
-        self.bodies: list[dict] = []
-
-    async def __call__(self, body):
-        self.bodies.append(body)
-        return {"answers": {key: {"score": 1} for key in body["questions"]}}
-
-
 def _target(**overrides) -> IndexTarget:
     values = {
         "source_id": "src-1",
@@ -977,28 +994,21 @@ def _submit():
 
 
 class TestBuildAndCache:
-    def test_a_build_writes_chapters_problems_answers_and_one_difficulty_call_per_chapter(
-        self, tmp_path
-    ):
-        store, jev = _bank(tmp_path), DifficultyJev()
+    def test_a_build_writes_chapters_problems_and_answers(self, tmp_path):
+        store = _bank(tmp_path)
         writer = ScriptedWriter(_submit())
-        builder = ExerciseIndexBuilder(
-            store=store, books=_books(), writer=writer, jev=jev, jev_model="m"
-        )
+        builder = ExerciseIndexBuilder(store=store, books=_books(), writer=writer)
         summary = asyncio.run(builder.build(_target()))
         assert (
             summary["chapters"] == 2
             and summary["problems"] == 5
             and summary["answers_matched"] == 5
         )
-        assert len(jev.bodies) == 2
-        assert len(jev.bodies[0]["questions"]) == 3
         index = QuestionBankStore.read_exercise_index(store.path, ["src-1"])["src-1"]
         assert index["status"] == "ready"
         assert [c["status"] for c in index["chapters"]] == ["ok", "ok", "no_exercises"]
         problems = QuestionBankStore.read_exercise_problems(store.path, "src-1", "1")
         assert [p["number"] for p in problems] == ["1", "2", "3"]
-        assert problems[0]["level"] == 2 and problems[0]["difficulty_source"] == "jev"
         assert problems[0]["answer"] == "SYNTH-A1-1" and problems[0]["chunk_ids"] == ["p1"]
 
     def test_a_fresh_index_is_a_cache_hit(self, tmp_path):

@@ -1164,8 +1164,10 @@ class _TeachingOperations:
         with self._write() as conn:
             repository = TeachingRepository(conn)
             queue = repository.off_course_task(
-                user_id=self.scope.user_id, workspace_id=self.scope.workspace_id,
-                session_id=item["session_id"], turn_id=item["turn_id"],
+                user_id=self.scope.user_id,
+                workspace_id=self.scope.workspace_id,
+                session_id=item["session_id"],
+                turn_id=item["turn_id"],
             )
             if queue is None:
                 return None
@@ -1241,8 +1243,11 @@ class _TeachingOperations:
                 if point.id == point_id
             )
             repository.finish_off_course(
-                user_id=self.scope.user_id, workspace_id=self.scope.workspace_id,
-                session_id=item["session_id"], turn_id=item["turn_id"], kp_id=point_id,
+                user_id=self.scope.user_id,
+                workspace_id=self.scope.workspace_id,
+                session_id=item["session_id"],
+                turn_id=item["turn_id"],
+                kp_id=point_id,
             )
             if ObjectiveConditions.enabled():
                 ConditionRecordStore(self._database, scope=self.scope).enqueue_in(
@@ -1600,6 +1605,7 @@ class _TeachingOperations:
         # All teaching records and the cursor have committed before background work starts.
         try:
             from deeptutor.learning.condition_jobs import ConditionJobs
+
             if (taught_points or off_course_path) and ObjectiveConditions.enabled():
                 ConditionJobs.shared().submit(
                     self._root,
@@ -1683,7 +1689,9 @@ class _TeachingOperations:
             course_name=(
                 course_name
                 if course_name is not None
-                else course.canonical_name if course else progress.name
+                else course.canonical_name
+                if course
+                else progress.name
             ),
             chapter=chapter if chapter is not None else module.name,
             prerequisites=(
@@ -1692,9 +1700,7 @@ class _TeachingOperations:
                 else [names[p] for p in point.prerequisite_ids if p in names]
             ),
             course_goal=(
-                course_goal
-                if course_goal is not None
-                else topic.metadata.goal if topic else ""
+                course_goal if course_goal is not None else topic.metadata.goal if topic else ""
             ),
         )
         if outcome not in ("ok", "needs_rewrite") or not ObjectiveConditions.enabled():
@@ -2252,28 +2258,6 @@ class _TeachingOperations:
         cls, conn: sqlite3.Connection, *, user_id: str = ""
     ) -> set[tuple[str, str]]:
         return TeachingRepository(conn).answers_seen_chapters(user_id=user_id)
-
-    @classmethod
-    def skipped_exercise_ids(cls, conn: sqlite3.Connection, *, path_id: str) -> set[str]:
-        return TeachingRepository(conn).skipped_exercise_ids(path_id=path_id)
-
-    @classmethod
-    def exercise_history(
-        cls, conn: sqlite3.Connection, *, user_id: str = "", path_id: str = ""
-    ) -> dict[str, Any]:
-        return TeachingRepository(conn).exercise_history(user_id=user_id, path_id=path_id)
-
-    @classmethod
-    def read_exercise_history(
-        cls,
-        learning_store: Any,
-        *,
-        user_id: str = "",
-        path_id: str = "",
-    ) -> dict[str, Any]:
-        """``exercise_history`` for a learner store, opening the read connection here (never in a picker)."""
-        with learning_store._application._read() as conn:
-            return cls.exercise_history(conn, user_id=user_id, path_id=path_id)
 
     @staticmethod
     def _hinted(conn: sqlite3.Connection, session_id: str, kp_id: str) -> bool:

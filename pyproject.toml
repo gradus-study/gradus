@@ -501,7 +501,7 @@ type = "context-forbidden"
 allow_indirect_imports = true
 source_modules = ["deeptutor.learning"]
 excluded_sources = [
-    "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
+    "deeptutor.learning.qbank",
     "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
     "deeptutor.learning.tests",
 ]
@@ -534,13 +534,13 @@ source_modules = [
     "deeptutor.services.persona",
 ]
 excluded_sources = [
-    "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
+    "deeptutor.learning.qbank",
     "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
     "deeptutor.learning.tests",
 ]
 forbidden_modules = [
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.learning.qbank",
-    "deeptutor.learning.book_exercise", "deeptutor.learning.exercise_index",
+    "deeptutor.learning.exercise_index",
     "deeptutor.learning.lesson_evidence", "deeptutor.services.kb_catalog",
     "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.adapters.tm_service.retrieval_service",
@@ -563,7 +563,6 @@ ignore_imports = [
     "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_grant",
     "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_purpose",
     "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_settings",
-    "deeptutor.learning.learning_data -> deeptutor.learning.book_exercise",
     "deeptutor.learning.semantic_assessment -> deeptutor.learning.lesson_evidence",
     "deeptutor.learning.service -> deeptutor.learning.lesson_evidence",
 ]
@@ -575,7 +574,7 @@ type = "context-forbidden"
 allow_indirect_imports = true
 source_modules = [
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.learning.qbank",
-    "deeptutor.learning.book_exercise", "deeptutor.learning.exercise_index",
+    "deeptutor.learning.exercise_index",
     "deeptutor.learning.lesson_evidence", "deeptutor.services.kb_catalog",
     "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.adapters.tm_service.retrieval_service",
@@ -595,7 +594,7 @@ forbidden_modules = [
     "deeptutor.services.persona",
 ]
 excluded_targets = [
-    "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
+    "deeptutor.learning.qbank",
     "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
     "deeptutor.learning.tests",
 ]
@@ -604,12 +603,6 @@ broken_contract_guidance = "上述文件越过学务边界；请改用学务包 
 ignore_imports = [
     "deeptutor.adapters.tm_service.retrieval_service -> deeptutor.learning.course_store",
     "deeptutor.adapters.tm_service.retrieval_service -> deeptutor.learning.storage",
-    "deeptutor.learning.book_exercise -> deeptutor.learning.fill_blank_jev",
-    "deeptutor.learning.book_exercise -> deeptutor.learning.learning_data",
-    "deeptutor.learning.book_exercise -> deeptutor.learning.models",
-    "deeptutor.learning.book_exercise -> deeptutor.learning.prompts",
-    "deeptutor.learning.book_exercise -> deeptutor.learning.storage",
-    "deeptutor.learning.exercise_index -> deeptutor.learning.fill_blank_jev",
     "deeptutor.learning.exercise_index -> deeptutor.learning.prompts",
     "deeptutor.learning.lesson_evidence -> deeptutor.learning.policy",
     "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_draft",
@@ -625,7 +618,7 @@ name = "证据不得导入会话内部实现"
 type = "context-forbidden"
 allow_indirect_imports = true
 source_modules = [
-    "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
+    "deeptutor.learning.qbank",
     "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
     "deeptutor.knowledge", "deeptutor.services.parsing", "deeptutor.services.ocr_incremental",
@@ -703,7 +696,7 @@ academic_modules = [
     "deeptutor.services.persona",
 ]
 academic_exclusions = [
-    "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
+    "deeptutor.learning.qbank",
     "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
     "deeptutor.learning.tests",
 ]

@@ -37,9 +37,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-if TYPE_CHECKING:
-    from deeptutor.learning.book_exercise import ExerciseHistory
-
 
 @dataclass(slots=True)
 class TurnKeys:
@@ -449,41 +446,6 @@ class LearningDataStore:
         from deeptutor.learning.application import LearningApplication
 
         return LearningApplication.answers_seen_chapters(conn, user_id=user_id)
-
-    @classmethod
-    def skipped_exercise_ids(cls, conn: sqlite3.Connection, *, path_id: str) -> set[str]:
-        from deeptutor.learning.application import LearningApplication
-
-        return LearningApplication.skipped_exercise_ids(conn, path_id=path_id)
-
-    @classmethod
-    def exercise_history(
-        cls, conn: sqlite3.Connection, *, user_id: str = "", path_id: str = ""
-    ) -> ExerciseHistory:
-        from deeptutor.learning.application import LearningApplication
-        from deeptutor.learning.book_exercise import ExerciseHistory
-
-        return ExerciseHistory(
-            **LearningApplication.exercise_history(conn, user_id=user_id, path_id=path_id)
-        )
-
-    @classmethod
-    def read_exercise_history(
-        cls,
-        learning_store: Any,
-        *,
-        user_id: str = "",
-        path_id: str = "",
-    ) -> ExerciseHistory:
-        """``exercise_history`` for a learner store, opening the read connection here (never in a picker)."""
-        from deeptutor.learning.application import LearningApplication
-        from deeptutor.learning.book_exercise import ExerciseHistory
-
-        return ExerciseHistory(
-            **LearningApplication.read_exercise_history(
-                learning_store, user_id=user_id, path_id=path_id
-            )
-        )
 
     @staticmethod
     def _hinted(conn: sqlite3.Connection, session_id: str, kp_id: str) -> bool:

@@ -13,7 +13,6 @@ contexts:
       - tutor/plugin/tm/services/practice.py
     exclude:
       - deeptutor/learning/qbank/**
-      - deeptutor/learning/book_exercise.py
       - deeptutor/learning/exercise_index.py
       - deeptutor/learning/lesson_evidence.py
   证据:
@@ -33,7 +32,6 @@ contexts:
       - deeptutor/adapters/tm_service/citation_sources.py
       - deeptutor/adapters/tm_service/source_*.py
       - deeptutor/learning/qbank/**
-      - deeptutor/learning/book_exercise.py
       - deeptutor/learning/exercise_index.py
       - deeptutor/learning/lesson_evidence.py
       - deeptutor/services/kb_catalog/**

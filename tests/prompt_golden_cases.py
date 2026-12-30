@@ -130,7 +130,9 @@ def library_search_cases() -> dict[str, str]:
     builder = TypeQuestionBuilder()
     cases["library_search_type_choice"] = _json_body(builder.build([1, 2]))
     cases["library_search_type_noul"] = _json_body(builder.build([1], scheme="noul"))
-    cases["library_search_figure_questions"] = _json_body(FigureJudgeRequestBuilder.questions([1, 2]))
+    cases["library_search_figure_questions"] = _json_body(
+        FigureJudgeRequestBuilder.questions([1, 2])
+    )
     jev = JevJudge(_config())
     cases["library_search_judge_candidates"] = _json_body(
         jev._candidate_body(
@@ -423,44 +425,6 @@ def learning_cases() -> dict[str, str]:
     cases["learning_semantic_bind_single"] = asyncio.run(bind_capture(1))
     cases["learning_semantic_bind_multi"] = asyncio.run(bind_capture(2))
 
-    from deeptutor.learning.book_exercise import (
-        BookExerciseConfig,
-        BookExercisePicker,
-        ChapterOption,
-        ExerciseSource,
-    )
-
-    picker = BookExercisePicker(jev=lambda body: None)
-    option = ChapterOption(
-        source=ExerciseSource(
-            source_id="source-1",
-            kb_name="kb-1",
-            document_key="doc-1",
-            name="数学教材",
-        ),
-        chapter_key="ch1",
-        title="第 1 章 一元二次方程",
-        status="ok",
-    )
-    chapter_capture: dict[str, object] = {}
-
-    async def capture_chapter(body):
-        chapter_capture["body"] = body
-        return {"answers": {"chapter1": {"choice": "c1"}}}
-
-    picker._call_jev = capture_chapter
-    asyncio.run(
-        picker._choose_chapter(
-            [option],
-            name="一元二次方程",
-            goal="掌握求根公式",
-            chapter="第 1 章",
-        )
-    )
-    cases["learning_book_exercise_chapter_choice"] = _json_body(chapter_capture["body"])
-    anchors = BookExerciseConfig.difficulty_anchors()
-    cases["learning_book_exercise_difficulty_anchors"] = "\n".join(anchors)
-
     from deeptutor.learning.exercise_index import (
         AnswerRegion,
         BlockCandidates,
@@ -469,7 +433,6 @@ def learning_cases() -> dict[str, str]:
         BookText,
         BuildInputs,
         CandidatePage,
-        ChapterDifficulty,
         ChapterRun,
         ExtractedProblem,
         IndexChapter,
@@ -545,7 +508,7 @@ def learning_cases() -> dict[str, str]:
     )
     cases["learning_exercise_index_hints"] = "\n".join(author._hints([duplicate_run], inputs))
 
-    problems = [
+    [
         ExtractedProblem(
             number="1",
             ordinal=1,
@@ -565,21 +528,6 @@ def learning_cases() -> dict[str, str]:
             lines=["化简 x+x"],
         ),
     ]
-    difficulty_capture: dict[str, object] = {}
-    original_call = fill_blank_jev.call
-
-    async def capture_difficulty(client, body):
-        difficulty_capture["body"] = body
-        return {"answers": {}}
-
-    fill_blank_jev.call = capture_difficulty
-    try:
-        difficulty = ChapterDifficulty(lambda body: None, model="jev-fixture")
-        asyncio.run(difficulty._ask(problems, title="第 1 章 数与式"))
-    finally:
-        fill_blank_jev.call = original_call
-    cases["learning_exercise_index_difficulty"] = _json_body(difficulty_capture["body"])
-
     return cases
 
 
