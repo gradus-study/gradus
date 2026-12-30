@@ -98,7 +98,7 @@ def test_preview_route_requires_authentication(monkeypatch) -> None:
     assert response.status_code == 401
 
 
-def test_source_url_must_be_local_and_workspace_scope_must_match(
+def test_source_url_must_be_local_and_retired_workspace_scope_is_rejected(
     monkeypatch, tmp_path: Path
 ) -> None:
     source = tmp_path / "report.docx"
@@ -114,16 +114,18 @@ def test_source_url_must_be_local_and_workspace_scope_must_match(
     with pytest.raises(file_preview.HTTPException) as external:
         file_preview._source_path("https://elsewhere.test/report.docx", _request())
     assert external.value.status_code == 400
-    with pytest.raises(file_preview.HTTPException) as conflict:
+    with pytest.raises(file_preview.HTTPException) as source_scope:
         file_preview._source_path(
             "/files/outputs/report.docx?dt_workspace=one", _request("dt_workspace=two")
         )
-    assert conflict.value.status_code == 400
-    assert file_preview._source_path(
-        "/files/outputs/%E6%8A%A5%E5%91%8A.docx?dt_workspace=",
-        _request("dt_workspace="),
-    ) == (source, "report.docx", tmp_path / "cache")
-    assert seen == ["/files/outputs/报告.docx"]
+    assert source_scope.value.status_code == 400
+    with pytest.raises(file_preview.HTTPException) as request_scope:
+        file_preview._source_path(
+            "/files/outputs/%E6%8A%A5%E5%91%8A.docx",
+            _request("dt_workspace="),
+        )
+    assert request_scope.value.status_code == 400
+    assert seen == []
 
 
 def test_source_allowlist_and_output_traversal(monkeypatch, tmp_path: Path) -> None:

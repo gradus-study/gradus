@@ -176,3 +176,40 @@ def test_path_service_resolves_per_user_workspace_through_dependency(monkeypatch
         "ContextVar mutation in require_auth is not reaching the endpoint — "
         "see #481."
     )
+
+
+@pytest.mark.parametrize(
+    ("params", "headers"),
+    [
+        ({"dt_workspace": "legacy"}, {}),
+        ({"workspace": "legacy"}, {}),
+        ({}, {"X-DeepTutor-Workspace": "legacy"}),
+    ],
+)
+def test_protected_http_entrypoint_rejects_retired_workspace_selectors(
+    monkeypatch, make_user, params, headers
+) -> None:
+    from deeptutor.api.routers import auth as auth_router
+    from deeptutor.services.auth import TokenPayload
+
+    make_user("u_alice", username="alice")
+    monkeypatch.setattr(
+        auth_router,
+        "decode_token",
+        lambda _t: TokenPayload(username="alice", role="user", user_id="u_alice"),
+    )
+    app = FastAPI()
+
+    @app.get("/protected")
+    async def protected(_=Depends(auth_router.require_auth)) -> dict:
+        return {"ok": True}
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/protected",
+            params=params,
+            headers={"Authorization": "Bearer test-token", **headers},
+        )
+
+    assert response.status_code == 400
+    assert "workspace" in response.json()["detail"].lower()

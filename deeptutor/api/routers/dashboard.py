@@ -20,28 +20,15 @@ router = APIRouter()
 
 
 async def _workspace_rows(reader) -> list[dict[str, Any]]:
-    """Read one index in the request's workspace, naming it on every row.
-
-    Switching workspace is switching stores: these indexes never merge another
-    workspace's content. The name stays on the row so follow-up requests and
-    links remain pinned to the store the row came from.
-    """
-    from deeptutor.services.workspace import get_content_workspace_service
-    from deeptutor.services.workspace.context import current_workspace_id
-
-    workspace_id = current_workspace_id()
-    names = {
-        row["workspace_id"]: row["display_name"]
-        for row in get_content_workspace_service().list_workspaces()
-    }
+    """Read the account's default index without consulting workspace registration."""
     return [
         {
             **row,
             **({"preferences": dict(row["preferences"].values)}
                if hasattr(row.get("preferences"), "values")
                and not isinstance(row["preferences"], dict) else {}),
-            "content_workspace_id": workspace_id,
-            "content_workspace_name": names.get(workspace_id, ""),
+            "content_workspace_id": "",
+            "content_workspace_name": "",
         }
         for row in await reader()
     ]

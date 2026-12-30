@@ -413,70 +413,14 @@ class BookCatalogPrebuild:
         return [(user.scope.root, user) for user in registered_users()]
 
     @classmethod
-    def _content_workspace_kb_roots(cls, user: Any) -> list[Path]:
-        """Knowledge-base roots of explicit content workspaces for one account.
-
-        Workspace data is private to its content root
-        (``<content_root>/.deeptutor/data``), which may live under a managed
-        root from catalog metadata or a deployment content root. Resolve every
-        binding through the workspace service instead of reconstructing that
-        layout here.
-        """
-        from deeptutor.multi_user.paths import get_account_path_service, user_context
-        from deeptutor.services.workspace import (
-            WorkspaceError,
-            get_content_workspace_service,
-        )
-        from deeptutor.services.workspace.context import (
-            WorkspacePathService,
-            WorkspaceScope,
-        )
-
-        roots: list[Path] = []
-        with user_context(user):
-            try:
-                account = get_account_path_service()
-                service = get_content_workspace_service()
-                rows = service._catalog()
-            except Exception:  # noqa: BLE001 - one unreadable account is skipped
-                logger.debug("content workspace catalog unavailable", exc_info=True)
-                return roots
-            for row in rows:
-                if row.get("kind") != "workspace":
-                    continue
-                try:
-                    binding = service._registered_binding(row)
-                    scope = WorkspaceScope(
-                        workspace_id=binding.workspace_id,
-                        account_root=account.workspace_root,
-                        content_root=binding.root,
-                    )
-                    roots.append(
-                        WorkspacePathService(account, scope).get_knowledge_bases_root()
-                    )
-                except WorkspaceError:
-                    logger.warning(
-                        "workspace %s skipped while listing libraries",
-                        row.get("workspace_id"),
-                    )
-                except Exception:  # noqa: BLE001 - keep the rest of the account
-                    logger.debug(
-                        "workspace library root unavailable for %r",
-                        row.get("workspace_id"),
-                        exc_info=True,
-                    )
-        return roots
-
-    @classmethod
     def library_resources(cls) -> list[Any]:
-        """Libraries under every account and content workspace root."""
+        """Libraries under every account's default root."""
         from deeptutor.services.path_service import PathService
 
         resources: list[Any] = []
         for workspace_root, user in cls._account_contexts():
             paths = PathService(workspace_root=workspace_root)
             roots = [paths.get_knowledge_bases_root()]
-            roots.extend(cls._content_workspace_kb_roots(user))
             for root in roots:
                 try:
                     children = sorted(root.iterdir())

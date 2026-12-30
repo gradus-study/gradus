@@ -91,7 +91,7 @@ test("formula copying removes wrappers and displayed equation labels without cha
   assert.equal(formulaCopyText(String.raw`x \tag{unfinished`), String.raw`x \tag{unfinished`);
 });
 
-test("workspace URLs retain their workspace and leave third-party addresses alone", () => {
+test("local URLs drop retired workspace selectors and leave third-party addresses alone", () => {
   const original = globalThis.window;
   try {
     globalThis.window = Object.assign(new EventTarget(), {
@@ -99,9 +99,11 @@ test("workspace URLs retain their workspace and leave third-party addresses alon
       localStorage: { getItem: () => null, setItem: () => undefined },
       sessionStorage: { getItem: () => null, setItem: () => undefined },
     }) as unknown as typeof globalThis.window;
-    assert.equal(workspaceIdOf(new URLSearchParams("workspace=history")), "history");
-    assert.equal(activeWorkspaceId(), "algebra");
-    assert.equal(scopedUrl("/books?page=2#text"), "/books?page=2&dt_workspace=algebra#text");
+    assert.equal(workspaceIdOf(new URLSearchParams("workspace=history")), null);
+    assert.equal(activeWorkspaceId(), "");
+    assert.equal(scopedUrl("/books?page=2#text"), "/books?page=2#text");
+    assert.equal(scopedUrl("/books?dt_workspace=old&workspace=old&page=2#text"),
+      "/books?page=2#text");
     assert.equal(scopedUrl("https://other.invalid/book"), "https://other.invalid/book");
     assert.equal(scopedUrl("//cdn.invalid/book"), "//cdn.invalid/book");
     assert.equal(scopedUrl("relative"), "relative");

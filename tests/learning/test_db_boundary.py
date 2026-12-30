@@ -653,7 +653,7 @@ def test_runtime_guard_workspace_scaffold_backup_rewrite_restore(tmp_path, monke
     data_migration._rebind_feature_urls(live, "new")
     with fixture_connect(database) as connection:
         assert (
-            connection.execute("SELECT url FROM sample").fetchone()[0].endswith("dt_workspace=new")
+            connection.execute("SELECT url FROM sample").fetchone()[0] == "/files/outputs/example"
         )
     data_migration._restore_database(backup, restored)
     with fixture_connect(restored) as connection:

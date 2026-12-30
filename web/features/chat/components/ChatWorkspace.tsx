@@ -171,7 +171,6 @@ import { consumePendingPrompt } from "@/lib/pending-prompt";
 import {
   deleteSession,
   updateSessionOrganization,
-  type SessionDetail,
   type SessionSummary,
 } from "@/lib/session-api";
 import {
@@ -1102,23 +1101,6 @@ export default function ChatWorkspace() {
       .then(applySessionOrganization)
       .catch(() => notify(t("Couldn't update this chat"), { tone: "error" }));
   }, [applySessionOrganization, sessionStoreId, state.sessionId, t]);
-  const handleSessionMoved = useCallback(
-    (row: SessionDetail) => {
-      const destination = row.preferences?.workspace_id || null;
-      applySessionOrganization({ ...row, content_workspace_id: destination || "" });
-      configureSession({ workspaceId: destination }, state.sessionKey);
-      navigateTask(
-        sessionRoute({
-          ...row,
-          message_count: row.messages?.length ?? 0,
-          last_message: "",
-          content_workspace_id: destination || "",
-        }),
-        router.push,
-      );
-    },
-    [applySessionOrganization, configureSession, router, state.sessionKey],
-  );
   const startNewChat = useCallback(() => {
     newSession({ workspaceId: state.workspaceId });
     navigateTask("/chat", router.push);
@@ -2927,13 +2909,10 @@ export default function ChatWorkspace() {
                   workspaceId={sessionStoreId}
                   row={sessionOrganization}
                   title={displaySessionTitle}
-                  workspaces={workspaces}
-                  live={state.isStreaming}
                   canExport={state.messages.length > 0}
                   onExport={handleDownloadMarkdown}
                   onRename={startSessionTitleEdit}
                   onOrganized={applySessionOrganization}
-                  onMoved={handleSessionMoved}
                   onDeleted={handleSessionDeleted}
                 />
               </PageBarSlot>

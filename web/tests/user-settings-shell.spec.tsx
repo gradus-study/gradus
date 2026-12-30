@@ -474,7 +474,7 @@ describe("archived settings restore", () => {
         c.method === "PATCH",
     )!;
     expect(orgCall.json()).toEqual({ archived: false });
-    expect(orgCall.searchParams.get("dt_workspace")).toBe("");
+    expect(orgCall.searchParams.has("dt_workspace")).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Restore course" }));
     await waitFor(() =>
@@ -520,6 +520,6 @@ describe("archived settings restore", () => {
     const delCall = calls.find(
       (c) => c.pathname === "/api/sessions/archive-a" && c.method === "DELETE",
     )!;
-    expect(delCall.searchParams.get("dt_workspace")).toBe("");
+    expect(delCall.searchParams.has("dt_workspace")).toBe(false);
   });
 });

@@ -18,6 +18,9 @@ export async function selectWorkspace(
   destination = '/learning',
   options?: { beforeNavigate?: () => Promise<void> }
 ): Promise<void> {
+  if (workspaceId) {
+    throw new Error('Explicit content workspaces are no longer supported.')
+  }
   const version = ++navigationVersion
   const pending: Promise<void>[] = []
   window.dispatchEvent(new CustomEvent('deeptutor:before-workspace-switch', { detail: pending }))

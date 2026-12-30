@@ -10,6 +10,7 @@ from deeptutor.access.account import Principal
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_translation import Permission, encode
 from deeptutor.access.entry import Action, Resource, ResourceType
+from deeptutor.services.workspace import WorkspaceError
 from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 from tests.access.casdoor_owners_support import build_owner_files, write_manifest
 from tests.access.test_casdoor import client as client
@@ -80,9 +81,9 @@ def test_personal_library_permission_cannot_be_used_by_a_similarly_named_account
     assert foreign in server.policies["permissions"]
 
 
-def test_student_uses_the_library_of_their_own_workspace(owner_files, client):
+def test_student_uses_their_default_account_library(owner_files, client):
     root, content = store_course(owner_files)
-    scope = WorkspaceScope("course", root.resolve(), content.resolve())
+    scope = WorkspaceScope("", root.resolve(), root / "user" / "workspace")
 
     with workspace_context(scope):
         assert (
@@ -101,12 +102,14 @@ def test_workspace_catalog_must_name_the_signed_in_owner(owner_files, client):
     selected = native_backend(client)
     scope = WorkspaceScope("course", root.resolve(), content.resolve())
 
-    with workspace_context(scope):
-        assert not selected.check(
-            Principal("d", ""),
-            Action.read,
-            Resource(ResourceType.knowledge_base, "own"),
-        ).allowed
+    with pytest.raises(WorkspaceError, match="no longer supported"):
+        with workspace_context(scope):
+            pytest.fail("A registered folder must not become a request scope")
+    assert not selected.check(
+        Principal("d", ""),
+        Action.read,
+        Resource(ResourceType.knowledge_base, "workspace:course:kb:own"),
+    ).allowed
 
 
 @pytest.mark.parametrize(
@@ -121,16 +124,14 @@ def test_student_cannot_use_workspace_with_wrong_root_or_archived_scope(
     account_root = (owner_files / "users" / "p").resolve() if wrong_root else root.resolve()
     scope = WorkspaceScope("course", account_root, content.resolve(), archived=archived)
 
-    with workspace_context(scope):
-        assert (
-            not native_backend(client)
-            .check(
-                Principal("d", ""),
-                Action.read,
-                Resource(ResourceType.knowledge_base, "own"),
-            )
-            .allowed
-        )
+    with pytest.raises(WorkspaceError, match="no longer supported"):
+        with workspace_context(scope):
+            pytest.fail("Invalid registered scopes must be rejected before access")
+    assert not native_backend(client).check(
+        Principal("d", ""),
+        Action.read,
+        Resource(ResourceType.knowledge_base, "workspace:course:kb:own"),
+    ).allowed
 
 
 def test_shared_skill_file_is_not_owned_by_a_student(owner_files, client):

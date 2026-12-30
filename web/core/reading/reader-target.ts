@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
-import { activeWorkspaceId, scopedUrl } from "../workspace";
+import { scopedUrl } from "../workspace";
 
 export const READER_HOME = "/learning/reader";
 
@@ -26,8 +26,8 @@ export function readerPageRoute(
   if (options.source?.trim()) query.set("source", options.source.trim());
   const suffix = query.size ? `?${query.toString()}` : "";
   const path = `${READER_HOME}/${encodeURIComponent(bookId.trim())}${suffix}`;
-  const workspaceId = options.workspaceId ?? activeWorkspaceId();
-  return workspaceId ? scopedUrl(path, workspaceId) : path;
+  void options.workspaceId;
+  return scopedUrl(path);
 }
 
 /** The full-screen reader route for a book and the page a citation names. */

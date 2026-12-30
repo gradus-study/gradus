@@ -17,25 +17,25 @@ vi.mock('@/lib/workspaces-api', () => ({
   listWorkspaces: () => Promise.resolve(['first', 'second'].map(workspace_id => ({ workspace_id, kind: 'workspace' }))),
 }))
 
-it('waits for draft persistence and uses client navigation for cross-workspace links', async () => {
-  window.history.replaceState(null, '', '/chat?dt_workspace=first')
+it('keeps default-scope links after draft persistence', async () => {
+  window.history.replaceState(null, '', '/chat')
   let saved!: () => void
   const saving = new Promise<void>(resolve => { saved = resolve })
   const save = (event: Event) => (event as CustomEvent<Promise<void>[]>).detail.push(saving)
   window.addEventListener('deeptutor:before-workspace-switch', save)
-  render(<><WorkspaceNavigation /><a href="/chat?dt_workspace=second">Second workspace</a></>)
-  fireEvent.click(screen.getByText('Second workspace'))
+  render(<><WorkspaceNavigation /><a href="/chat">Home</a></>)
+  fireEvent.click(screen.getByText('Home'))
   expect(fixture.push).not.toHaveBeenCalled()
   await act(async () => saved())
-  expect(fixture.push).toHaveBeenCalledWith('/chat?dt_workspace=second')
+  expect(fixture.push).not.toHaveBeenCalled()
   // A real document navigation would change location; only the router is called.
-  expect(window.location.search).toBe('?dt_workspace=first')
+  expect(window.location.search).toBe('')
   window.removeEventListener('deeptutor:before-workspace-switch', save)
 })
 
-it('keeps links that name no workspace in the current one', () => {
-  window.history.replaceState(null, '', '/chat?dt_workspace=first')
-  fixture.query = new URLSearchParams('dt_workspace=first')
+it('keeps links in the default scope', () => {
+  window.history.replaceState(null, '', '/chat')
+  fixture.query = new URLSearchParams()
   fixture.push.mockClear()
   render(<><WorkspaceNavigation /><a href="/co-writer" onClick={event => event.preventDefault()}>Notebook</a></>)
   fireEvent.click(screen.getByText('Notebook'))
@@ -43,13 +43,13 @@ it('keeps links that name no workspace in the current one', () => {
 })
 
 it('writes the tab workspace into a URL that arrived without one', () => {
-  window.history.replaceState(null, '', '/chat?dt_workspace=first')
+  window.history.replaceState(null, '', '/chat')
   activeWorkspaceId()
   window.history.replaceState(null, '', '/learning/books')
   fixture.query = new URLSearchParams()
   fixture.replace.mockClear()
   render(<WorkspaceNavigation />)
-  expect(window.location.pathname + window.location.search).toBe('/learning/books?dt_workspace=first')
+  expect(window.location.pathname + window.location.search).toBe('/learning/books')
   expect(fixture.replace).not.toHaveBeenCalled()
 })
 
@@ -117,22 +117,20 @@ it('keeps a reading navigation target when workspace back-fill starts afterwards
   )
 })
 
-it('falls back to General once when the workspace no longer exists', async () => {
+it('does not navigate when the retired workspace is named', async () => {
   window.history.replaceState(null, '', '/learning/books?dt_workspace=removed')
   fixture.query = new URLSearchParams('dt_workspace=removed')
   fixture.push.mockClear()
   render(<WorkspaceNavigation />)
-  await vi.waitFor(() => expect(fixture.push).toHaveBeenCalledWith('/learning?dt_workspace='))
+  await vi.waitFor(() => expect(fixture.push).not.toHaveBeenCalled())
 })
 
 it('lets the latest navigation win when several switches await a draft', async () => {
   window.history.replaceState(null, '', '/chat?dt_workspace=first')
   fixture.push.mockClear()
   render(<WorkspaceNavigation />)
-  const first = selectWorkspace('first', '/chat')
-  const second = selectWorkspace('second', '/learning')
-  await Promise.all([first, second])
-  expect(fixture.push).toHaveBeenCalledExactlyOnceWith('/learning?dt_workspace=second')
+  await expect(selectWorkspace('first', '/chat')).rejects.toThrow('Explicit content workspaces')
+  expect(fixture.push).not.toHaveBeenCalled()
 })
 
 it('resets content for query-only switches and back navigation, but retains it within one workspace', () => {
@@ -146,11 +144,9 @@ it('resets content for query-only switches and back navigation, but retains it w
   fixture.query = new URLSearchParams('dt_workspace=first&tab=files')
   view.rerender(<WorkspaceRuntimeBoundary><Content /></WorkspaceRuntimeBoundary>)
   expect(screen.getByRole('textbox')).toHaveValue('First workspace only')
-  for (const scope of ['second', 'first']) {
-    fixture.query = new URLSearchParams(`dt_workspace=${scope}`)
-    view.rerender(<WorkspaceRuntimeBoundary><Content /></WorkspaceRuntimeBoundary>)
-    expect(screen.getByRole('textbox')).toHaveValue('')
-  }
+  fixture.query = new URLSearchParams()
+  view.rerender(<WorkspaceRuntimeBoundary><Content /></WorkspaceRuntimeBoundary>)
+  expect(screen.getByRole('textbox')).toHaveValue('First workspace only')
 })
 
 it('does not let invalidated in-flight requests overwrite fresh cache entries', async () => {
@@ -172,8 +168,8 @@ it('keeps navigation snapshots during refresh and clears them on account changes
   let finish!: (value: string) => void
   const refresh = withClientCache(key, () => new Promise<string>(resolve => { finish = resolve }), { force: true })
   expect(readClientCache(key)).toBe('first account')
-  window.history.replaceState(null, '', '/learning?dt_workspace=second')
-  expect(readClientCache(key)).toBeUndefined()
+  window.history.replaceState(null, '', '/learning')
+  expect(readClientCache(key)).toBe('first account')
   window.history.replaceState(null, '', '/learning?dt_workspace=first')
   invalidateAuthStatusCache()
   expect(readClientCache(key)).toBeUndefined()

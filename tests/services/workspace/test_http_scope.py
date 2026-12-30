@@ -31,27 +31,23 @@ def scoped_client(account):
 
 def test_http_lists_direct_access_and_sessions_are_isolated(account, scoped_client):
     client = scoped_client
-    a = account.create_workspace("A")["workspace_id"]
-    b = account.create_workspace("B")["workspace_id"]
-    headers = {"X-DeepTutor-Workspace": a}
     topic = client.post(
         "/api/mastery-paths/topics",
-        headers=headers,
         json={"name": "Private path", "goal": "Learn vectors"},
     )
     assert topic.status_code == 200, topic.text
     topic_id = topic.json()["path_id"]
-    with workspace_context(a):
-        session = asyncio.run(get_sqlite_session_store().create_session("Private conversation"))
+    session = asyncio.run(get_sqlite_session_store().create_session("Private conversation"))
     for endpoint in (
         f"/api/mastery-paths/topics/{topic_id}",
         f"/api/sessions/{session['id']}",
     ):
-        response = client.get(endpoint, headers=headers)
+        response = client.get(endpoint)
         assert response.status_code == 200, response.text
-        for wid in ("", b):
-            response = client.get(endpoint, headers={"X-DeepTutor-Workspace": wid})
-            assert response.status_code == 404, (endpoint, response.text)
+        response = client.get(endpoint, headers={"X-DeepTutor-Workspace": "retired"})
+        assert response.status_code == 400, (endpoint, response.text)
+
+
 def test_recovery_settings_remain_available_with_invalid_active_workspace(account, scoped_client):
     response = scoped_client.get("/api/settings/workspace/data/operations?dt_workspace=ws_missing")
-    assert response.status_code == 200, response.text
+    assert response.status_code == 400, response.text

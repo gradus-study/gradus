@@ -68,10 +68,8 @@ export async function listSessions(
     limit: String(limit),
     offset: String(offset),
   });
-  if (options?.allWorkspaces) qs.set("all_workspaces", "true");
-  if (options?.workspaceId !== undefined) qs.set("dt_workspace", options.workspaceId);
   return withClientCache<SessionSummary[]>(
-    `sessions:${limit}:${offset}:${options?.allWorkspaces ? "account" : "scope"}${options?.workspaceId !== undefined ? `:workspace:${options.workspaceId}` : ""}`,
+    `sessions:${limit}:${offset}`,
     async () => {
       const response = await apiFetch(
         apiUrl(`/api/sessions?${qs.toString()}`),

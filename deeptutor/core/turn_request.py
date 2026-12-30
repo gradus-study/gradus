@@ -192,6 +192,13 @@ class TurnRequest(BaseModel):
             )
         return value
 
+    @field_validator("workspace_id")
+    @classmethod
+    def _only_default_workspace(cls, value: str | None) -> str | None:
+        if value is not None and str(value).strip():
+            raise ValueError("Explicit content workspaces are no longer supported.")
+        return value
+
     def to_payload(self) -> dict[str, Any]:
         """Return an execution payload while preserving omitted-field semantics."""
 

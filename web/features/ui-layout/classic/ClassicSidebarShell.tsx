@@ -21,7 +21,6 @@ import {
 import { useAppShell } from "@/context/AppShellContext";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useChatWorkspaces } from "@/hooks/useChatWorkspaces";
 import { Wordmark } from "@/components/layout/Wordmark";
 import SessionList from "@/components/SessionList";
 import { useSidebarDrawer } from "@/components/layout/AppShell";
@@ -107,10 +106,6 @@ export function ClassicSidebarShell({
   const { isMobile } = useDevice();
   const drawer = useSidebarDrawer();
   const recentsScrollRef = useRef<HTMLDivElement>(null);
-  // One load for the whole column: the workspace groups head their own
-  // section with it and the row menus offer it as a move destination.
-  const { workspaces } = useChatWorkspaces();
-
   // Inside the mobile drawer the icon-only rail is pointless — the panel is
   // already hidden when you don't want it, so it always opens fully expanded
   // regardless of the persisted desktop preference.
@@ -299,7 +294,6 @@ export function ClassicSidebarShell({
             ) : onOrganizeSession ? (
               <OrganizedSessionList
                 sessions={visibleSessions}
-                workspaces={workspaces}
                 masteryTopics={masteryTopics}
                 activeSessionId={activeSessionId}
                 liveSessionIds={liveSessionIds}

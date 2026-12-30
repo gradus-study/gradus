@@ -718,7 +718,7 @@ def test_libraries_without_a_searchable_file_take_no_place(world):
     assert "Student's own materials not searched yet: 1 files." in response["notes"]
 
 
-def test_a_library_that_is_not_selected_for_the_workspace_is_left_out(world):
+def test_default_scope_searches_all_account_libraries_despite_old_workspace_selection(world):
     world.own("bob", "a-notes", {"lecture.md": LECTURE})
     world.own("bob", "z-notes", {"other.md": LECTURE + " Again."})
     with account_context("bob"):
@@ -726,10 +726,12 @@ def test_a_library_that_is_not_selected_for_the_workspace_is_left_out(world):
         general = workspaces.general_binding().workspace_id
         workspaces.update_workspace(general, resources={"knowledge_bases": ["account:kb:a-notes"]})
     response = world.ask()
-    assert found(response) == [("own_material", "lecture.md")]
-    # The student took it out themselves, so there is nothing to report.
+    assert sorted(found(response)) == [
+        ("own_material", "lecture.md"),
+        ("own_material", "other.md"),
+    ]
     assert response["notes"] == ["Textbook routing completed without a selected knowledge base."]
-    assert not any("Again" in text for texts in world.reranker.requests for text in texts)
+    assert any("Again" in text for texts in world.reranker.requests for text in texts)
 
 
 # Another language ------------------------------------------------------------------------------

@@ -338,7 +338,7 @@ def test_rag_tool_sends_exact_retrieved_pixels_to_vision_model(tmp_path: Path, m
         "resolve_for_rag",
         lambda kb_name: SimpleNamespace(name="kb", base_dir=tmp_path) if kb_name == "kb" else None,
     )
-    monkeypatch.setattr(workspace_context, "current_workspace_id", lambda: "study")
+    monkeypatch.setattr(workspace_context, "current_workspace_id", lambda: "")
 
     async def search(**_kwargs):
         return {
@@ -367,7 +367,7 @@ def test_rag_tool_sends_exact_retrieved_pixels_to_vision_model(tmp_path: Path, m
     assert data_uri.startswith(f"data:{record.record['mime_type']};base64,")
     assert base64.b64decode(data_uri.split(",", 1)[1]) == record.data
     assert result.sources[0]["visual_asset_url"].endswith(
-        f"{record.record['asset_id']}?dt_workspace=study"
+        f"/api/knowledge-bases/kb/visual-assets/{record.record['asset_id']}"
     )
     assert "base64" not in str(result.metadata)
 

@@ -136,7 +136,7 @@ it("restores a record in its originating workspace from the account-wide archive
   fireEvent.click(screen.getAllByRole("button", { name: "Restore" })[0]);
   await waitFor(() => expect(organizeCalls()).toHaveLength(1));
   expect(organizeCalls()[0].pathname).toBe("/api/sessions/archive-a/organization");
-  expect(organizeCalls()[0].searchParams.get("dt_workspace")).toBe("ws_other");
+  expect(organizeCalls()[0].searchParams.has("dt_workspace")).toBe(false);
   expect(organizeCalls()[0].json()).toEqual({ archived: false });
 });
 
@@ -161,7 +161,7 @@ it("confirms permanent delete and keeps failed deletions visible", async () => {
   await screen.findByRole("alert");
   await waitFor(() => expect(deleteCalls()).toHaveLength(1));
   expect(deleteCalls()[0].pathname).toBe("/api/sessions/archive-b");
-  expect(deleteCalls()[0].searchParams.get("dt_workspace")).toBe("");
+  expect(deleteCalls()[0].searchParams.has("dt_workspace")).toBe(false);
   expect(screen.getByText("Archived geometry")).toBeInTheDocument();
 });
 
@@ -283,7 +283,7 @@ it("deletes exactly the selected chats after confirmation", async () => {
     "/api/sessions/archive-a",
     "/api/sessions/archive-b",
   ]);
-  expect(deleteCalls().every((c) => c.searchParams.get("dt_workspace") === "")).toBe(true);
+  expect(deleteCalls().every((c) => !c.searchParams.has("dt_workspace"))).toBe(true);
   await waitFor(() =>
     expect(screen.queryByText("Archived algebra")).toBeNull(),
   );
@@ -357,7 +357,7 @@ it("search filters the list and select-all only covers visible chats", async () 
 
   await waitFor(() => expect(deleteCalls()).toHaveLength(1));
   expect(deleteCalls()[0].pathname).toBe("/api/sessions/archive-a");
-  expect(deleteCalls()[0].searchParams.get("dt_workspace")).toBe("");
+  expect(deleteCalls()[0].searchParams.has("dt_workspace")).toBe(false);
   await waitFor(() =>
     expect(screen.queryByText("Archived algebra")).toBeNull(),
   );
@@ -413,7 +413,7 @@ it("never deletes selections the search hides", async () => {
 
   await waitFor(() => expect(deleteCalls()).toHaveLength(1));
   expect(deleteCalls()[0].pathname).toBe("/api/sessions/archive-b");
-  expect(deleteCalls()[0].searchParams.get("dt_workspace")).toBe("");
+  expect(deleteCalls()[0].searchParams.has("dt_workspace")).toBe(false);
   // The hidden chat was never touched: clearing the search brings it back.
   fireEvent.change(
     screen.getByRole("searchbox", { name: "Search archived chats" }),
@@ -487,5 +487,5 @@ it("returns null from a concurrent bulk delete so the caller keeps its state", a
   });
   expect(deleteCalls()).toHaveLength(1);
   expect(deleteCalls()[0].pathname).toBe("/api/sessions/archive-a");
-  expect(deleteCalls()[0].searchParams.get("dt_workspace")).toBe("");
+  expect(deleteCalls()[0].searchParams.has("dt_workspace")).toBe(false);
 });

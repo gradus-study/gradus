@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "@/core/http/client";
-import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
+import { scopedUrl } from "@/lib/workspace-scope";
 import PdfPreview from "./PdfPreview";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -64,13 +64,8 @@ export default function OfficePdfPreview({
             throw new Error("Office source is not local");
           }
           const sourcePath = `${source.pathname}${source.search}`;
-          const workspaceId =
-            source.searchParams.get("dt_workspace") ??
-            source.searchParams.get("workspace") ??
-            activeWorkspaceId();
           const endpoint = scopedUrl(
             `/api/file-preview/pdf?source=${encodeURIComponent(sourcePath)}`,
-            workspaceId,
           );
           response = await apiFetch(endpoint, {
             signal: controller.signal,

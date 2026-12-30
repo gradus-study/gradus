@@ -17,7 +17,7 @@ from deeptutor.services.ocr import retention
 from deeptutor.services.ocr_incremental import service
 from deeptutor.services.path_service import PathService
 from deeptutor.services.rag import attachments
-from deeptutor.services.rag.student_storage import library_directories
+from deeptutor.services.rag.student_storage import cleanup_library_directories, library_directories
 from scripts.preview_ocr_cleanup import main
 
 IDS = {name: "u_" + digit * 32 for name, digit in (("ann", "a"), ("ben", "b"), ("off", "c"))}
@@ -142,7 +142,10 @@ def test_every_library_is_found_whatever_the_list_of_accounts_says(data, tmp_pat
     }
     workspace(data, "ann", tmp_path / "folder")
     before = tree(data)
-    assert set(library_directories()) == expected
+    assert set(cleanup_library_directories()) == expected
+    assert set(library_directories()) == expected - {
+        tmp_path / "folder" / ".deeptutor" / "data" / "knowledge_bases" / "in-workspace"
+    }
     assert tree(data) == before
 
 

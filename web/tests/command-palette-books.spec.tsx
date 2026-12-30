@@ -101,7 +101,7 @@ beforeEach(() => {
   invalidateClientCache('')
   nav.push.mockReset()
   close.onClose.mockReset()
-  window.history.replaceState({}, '', '/learning?dt_workspace=')
+  window.history.replaceState({}, '', '/learning')
   catalogRequests = []
   catalogResponder = () => jsonResponse(rawCatalog({ total: 0, items: [] }))
   stubFetch((request) => {
@@ -143,7 +143,7 @@ it('finds a book by title and opens its reader route', async () => {
 
   expect(close.onClose).toHaveBeenCalledTimes(1)
   expect(nav.push).toHaveBeenCalledWith(
-    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf')}?dt_workspace=`,
+    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf')}`,
   )
 })
 
@@ -278,9 +278,9 @@ it('keeps the active row by identity when the Books group arrives above it', asy
 
   expect(screen.getByRole('option', { name: 'Algebra two' })).toHaveAttribute('aria-selected', 'true')
   fireEvent.keyDown(input, { key: 'Enter' })
-  expect(nav.push).toHaveBeenCalledWith('/chat/s2?dt_workspace=')
+  expect(nav.push).toHaveBeenCalledWith('/chat/s2')
   expect(nav.push).not.toHaveBeenCalledWith(
-    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf')}?dt_workspace=`,
+    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf')}`,
   )
 })
 

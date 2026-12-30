@@ -14431,7 +14431,7 @@
     },
     "/api/knowledge-bases/embedding-usage": {
       "get": {
-        "description": "References in this account's workspaces; no provider secrets or other users' KBs.",
+        "description": "References in the account library; no provider secrets or other users' KBs.",
         "operationId": "get_embedding_usage_api_knowledge_bases_embedding_usage_get",
         "parameters": [
           {
