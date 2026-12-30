@@ -16,7 +16,7 @@ from deeptutor.api.routers.auth import require_auth
 from deeptutor.learning.course_store import BindingDraft
 from deeptutor.learning.learning_data import LearningDataStore
 from deeptutor.learning.learning_ingest import IngestRequest
-from deeptutor.learning.models import KnowledgePoint, LearningModule, PendingQuestion
+from deeptutor.learning.models import KnowledgePoint, LearningModule
 from deeptutor.learning.service import LearningService
 from tests._support.auth import signed_session_token
 
@@ -126,21 +126,6 @@ class Course:
             )
             assert kept.status == "ok"
 
-    def pose(self, session_id: str, turn_id: str, question_id: str, point: str) -> None:
-        """A question on a card; the right answer is B."""
-        question = PendingQuestion(
-            question_id=question_id,
-            knowledge_point_id=point,
-            prompt="Which one is right?",
-            question_type="choice",
-            options=["A: the first", "B: the second"],
-            expected_answer="B",
-            explanation="By definition.",
-        )
-        with account_context(self.pages.account_id):
-            LearningService().register_question(
-                self.path_id, question, session_id=session_id, turn_id=turn_id
-            )
 
     def answer(self, session_id: str, turn_id: str, question_id: str, answer: str) -> None:
         with account_context(self.pages.account_id):

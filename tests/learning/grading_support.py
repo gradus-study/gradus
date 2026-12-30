@@ -13,8 +13,6 @@ from typing import Any
 import httpx
 from openai import AsyncOpenAI
 
-from deeptutor.learning.grader import Grader
-from deeptutor.learning.lesson_evidence import objective_fingerprint
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -25,7 +23,6 @@ from deeptutor.learning.models import (
     TopicMetadata,
     TopicSource,
 )
-from deeptutor.learning.semantic_assessment import fingerprint
 from deeptutor.learning.service import LearningService
 
 
@@ -153,49 +150,6 @@ def add_pdf_material(service: LearningService) -> None:
     service.store.mutate("path", lambda tx: tx.put_topic(TopicMetadata(path_id="path"), [source]))
 
 
-async def first_grade(
-    service: LearningService,
-    pending: PendingQuestion,
-    answer: str,
-    *,
-    jev: ScriptedJev | None = None,
-    stored_answer: str | None = None,
-    turn_id: str = "",
-    scheduler=None,
-):
-    """Pose ``pending`` and commit what its own grader says of ``answer``.
-
-    ``stored_answer`` is what the record keeps when the learner typed something else than the label.
-    """
-    _, interaction, _ = service.register_question("path", pending, turn_id=turn_id)
-    outcome = await Grader(jev_client=jev).grade(pending, answer)
-    final = outcome.counted and outcome.result in {"correct", "partial", "incorrect"}
-    receipt = {
-        **outcome.to_dict(),
-        "result": outcome.result if final else "ungraded",
-        "final": final,
-        "needs_clarification": not final,
-        "is_correct": (outcome.result == "correct") if final else None,
-        "feedback": "",
-        "grade_result": outcome.result,
-    }
-    _, graded, _ = service.grade_interaction(
-        "path",
-        question_id=interaction.interaction_id,
-        answer=answer if stored_answer is None else stored_answer,
-        scheduler=scheduler,
-        _assessment={
-            "state": fingerprint(interaction.model_dump()),
-            "objectives": {
-                pending.knowledge_point_id: objective_fingerprint(
-                    service.store.load("path"), pending.knowledge_point_id
-                )
-            },
-            "verdicts": {pending.question_id: receipt},
-            "sources": {},
-        },
-    )
-    return graded
 
 
 def _ask_user_event(prompt: str, bodies: dict[str, str]) -> dict:

@@ -1262,194 +1262,6 @@ class LearningService:
             turn_id=turn_id,
         )
 
-    def register_question(
-        self,
-        book_id: str,
-        pending: PendingQuestion | None,
-        *,
-        pending_action: str = "retain",
-        replace_question_id: str = "",
-        resume_question_id: str = "",
-        session_id: str = "",
-        turn_id: str = "",
-    ) -> tuple[LearningProgress, MasteryInteraction, bool]:
-        """Atomically register one outstanding question.
-
-        Retrying ``mastery_quiz`` while a question is active returns the
-        existing interaction instead of overwriting its expected answer.
-        """
-
-        if pending_action not in {"retain", "replace", "resume"}:
-            raise MasteryInteractionError("pending_action must be retain, replace or resume")
-        if pending_action == "resume":
-            if pending is not None or replace_question_id or not resume_question_id:
-                raise MasteryInteractionError(
-                    "Resume needs only the exact pending parent question_id"
-                )
-        elif pending is None or resume_question_id:
-            raise MasteryInteractionError(
-                "A new question contract cannot include resume_question_id"
-            )
-
-        def register(tx):
-            active = tx.active_interaction()
-            if active is None:
-                active = self._interaction_from_legacy_pending(
-                    tx.progress, session_id=session_id, turn_id=turn_id
-                )
-                if active is not None:
-                    persisted = tx.get_interaction(active.interaction_id)
-                    if persisted is not None and persisted.status in {
-                        InteractionStatus.GRADED,
-                        InteractionStatus.ABANDONED,
-                    }:
-                        # Repair a legacy aggregate whose compatibility field
-                        # survived after the durable interaction completed.
-                        tx.progress.pending_question = None
-                        tx.touch()
-                        active = None
-                    elif persisted is not None:
-                        active = persisted
-                    else:
-                        tx.put_interaction(active)
-            if pending_action == "resume":
-                if active is None or active.interaction_id != resume_question_id:
-                    raise StaleInteractionError(
-                        resume_question_id, active.interaction_id if active else ""
-                    )
-                if active.status not in {
-                    InteractionStatus.REGISTERED,
-                    InteractionStatus.AWAITING_INPUT,
-                    InteractionStatus.ANSWERED,
-                }:
-                    raise MasteryInteractionError(
-                        "This question is no longer awaiting input; refresh mastery_status"
-                    )
-                from deeptutor.learning.lesson_evidence import LessonUnavailable
-
-                graded_ids = {
-                    result["question_id"]
-                    for result in (active.result or {}).get("results", [])
-                    if result.get("final", True)
-                }
-                reviewed_ids = {
-                    result["question_id"] for result in (active.result or {}).get("results", [])
-                }
-                if set(active.answers) - reviewed_ids:
-                    raise MasteryInteractionError(
-                        "Grade the committed answers before re-presenting the remaining card"
-                    )
-                known_ids = {
-                    kp.id for module in tx.progress.modules for kp in module.knowledge_points
-                }
-                try:
-                    for question in active.question.questions or [active.question]:
-                        if question.question_id in graded_ids:
-                            continue
-                        if question.knowledge_point_id not in known_ids:
-                            raise MasteryInteractionError(
-                                "The pending objective changed; refresh mastery_status"
-                            )
-                        from deeptutor.learning.semantic_assessment import validate_question
-
-                        validate_question(self._store, tx.progress, question)
-                except LessonUnavailable as exc:
-                    raise MasteryInteractionError(str(exc)) from exc
-                return active, False
-            if active is not None and pending_action == "retain":
-                if bool(pending.questions) != bool(active.question.questions):
-                    raise MasteryInteractionError(
-                        "An incompatible question is already pending; retain it or explicitly "
-                        "replace its question_id before creating a group"
-                    )
-                if pending.questions and self._group_contract(pending) != self._group_contract(
-                    active.question
-                ):
-                    raise MasteryInteractionError(
-                        "A different group is already pending; explicitly replace its question_id"
-                    )
-                return active, False
-            if pending_action == "replace" and (
-                active is None or active.interaction_id != replace_question_id
-            ):
-                raise StaleInteractionError(
-                    replace_question_id, active.interaction_id if active else ""
-                )
-
-            leaves = pending.questions or [pending]
-            known_ids = {kp.id for module in tx.progress.modules for kp in module.knowledge_points}
-            for question in leaves:
-                if question.knowledge_point_id not in known_ids:
-                    raise MasteryInteractionError(
-                        f"Unknown objective {question.knowledge_point_id!r}; refresh mastery_status"
-                    )
-            from deeptutor.learning.lesson_evidence import LessonUnavailable, question_snapshot
-
-            try:
-                for question in leaves:
-                    if (question.provenance or {}).get("source_type") == "book_exercise":
-                        # A book exercise is its own source: there is no lesson packet to snapshot, and
-                        # requiring one would reject every PDF-backed course.
-                        from deeptutor.learning.semantic_assessment import validate_question
-
-                        validate_question(self._store, tx.progress, question)
-                    elif question.source_evidence.get("assessment_contract"):
-                        from deeptutor.learning.semantic_assessment import validate_question
-
-                        validate_question(self._store, tx.progress, question)
-                    else:
-                        question.source_evidence = question_snapshot(
-                            self._store, tx.progress, question.knowledge_point_id
-                        )
-                    question.assistance_context = {"session_id": session_id, "turn_id": turn_id}
-                    question.created_at = time.time()
-                    _apply_source_assistance(tx.progress, question)
-            except LessonUnavailable as exc:
-                raise MasteryInteractionError(str(exc)) from exc
-            if active is not None:
-                active.status = InteractionStatus.ABANDONED
-                tx.put_interaction(active)
-                tx.emit(
-                    "interaction.abandoned",
-                    {
-                        "interaction_id": active.interaction_id,
-                        "reason": "explicit_replacement",
-                        "replacement_id": pending.question_id,
-                    },
-                    session_id=session_id,
-                    turn_id=turn_id,
-                )
-
-            interaction = MasteryInteraction(
-                interaction_id=pending.question_id,
-                path_id=book_id,
-                question=pending,
-                status=InteractionStatus.REGISTERED,
-                session_id=session_id,
-                turn_id=turn_id,
-            )
-            tx.progress.pending_question = pending
-            for question in leaves:
-                tx.progress.deferred_objectives.pop(question.knowledge_point_id, None)
-            tx.put_interaction(interaction)
-            from deeptutor.learning.pending import public_pending_question
-
-            tx.emit(
-                "interaction.registered",
-                {
-                    "interaction_id": interaction.interaction_id,
-                    "knowledge_point_id": pending.knowledge_point_id,
-                    "question": public_pending_question(pending).to_dict(),
-                },
-                session_id=session_id,
-                turn_id=turn_id,
-            )
-            return interaction, True
-
-        progress, result = self._store.mutate(book_id, register)
-        interaction, created = result
-        return progress, interaction, created
-
     @staticmethod
     def _require_own_session(interaction: MasteryInteraction, session_id: str) -> None:
         """A card follows the conversation that posed it; never adopt it into another."""
@@ -2769,7 +2581,7 @@ class LearningService:
         """Drop the outstanding question so the path can move on.
 
         A posed question outranks everything in ``policy.next_objective`` and
-        blocks ``register_question`` from posing another, which is what keeps
+        blocks another question from being posed, which is what keeps
         the gate honest — but it also means a question the learner can no
         longer answer (its conversation is gone, the card was never shown)
         would stall the path with no way out short of resetting all progress.
@@ -3043,7 +2855,7 @@ class LearningService:
         locations in ``provenance.source_refs``. They join the judge
         payload as ``retrieval_refs`` but are not persisted into
         ``source_evidence``, which stays DeepTutor's verified lesson contract
-        (``register_question``/``validate_evidence`` own it).
+        The learning service validates it against the lesson evidence.
         """
         refs = question.provenance.get("source_refs") if question.provenance else None
         if not refs:

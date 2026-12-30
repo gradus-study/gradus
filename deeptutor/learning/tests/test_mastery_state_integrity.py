@@ -38,7 +38,6 @@ from deeptutor.learning.policy import is_assessed_mastered, is_mastered, next_ob
 from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
-from deeptutor.learning.tests.quiz_registration import register_quiz
 
 
 def tool_payload(result):
@@ -487,50 +486,6 @@ async def test_targeted_revise_resets_only_the_rewritten_waypoint(path_id):
 
 
 
-@pytest.mark.asyncio
-async def test_skip_question_stays_on_the_same_objective(path_id):
-    await _build(
-        path_id,
-        [
-            {
-                "name": "Logic",
-                "knowledge_points": [
-                    {
-                        "name": "Truth tables",
-                        "type": "memory",
-                        "kind": "concept",
-                        "weight": "normal",
-                        "learning_objective": "Explain this idea in your own words.",
-                    },
-                    {
-                        "name": "De Morgan",
-                        "type": "memory",
-                        "kind": "concept",
-                        "weight": "normal",
-                        "learning_objective": "Explain this idea in your own words.",
-                    },
-                ],
-            }
-        ],
-    )
-    status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    first_id = status["next"]["knowledge_point_id"]
-    await register_quiz(
-        _mastery_path_id=path_id,
-        knowledge_point_id=first_id,
-        question="2+2?",
-        expected_answer="4",
-    )
-    skipped = json.loads(
-        (await MasterySkipQuestionTool().execute(_mastery_path_id=path_id)).content
-    )
-    progress = LearningStore().load(path_id)
-    assert progress is not None
-    assert skipped["next"]["knowledge_point_id"] == first_id
-    assert skipped["instruction"].startswith("The question was abandoned")
-    assert "question bank" in skipped["instruction"]
-    assert is_mastered(progress, progress.modules[0].knowledge_points[0]) is False
-    assert not getattr(progress, "deferred_objectives", {})
 
 
 def test_legacy_quiz_attempt_without_voided_stays_counted():

@@ -19,7 +19,6 @@ from deeptutor.learning.pending import public_pending_question
 from deeptutor.learning.question_card import build_question_card
 from deeptutor.learning.service import LearningService, MasteryInteractionError
 from deeptutor.learning.storage import LearningStore
-from deeptutor.learning.tests.quiz_registration import register_quiz
 
 
 class _StubJudge:
@@ -110,159 +109,24 @@ def service(tmp_path):
     return svc
 
 
-def test_group_public_projection_and_reload(service):
-    _, interaction, created = service.register_question("p", group())
-    assert created
-    reloaded = service._store.get_interaction("p", interaction.interaction_id)
-    assert [q.question_id for q in reloaded.question.questions] == ["q1", "q2"]
-    public = public_pending_question(reloaded.question).to_dict()
-    card = build_question_card(reloaded.question)
-    assert len(public["questions"]) == len(card["questions"]) == 2
-    serialized = json.dumps([public, card])
-    assert "expected_answer" not in serialized and "PRIVATE" not in serialized
 
 
-def test_independent_mixed_results_and_duplicate_credit(service, judge):
-    service.register_question("p", group())
-    progress, interaction, replayed = _semantic(
-        service, "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "wrong"}
-    )
-    assert not replayed
-    assert [r["is_correct"] for r in interaction.result["results"]] == [True, False]
-    assert len(progress.quiz_attempts) == len(progress.learning_evidence) == 2
-    assert {a.question_id for a in progress.quiz_attempts} == {"q1", "q2"}
-    assert progress.mastery_levels["kp1"] > progress.mastery_levels["kp2"]
-    assert progress.pending_question is None
-    replay, _, replayed = _semantic(
-        service, "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "wrong"}
-    )
-    assert replayed and len(replay.quiz_attempts) == 2
 
 
-@pytest.mark.parametrize(
-    "answers",
-    [{}, {"q1": "alpha", "q2": ""}, {"q1": "alpha", "q2": "beta", "other": "x"}],
-)
-def test_empty_or_unknown_answers_do_not_mutate(service, answers):
-    service.register_question("p", group())
-    before = service._store.load("p").model_dump()
-    with pytest.raises(MasteryInteractionError):
-        service.grade_interaction("p", answer="", question_id="g", answers=answers)
-    assert service._store.load("p").model_dump() == before
 
 
-def test_partial_answers_are_retained_and_graded_once_after_reload(service):
-    service.register_question("p", group())
-    recorded = service.record_question_answer(
-        "p", "second only", interaction_id="g", answers={"q2": "beta"}
-    )
-    assert recorded.status == InteractionStatus.AWAITING_INPUT
-    assert recorded.answers == {"q2": "beta"}
-    reloaded = LearningService(LearningStore(service._store._root))
-    progress, partial, replayed = reloaded.grade_interaction("p", answer="", question_id="g")
-    assert not replayed
-    assert partial.status == InteractionStatus.AWAITING_INPUT
-    assert partial.result["complete"] is False
-    assert partial.result["remaining_question_ids"] == ["q1"]
-    assert partial.result["is_correct"] is None
-    assert [result["question_id"] for result in partial.result["results"]] == ["q2"]
-    assert [attempt.question_id for attempt in progress.quiz_attempts] == ["q2"]
-    assert progress.pending_question.question_id == "g"
-    replay, _, replayed = reloaded.grade_interaction(
-        "p", answer="", question_id="g", answers={"q2": "beta"}
-    )
-    assert replayed and len(replay.quiz_attempts) == 1
-    final, completed, replayed = reloaded.grade_interaction(
-        "p", answer="", question_id="g", answers={"q1": "alpha"}
-    )
-    assert not replayed
-    assert completed.status == InteractionStatus.GRADED
-    assert completed.answers == {"q1": "alpha", "q2": "beta"}
-    assert completed.result["complete"] is True
-    assert completed.result["remaining_question_ids"] == []
-    assert [r["question_id"] for r in completed.result["results"]] == ["q1", "q2"]
-    assert len(final.quiz_attempts) == len(final.learning_evidence) == 2
-    assert final.pending_question is None
 
 
-def test_changed_partial_reply_rolls_back_without_affecting_siblings(service):
-    service.register_question("p", group())
-    service.grade_interaction("p", answer="", question_id="g", answers={"q2": "wrong"})
-    before = service._store.load("p").model_dump()
-    with pytest.raises(MasteryInteractionError, match="committed answer"):
-        service.grade_interaction(
-            "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "beta"}
-        )
-    assert service._store.load("p").model_dump() == before
 
 
-def test_third_answer_first_does_not_score_unanswered_questions(service):
-    progress = service._store.load("p")
-    progress.modules[0].knowledge_points.append(
-        KnowledgePoint(id="kp3", name="third", type=KnowledgeType.MEMORY, module_id="m")
-    )
-    service.save(progress)
-    pending = group()
-    pending.questions.append(leaf("q3", "kp3", "gamma"))
-    service.register_question("p", pending)
-    progress, interaction, _ = service.grade_interaction(
-        "p", answer="", question_id="g", answers={"q3": "gamma"}
-    )
-    assert [attempt.question_id for attempt in progress.quiz_attempts] == ["q3"]
-    assert interaction.result["remaining_question_ids"] == ["q1", "q2"]
-    assert interaction.status == InteractionStatus.AWAITING_INPUT
 
 
-def test_partial_group_cannot_reuse_a_leaf_from_another_group(service):
-    service.register_question("p", group())
-    service.grade_interaction("p", answer="", question_id="g", answers={"q2": "beta"})
-    replacement = group()
-    replacement.question_id = "new-group"
-    service.register_question("p", replacement, pending_action="replace", replace_question_id="g")
-    before = service._store.load("p").model_dump()
-    with pytest.raises(MasteryInteractionError, match="another interaction"):
-        service.grade_interaction("p", answer="", question_id="new-group", answers={"q2": "beta"})
-    assert service._store.load("p").model_dump() == before
 
 
-@pytest.mark.asyncio
-async def test_partial_grade_tool_and_status_preserve_child_identity(service, monkeypatch, judge):
-    from deeptutor.capabilities.mastery import tools
-
-    monkeypatch.setattr(tools, "_new_service", lambda: service)
-    service.register_question("p", group())
-    graded = await tools.MasteryGradeTool().execute(
-        _mastery_path_id="p", question_id="g", answers={"q2": "beta"}
-    )
-    assert graded.success
-    assert graded.metadata["mastery_grade"]["complete"] is False
-    assert graded.metadata["mastery_grade"]["remaining_question_ids"] == ["q1"]
-    status = await tools.MasteryStatusTool().execute(_mastery_path_id="p")
-    pending = status.metadata["mastery_status"]["pending_interaction"]
-    assert pending["answers"] == {"q2": "beta"}
-    assert pending["remaining_question_ids"] == ["q1"]
-    assert "PRIVATE" not in json.dumps(pending)
 
 
-def test_explicit_replacement_retains_abandoned_history(service):
-    service.register_question("p", leaf("old"))
-    with pytest.raises(MasteryInteractionError):
-        service.register_question("p", group())
-    _, _, created = service.register_question(
-        "p", group(), pending_action="replace", replace_question_id="old"
-    )
-    assert created
-    assert service._store.get_interaction("p", "old").status == InteractionStatus.ABANDONED
-    assert not service._store.load("p").quiz_attempts
 
 
-def test_invalid_group_leaf_objective_rolls_back_replacement(service):
-    service.register_question("p", leaf("old"))
-    bad = group()
-    bad.questions[1].knowledge_point_id = "unknown"
-    with pytest.raises(MasteryInteractionError):
-        service.register_question("p", bad, pending_action="replace", replace_question_id="old")
-    assert service._store.get_active_interaction("p").interaction_id == "old"
 
 
 @pytest.mark.parametrize(
@@ -275,13 +139,6 @@ def test_invalid_group_shape_rejected(questions):
         )
 
 
-def test_native_single_compatibility(service, judge):
-    service.register_question("p", leaf())
-    _, active, created = service.register_question("p", leaf("new"))
-    assert not created and active.interaction_id == "q1"
-    progress, interaction, _ = _semantic(service, "p", answer="alpha", question_id="q1")
-    assert interaction.result["is_correct"] is True
-    assert len(progress.quiz_attempts) == 1
 
 
 def test_group_rejects_duplicated_question_for_same_objective():
@@ -292,113 +149,3 @@ def test_group_rejects_duplicated_question_for_same_objective():
             question_type="group",
             questions=[leaf(), leaf("different-id")],
         )
-
-
-@pytest.mark.asyncio
-async def test_quiz_tool_group_and_grade_tool_use_independent_contract(service, monkeypatch, judge):
-    from deeptutor.capabilities.mastery import tools
-
-    monkeypatch.setattr(tools, "_new_service", lambda: service)
-    result = await register_quiz(
-        _mastery_path_id="p",
-        questions=[
-            {"knowledge_point_id": "kp1", "question": "First?", "expected_answer": "alpha"},
-            {"knowledge_point_id": "kp2", "question": "Second?", "expected_answer": "beta"},
-        ],
-    )
-    assert result.success
-    card = result.metadata["mastery_question"]
-    assert len(card["questions"]) == 2
-    leaves = service._store.get_active_interaction("p").question.questions
-    graded = await tools.MasteryGradeTool().execute(
-        _mastery_path_id="p",
-        question_id=card["question_id"],
-        answers={q.question_id: q.expected_answer for q in leaves},
-    )
-    assert graded.success
-    payload = graded.metadata["mastery_grade"]
-    assert len(payload["result"]["results"]) == 2
-
-
-def test_committed_group_answers_are_authoritative_after_reload(service, judge):
-    service.register_question("p", group())
-    service.record_question_answer(
-        "p", "display only", interaction_id="g", answers={"q1": "alpha", "q2": "wrong"}
-    )
-    reloaded = LearningService(LearningStore(service._store._root))
-    stored = reloaded._store.get_active_interaction("p")
-    assert stored.answers == {"q1": "alpha", "q2": "wrong"}
-    with pytest.raises(MasteryInteractionError):
-        _semantic(reloaded, "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "beta"})
-    _, interaction, _ = _semantic(reloaded, "p", answer="", question_id="g")
-    assert [r["is_correct"] for r in interaction.result["results"]] == [True, False]
-
-
-def test_removing_second_objective_abandons_whole_group(service):
-    service.register_question("p", group())
-    progress = service._store.load("p")
-    progress.modules[0].knowledge_points = progress.modules[0].knowledge_points[:1]
-    service.replace_modules_for_path("p", progress.modules)
-    assert service._store.load("p").pending_question is None
-    assert service._store.get_interaction("p", "g").status == InteractionStatus.ABANDONED
-
-
-def test_unrelated_outline_change_keeps_pending_group_snapshot(service):
-    service.register_question("p", group())
-    before = service._store.get_active_interaction("p").model_dump()
-    progress = service._store.load("p")
-    progress.modules[0].name = "Updated section title"
-    service.replace_modules_for_path("p", progress.modules)
-    assert service._store.get_active_interaction("p").model_dump() == before
-
-
-def test_different_group_cannot_silently_reuse_existing(service):
-    service.register_question("p", group())
-    different = group()
-    different.questions[1].prompt = "An unrelated question?"
-    with pytest.raises(MasteryInteractionError):
-        service.register_question("p", different)
-
-
-def test_stale_replace_id_and_stale_submission_cannot_change_new_pending(service):
-    service.register_question("p", leaf("old"))
-    with pytest.raises(MasteryInteractionError):
-        service.register_question(
-            "p", group(), pending_action="replace", replace_question_id="stale"
-        )
-    service.register_question("p", group(), pending_action="replace", replace_question_id="old")
-    with pytest.raises(MasteryInteractionError):
-        service.grade_interaction("p", answer="alpha", question_id="old")
-    assert service._store.get_active_interaction("p").interaction_id == "g"
-
-
-def test_unreadable_choice_does_not_mark_any_group_answer_wrong(service):
-    pending = group()
-    pending.questions[1] = PendingQuestion(
-        question_id="q2",
-        knowledge_point_id="kp2",
-        prompt="Choose?",
-        question_type="choice",
-        expected_answer="A",
-        options=[{"label": "A", "body": "right"}, {"label": "B", "body": "wrong"}],
-    )
-    service.register_question("p", pending)
-    with pytest.raises(MasteryInteractionError):
-        service.grade_interaction(
-            "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "A or B"}
-        )
-    assert not service._store.load("p").quiz_attempts
-
-
-@pytest.mark.asyncio
-async def test_grade_tool_cannot_redirect_stale_id_to_active_group(service, monkeypatch):
-    from deeptutor.capabilities.mastery import tools
-
-    monkeypatch.setattr(tools, "_new_service", lambda: service)
-    service.register_question("p", group())
-    result = await tools.MasteryGradeTool().execute(
-        _mastery_path_id="p", question_id="stale", answers={"q1": "alpha", "q2": "beta"}
-    )
-    assert not result.success
-    assert not service._store.load("p").quiz_attempts
-    assert service._store.get_active_interaction("p").interaction_id == "g"

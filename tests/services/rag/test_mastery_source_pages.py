@@ -51,31 +51,6 @@ def _store_evidence(material):
     return evidence
 
 
-def test_server_side_question_snapshot(material):
-    evidence = _store_evidence(material)
-    snapshot = lessons.question_snapshot(material.store, material.store.load("path"), "kp")
-    assert snapshot == evidence
-    snapshot["sources"].clear()
-    assert material.store.load("path").lesson_evidence["kp"] == evidence
-    service = LearningService(material.store)
-    progress, interaction, _ = service.register_question(
-        "path",
-        PendingQuestion(
-            question_id="q",
-            knowledge_point_id="kp",
-            module_id="m",
-            prompt="What forms a bilayer?",
-            expected_answer="lipids",
-        ),
-    )
-    assert interaction.question.source_evidence["id"] == evidence["id"]
-    from deeptutor.learning.pending import public_pending_question
-
-    card = json.dumps(public_pending_question(interaction.question).to_dict())
-    assert "source_evidence" not in card and "expected_answer" not in card
-    assert "base64" not in json.dumps(progress.model_dump())
-    graded, _, _ = service.grade_interaction("path", question_id="q", answer="lipids")
-    assert len(graded.quiz_attempts) == 1
 
 
 @pytest.mark.parametrize("coverage", [{"complete": False}, {"complete": True, "scope": "focus"}])
@@ -289,31 +264,6 @@ def test_rotated_page_and_safe_path_and_changed_source(material):
             render_source_page(changed)
 
 
-@pytest.mark.parametrize("change", ["objective", "source", "index", "selection"])
-def test_stale_source_blocks_grading_without_erasing_history(material, monkeypatch, change):
-    _store_evidence(material)
-    service = LearningService(material.store)
-    service.register_question(
-        "path", PendingQuestion(question_id="q", knowledge_point_id="kp", expected_answer="lipids")
-    )
-    if change == "objective":
-        progress = material.store.load("path")
-        progress.modules[0].knowledge_points[0].name = "Unrelated objective"
-        material.store.save(progress)
-    elif change == "source":
-        overlay_text(material.path, 70, (20, 185), "Changed after question registration")
-
-    elif change == "index":
-        catalog = json.loads((material.storage / "source_pages.json").read_text())
-        catalog["pages"][0]["parser_signature"] = "replacement"
-        (material.storage / "source_pages.json").write_text(json.dumps(catalog))
-    else:
-        material.store.put_topic(TopicMetadata(path_id="path"), [])
-    before = material.store.load("path").model_dump()
-    with pytest.raises(MasteryInteractionError):
-        service.grade_interaction("path", question_id="q", answer="lipids")
-    after = material.store.load("path").model_dump()
-    assert after == before
 
 
 def test_outline_reorder_keeps_evidence_identity(material):

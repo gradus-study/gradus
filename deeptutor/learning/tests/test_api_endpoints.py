@@ -619,61 +619,6 @@ class TestTopicProductApi:
         session_store.get_session_summaries.assert_awaited_once_with(["session-1"])
         session_store.get_session_with_messages.assert_not_awaited()
 
-    def test_pending_question_exposes_its_owning_session(self, client, monkeypatch):
-        created = client.post(
-            "/api/mastery-paths/topics",
-            json={
-                "name": "Calculus",
-                "goal": "Understand rates of change",
-                "sources": [],
-                "modules": [_module_payload("m1", "kp1")],
-            },
-        ).json()
-        path_id = created["path_id"]
-        kp_id = created["map"]["modules"][0]["knowledge_points"][0]["id"]
-        store = LearningStore(root=client.app.state.learning_root)
-        store.bind_session(path_id, "older-owner")
-        store.bind_session(path_id, "newer-session")
-        LearningService(store).register_question(
-            path_id,
-            PendingQuestion(
-                question_id="q1",
-                knowledge_point_id=kp_id,
-                module_id=created["map"]["modules"][0]["id"],
-                prompt="Explain the derivative",
-                expected_answer="rate of change",
-            ),
-            session_id="older-owner",
-        )
-        session_store = AsyncMock()
-        session_store.get_session_summaries.side_effect = lambda session_ids: [
-            {
-                "session_id": session_id,
-                "title": session_id,
-                "created_at": 1,
-                "updated_at": 2 if session_id == "newer-session" else 1,
-                "status": "idle",
-                "preferences": {},
-                "message_count": 0,
-                "last_message": "",
-            }
-            for session_id in session_ids
-        ]
-        monkeypatch.setattr(
-            "deeptutor.services.session.get_session_store",
-            lambda: session_store,
-        )
-
-        topic = client.get(f"/api/mastery-paths/topics/{path_id}").json()
-        sessions = client.get(f"/api/mastery-paths/topics/{path_id}/sessions").json()["sessions"]
-
-        assert topic["next"]["action"] == "answer_pending"
-        assert topic["next"]["session_id"] == "older-owner"
-        assert [item["session_id"] for item in sessions] == [
-            "newer-session",
-            "older-owner",
-        ]
-        assert [item["has_pending_question"] for item in sessions] == [False, True]
 
     def test_generate_mixed_source_draft_without_persisting(self, client):
         response_json = json.dumps(
@@ -1123,36 +1068,6 @@ class TestDeleteProgress:
 
 
 class TestObjectiveReport:
-    def test_report_joins_prompts_without_leaking_the_answer_key(self, client, app):
-        client.post(
-            "/api/mastery-paths/progress/report1/init-modules",
-            json={"modules": [_module_payload()]},
-        )
-        store = LearningStore(root=app.state.learning_root)
-        service = LearningService(store)
-        service.register_question(
-            "report1",
-            PendingQuestion(
-                question_id="q1",
-                knowledge_point_id="kp1",
-                module_id="m1",
-                prompt="What is 2+2?",
-                expected_answer="do-not-expose",
-            ),
-        )
-        service.grade_interaction("report1", answer="4", question_id="q1")
-
-        resp = client.get("/api/mastery-paths/progress/report1/objectives/kp1")
-
-        assert resp.status_code == 200
-        objective = resp.json()["objective"]
-        assert objective["name"] == "KP1"
-        assert objective["gate"] == "quantitative"  # every type is gated by θ
-        assert [a["prompt"] for a in objective["attempts"]] == ["What is 2+2?"]
-        assert objective["attempts"][0]["answer"] == "4"
-        assert objective["evidence_count"] == 1
-        assert objective["evidence"][0]["assessment_type"] == "quiz"
-        assert "do-not-expose" not in resp.text
 
     def test_report_for_unknown_objective_returns_404(self, client):
         client.post(

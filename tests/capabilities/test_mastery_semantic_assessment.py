@@ -236,209 +236,20 @@ def test_loop_seed_preserves_partial_and_clarification_receipts(grouped):
     assert "correct option" not in seed and "pose the next question" not in seed
 
 
-@pytest.mark.asyncio
-async def test_paraphrase_is_semantic_and_replay_is_free(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    calls = []
-
-    async def judge(config, items):
-        calls.append(items)
-        return {
-            item["question_id"]: semantic.Verdict(
-                result="correct", confidence=0.96, feedback="Same meaning."
-            )
-            for item in items
-        }
-
-    model_judge(monkeypatch, judge)
-    service.register_question("p", leaf(expected="photosynthesis"))
-    progress, interaction, _ = await service.grade_interaction_semantic(
-        "p", answer="Plants turn sunlight into stored chemical energy.", question_id="q1"
-    )
-    assert interaction.result["is_correct"] is True
-    assert progress.quiz_attempts[0].user_answer.startswith("Plants")
-    await service.grade_interaction_semantic("p", answer="anything", question_id="q1")
-    assert len(calls) == 1
 
 
-@pytest.mark.asyncio
-async def test_uncertain_group_keeps_only_unfinished_leaf_revisable(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    async def judge(config, items):
-        # Verbatim keys reach the judge too; the stub accepts them and is
-        # uncertain about everything else.
-        return {
-            item["question_id"]: semantic.Verdict(
-                result="correct", confidence=0.99, feedback="Matches the key."
-            )
-            if item["answer"] == item["expected_answer"]
-            else semantic.Verdict(
-                result="ungraded", confidence=0.4, feedback="Explain the mechanism."
-            )
-            for item in items
-        }
-
-    model_judge(monkeypatch, judge)
-    service.register_question("p", group())
-    progress, interaction, _ = await service.grade_interaction_semantic(
-        "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "maybe"}
-    )
-    assert interaction.result["remaining_question_ids"] == ["q2"]
-    assert len(progress.quiz_attempts) == 1
-    assert service.store.get_interaction("p", "q2").status == InteractionStatus.GRADED
-    service.record_question_answer("p", "", interaction_id="g", answers={"q2": "beta"})
-    progress, interaction, _ = await service.grade_interaction_semantic(
-        "p", answer="", question_id="g"
-    )
-    assert interaction.result["complete"]
-    assert len(progress.quiz_attempts) == 2
-    with pytest.raises(MasteryInteractionError):
-        service.record_question_answer("p", "", interaction_id="g", answers={"q1": "changed"})
 
 
-@pytest.mark.asyncio
-async def test_provider_failure_does_not_save_wrong_answer(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    async def judge(config, items):
-        raise semantic.AssessmentUnavailable("Retry connection")
-
-    model_judge(monkeypatch, judge)
-    service.register_question("p", leaf())
-    with pytest.raises(MasteryInteractionError, match="Retry"):
-        await service.grade_interaction_semantic("p", answer="a paraphrase", question_id="q1")
-    assert not service.store.load("p").quiz_attempts
 
 
-@pytest.mark.asyncio
-async def test_partial_has_own_evidence_without_error_record(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    async def judge(config, items):
-        return {
-            item["question_id"]: semantic.Verdict(
-                result="partial", confidence=0.95, feedback="Missing the second part."
-            )
-            for item in items
-        }
-
-    model_judge(monkeypatch, judge)
-    service.register_question("p", leaf())
-    progress, interaction, _ = await service.grade_interaction_semantic(
-        "p", answer="some of it", question_id="q1"
-    )
-    assert interaction.result["result"] == "partial"
-    assert interaction.result["is_correct"] is None
-    assert progress.quiz_attempts[0].result == "partial"
-    assert progress.learning_evidence[0].result == "partial"
-    # A partial (s = 0.5) level-3 answer moves θ from 1000 to 1024.94.
-    assert progress.mastery_theta["kp1"] == pytest.approx(1024.935704958204)
-    assert progress.mastery_levels["kp1"] == pytest.approx(0.29991427327760545)
-    assert not progress.error_records
 
 
-@pytest.mark.asyncio
-async def test_changed_contract_while_judging_cannot_commit(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    async def judge(config, items):
-        def change(tx):
-            row = tx.get_interaction("q1")
-            row.question.expected_answer = "different key"
-            tx.put_interaction(row)
-
-        service.store.mutate("p", change)
-        return {"q1": semantic.Verdict(result="correct", confidence=0.95, feedback="Matches")}
-
-    model_judge(monkeypatch, judge)
-    service.register_question("p", leaf())
-    with pytest.raises(MasteryInteractionError, match="changed"):
-        await service.grade_interaction_semantic("p", answer="paraphrase", question_id="q1")
-    assert not service.store.load("p").quiz_attempts
 
 
-@pytest.mark.asyncio
-async def test_permission_rechecked_after_judgment(service, monkeypatch):
-    from deeptutor.access.knowledge import resolve_for_rag
-    from deeptutor.learning import semantic_assessment as semantic
-
-    progress = service.store.load("p")
-    progress.lesson_evidence["kp1"] = _source_packet("alpha is the first letter")
-    prepare_sources(service, progress)
-    resource = resolve_for_rag("test-kb")
-
-    async def judge(config, items):
-        # Removing the selected PDF makes the real post-model source check fail.
-        path = Path(resource.base_dir) / resource.name / "raw" / "lesson.pdf"
-        path.rename(path.with_suffix(".unavailable"))
-        return {"q1": semantic.Verdict(result="correct", confidence=0.95, feedback="Matches")}
-
-    async def support(*args, **kwargs):
-        return {
-            "supported": True,
-            "citations": [{"index": 0, "quote": "alpha is the first letter"}],
-        }
-
-    model_reply(monkeypatch, support=support)
-    model_judge(monkeypatch, judge)
-    service.register_question("p", leaf())
-    with pytest.raises(MasteryInteractionError, match="access"):
-        await service.grade_interaction_semantic("p", answer="paraphrase", question_id="q1")
-    assert not service.store.load("p").quiz_attempts
 
 
-@pytest.mark.asyncio
-async def test_single_uncertain_answer_revises_without_reopening_lifecycle(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    async def judge(config, items):
-        # The verbatim key is judged too; the stub is confident only about it.
-        confidence = 0.99 if items[0]["answer"] == items[0]["expected_answer"] else 0.3
-        return {
-            "q1": semantic.Verdict(
-                result="correct", confidence=confidence, feedback="Please clarify."
-            )
-        }
-
-    model_judge(monkeypatch, judge)
-    service.register_question("p", leaf())
-    service.record_question_answer("p", "unclear", interaction_id="q1")
-    progress, row, _ = await service.grade_interaction_semantic(
-        "p", answer="invented", question_id="q1"
-    )
-    assert row.status == InteractionStatus.ANSWERED
-    assert row.user_answer == "unclear"
-    assert not progress.quiz_attempts
-    service.record_question_answer("p", "alpha", interaction_id="q1")
-    progress, row, _ = await service.grade_interaction_semantic(
-        "p", answer="ignored", question_id="q1"
-    )
-    assert row.result["final"] and row.result["is_correct"] is True
-    assert len(progress.quiz_attempts) == 1
 
 
-@pytest.mark.asyncio
-async def test_negation_is_not_a_lexical_fast_pass(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    async def judge(config, items):
-        assert items[0]["answer"] == "not alpha"
-        return {
-            "q1": semantic.Verdict(
-                result="incorrect", confidence=0.98, feedback="The negation contradicts the key."
-            )
-        }
-
-    model_judge(monkeypatch, judge)
-    service.register_question("p", leaf())
-    progress, row, _ = await service.grade_interaction_semantic(
-        "p", answer="not alpha", question_id="q1"
-    )
-    assert row.result["result"] == "incorrect"
-    assert row.result["is_correct"] is False
-    assert len(progress.error_records) == 1
 
 
 @pytest.mark.asyncio
@@ -499,102 +310,10 @@ def _source_packet(*texts):
     return {"sources": [{"ref": {}, "text": text} for text in texts]}
 
 
-@pytest.mark.asyncio
-async def test_restated_correct_question_is_refused_without_spending_a_request(
-    service, monkeypatch
-):
-    """A question already answered correctly must not be re-registered.
-
-    When novel questions fail source verification the tutor falls back on the
-    one item that always binds and re-poses what the learner already got right.
-    That is not fresh evidence, so ``bind_questions`` refuses the restatement
-    before the bounded source request is even attempted.
-    """
-    from deeptutor.learning import semantic_assessment as semantic
-
-    progress = service.store.load("p")
-    progress.lesson_evidence["kp1"] = _source_packet("alpha is the first letter")
-    prepare_sources(service, progress)
-    prior = leaf(expected="alpha")
-    prior.source_evidence = progress.lesson_evidence["kp1"]
-    service.register_question("p", prior)
-
-    # The short answer is graded by the semantic judge (stubbed offline),
-    # after the usual bounded source check (stubbed to support the key).
-    async def support(*args, **kwargs):
-        return {
-            "supported": True,
-            "citations": [{"index": 0, "quote": "alpha is the first letter"}],
-        }
-
-    async def judge(config, items):
-        return {"q1": semantic.Verdict(result="correct", confidence=0.99, feedback="Correct.")}
-
-    model_reply(monkeypatch, support=support)
-    model_judge(monkeypatch, judge)
-    await service.grade_interaction_semantic("p", answer="alpha", question_id="q1")
-    assert service.store.load("p").quiz_attempts[0].is_correct
-
-    calls = []
-
-    async def request(*args, **kwargs):
-        calls.append(args)
-        return {
-            "supported": True,
-            "citations": [{"index": 0, "quote": "alpha is the first letter"}],
-        }
-
-    model_reply(monkeypatch, support=request)
-    restated = leaf("q2")
-    restated.prompt = prior.prompt  # Exact source-backed exercise, not a fuzzy match.
-    with pytest.raises(semantic.AssessmentUnavailable, match="already answered correctly"):
-        await semantic.bind_question(service.store, progress, restated)
-    assert not calls
 
 
-@pytest.mark.asyncio
-async def test_distinct_question_on_the_same_objective_is_not_refused(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    progress = service.store.load("p")
-    progress.lesson_evidence["kp1"] = _source_packet("alpha and beta are letters")
-    prepare_sources(service, progress)
-    service.register_question("p", leaf(expected="alpha"))
-    service.grade_interaction("p", answer="alpha", question_id="q1")
-
-    async def request(*args, **kwargs):
-        return {
-            "supported": True,
-            "citations": [{"index": 0, "quote": "alpha and beta are letters"}],
-        }
-
-    model_reply(monkeypatch, support=request)
-    distinct = leaf("q2", expected="beta")
-    distinct.prompt = "How many distinct letters follow the open relationship?"
-    await semantic.bind_question(service.store, progress, distinct)
-    assert distinct.source_evidence["assessment_contract"]["provenance"] == "adapted"
 
 
-@pytest.mark.asyncio
-async def test_same_answer_key_with_a_different_stem_is_not_refused(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    progress = service.store.load("p")
-    progress.lesson_evidence["kp1"] = _source_packet("alpha is the first letter")
-    prepare_sources(service, progress)
-    service.register_question("p", leaf(expected="alpha"))
-    service.grade_interaction("p", answer="alpha", question_id="q1")
-
-    async def request(*args, **kwargs):
-        return {
-            "supported": True,
-            "citations": [{"index": 0, "quote": "alpha is the first letter"}],
-        }
-
-    model_reply(monkeypatch, support=request)
-    same_key = leaf("q2", expected="alpha")
-    same_key.prompt = "How many moons does Jupiter have?"
-    await semantic.bind_question(service.store, progress, same_key)
 
 
 @pytest.mark.asyncio
@@ -745,62 +464,6 @@ async def focused_support(*args, **kwargs):
     }
 
 
-@pytest.mark.asyncio
-async def test_scoped_group_clarification_resume_and_exactly_once_credit(service, monkeypatch):
-    from deeptutor.learning import lesson_evidence
-    from deeptutor.learning import semantic_assessment as semantic
-    from deeptutor.learning.pending import public_pending_question
-
-    model_reply(monkeypatch, support=focused_support)
-    progress = service.store.load("p")
-    progress.lesson_evidence = {"kp1": focused_packet(), "kp2": focused_packet()}
-    prepare_sources(service, progress)
-    with pytest.raises(lesson_evidence.LessonUnavailable, match="teaching slice"):
-        lesson_evidence.validate_evidence(
-            service.store, progress, "kp1", progress.lesson_evidence["kp1"]
-        )
-    question = group()
-    for child in question.questions:
-        await semantic.bind_question(service.store, progress, child)
-    service.register_question("p", question)
-    assert "assessment_contract" not in str(public_pending_question(question).to_dict())
-    calls = []
-
-    async def judge(config, items):
-        calls.append(items)
-        # Verbatim keys reach the judge too; the stub accepts them and is
-        # uncertain about "maybe".
-        return {
-            item["question_id"]: semantic.Verdict(
-                result="correct", confidence=0.99, feedback="Matches the key."
-            )
-            if item["answer"] == item["expected_answer"]
-            else semantic.Verdict(
-                result="ungraded", confidence=0.4, feedback="Please clarify the second letter."
-            )
-            for item in items
-        }
-
-    model_judge(monkeypatch, judge)
-    service.record_question_answer(
-        "p", "", interaction_id="g", answers={"q1": "alpha", "q2": "maybe"}
-    )
-    progress, interaction, _ = await service.grade_interaction_semantic(
-        "p", answer="", question_id="g"
-    )
-    assert interaction.status == InteractionStatus.ANSWERED
-    assert interaction.result["remaining_question_ids"] == ["q2"]
-    service.register_question("p", None, pending_action="resume", resume_question_id="g")
-    service.record_question_answer("p", "", interaction_id="g", answers={"q2": "beta"})
-    progress, interaction, _ = await service.grade_interaction_semantic(
-        "p", answer="", question_id="g"
-    )
-    assert interaction.result["complete"]
-    assert [attempt.question_id for attempt in progress.quiz_attempts] == ["q1", "q2"]
-    replay, _, replayed = await service.grade_interaction_semantic("p", answer="", question_id="g")
-    # One judge call per submission (the resumed "beta" is judged too); the
-    # replay adds none.
-    assert replayed and len(replay.learning_evidence) == 2 and len(calls) == 2
 
 
 @pytest.mark.asyncio
@@ -855,26 +518,3 @@ def test_repeated_prompt_on_another_objective_or_source_is_allowed():
     candidate.knowledge_point_id = prior.knowledge_point_id
     candidate.source_evidence = _source_packet("Another exercise")
     semantic._refuse_restatement(candidate, [prior])
-
-
-@pytest.mark.asyncio
-async def test_review_stage_can_repeat_an_answered_question(service, monkeypatch):
-    from deeptutor.learning import semantic_assessment as semantic
-
-    progress = service.store.load("p")
-    progress.current_stage = "review"
-    progress.lesson_evidence["kp1"] = _source_packet("alpha is the first letter")
-    prepare_sources(service, progress)
-    prior = leaf(expected="alpha")
-    prior.source_evidence = progress.lesson_evidence["kp1"]
-    service.register_question("p", prior)
-    service.grade_interaction("p", answer="alpha", question_id="q1")
-
-    async def support(*a, **kw):
-        return {
-            "supported": True,
-            "citations": [{"index": 0, "quote": "alpha is the first letter"}],
-        }
-
-    model_reply(monkeypatch, support=support)
-    await semantic.bind_question(service.store, progress, leaf("review", expected="alpha"))
