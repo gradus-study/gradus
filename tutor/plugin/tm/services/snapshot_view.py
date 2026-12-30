@@ -95,6 +95,7 @@ class MasterySnapshotView:
                     "learning_objective": snap.current.learning_objective,
                     "explanation_state": snap.current.explanation_state,
                     "mastery": snap.current.mastery.model_dump(),
+                    "conditions": [condition.model_dump() for condition in snap.current.conditions],
                 }
             )
         return rows

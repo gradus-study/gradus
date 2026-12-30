@@ -41,6 +41,11 @@ curl -N -H "Authorization: Bearer $TM_SERVICE_TOKEN" -H 'Content-Type: applicati
 - 接收边界只丢弃校验失败的 `metadata.deeptutor.learner_record`，不记录其内容，
   这一轮照常讲；契约模型仍严格校验。其他请求错误仍拒收，
   损坏的 `mastery_snapshot` 仍中止这一轮，即使摘要也同时损坏。
+- 学生记录摘要和详情只进规划器。`read_learner_record` 按本轮已发的 `m`、`t`、`c`
+  编号读取，grant 绑定学生和轮次；`s` 自述全文在摘要中，没有单独详情。
+  每轮最多三次，独立于历史读取，失败、重复、翻页和参数错误都计数。
+  读取纳入全局工具时间预算；普通失败不阻断讲解，`BridgeFatalError` 仍中止整轮。
+  JSON 无工具模式只见摘要，不能打开详情。日志不记录摘要、编号、详情或供应方错误正文。
 
 ## 换模型
 
