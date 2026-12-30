@@ -40,7 +40,7 @@ def _focus(
     course_id: str = "",
 ) -> dict[str, Any]:
     return {
-        "schema": "tm.learning_event.v4",
+        "schema": "tm.learning_event.v5",
         "session_id": SID,
         "turn_id": turn_id,
         "course_id": course_id,
@@ -325,7 +325,7 @@ def test_unknown_kp_changes_nothing_and_is_logged(
 @pytest.mark.parametrize("event_type", LearningDataVocabulary.LEGACY_TM_EVENT_TYPES)
 def test_removed_v1_event_types_are_rejected(world: dict[str, Any], event_type: str) -> None:
     envelope = {
-        "schema": "tm.learning_event.v4",
+        "schema": "tm.learning_event.v5",
         "session_id": SID,
         "turn_id": "turn-1",
         "course_id": world["course_id"],

@@ -169,6 +169,42 @@ def test_a_file_saved_earlier_is_found_when_nothing_was_sent(chat):
     assert response["notes"] == []
 
 
+@pytest.mark.parametrize("sent", [False, True])
+def test_excluding_a_valid_textbook_passage_does_not_read_or_search_textbooks(
+    chat, monkeypatch, sent
+):
+    from deeptutor.services.rag.library_search_client import LibrarySearchClient
+
+    given = ids(chat.ask(material_kind="reference"))
+    assert given
+    if sent:
+        send(chat, SENT)
+    else:
+        chat.own("bob", "notes", {"lecture.md": LECTURE})
+    accesses = []
+    post = LibrarySearchClient._post
+
+    async def record(self, operation, payload):
+        if operation in {"read", "search"}:
+            accesses.append((operation, payload))
+        return await post(self, operation, payload)
+
+    monkeypatch.setattr(LibrarySearchClient, "_post", record)
+    response = ask(chat, exclude_chunk_ids=given)
+    assert outcome(response) == ("results", "retrieved")
+    assert {row["source_identity"] for row in response["sources"]} == {
+        "from_student" if sent else "own_material"
+    }
+    assert not set(given) & set(ids(response))
+    assert accesses
+    assert [
+        operation
+        for operation, payload in accesses
+        if payload.get("library_id") == chat.textbook_library.label
+        or chat.textbook_library.label in payload.get("library_ids", [])
+    ] == []
+
+
 def test_a_chinese_question_finds_a_saved_english_lecture(chat):
     chat.own("bob", "notes", {"lecture.md": LECTURE})
     chat.writer.extra = ["spectral leakage Hann window"]

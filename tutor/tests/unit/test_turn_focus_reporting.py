@@ -56,7 +56,7 @@ def test_relay_preserves_last_focus_and_rejects_duplicates_immediate_and_old_ing
 
     harness = svc.TmServiceTests()
     declared = harness._bound_course_block()
-    declared["learning_ingest"] = {"schema": "tm.learning_event.v4"}
+    declared["learning_ingest"] = {"schema": "tm.learning_event.v5"}
     request = harness._request(deeptutor=declared)
     relay = LearningEventRelay(TurnRequest.model_validate(request))
     focus = {

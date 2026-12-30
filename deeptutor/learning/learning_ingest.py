@@ -1,6 +1,6 @@
 """Buffer and validate v4 ``learning_event`` facts before atomic academic ingest.
 
-The tm-service capability declares ``tm.learning_event.v4`` and buffers events
+The tm-service capability declares ``tm.learning_event.v5`` and buffers events
 until stream completion. The receiver compares wire identities with the admitted
 turn and derives account, workspace, course and path from host-owned context.
 """
@@ -96,7 +96,7 @@ class ValidatedBatch:
 
 
 class LearningPayloadFilter:
-    """The payload whitelist copied from the published ``tm.learning_event.v4`` schema."""
+    """The payload whitelist copied from the published ``tm.learning_event.v5`` schema."""
 
     #: The payload schema. Every key has a fixed value kind; anything else is dropped and counted.
     #:   ``id``    code-like string, at most 128 characters (question/interaction/attempt ids)
@@ -346,6 +346,7 @@ class LearningEventValidator:
             if (
                 envelope.get("session_id") != request.session_id
                 or envelope.get("turn_id") != request.turn_id
+                or envelope.get("course_id") is None
                 or envelope.get("course_id") != request.course_id
             ):
                 return "identity_mismatch"

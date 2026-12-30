@@ -190,8 +190,8 @@ def build_schema_documents() -> Dict[str, Dict[str, Any]]:
         "tm.blueprint.v2.json": _schema_document(
             "tm.blueprint.v2", "Single-turn planner blueprint", {"blueprint": _BLUEPRINT.Blueprint}
         ),
-        "tm.stream_event.v8.json": _schema_document(
-            "tm.stream_event.v8",
+        "tm.stream_event.v9.json": _schema_document(
+            "tm.stream_event.v9",
             "Stream event envelope",
             {"event": StreamEventEnvelope, "turn": TurnEvents},
             [
@@ -205,7 +205,7 @@ def build_schema_documents() -> Dict[str, Dict[str, Any]]:
                 HandoffData,
             ],
         ),
-        "tm.learning_event.v4.json": _schema_document(
+        "tm.learning_event.v5.json": _schema_document(
             LEARNING_EVENT_SCHEMA, "learning_event data", {"event": LearningEvent}
         ),
     }

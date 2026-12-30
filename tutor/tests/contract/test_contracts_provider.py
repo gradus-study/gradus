@@ -71,7 +71,7 @@ class SchemaFileTests(unittest.TestCase):
         )
         done = {"type": "done", "data": {"session_id": "s", "turn_id": "t"}}
         self.assertEqual(errors(STREAM, "event", done), [])
-        schema = contracts.build_schema_documents()["tm.stream_event.v8.json"]
+        schema = contracts.build_schema_documents()["tm.stream_event.v9.json"]
         self.assertNotIn("presentation", schema["$defs"]["DoneData"]["properties"])
         self.assertIn("content event text follows tm.presentation.v2", schema["$comment"])
 
@@ -308,10 +308,10 @@ class HandoffTests(unittest.TestCase):
 
 class LearningEventTests(unittest.TestCase):
     BASE = {
-        "schema": "tm.learning_event.v4",
+        "schema": "tm.learning_event.v5",
         "session_id": "s1",
         "turn_id": "t1",
-        "course_id": "",
+        "course_id": "course-synthetic",
         "seq": 1,
         "event_type": "move_executed",
         "phase": "performance",
@@ -328,10 +328,10 @@ class LearningEventTests(unittest.TestCase):
     }
     #: The turn_focus facts of a delivered teach turn.
     FOCUS = {
-        "schema": "tm.learning_event.v4",
+        "schema": "tm.learning_event.v5",
         "session_id": "s1",
         "turn_id": "t1",
-        "course_id": "",
+        "course_id": "course-synthetic",
         "seq": 2,
         "event_type": "turn_focus",
         "kp_id": "kp-1",
@@ -343,7 +343,7 @@ class LearningEventTests(unittest.TestCase):
         return errors(LEARNING, "event", sample)
 
     def test_vocabulary_is_the_v2_definition(self) -> None:
-        self.assertEqual(contracts.LEARNING_EVENT_SCHEMA, "tm.learning_event.v4")
+        self.assertEqual(contracts.LEARNING_EVENT_SCHEMA, "tm.learning_event.v5")
         self.assertEqual(
             contracts.TM_EVENT_TYPES,
             (
@@ -372,7 +372,7 @@ class LearningEventTests(unittest.TestCase):
                 self.assertEqual(self.ok(event_type=event_type, move="m"), [])
         minimal = {k: self.BASE[k] for k in ("schema", "session_id", "turn_id", "course_id", "seq")}
         self.assertEqual(errors(LEARNING, "event", {**minimal, "event_type": "hint_given"}), [])
-        self.assertEqual(self.ok(schema="tm.learning_event.v4.2"), [])
+        self.assertEqual(self.ok(schema="tm.learning_event.v5.2"), [])
 
     def test_turn_focus_closed_sets_and_cross_rules(self) -> None:
         for relation, navigation, kp in (
@@ -438,6 +438,9 @@ class LearningEventTests(unittest.TestCase):
         wire = contracts.LearningEvent.model_validate(off).to_wire()
         self.assertIn("kp_id", wire)
         self.assertIsNone(wire["kp_id"])
+        self.assertIn("course_id", wire)
+        self.assertIsNone(wire["course_id"])
+        self.assertEqual(wire["payload"], {"points": [], "navigation": "none"})
         self.assertEqual(errors(LEARNING, "event", wire), [])
         # Every other event type still omits a None kp_id (absent ≠ null on the receiver).
         other = contracts.LearningEvent.model_validate({**self.BASE, "kp_id": None}).to_wire()
@@ -532,7 +535,7 @@ class LearningEventTests(unittest.TestCase):
             {**self.BASE, "created_at": None, "payload": {"hint_level": 1, "reason": None}}
         )
         wire = event.to_wire()
-        self.assertEqual(wire["schema"], "tm.learning_event.v4")
+        self.assertEqual(wire["schema"], "tm.learning_event.v5")
         self.assertNotIn("schema_", wire)
         for key in ("created_at",):
             self.assertNotIn(key, wire)
@@ -545,7 +548,7 @@ class LearningEventTests(unittest.TestCase):
                 "schema_": "tm.learning_event.v4",
             }
         )
-        self.assertEqual(by_name.to_wire()["schema"], "tm.learning_event.v4")
+        self.assertEqual(by_name.to_wire()["schema"], "tm.learning_event.v5")
 
     def test_schema_documents_that_absent_and_null_differ(self) -> None:
         description = load_schema(LEARNING)["$defs"]["LearningEvent"]["description"]

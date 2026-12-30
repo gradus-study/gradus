@@ -309,20 +309,20 @@ def build_examples() -> dict[str, Any]:
             stream = _lines(client.post("/v1/turns", json=request, headers=headers))
         for kind in ("status", "content", "done"):
             event = next(e for e in stream if e["type"] == kind)
-            out[f"tm.stream_event.v8/event.{kind}.json"] = event
+            out[f"tm.stream_event.v9/event.{kind}.json"] = event
         bad = harness._request()
         bad["metadata"]["tm_params"] = "not-a-mapping"
         with TestClient(create_app(harness._config(), retrieval=harness._retrieval())) as client:
             failed = _lines(client.post("/v1/turns", json=bad, headers=headers))
-        out["tm.stream_event.v8/event.error.json"] = next(e for e in failed if e["type"] == "error")
+        out["tm.stream_event.v9/event.error.json"] = next(e for e in failed if e["type"] == "error")
         declared = harness._bound_course_block()
-        declared["learning_ingest"] = {"schema": "tm.learning_event.v4"}
+        declared["learning_ingest"] = {"schema": "tm.learning_event.v5"}
         declared_request = harness._request(deeptutor=declared)
         lines = _move_examples(declared_request)
         for kind in ("validator_result", "move_executed"):
             wire = dict(next(d for d in lines if d["event_type"] == kind))
             wire["created_at"] = 1800000000.5  # the only non-deterministic field
-            out[f"tm.learning_event.v4/event.{kind}.json"] = wire
+            out[f"tm.learning_event.v5/event.{kind}.json"] = wire
             if kind == "move_executed":
                 out["tm.stream_event.v8/event.learning_event.json"] = {
                     "type": "learning_event",
@@ -368,7 +368,7 @@ def build_examples() -> dict[str, Any]:
                 "deeptutor": {**request["metadata"]["deeptutor"], "citation_sources": True},
             },
         }
-        out["tm.stream_event.v8/event.sources.json"] = _sources_example()
+        out["tm.stream_event.v9/event.sources.json"] = _sources_example()
         # Written here; tests/integration/test_dialogue_turn.py checks the turns that are really sent.
         handoff = StreamEvent(
             type="handoff",

@@ -15,7 +15,7 @@ from test_tm_bridge import model_backend, service_files  # noqa: F401
 
 from tm.services import dialogue_turn
 
-INGEST = {"learning_ingest": {"schema": "tm.learning_event.v4"}, "course_id": "crs-syn"}
+INGEST = {"learning_ingest": {"schema": "tm.learning_event.v5"}, "course_id": "crs-syn"}
 
 
 def _course(state: str = "in_progress") -> dict[str, Any]:
@@ -56,7 +56,7 @@ def _run(
     )
     events = [e["data"] for e in turn.events if e["type"] == "learning_event"]
     for event in events:
-        assert errors(CONTRACTS / "tm.learning_event.v4.json", "event", event) == []
+        assert errors(CONTRACTS / "tm.learning_event.v5.json", "event", event) == []
     return turn, [e for e in events if e["event_type"] == "turn_focus"], script
 
 
@@ -114,12 +114,48 @@ def test_asking_the_same_again_reports_the_new_plan_only(service_files) -> None:
     ]
 
 
-@pytest.mark.parametrize("deeptutor", [INGEST, {**INGEST, "mastery_snapshot": V3.unavailable()}])
-def test_without_a_course_nothing_is_asked_or_reported(service_files, deeptutor) -> None:  # noqa: F811
-    turn, events, script = _run(service_files, plan(), deeptutor=deeptutor)
-    assert events == [] and turn.text and "turn_focus" not in _record(turn)
+@pytest.mark.parametrize("deeptutor", [
+    {"learning_ingest": {"schema": "tm.learning_event.v5"}},
+    {"learning_ingest": {"schema": "tm.learning_event.v5"}, "mastery_snapshot": V3.unavailable()},
+])
+def test_without_a_course_a_delivered_turn_reports_an_empty_focus(service_files, deeptutor) -> None:  # noqa: F811
+    turn, (event,), script = _run(service_files, plan(), deeptutor=deeptutor)
+    assert turn.text and event["course_id"] is None
+    assert event["event_type"] == "turn_focus"
+    assert event["kp_id"] is None
+    assert event["payload"] == {"points": [], "navigation": "none"}
     body = script.bodies("planner")[0]
     assert "course_points" not in body and "turn_focus" not in body
+
+
+def test_without_a_course_a_failed_turn_reports_no_focus(service_files) -> None:  # noqa: F811
+    deeptutor = {"learning_ingest": {"schema": "tm.learning_event.v5"}}
+    script = Script([plan()], search=False, writer=[""])
+    turn, events, _ = _run(service_files, None, script=script, deeptutor=deeptutor)
+    assert events == [] and "error" in turn.types
+
+
+def test_without_a_course_a_cancelled_turn_reports_no_focus(service_files) -> None:  # noqa: F811
+    import teaching_pipe
+
+    deeptutor = {"learning_ingest": {"schema": "tm.learning_event.v5"}}
+    write_turn, original = dialogue_turn.write_turn, teaching_pipe.Pipe._check_cancelled
+    state = {"cancelled": False}
+
+    async def writing(*args: Any) -> Any:
+        result = await write_turn(*args)
+        state["cancelled"] = True
+        return result
+
+    def check(self: Any) -> None:
+        if state["cancelled"]:
+            raise teaching_pipe.asyncio.CancelledError()
+        original(self)
+
+    turn, events, _ = _run(service_files, plan(), deeptutor=deeptutor, patches=(
+        patch.object(dialogue_turn, "write_turn", writing),
+        patch.object(teaching_pipe.Pipe, "_check_cancelled", check)))
+    assert events == [] and _record(turn)["cancelled"] is True
 
 
 def test_a_point_outside_the_candidates_reports_nothing(service_files) -> None:  # noqa: F811

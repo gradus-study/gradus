@@ -1,7 +1,7 @@
 """Teaching-move vocabulary (``d44.v2``).
 
 Pure data, no imports from the rest of the package: the service contract module loads this
-file by path to publish the vocabulary as the ``x-move-vocab`` annotation of ``tm.learning_event.v4``.
+file by path to publish the vocabulary as the ``x-move-vocab`` annotation of ``tm.learning_event.v5``.
 
 The vocabulary is append-only. ``d44.v2`` is ``d44.v1`` (16 moves) plus two production moves,
 ``complete_step`` and ``near_transfer``. New events name ``d44.v2``; every ``d44.v1`` move, event and blueprint

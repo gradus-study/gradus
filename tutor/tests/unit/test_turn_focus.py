@@ -129,10 +129,30 @@ def test_the_event_validates_against_the_contract(action, relation, navigation, 
         "payload": {"points": _points(kp_id, relation), "navigation": navigation},
     }
     wire = _wire(data)
+    assert wire["course_id"] == "crs-synthetic"
     assert errors(LEARNING, "event", wire) == []
     assert errors(STREAM, "event", {"type": "learning_event", "data": wire}) == []
     # null is the explicit off-syllabus fact and must survive the wire.
     assert "kp_id" in wire and wire["kp_id"] == kp_id
+
+
+@pytest.mark.parametrize("identity", [{}, {"course_id": ""}, {"course_id": None}],
+                         ids=["missing", "empty", "null"])
+def test_without_a_course_the_relay_only_delivers_an_empty_focus(identity) -> None:
+    turn = SimpleNamespace(session_id="s1", turn_id="t1", metadata={"deeptutor": {
+        **identity, "learning_ingest": {"schema": "tm.learning_event.v5"}}})
+    relay = LearningEventRelay(turn)
+    point = _event(_focus(_snapshot(POINTS, CURRENT)), "kp-b", "continue")
+    assert relay.add({"type": "learning_event", "data": point}) is False
+    assert relay.add({"type": "learning_event", "data": {
+        "event_type": "validator_result", "payload": {}}}) is False
+    assert relay.add({"type": "learning_event", "data": OFF_SYLLABUS}) is True
+    (event,) = relay.flush()
+    assert event.data["course_id"] is None and event.data["kp_id"] is None
+    assert event.data["payload"] == {"points": [], "navigation": "none"}
+    assert event.data["seq"] == 0
+    assert errors(LEARNING, "event", event.data) == []
+    assert errors(STREAM, "event", {"type": "learning_event", "data": event.data}) == []
 
 
 def test_a_point_outside_the_snapshot_gets_no_event() -> None:
