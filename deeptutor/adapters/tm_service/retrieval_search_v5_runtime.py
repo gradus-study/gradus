@@ -20,6 +20,7 @@ from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
 from .contracts import RetrievalSourceItem
 from .given_passages import UNREAD_NOTE, read_given_texts
 from .own_materials import (
+    SEARCH_TIERS,
     OwnMaterials,
     choose_rows,
     display_title,
@@ -497,14 +498,10 @@ def describe_own_rows(
     return rows
 
 
-async def course_books(service: TmRetrievalService, turn_id: str) -> Sequence[Mapping[str, Any]]:
+async def course_books(
+    service: TmRetrievalService, turn_id: str, session_id: str
+) -> Sequence[Mapping[str, Any]]:
     """The books of the course that the turn runs under."""
-    from deeptutor.services.session.ports import session_reader
-
-    # Before its first learning event a turn has no academic record; its
-    # session's binding then names the course.
-    turn = await session_reader().get_turn(turn_id)
-    session_id = str((turn or {}).get("session_id") or "")
     return await asyncio.to_thread(service._course_books.books_for_turn, turn_id, session_id)
 
 
@@ -572,10 +569,11 @@ async def handle_search_v5(
     started = time.monotonic()
     try:
         with InternalUserScope(request_body.user_id, request_body.workspace):
-            if request_body.material_kind == "from_student":
+            tiers = SEARCH_TIERS[request_body.material_kind]
+            if tiers[0] == ("conversation",):
                 from .student_content_search import search_what_the_student_has
 
-                # The verified turn decides which files count; callers cannot name another one.
+                # The signed conversation fixes membership, not caller-supplied file lists.
                 return await search_what_the_student_has(service, request_body, grant, top_k)
             failure = None
             try:
@@ -584,7 +582,7 @@ async def handle_search_v5(
             except (OSError, ValueError, TypeError):
                 return classify_search_failure(phase="configuration")
             own = OwnMaterials()
-            if request_body.scope is None:  # A scope names documents of the shared libraries.
+            if "own" in tiers[0] and request_body.scope is None:
                 # Beside the textbook's own lookup, and short enough to leave it the time it needs.
                 seconds = min(WAIT_SECONDS, total_seconds / 4)
                 own_lookup = asyncio.create_task(look_up_own_materials(service, seconds))
@@ -624,7 +622,7 @@ async def handle_search_v5(
                 notes.append("Textbook routing completed without a selected knowledge base.")
             result: Mapping[str, Any] = {"sources": [], "figures": []}
             roles = MaterialRoles()
-            given = await read_given_texts(grant.turn_id, request_body.exclude_chunk_ids or [])
+            given = await read_given_texts(grant.session_id, request_body.exclude_chunk_ids or [])
             if route.kb_name is not None:
                 try:
                     roles = await asyncio.to_thread(MaterialRoles.load, route.kb_name)
@@ -673,7 +671,7 @@ async def handle_search_v5(
                 if resource is not None:
                     folders.append(textbook_folder(resource))
                 given = await read_given_texts(
-                    grant.turn_id, request_body.exclude_chunk_ids or [], folders
+                    grant.session_id, request_body.exclude_chunk_ids or [], folders
                 )
                 alone = await search_own_alone(
                     service,
@@ -722,7 +720,7 @@ async def handle_search_v5(
                     )
                 )
             try:
-                books = await course_books(service, grant.turn_id)
+                books = await course_books(service, grant.turn_id, grant.session_id)
                 own_names = own.course_names(route.kb_name)
                 mark_course_files(own_rows, books, own_names)
                 # Figures come from the textbook library, which may have a file of the same name.

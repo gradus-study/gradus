@@ -63,9 +63,9 @@ def begin_conversation(*names, turn_id="turn-1"):
     asyncio.run(begin())
 
 
-def in_turn(turn_id, user_id="test-admin"):
+def in_turn(turn_id, user_id="test-admin", *, session_id="session-1"):
     """What the tutor service sends for another turn or student: the grant names it too."""
-    grant = _ticket(user_id=user_id, turn_id=turn_id)
+    grant = _ticket(user_id=user_id, turn_id=turn_id, session_id=session_id)
     return {"user_id": user_id, "turn_id": turn_id, "grant": grant}
 
 
@@ -74,6 +74,7 @@ def conversation(harness):
     """A conversation with one 30-page file: 15 Chinese pages, then 15 English ones."""
     begin_conversation("a1", "a2", "a3")
     store_attachment()
+    harness.request = harness.request.model_copy(update={"grant": _ticket(session_id="session-1")})
     return harness
 
 
@@ -226,8 +227,10 @@ def test_pages_that_were_not_read_are_counted(nothing_else, monkeypatch, query, 
     replace_file(pages, page_count=31, unread_pages=[29, 30])
     # A short file is not searched: the tutor reads it whole and learns there what is missing.
     store_attachment([], attachment_id="a2", page_count=3, unread_pages=[1])
-    # Not on the branch of this turn.
-    store_attachment([], attachment_id="other", page_count=40, unread_pages=[5])
+    # A different conversation never contributes missing pages.
+    store_attachment(
+        [], session_id="other-session", attachment_id="other", page_count=40, unread_pages=[5]
+    )
     response = ask(nothing_else, query=query)
     assert response["outcome"] == result
     missed = ["Student files searched: no matching passage."] * (result == "weak")
@@ -255,7 +258,7 @@ def damage_one_passage():
     os.environ["LIBRARY_SEARCH_TOKEN"] = "synthetic-rejected-token"
 
 
-@pytest.mark.parametrize("damage", [damage_conversations, lose_file_records, damage_one_passage])
+@pytest.mark.parametrize("damage", [lose_file_records, damage_one_passage])
 def test_a_search_that_could_not_run_is_not_a_miss(nothing_else, monkeypatch, tmp_path, damage):
     Reranker(monkeypatch)
     assert outcome(ask(nothing_else)) == ("results", "retrieved")
@@ -268,19 +271,26 @@ def test_a_search_that_could_not_run_is_not_a_miss(nothing_else, monkeypatch, tm
     assert response["sources"] == [] and str(tmp_path) not in str(response)
 
 
+def test_evidence_search_does_not_read_the_conversation_database(nothing_else, monkeypatch):
+    Reranker(monkeypatch)
+    damage_conversations()
+    response = ask(nothing_else)
+    assert outcome(response) == ("results", "retrieved")
+    assert {row["file_name"] for row in response["sources"]} == {"lecture.pdf"}
+
+
 @pytest.mark.parametrize("begun_by_another", [True, False])
-def test_a_turn_that_is_not_the_students_shows_no_files(
+def test_an_unknown_or_foreign_conversation_has_no_owned_files(
     nothing_else, monkeypatch, make_user, begun_by_another
 ):
-    """That is a failure, not "no files": the student's own files were not searched."""
+    """A signed conversation is still restricted to the acting account's evidence catalog."""
     reranker = Reranker(monkeypatch)
     if begun_by_another:
         with account_context(make_user("other").id):
-            begin_conversation("a1", turn_id="turn-2")
-            store_attachment(["频谱泄漏：别人的讲义。"])
-    response = ask(nothing_else, **in_turn("turn-2"))
-    assert outcome(response) == ("unavailable", "search_failed")
-    assert response["sources"] == [] and response["notes"]
+            store_attachment(["频谱泄漏：别人的讲义。"], session_id="foreign")
+    response = ask(nothing_else, **in_turn("turn-2", session_id="foreign"))
+    assert outcome(response) == ("weak", "no_sources")
+    assert response["sources"] == []
     assert reranker.requests == []
 
 
@@ -299,8 +309,10 @@ def test_files_of_the_same_conversation_id_stay_with_their_account(
     assert [row["text"] for row in theirs["sources"]] == ["频谱泄漏：别人的讲义。"]
 
 
-def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeypatch):
-    """A file of a reworded or deleted message stays indexed; the student no longer sees it."""
+def test_conversation_library_membership_does_not_depend_on_message_branches(
+    nothing_else, monkeypatch
+):
+    """The evidence catalog owns membership; message edits do not move library documents."""
 
     async def talk():
         store = get_session_store()
@@ -319,14 +331,21 @@ def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeyp
     store_attachment(session_id=session, attachment_id="replaced-unread", state="pending")
     Reranker(monkeypatch)
 
-    response = ask(nothing_else, **in_turn(turn))
-    assert [row["file_name"] for row in response["sources"]] == ["new.pdf"]
-    assert response["notes"] == []
-    given = [response["sources"][0]["chunk_id"]]
-    again = ask(nothing_else, **in_turn(turn), exclude_chunk_ids=given)
+    response = ask(nothing_else, **in_turn(turn, session_id=session))
+    assert {row["file_name"] for row in response["sources"]} == {
+        "new.pdf",
+        "replaced.pdf",
+        "deleted.pdf",
+    }
+    assert response["notes"] == ["Student files not read yet: 1."]
+    given = [row["chunk_id"] for row in response["sources"]]
+    again = ask(nothing_else, **in_turn(turn, session_id=session), exclude_chunk_ids=given)
     assert outcome(again) == ("weak", "no_more_sources")
-    # A deleted turn has no branch: that is a failure, not "no files".
-    assert outcome(ask(nothing_else, **in_turn(gone))) == ("unavailable", "search_failed")
+    # Authorization is signed by the issuer; evidence does not reopen deleted turn records.
+    assert outcome(ask(nothing_else, **in_turn(gone, session_id=session))) == (
+        "results",
+        "retrieved",
+    )
 
 
 @pytest.mark.parametrize("problem", ["error", "slow"])
