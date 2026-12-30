@@ -72,6 +72,10 @@ export const TASK_TEXT: Record<string, { label: string; detail: string }> = {
     label: "Condition review",
     detail: "Looks for conditions two different answers could both meet, and sends them back to be rewritten.",
   },
+  mastery_judgement: {
+    label: "Mastery judgement",
+    detail: "Reads what you said in a learning turn and records which conditions of each point you met.",
+  },
   exercise_rules: {
     label: "Exercise extraction rules",
     detail: "Works out how a registered question book prints its exercises, once per book.",
