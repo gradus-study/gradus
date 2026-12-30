@@ -53,12 +53,6 @@ def catalog_root() -> Path:
     )
 
 
-def recover_attachment_moves() -> None:
-    """Replay interrupted moves for the active account before starting background work."""
-    with catalog():
-        pass
-
-
 @contextmanager
 def catalog() -> Iterator[sqlite3.Connection]:
     """Serialize ownership changes, including their original-file operations."""

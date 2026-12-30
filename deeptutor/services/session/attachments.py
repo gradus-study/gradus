@@ -81,14 +81,6 @@ def resolve_attachment_original(
     )
 
 
-def __getattr__(name: str):
-    if name == "LocalDiskAttachmentStore":
-        from deeptutor.services.rag.attachment_store import LocalDiskAttachmentStore
-
-        return LocalDiskAttachmentStore
-    raise AttributeError(name)
-
-
 __all__ = [
     "queue_attachment_parse",
     "attachment_is_image",

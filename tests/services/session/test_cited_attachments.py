@@ -392,6 +392,24 @@ async def test_question_notebook_pictures_have_no_conversation(files_api: Any) -
     assert files_api.statuses(owner) == (200, 200)
 
 
+def test_attachment_visibility_accepts_notebook_and_open_conversations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        session_attachments,
+        "get_attachment_store",
+        lambda: None,
+    )
+    assert session_attachments.attachments_open(f"{NOTEBOOK_OWNER_PREFIX}synthetic") is True
+
+    monkeypatch.setattr(
+        "deeptutor.services.session.ports.session_is_open",
+        lambda session_id: session_id == "open-session",
+    )
+    assert session_attachments.attachments_open("open-session") is True
+    assert session_attachments.attachments_open("closed-session") is False
+
+
 @pytest.mark.asyncio
 async def test_a_part_of_the_original_can_be_requested(files_api: Any) -> None:
     """The reader asks for one byte to learn whether the file still exists."""

@@ -89,6 +89,53 @@ def products(world, request_id):
     return {path.name: path.read_bytes() for path in (world.store.root / "d").glob(f"{prefix}*")}
 
 
+async def test_original_store_rejects_symlinked_attachment_directory(world, tmp_path):
+    target = tmp_path / "outside"
+    target.mkdir()
+    world.store.root.mkdir(parents=True)
+    (world.store.root / "d").symlink_to(target, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="Symbolic attachment paths"):
+        await world.store.put(
+            session_id="s",
+            attachment_id="d",
+            filename="notes.txt",
+            data=b"synthetic",
+        )
+
+
+async def test_original_store_rejects_reusing_a_document_id(world):
+    await world.store.put(
+        session_id="s",
+        attachment_id="d",
+        filename="notes.txt",
+        data=b"first synthetic file",
+    )
+
+    with pytest.raises(ValueError, match="Document id already exists"):
+        await world.store.put(
+            session_id="s",
+            attachment_id="d",
+            filename="other.txt",
+            data=b"second synthetic file",
+        )
+
+
+async def test_original_store_removes_file_when_catalog_registration_fails(world, monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("synthetic catalog failure")
+
+    monkeypatch.setattr("deeptutor.services.rag.attachment_store.register_original", fail)
+    with pytest.raises(RuntimeError, match="synthetic catalog failure"):
+        await world.store.put(
+            session_id="s",
+            attachment_id="d",
+            filename="notes.txt",
+            data=b"synthetic",
+        )
+    assert not (world.store.root / "d" / "notes.txt").exists()
+
+
 def mark_each_recognition_attempt(world, monkeypatch):
     transport = world.ocr.transport
     real_run_job = transport.run_job

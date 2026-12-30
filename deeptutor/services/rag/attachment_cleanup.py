@@ -131,12 +131,6 @@ def get_attachment_cleanup_service() -> AttachmentCleanupService:
 
 
 async def start_attachment_cleanup(_application_container) -> None:
-    from deeptutor.services.rag.attachment_catalog import recover_attachment_moves
-
-    async def recover(_user_id: str, _workspace_id: str) -> None:
-        await asyncio.to_thread(recover_attachment_moves)
-
-    await _each_workspace(recover)
     await get_attachment_cleanup_service().start()
 
 

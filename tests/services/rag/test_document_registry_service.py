@@ -108,6 +108,20 @@ def test_move_library_document_rejects_destination_collision(tmp_path) -> None:
     assert registry[second_id]["path"] == "second.md"
 
 
+def test_registering_an_existing_path_for_another_document_is_rejected(tmp_path) -> None:
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps({"library_search_label": "registry-library"}), encoding="utf-8")
+    _, first_id = register_library_document(metadata, "first.md")
+    _, second_id = register_library_document(metadata, "second.md")
+
+    with pytest.raises(ValueError, match="Destination path belongs to another document"):
+        register_library_document(metadata, "second.md", document_id=first_id)
+
+    registry = document_registry(metadata)
+    assert registry[first_id]["path"] == "first.md"
+    assert registry[second_id]["path"] == "second.md"
+
+
 @pytest.mark.asyncio
 async def test_backfilled_import_and_new_upload_both_resolve_search_hits(
     library_search_service, tmp_path

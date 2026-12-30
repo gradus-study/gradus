@@ -369,7 +369,7 @@ async def test_reopening_catalog_recovers_an_interrupted_remote_and_raw_move(
     import asyncio
 
     from deeptutor.knowledge.document_registry import register_library_document
-    from deeptutor.services.rag.attachment_catalog import begin_move, recover_attachment_moves
+    from deeptutor.services.rag.attachment_catalog import begin_move
 
     with account_context("owner"):
         _, turn, row, original, url, data = await send(api, open_chat)
@@ -400,7 +400,8 @@ async def test_reopening_catalog_recovers_an_interrupted_remote_and_raw_move(
         )
         original.rename(destination)
         register_library_document(metadata_path, "recovered.pdf", document_id=row["document_id"])
-        await asyncio.to_thread(recover_attachment_moves)
+        # The next catalog access replays the interrupted move before answering.
+        await asyncio.to_thread(owned_document, turn.session_id, row["document_id"])
         assert original.read_bytes() == data
         assert not destination.exists()
         assert (await api.get(url)).content == data
