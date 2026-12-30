@@ -1,18 +1,28 @@
 import errno
 
 import pytest
+import pytest_asyncio
 
 from deeptutor.access.casdoor_client import Denied
 from deeptutor.access.entry import Busy
 from deeptutor.api.routers import attachments
 from deeptutor.core.errors import AccessError
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from deeptutor.services.rag.library_copies import SavedMaterial
-from deeptutor.services.session.attachments import resolve_attachment_original
 
 
-@pytest.fixture(autouse=True)
-def _open_conversation(monkeypatch):
-    monkeypatch.setattr(attachments, "attachments_open", lambda owner: owner == "session")
+@pytest_asyncio.fixture(autouse=True)
+async def _open_conversation(monkeypatch):
+    monkeypatch.setattr(
+        "deeptutor.services.session.ports.session_is_open",
+        lambda owner: owner == "session",
+    )
+    await get_attachment_store().put(
+        session_id="session",
+        attachment_id="attachment",
+        filename="notes.txt",
+        data=b"synthetic attachment",
+    )
 
 
 @pytest.mark.asyncio

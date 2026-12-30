@@ -6016,7 +6016,7 @@ export interface paths {
     readonly put?: never;
     /**
      * Save Attachment
-     * @description Copy the file into a library: the one named, or else the student's own.
+     * @description Move the file into a library: the one named, or else the student's own.
      */
     readonly post: operations["save_attachment_files_attachments__session_id___attachment_id__save_post"];
     readonly delete?: never;

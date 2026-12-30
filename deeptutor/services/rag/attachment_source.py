@@ -1,4 +1,4 @@
-"""Read a parsed chat attachment page by page; originals stay with the session."""
+"""Read a parsed chat attachment page by page from evidence-owned originals."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.storage import get_attachment_store
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from deeptutor.utils import pdf_backend
 
 from .attachment_images import on_picture_thread, photo_jpeg

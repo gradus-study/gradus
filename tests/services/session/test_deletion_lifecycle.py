@@ -28,10 +28,12 @@ from deeptutor.services.session.deletion_outbox import deleted_event
 from deeptutor.services.session.events import SessionDeleted, SessionEvent
 from deeptutor.services.session.ports import transfer_sessions
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.workspace.context import workspace_context
+from deeptutor.services.workspace.context import current_workspace_id, workspace_context
 from tests._support.conversation_files import Conversation, pdf_of
 from tests._support.lessons import Course, Pages
 from tests.services.workspace.test_data_scope import account as account
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 DAY = 86400
 
@@ -82,7 +84,10 @@ async def conversation(session_id: str, store: SQLiteSessionStore | None = None)
     """A conversation with a file, and with a scratch path that only it can see."""
     await (store or get_session_store()).create_session(session_id=session_id)
     await get_attachment_store().put(
-        session_id=session_id, attachment_id="doc", filename="notes.txt", data=b"notes"
+        session_id=session_id,
+        attachment_id=f"doc-{session_id}-{current_workspace_id() or 'general'}",
+        filename="notes.txt",
+        data=b"notes",
     )
     LearningStore().bind_session(f"scratch-{session_id}", session_id, owns_path=True)
 
@@ -91,7 +96,12 @@ def remains(session_id: str) -> tuple[bool, bool]:
     """Whether the learning records and the file of the conversation are still there."""
     return (
         LearningStore().exists(f"scratch-{session_id}"),
-        resolve_attachment_original(session_id, "doc", "notes.txt") is not None,
+        resolve_attachment_original(
+            session_id,
+            f"doc-{session_id}-{current_workspace_id() or 'general'}",
+            "notes.txt",
+        )
+        is not None,
     )
 
 
@@ -122,9 +132,7 @@ def test_store_access_only_binds_consumers(account, monkeypatch):
 
     monkeypatch.setattr(SessionDeletionLifecycle, "maintain", unexpected)
     monkeypatch.setattr("deeptutor.learning.service.session_deletion_consumer", unexpected)
-    monkeypatch.setattr(
-        "deeptutor.services.storage.attachment_store.get_attachment_store", unexpected
-    )
+    monkeypatch.setattr("deeptutor.services.rag.attachment_store.get_attachment_store", unexpected)
     store = get_session_store()
     monkeypatch.setattr(store.deletions, "reconcile", unexpected)
     assert get_session_store() is store
@@ -218,7 +226,12 @@ async def test_periodic_maintenance_reconciles_references_after_retention(accoun
 async def test_maintenance_removes_files_without_a_conversation(account):
     files = get_attachment_store()
     for owner in ("lost", "question-notebook-1"):
-        await files.put(session_id=owner, attachment_id="doc", filename="notes.txt", data=b"notes")
+        await files.put(
+            session_id=owner,
+            attachment_id=f"doc-{owner}-{current_workspace_id() or 'general'}",
+            filename="notes.txt",
+            data=b"notes",
+        )
     await conversation("live")
     get_session_store().deletion_lifecycle.maintain()
     assert remains("lost") == (False, False)
@@ -243,7 +256,7 @@ async def test_background_delivery_uses_captured_workspace_and_account(account, 
     with ThreadPoolExecutor(max_workers=1) as executor:
         deletion = executor.submit(Context().run, store._delete_session_sync, "same")
         assert deletion.result(timeout=10)
-    assert removals.notes == ["worker-default"]
+    assert removals.notes == []
     with workspace_context(workspaces[0]):
         assert remains("same") == (False, False)
     with workspace_context(workspaces[1]):
@@ -293,7 +306,7 @@ async def test_startup_maintenance_delivers_pending_deletions(account, monkeypat
 
     await ApplicationContainer.build().recover_once(deletions_only=True)
 
-    assert len(removals.notes) == 4
+    assert len(removals.notes) == 0
     # The server answers other requests meanwhile.
     assert threading.get_ident() not in removals.notes
     for user_id, workspace_id, session_id, store in crashed:

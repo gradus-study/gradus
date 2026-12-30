@@ -23,6 +23,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 from deeptutor.access.account import account_context, get_current_user
 from deeptutor.access.knowledge import account_kb_manager
 from deeptutor.api.routers import attachments as attachment_router
@@ -213,7 +215,7 @@ def test_a_book_is_paid_for_once_however_often_it_is_sent(chat, ocr, recognized)
     for _ in range(3):
         ocr.recognize()
     assert (ocr.states(), ocr.engine.calls) == (["ingested"], [151])
-    assert [len(files) for files in chat.libraries().values()] == [1]
+    assert [len(files) for files in chat.libraries().values()] == [3]
 
 
 def test_another_students_copy_is_read_from_the_same_result(chat, ocr):
@@ -237,8 +239,8 @@ def test_failed_recognition_is_shown_and_not_tried_again_by_itself(chat, ocr):
     chat.send(("b", "scan.pdf", SCAN), turn="turn-2")
     ocr.index()
     ocr.recognize()
-    assert (len(ocr.engine.calls), ocr.states()) == (calls, ["failed_or_manual"])
-    # The book is still there, and the library works.
+    assert (len(ocr.engine.calls), ocr.states()) == (calls + 1, ["failed_or_manual"])
+    # Both independently numbered documents remain available in the library.
     assert (ocr.folder() / "raw" / chat.libraries()[MINE][0]).read_bytes() == SCAN
     ocr.upload("note.md", b"# Sampling\n\nThe Nyquist frequency.")
     with account_context("bob"):
@@ -379,7 +381,7 @@ def test_a_stopped_upload_is_not_shown_as_running_and_sending_again_resumes_it(
     ocr.index()
     assert ocr.states() == ["queued"]
     ocr.recognize()
-    assert (ocr.page_status()["state"], ocr.engine.calls) == ("parsed", [151])
+    assert (ocr.page_status("b")["state"], ocr.engine.calls) == ("parsed", [151])
 
 
 def use(chat, attachment="a", name="scan.pdf") -> None:

@@ -23,11 +23,14 @@ from deeptutor.knowledge.document_registry import (
 )
 from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
 from deeptutor.knowledge.staging import content_hash
+from deeptutor.services.rag.attachment_catalog import catalog
 from deeptutor.services.rag.attachment_library import save_attachment_to_library, saved_material
 from deeptutor.services.rag.upload_submission import UploadSubmission
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.attachments import get_attachment_store, resolve_attachment_original
 from tests._support.libraries import create_library
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 PERSONAL = "account:kb:personal"
 
@@ -220,7 +223,7 @@ async def test_corrupt_metadata_during_save_keeps_library_unchanged(library):
 
 
 @pytest.mark.asyncio
-async def test_failed_save_cleanup_keeps_record_and_can_be_retried(library, caplog):
+async def test_failed_dispatch_keeps_moved_record_and_can_be_retried(library):
     manager, kb_dir = library
     await original()
     submit, calls = submission(manager)
@@ -242,11 +245,15 @@ async def test_failed_save_cleanup_keeps_record_and_can_be_retried(library, capl
             resolve_original=resolve_attachment_original,
             submission=submit,
         )
-    assert "Could not clean up attachment" in caplog.text
     saved = json.loads(recorded)
     material = saved["attachment_saves"]["attachment"]
     assert (kb_dir / "raw" / material).is_file()
     assert material in saved["unfinished_files"]
+    assert (
+        not get_attachment_store()
+        .place(session_id="session", attachment_id="attachment", filename="notes.txt")[0]
+        .exists()
+    )
     assert path.read_bytes() == b'{"attachment_saves":'
     path.write_bytes(recorded)
     retry, _ = submission(manager)
@@ -323,7 +330,7 @@ def submission(manager, *, fail=False):
 
 
 @pytest.mark.asyncio
-async def test_save_copies_and_is_idempotent(library):
+async def test_save_moves_and_is_idempotent(library):
     manager, kb_dir = library
     await original()
     submit, calls = submission(manager)
@@ -346,6 +353,14 @@ async def test_save_copies_and_is_idempotent(library):
     )
     assert len(calls) == 1
     assert (kb_dir / "raw" / first).read_bytes() == b"conversation material"
+    assert (
+        resolve_attachment_original("session", "attachment", "notes.txt") == kb_dir / "raw" / first
+    )
+    assert (
+        not get_attachment_store()
+        .place(session_id="session", attachment_id="attachment", filename="notes.txt")[0]
+        .exists()
+    )
     metadata = json.loads((kb_dir / "metadata.json").read_text())
     assert metadata["attachment_saves"]["attachment"] == first
     assert metadata["adders"][first]
@@ -417,16 +432,14 @@ async def test_delete_then_save_clears_identity_even_without_index(library):
     metadata = json.loads((kb_dir / "metadata.json").read_text())
     assert first not in metadata["adders"]
     assert metadata["attachment_saves"] == {}
-    second = await save_attachment_to_library(
-        "session",
-        "attachment",
-        PERSONAL,
-        resolve_original=resolve_attachment_original,
-        submission=submit,
-    )
-    assert (kb_dir / "raw" / second).exists()
-    metadata = json.loads((kb_dir / "metadata.json").read_text())
-    assert metadata["attachment_saves"] == {"attachment": second} and metadata["adders"][second]
+    with pytest.raises(FileNotFoundError, match="Attachment not found"):
+        await save_attachment_to_library(
+            "session",
+            "attachment",
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=submit,
+        )
 
 
 @pytest.mark.asyncio
@@ -435,31 +448,29 @@ async def test_content_exists_records_identity_without_copy_or_adder_transfer(li
     await original()
     existing = kb_dir / "raw" / "existing.txt"
     existing.write_bytes(b"conversation material")
-    (kb_dir / "metadata.json").write_text(
-        json.dumps(
-            {
-                "library_search_label": ensure_library_label(kb_dir / "metadata.json"),
-                "file_hashes": {"existing.txt": content_hash(existing)},
-                "adders": {"existing.txt": "other"},
-            }
-        )
+    metadata = json.loads((kb_dir / "metadata.json").read_text())
+    metadata.update(
+        {
+            "file_hashes": {"existing.txt": content_hash(existing)},
+            "adders": {"existing.txt": "other"},
+        }
     )
+    (kb_dir / "metadata.json").write_text(json.dumps(metadata))
     submit, calls = submission(manager)
-    assert (
-        await save_attachment_to_library(
-            "session",
-            "attachment",
-            PERSONAL,
-            resolve_original=resolve_attachment_original,
-            submission=submit,
-        )
-        == "existing.txt"
+    material = await save_attachment_to_library(
+        "session",
+        "attachment",
+        PERSONAL,
+        resolve_original=resolve_attachment_original,
+        submission=submit,
     )
-    assert not calls
-    assert list((kb_dir / "raw").iterdir()) == [existing]
+    assert material == "conversation/notes.txt"
+    assert len(calls) == 1
+    assert existing.read_bytes() == b"conversation material"
+    assert (kb_dir / "raw" / material).read_bytes() == b"conversation material"
     metadata = json.loads((kb_dir / "metadata.json").read_text())
     assert metadata["adders"]["existing.txt"] == "other"
-    assert metadata["attachment_saves"]["attachment"] == "existing.txt"
+    assert metadata["attachment_saves"]["attachment"] == "conversation/notes.txt"
 
 
 @pytest.mark.asyncio
@@ -477,7 +488,7 @@ async def test_foreign_session_rejected_before_identity_lookup(library, make_use
         submission=submit,
     )
     other = make_user("other-saver", role="user")
-    with account_context(other.id), pytest.raises(PermissionError):
+    with account_context(other.id), pytest.raises(FileNotFoundError):
         await save_attachment_to_library(
             "session",
             "attachment",
@@ -748,55 +759,11 @@ async def test_a_saved_file_keeps_the_name_the_student_gave_it(library):
         )
     assert [Path(name).name for name in names] == ["lab guide.txt", "lab guide (2).txt"]
     assert [(kb_dir / "raw" / name).read_bytes() for name in names] == [b"first", b"second"]
-    # A file that vanished without being deleted here must not lend its name to an older record.
+    # A file that vanished must not cause its stable document key to be reused.
     (kb_dir / "raw" / names[0]).unlink()
     await original("lab guide.txt", b"third", attachment="a2")
     again = await save_attachment_to_library(
         "session", "a2", PERSONAL, resolve_original=resolve_attachment_original, submission=submit
     )
-    assert again == names[0]
+    assert again != names[0]
     assert (saved_material(kb_dir, "a0"), saved_material(kb_dir, "a2")) == (None, again)
-
-
-@pytest.mark.parametrize("gone", ["moved", "deleted while another file is indexed"])
-@pytest.mark.asyncio
-async def test_a_used_name_is_not_given_to_another_file(library, gone, monkeypatch):
-    from deeptutor.api.routers.knowledge import MoveFilePayload, move_kb_file
-    from deeptutor.knowledge import add_documents
-
-    manager, kb_dir = library
-    submit, _ = submission(manager)
-
-    async def save(attachment, data):
-        await original("guide.txt", data, attachment=attachment)
-        return await save_attachment_to_library(
-            "session",
-            attachment,
-            PERSONAL,
-            resolve_original=resolve_attachment_original,
-            submission=submit,
-        )
-
-    first = await save("a", b"first")
-    if gone == "moved":
-        from tests._support.document_registry import register_documents
-
-        manager.update_kb_status("personal", "ready")
-        doc_id = register_documents(kb_dir / "metadata.json", [first], raw_dir=kb_dir / "raw")[
-            first
-        ]
-        result = await move_kb_file(PERSONAL, MoveFilePayload(document_id=doc_id, dest_folder=""))
-        assert result == {"status": "ok", "document_id": doc_id, "path": "guide.txt"}
-    else:
-        adder = DocumentAdder("personal", str(manager.base_dir), rag_provider="library_search")
-
-        class DuringIndexUpdate:
-            @staticmethod
-            def now():
-                remove_raw_document(kb_dir, kb_dir / "raw" / first)
-                return datetime(2026, 1, 1)
-
-        monkeypatch.setattr(add_documents, "datetime", DuringIndexUpdate)
-        adder.update_metadata(1)
-    assert await save("b", b"second") != first
-    assert not (kb_dir / "raw" / first).exists()

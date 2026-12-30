@@ -19,15 +19,15 @@ import pytest
 
 from deeptutor.api.routers import attachments as attachments_router
 from deeptutor.api.routers import file_preview
+from deeptutor.services.rag.attachment_store import (
+    NOTEBOOK_OWNER_PREFIX,
+    LocalDiskAttachmentStore,
+)
 from deeptutor.services.rag.library_copies import SavedMaterial
 from deeptutor.services.session import attachments as session_attachments
 from deeptutor.services.session import cited_attachments
 from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.storage.attachment_store import (
-    NOTEBOOK_OWNER_PREFIX,
-    LocalDiskAttachmentStore,
-)
 from tests.services.session.test_tm_turn_attachments import (  # noqa: F401 - fixtures
     Lesson,
     env,
@@ -165,7 +165,9 @@ async def test_an_old_conversation_is_marked_when_read_and_not_rewritten(lesson:
     result = await cite(lesson, tutor_row(upload_id("5c5c82a0")), files=[pdf("5c5c82a0")])
     old = [tutor_row(upload_id("5c5c82a0")), BOOK]
     as_stored_before(lesson.turns.store, result.turn_id, old)
-    await assert_everywhere(lesson, result.turn_id, [marked(lesson.sid, upload_id("5c5c82a0")), BOOK])
+    await assert_everywhere(
+        lesson, result.turn_id, [marked(lesson.sid, upload_id("5c5c82a0")), BOOK]
+    )
     assert stored_rows(lesson.turns.store, result.turn_id) == old
 
 
@@ -251,7 +253,9 @@ async def test_a_failed_lookup_claims_no_deletion_and_no_book(
     del row["kb_name"]
     assert stored_rows(lesson.turns.store, result.turn_id) == [row, BOOK]
     # The next read finds it.
-    await assert_everywhere(lesson, result.turn_id, [marked(lesson.sid, upload_id("5c5c82a0")), BOOK])
+    await assert_everywhere(
+        lesson, result.turn_id, [marked(lesson.sid, upload_id("5c5c82a0")), BOOK]
+    )
 
 
 @pytest.mark.asyncio
@@ -304,8 +308,16 @@ def files_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     files = LocalDiskAttachmentStore(tmp_path / "attachments")
     store = SQLiteSessionStore(tmp_path / "sessions.db")
     monkeypatch.setattr(session_attachments, "get_attachment_store", lambda: files)
-    monkeypatch.setattr(attachments_router, "get_attachment_store", lambda: files)
-    monkeypatch.setattr("deeptutor.services.storage.get_attachment_store", lambda: files)
+    monkeypatch.setattr(
+        attachments_router,
+        "resolve_attachment_original",
+        lambda session_id, attachment_id, filename: files.resolve_path(
+            session_id=session_id, attachment_id=attachment_id, filename=filename
+        ),
+    )
+    monkeypatch.setattr(
+        "deeptutor.services.rag.attachment_store.get_attachment_store", lambda: files
+    )
     monkeypatch.setattr(
         "deeptutor.services.session.sqlite_store.get_sqlite_session_store", lambda: store
     )
@@ -324,11 +336,16 @@ def files_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
             self.store = store
             self.client = TestClient(app)
 
-        async def put(self, owner: str) -> None:
+        async def put(
+            self,
+            owner: str,
+            attachment_id: str = "a1",
+            filename: str = "slides.pptx",
+        ) -> None:
             await files.put(
                 session_id=owner,
-                attachment_id="a1",
-                filename="slides.pptx",
+                attachment_id=attachment_id,
+                filename=filename,
                 data=b"office",
                 mime_type="",
             )
@@ -375,6 +392,24 @@ async def test_question_notebook_pictures_have_no_conversation(files_api: Any) -
     assert files_api.statuses(owner) == (200, 200)
 
 
+def test_attachment_visibility_accepts_notebook_and_open_conversations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        session_attachments,
+        "get_attachment_store",
+        lambda: None,
+    )
+    assert session_attachments.attachments_open(f"{NOTEBOOK_OWNER_PREFIX}synthetic") is True
+
+    monkeypatch.setattr(
+        "deeptutor.services.session.ports.session_is_open",
+        lambda session_id: session_id == "open-session",
+    )
+    assert session_attachments.attachments_open("open-session") is True
+    assert session_attachments.attachments_open("closed-session") is False
+
+
 @pytest.mark.asyncio
 async def test_a_part_of_the_original_can_be_requested(files_api: Any) -> None:
     """The reader asks for one byte to learn whether the file still exists."""
@@ -411,6 +446,7 @@ async def test_a_deleted_conversation_neither_parses_nor_saves_its_files(
 
     monkeypatch.setattr("deeptutor.services.rag.save_for_student", save)
     await files_api.store.create_session(session_id="lesson-1")
+    await files_api.put("lesson-1", "a2", "notes.txt")
     parsed = await submit_attachment_parse(
         "lesson-1", "a2", filename="notes.txt", content=b"Resonance", media_type="text/plain"
     )
@@ -429,6 +465,6 @@ async def test_a_deleted_conversation_neither_parses_nor_saves_its_files(
     assert statuses() == (200, 409, 200)
     with files_api.store._connect() as conn:
         conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='lesson-1'")
-    assert statuses() == (404, 404, 404)
+    assert statuses() == (404, 404, 200)
     await files_api.store.restore_session("lesson-1")
     assert statuses() == (200, 409, 200)

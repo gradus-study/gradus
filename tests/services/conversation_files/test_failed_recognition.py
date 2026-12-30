@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import hashlib
 import json
 import sqlite3
 
@@ -12,6 +13,7 @@ import pytest
 from deeptutor.services.ocr import get_ocr_service
 from deeptutor.services.ocr.interface import OcrError, OcrFailure, OcrTask
 from deeptutor.services.rag import refresh_attachment_parse, submit_attachment_parse
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from tests._support.conversation_files import events, pdf_of, replaced, scan
 
 pytestmark = pytest.mark.asyncio
@@ -21,6 +23,14 @@ PARSING_FAILED = {
     "message": "Attachment parsing failed. Please retry.",
     "retryable": True,
 }
+
+
+def products(chat, request_id: str = "") -> dict[str, bytes]:
+    prefix = (
+        f"parsed-{hashlib.sha256(request_id.encode()).hexdigest()}" if request_id else "parsed-"
+    )
+    folder = get_attachment_store().root / "doc"
+    return {path.name.removeprefix(prefix): path.read_bytes() for path in folder.glob(f"{prefix}*")}
 
 
 async def send_in_vain(chat, filename: str, data: bytes, mime_type: str = "") -> dict:
@@ -242,12 +252,12 @@ async def test_a_retry_adds_the_unread_pages_and_replaces_the_files_of_the_first
     assert text.index("FIRST_ATTEMPT_PAGE_1") < text.index("SECOND_ATTEMPT_PAGE_2")
     assert "没有识别出文字" not in text
 
-    kept = chat.products("retry-1")
+    kept = products(chat, "retry-1")
     assert b"FIRST_ATTEMPT_PAGE_1" in kept["-p0.md"] and b"SECOND_ATTEMPT_PAGE_2" in kept["-p1.md"]
     pictures = [name for name in kept if name.endswith(".png")]
     assert pictures and all(kept[name].startswith(b"\x89PNG") for name in pictures)
-    assert chat.products(first["request_id"]) == {}
-    assert len(chat.products()) == len(kept)
+    assert products(chat, first["request_id"]) == {}
+    assert len(products(chat)) == len(kept)
 
 
 class AnswerForAnotherAttempt:

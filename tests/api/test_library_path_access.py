@@ -434,12 +434,19 @@ def test_active_documents_are_served_without_the_app_origin(lab, name):
 
 
 def test_attachment_and_output_pages_are_sandboxed(lab, monkeypatch, tmp_path):
+    from deeptutor.access.account import account_context
+    from deeptutor.services.rag import get_attachment_store
+    from deeptutor.services.session import get_session_store
+
     page = tmp_path / "page.html"
     page.write_text("<script>1</script>")
-    monkeypatch.setattr(
-        attachments.LocalDiskAttachmentStore, "resolve_path", lambda *_a, **_k: page
-    )
-    monkeypatch.setattr(attachments, "attachments_open", lambda _owner: True)
+    with account_context(lab.users["mallory"].id):
+        asyncio.run(get_session_store().create_session(session_id="s"))
+        asyncio.run(
+            get_attachment_store().put(
+                session_id="s", attachment_id="a", filename="page.html", data=page.read_bytes()
+            )
+        )
     monkeypatch.setattr(outputs, "_resolve_output", lambda *_: page)
     attachment = lab.call("mallory", "GET", "/s/a/page.html", base="/files/attachments")
     assert attachment.status_code == 200, attachment.text

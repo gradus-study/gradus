@@ -63,54 +63,31 @@ async def test_sessions_and_turns_are_not_accessible_from_other_workspaces(accou
 
 
 @pytest.mark.asyncio
-async def test_chat_attachments_are_searchable_in_selected_workspace(account):
-    from deeptutor.services.storage.attachment_store import (
-        _legacy_attachment_root,
-        get_attachment_store,
-    )
+async def test_chat_attachment_originals_are_evidence_owned_across_workspaces(account):
+    from deeptutor.services.rag.attachment_catalog import catalog_root
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     selected = account.create_workspace("Selected")["workspace_id"]
-    for workspace_id in ("", selected):
-        binding = (
-            account.general_binding() if not workspace_id else account.binding_by_id(workspace_id)
-        )
+    locations = []
+    for index, workspace_id in enumerate(("", selected)):
         with workspace_context(workspace_id):
             store = get_attachment_store()
-            assert store.root == binding.root / "chat" / "attachments"
+            assert store.root == catalog_root() / "originals"
             await store.put(
                 session_id="chat-one",
-                attachment_id="new",
+                attachment_id=f"new-{index}",
                 filename="current-notes.txt",
                 data=b"current attachment",
             )
-            assert account.search(binding, "current-notes.txt") == [
-                {
-                    "path": "chat/attachments/chat-one/new_current-notes.txt",
-                    "line": None,
-                    "preview": "new_current-notes.txt",
-                }
-            ]
-
-            legacy = _legacy_attachment_root() / "chat-one" / "old_previous-notes.txt"
-            legacy.parent.mkdir(parents=True, exist_ok=True)
-            legacy.write_bytes(b"previous attachment")
-            assert (
-                store.resolve_path(
-                    session_id="chat-one", attachment_id="old", filename="previous-notes.txt"
-                )
-                == legacy
+            original = store.resolve_path(
+                session_id="chat-one",
+                attachment_id=f"new-{index}",
+                filename="current-notes.txt",
             )
-            await store.materialize_session("chat-one")
-            assert not legacy.exists()
-            assert (
-                store.resolve_path(
-                    session_id="chat-one", attachment_id="old", filename="previous-notes.txt"
-                )
-                == binding.root / "chat" / "attachments" / "chat-one" / "old_previous-notes.txt"
-            )
-            assert account.search(binding, "previous-notes.txt")[0]["path"].startswith(
-                "chat/attachments/chat-one/"
-            )
+            assert original is not None and original.read_bytes() == b"current attachment"
+            locations.append(original)
+    assert locations[0] != locations[1]
+    assert all(path.parent.parent == catalog_root() / "originals" for path in locations)
 
 
 @pytest.mark.asyncio

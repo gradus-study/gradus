@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
+import hashlib
 import io
 import sys
 from unittest.mock import Mock, call
@@ -16,6 +17,7 @@ from deeptutor.runtime.isolated_worker import MAX_CONCURRENT_ISOLATED_WORKERS, w
 from deeptutor.services import office_preview
 from deeptutor.services.ocr import list_ocr_tasks
 from deeptutor.services.rag import attachments, search_attachment_chunks
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.attachments import (
     attachment_is_image,
@@ -33,6 +35,13 @@ OLD_POWERPOINT = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 synthetic slides"
 STILL_READING = (
     "附件仍在解析中（Attachment is still being parsed）；可先继续，下一轮再使用解析结果。"
 )
+
+
+def products(chat, file_id: str = "doc") -> dict[str, bytes]:
+    folder = get_attachment_store().root / file_id
+    return {
+        path.name.removeprefix("parsed-"): path.read_bytes() for path in folder.glob("parsed-*")
+    }
 
 
 def slides(titles) -> bytes:
@@ -182,7 +191,7 @@ async def test_a_failed_reading_process_fails_the_file_and_nothing_else_reads_it
     assert (message == TOO_MANY_FILES) == (cause == "no free process")
     assert ("notes.docx" in message) == (cause == "too large")
     # The text could be read here, or recognition paid for; neither may happen.
-    assert chat.products() == {} and list_ocr_tasks() == []
+    assert products(chat) == {} and list_ocr_tasks() == []
 
 
 @pytest.mark.parametrize("pages", [2, 21])
@@ -269,7 +278,7 @@ async def test_one_slow_file_uses_up_the_wait_of_the_whole_turn(start, monkeypat
     assert all(record["parse_state"] in {"pending", "parsing"} for record in records)
     assert all(text.endswith(STILL_READING) for text in texts)
     # The second result was there to take, but no time was left for it.
-    assert chat.products(file_id="second") == {}
+    assert products(chat, "second") == {}
     assert (await chat.ended("second"))["state"] == "parsed"
 
 
@@ -368,14 +377,14 @@ async def test_a_file_belongs_to_one_conversation_of_one_account(start, make_use
         assert file.content == f"Text of the {text} student".encode()
 
 
+@pytest.mark.usefixtures("library_search")
 async def test_files_of_a_conversation_in_the_recycle_bin_are_not_shown(start):
     chat = await start("binned")
     await chat.send_file("notes.txt", b"Text of the student")
     assert (await chat.status())["state"] == "parsed"
-    store = get_session_store()
-    with store._connect() as conn:
-        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='binned'")
+    chat.announce_deletion()
+    await chat.delete_files()
     for path in ("binned/doc/parse", "binned/doc/notes.txt"):
         response = await chat.request("GET", path)
         assert (response.status_code, response.json()["detail"]) == (404, "Attachment not found")
-    assert chat.record()["state"] == "parsed" and chat.original("notes.txt").is_file()
+    assert chat.record() is None and chat.original("notes.txt") is None

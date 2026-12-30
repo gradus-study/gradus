@@ -23,6 +23,9 @@ contexts:
       - library_search_service/**
       - deeptutor/evidence/**
       - deeptutor/services/rag/**
+      - deeptutor/api/routers/uploads.py
+      - deeptutor/api/routers/attachments.py
+      - deeptutor/api/routers/file_preview.py
       - deeptutor/adapters/tm_service/retrieval_service.py
       - deeptutor/adapters/tm_service/retrieval_endpoint.py
       - deeptutor/adapters/tm_service/retrieval_grant.py

@@ -27,7 +27,7 @@ from deeptutor.services.llm.multimodal import (
     strip_image_parts,
     strip_image_parts_inplace,
 )
-from deeptutor.services.storage import attachment_store
+from deeptutor.services.rag import attachment_store
 
 
 def _msgs() -> list[dict]:
@@ -99,22 +99,25 @@ def test_anthropic_format_drops_external_url_only_attachment(caplog) -> None:
 
 def test_anthropic_format_resolves_local_attachment_url(tmp_path, monkeypatch) -> None:
     """A local attachment URL becomes the base64 image block Anthropic needs."""
-    monkeypatch.setenv("CHAT_ATTACHMENT_DIR", str(tmp_path))
-    attachment_store.reset_attachment_store()
-
     sid, aid, name = "sess1", "att1", "cat.png"
     raw_bytes = b"\x89PNG\r\n\x1a\nFAKE"
-    session_dir = tmp_path / sid
-    session_dir.mkdir(parents=True)
-    (session_dir / f"{aid}_{name}").write_bytes(raw_bytes)
+    target = tmp_path / aid / name
+    target.parent.mkdir(parents=True)
+    target.write_bytes(raw_bytes)
+    monkeypatch.setattr(
+        attachment_store,
+        "get_attachment_store",
+        lambda: SimpleNamespace(
+            resolve_path=lambda *, session_id, attachment_id, filename: (
+                target if (session_id, attachment_id, filename) == (sid, aid, name) else None
+            )
+        ),
+    )
 
     url = f"/files/attachments/{quote(sid)}/{quote(aid)}/{quote(name)}"
     att = SimpleNamespace(type="image", url=url, base64="")
 
-    try:
-        result = prepare_multimodal_messages(_msgs(), [att], binding="anthropic", model="claude")
-    finally:
-        attachment_store.reset_attachment_store()
+    result = prepare_multimodal_messages(_msgs(), [att], binding="anthropic", model="claude")
 
     assert result.url_images_dropped == 0
     image_part = next(p for p in result.messages[0]["content"] if p.get("type") == "image")

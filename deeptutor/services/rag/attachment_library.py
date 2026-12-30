@@ -7,21 +7,22 @@ from collections.abc import Callable
 import logging
 import os
 from pathlib import Path
-import shutil
 from typing import TYPE_CHECKING
 
 from deeptutor.access.account import current_principal
 from deeptutor.access.knowledge import assert_writable, manager_for_resource
+from deeptutor.knowledge.document_registry import ensure_library_label, register_library_document
 from deeptutor.knowledge.kb_types import is_connected_kb
 from deeptutor.knowledge.library_work import is_worked_on
-from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
-from deeptutor.knowledge.staging import DELETED_KEY, content_hash, non_colliding
+from deeptutor.knowledge.metadata import read_library_metadata
+from deeptutor.knowledge.staging import content_hash, non_colliding
 from deeptutor.knowledge.textless import TEXTLESS_KEY
 from deeptutor.knowledge.unfinished import UNFINISHED_KEY
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.ocr_incremental.kb_hashes import stream_sha256
+from deeptutor.services.rag.attachment_catalog import catalog, owned_document
+from deeptutor.services.rag.library_search_client import from_env
 from deeptutor.services.rag.upload_submission import UploadSubmission
-from deeptutor.services.session import get_session_store
 from deeptutor.utils.filenames import safe_filename
 
 if TYPE_CHECKING:
@@ -30,8 +31,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ATTACHMENT_SAVES_KEY = "attachment_saves"
-#: A copy that is still being written, outside ``raw/`` so that nothing takes it for a material.
-_UNFINISHED = ".unfinished-copy"
 
 
 def _material_name(filename: str) -> str:
@@ -53,20 +52,8 @@ def _resolve_target(reference: str):
 
 
 async def _attachment_filename(session_id: str, attachment_id: str) -> str | None:
-    from deeptutor.services.rag.attachments import attachment_filename
-
-    filename = await asyncio.to_thread(attachment_filename, session_id, attachment_id)
-    if filename:
-        return filename
-    for message in await get_session_store().get_messages(session_id):
-        for attachment in message.get("attachments") or ():
-            if (
-                isinstance(attachment, dict)
-                and str(attachment.get("id") or attachment.get("attachment_id") or "")
-                == attachment_id
-            ):
-                return str(attachment.get("filename") or "file")
-    return None
+    row = await asyncio.to_thread(owned_document, session_id, attachment_id)
+    return row["filename"] if row else None
 
 
 async def attachment_original(
@@ -83,8 +70,6 @@ async def attachment_original(
         FileNotFoundError: There is no such attachment, or its file is gone.
         ValueError: Libraries do not take files of this format.
     """
-    if await get_session_store().get_session(session_id) is None:
-        raise PermissionError("Only the conversation owner may save its attachments")
     filename = await _attachment_filename(session_id, attachment_id)
     if not filename:
         raise FileNotFoundError("Attachment not found")
@@ -105,126 +90,112 @@ async def save_attachment_to_library(
     submission: UploadSubmission,
     resolve_original: Callable[[str, str, str], Path | None],
 ) -> str:
-    """Copy an owned conversation attachment and asynchronously index it.
+    """Move an owned original and its indexed passages, retaining the document id.
 
-    ``resolve_original`` is the session context's attachment resolver, passed in
-    by the API layer so evidence does not import session internals.
+    Service failure leaves backend storage untouched. A backend write failure restores
+    the original and metadata before compensating the service move.
     """
-    current_principal()
-    if await get_session_store().get_session(session_id) is None:
-        raise PermissionError("Only the conversation owner may save its attachments")
-
+    filename, original = await attachment_original(
+        session_id, attachment_id, submission=submission, resolve_original=resolve_original
+    )
     resource, manager = await asyncio.to_thread(_resolve_target, reference)
     kb_dir = manager.get_knowledge_base_path(resource.name)
     metadata_path = kb_dir / "metadata.json"
     raw_dir = kb_dir / "raw"
 
-    def find_saved() -> str | None:
-        with shared_path_lock(metadata_path):
-            return saved_material(kb_dir, attachment_id)
-
-    if existing := await asyncio.to_thread(find_saved):
-        if await asyncio.to_thread(_needs_indexing, manager, resource.name, kb_dir, existing):
-            await submission.submit_saved(manager, reference, resource.name, raw_dir / existing)
-        return existing
-
-    filename, original = await attachment_original(
-        session_id, attachment_id, submission=submission, resolve_original=resolve_original
-    )
-    digest = await asyncio.to_thread(content_hash, original)
-
     def persist() -> tuple[str, bool]:
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        with shared_path_lock(metadata_path):
-            metadata = _metadata(kb_dir)
-            if existing := saved_material(kb_dir, attachment_id):
-                return existing, False
-            # A file whose indexing is still running or failed has no recorded hash yet.
-            material_id = find_same_file(raw_dir, original, digest, skip_unreadable=True)
-            created = material_id is None
-            if material_id is None:
-                # Old conversations cite a deleted file by its name; only the same file may take it.
-                deleted = metadata.get(DELETED_KEY, {})
-                refused = {raw_dir / name for name, it in deleted.items() if it["hash"] != digest}
-                destination = non_colliding(raw_dir / _material_name(filename), refused).resolve()
-                if not destination.is_relative_to(raw_dir.resolve()):
-                    raise ValueError("Attachment filename escapes the target library")
-                material_id = destination.relative_to(raw_dir.resolve()).as_posix()
-                # Written under the lock, so one from a stopped process is simply replaced.
-                unfinished = kb_dir / _UNFINISHED
-                try:
-                    shutil.copyfile(original, unfinished)
-                except BaseException:
-                    unfinished.unlink(missing_ok=True)
-                    raise
-            if created:
-                metadata.setdefault("adders", {})[material_id] = current_principal().user_id
-                metadata.setdefault(UNFINISHED_KEY, []).append(material_id)
-                # An earlier file of this name is gone; its attachment must not find the new one.
-                saves = metadata.get(_ATTACHMENT_SAVES_KEY, {})
-                metadata[_ATTACHMENT_SAVES_KEY] = {
-                    key: name for key, name in saves.items() if name != material_id
-                }
-            saves = metadata.setdefault(_ATTACHMENT_SAVES_KEY, {})
-            saves[attachment_id] = material_id
-            for entry in metadata.get(DELETED_KEY, {}).values():
-                if entry["hash"] == digest:
-                    saves.update(dict.fromkeys(entry["attachments"], material_id))
-                    entry["attachments"] = []
-            # The record comes first: a stop before the move leaves one that names no file and
-            # counts for nothing, but a file without a record would never be indexed.
-            atomic_write_json(metadata_path, metadata)
-            if created:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(unfinished, destination)
-            from deeptutor.knowledge.document_registry import register_library_document
-
-            register_library_document(metadata_path, material_id)
-            return material_id, created
-
-    material_id, created = await asyncio.to_thread(persist)
-    if created:
-        # Rejections before dispatch (binding drift, provider not ready, indexing
-        # frozen) leave the library status alone, as the upload route does; the
-        # dispatched task records its own failures, and a later save retries.
-        try:
-            await submission.submit_saved(manager, reference, resource.name, raw_dir / material_id)
-        except Exception:
-            from deeptutor.knowledge.add_documents import remove_raw_document
-
-            # A file that nobody will index makes the library refuse its next upload.
-            try:
-                await asyncio.to_thread(remove_raw_document, kb_dir, raw_dir / material_id)
-            except MetadataReadError:
-                logger.exception(
-                    "Could not clean up attachment %s after indexing submission failed",
-                    material_id,
+        with catalog() as db, shared_path_lock(metadata_path):
+            row = owned_document(session_id, attachment_id)
+            if row is None:
+                raise FileNotFoundError("Attachment not found")
+            target_label = ensure_library_label(metadata_path)
+            if row["saved_reference"]:
+                if row["library_id"] != target_label:
+                    raise ValueError("Attachment is already saved in another library")
+                existing = saved_material(kb_dir, attachment_id)
+                return existing, bool(
+                    existing and _needs_indexing(manager, resource.name, kb_dir, existing)
                 )
-            raise
-    elif await asyncio.to_thread(_needs_indexing, manager, resource.name, kb_dir, material_id):
+            source_label = row["library_id"]
+            metadata = _metadata(kb_dir)
+            destination = non_colliding(
+                raw_dir / _material_name(filename),
+                {
+                    raw_dir / name
+                    for name, document_id in _metadata(kb_dir)
+                    .get("library_search_documents", {})
+                    .items()
+                    if document_id != attachment_id
+                },
+            ).resolve()
+            if not destination.is_relative_to(raw_dir.resolve()):
+                raise ValueError("Attachment filename escapes the target library")
+            material_id = destination.relative_to(raw_dir.resolve()).as_posix()
+            client = from_env()
+
+            async def remote_move(source: str, target: str) -> None:
+                await client.move_document(
+                    {
+                        "schema_version": "lib.move_document.v1",
+                        "document_key": attachment_id,
+                        "source_library_id": source,
+                        "target_library_id": target,
+                    }
+                )
+
+            # A nonexistent label has no document to move. The service owns this inventory.
+            indexed = asyncio.run(client.contains_document(source_label, attachment_id))
+            from deeptutor.services.rag.attachment_catalog import begin_move, recover_moves
+
+            begin_move(
+                db,
+                attachment_id,
+                source_label,
+                target_label,
+                original,
+                destination,
+                metadata_path,
+                metadata,
+                indexed,
+            )
+            if indexed:
+                try:
+                    asyncio.run(remote_move(source_label, target_label))
+                except BaseException:
+                    recover_moves(db)
+                    raise
+            try:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(original, destination)
+                register_library_document(metadata_path, material_id, document_id=attachment_id)
+                updated = _metadata(kb_dir)
+                updated.setdefault("adders", {})[material_id] = current_principal().user_id
+                updated.setdefault(_ATTACHMENT_SAVES_KEY, {})[attachment_id] = material_id
+                updated.setdefault("document_settings", {})[attachment_id] = {
+                    "vector_enabled": False
+                }
+                if not indexed:
+                    updated.setdefault(UNFINISHED_KEY, []).append(material_id)
+                atomic_write_json(metadata_path, updated)
+                db.execute(
+                    "UPDATE documents SET library_id=?, original_path=?, saved_reference=? "
+                    "WHERE document_id=?",
+                    (target_label, str(destination), reference, attachment_id),
+                )
+                db.execute("DELETE FROM move_intents WHERE document_id=?", (attachment_id,))
+                db.commit()
+            except BaseException:
+                db.rollback()
+                recover_moves(db)
+                raise
+            return material_id, True
+
+    material_id, moved = await asyncio.to_thread(persist)
+    from deeptutor.knowledge.library_work import has_task
+
+    if moved and not await asyncio.to_thread(has_task, kb_dir):
         await submission.submit_saved(manager, reference, resource.name, raw_dir / material_id)
     return material_id
-
-
-def _needs_indexing(manager, name: str, kb_dir: Path, material_id: str) -> bool:
-    """Whether indexing of a stored file failed, was cut short or never ran.
-
-    Failed indexing never records a successful hash. A scan was read; it only needs its place in
-    the recognition queue, where a failure stays until the student uploads the file again. With
-    ``ocr_mode`` the queue is itself idempotent and requeues failures.
-    """
-    # The queue module imports this package.
-    from deeptutor.services.ocr_incremental.intake import has_pdf_magic
-
-    metadata = _metadata(kb_dir)
-    if material_id in metadata.get("file_hashes", {}):
-        return False
-    if material_id in metadata.get(TEXTLESS_KEY, ()) and (
-        not has_pdf_magic(kb_dir / "raw" / material_id) or recognition_of(kb_dir, material_id)
-    ):
-        return False
-    entry = manager.get_kb_entry(name) or {}
-    return entry.get("ocr_mode") == "modal_batch" or not is_worked_on(kb_dir, entry)
 
 
 def recognition_of(kb_dir: Path, material_id: str) -> QueuedFile | None:
@@ -255,6 +226,22 @@ def saved_material(kb_dir: Path, attachment_id: str) -> str | None:
     """The file of this library that the attachment was saved as, if it still exists."""
     saved = _metadata(kb_dir).get(_ATTACHMENT_SAVES_KEY, {}).get(attachment_id)
     return saved if isinstance(saved, str) and (kb_dir / "raw" / saved).is_file() else None
+
+
+def _needs_indexing(manager, name: str, kb_dir: Path, material_id: str) -> bool:
+    """Re-submit a durable file until indexing or recognition has completed."""
+    from deeptutor.services.ocr_incremental.intake import has_pdf_magic
+
+    metadata = _metadata(kb_dir)
+    if material_id in metadata.get("file_hashes", {}):
+        return False
+    path = kb_dir / "raw" / material_id
+    if material_id in metadata.get(TEXTLESS_KEY, ()) and (
+        not has_pdf_magic(path) or recognition_of(kb_dir, material_id)
+    ):
+        return False
+    entry = manager.get_kb_entry(name) or {}
+    return entry.get("ocr_mode") == "modal_batch" or not is_worked_on(kb_dir, entry)
 
 
 def find_same_file(

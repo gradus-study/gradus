@@ -21,7 +21,7 @@ from deeptutor.capabilities.academic.pipeline import AcademicLoopPipeline
 from deeptutor.capabilities.academic.sent_files import SentFilesUnavailable
 from deeptutor.core.context import Attachment, TurnRuntimeContext, UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
-from deeptutor.services.storage import get_attachment_store
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.adapters.test_tm_mastery_adapter import (
     _orchestrator,

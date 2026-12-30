@@ -3,6 +3,13 @@
 
 from deeptutor.utils.file_types import DocumentType, FileClassification, FileTypeRouter
 
+from .attachment_activity import install_attachment_activity_lookup
+from .attachment_catalog import (
+    claim_uploads,
+    owned_document,
+    resolve_attachment_original,
+    return_uploads,
+)
 from .attachment_execution import parse_attachment_records
 from .attachment_images import UnreadableImage, check_photo, on_picture_thread, photo_jpeg
 from .attachment_source import (
@@ -11,6 +18,7 @@ from .attachment_source import (
     pdf_page_jpeg,
     pdf_page_visuals,
 )
+from .attachment_store import LocalDiskAttachmentStore, attachment_url_ids, get_attachment_store
 from .attachments import (
     MAX_SEARCHED_PASSAGES,
     AttachmentSearchState,
@@ -44,8 +52,21 @@ from .library_copies import (
 )
 from .service import RAGService
 from .source_text import SourceMaterialNotFound, read_source_text, source_text_image
+from .unsent_uploads import UnsentUpload, UnsentUploads, UploadRefused, run_in_thread
 
 __all__ = [
+    "install_attachment_activity_lookup",
+    "resolve_attachment_original",
+    "owned_document",
+    "claim_uploads",
+    "return_uploads",
+    "get_attachment_store",
+    "LocalDiskAttachmentStore",
+    "attachment_url_ids",
+    "UnsentUpload",
+    "UnsentUploads",
+    "UploadRefused",
+    "run_in_thread",
     "parse_attachment_records",
     "LibraryPorts",
     "install_library_ports",

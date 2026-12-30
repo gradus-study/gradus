@@ -425,21 +425,15 @@ class TurnExecutor:
 
             import uuid as _uuid
 
+            from deeptutor.services.rag.attachment_store import get_attachment_store
             from deeptutor.services.session.attachments import (
                 attachment_is_image,
                 resolve_attachment_original,
             )
-            from deeptutor.services.storage import get_attachment_store
 
             # Admission has put every file into the conversation.
             attachment_records = [dict(item) for item in payload.get("attachments") or []]
             attachment_store = get_attachment_store()
-            materialize_session = getattr(attachment_store, "materialize_session", None)
-            if callable(materialize_session):
-                try:
-                    await materialize_session(session_id)
-                except OSError as exc:
-                    logger.warning("could not move previous attachments into workspace: %s", exc)
             await self._read_new_files(
                 session_id, attachment_records, set(payload.get("_new_attachment_ids") or ())
             )

@@ -54,7 +54,7 @@ def _feature_path(paths, feature: str) -> Path:
     if feature == "attachments":
         if hasattr(paths, "scope"):
             return paths.scope.content_root / "chat" / "attachments"
-        from deeptutor.services.storage.attachment_store import _attachment_root
+        from deeptutor.services.rag.attachment_store import _attachment_root
 
         with workspace_context():
             return _attachment_root()
@@ -280,6 +280,7 @@ def _backend() -> str:
 def _shared_source_blockers(source_id: str, selected: set[str]) -> list[str]:
     """The admin default catalogue remains the canonical shared resource store."""
     from deeptutor.access.account import get_current_user
+
     if source_id or not get_current_user().is_admin:
         return []
     from deeptutor.access.grants import load_grant
@@ -343,7 +344,9 @@ def preview(
             root = _feature_path(source, feature)
             artifacts[feature] = [path.relative_to(root).as_posix() for path in _files(root)]
         if session_workspace_operations().conflicting_ids(
-            source.get_chat_history_db(), target.get_chat_history_db(), session_ids,
+            source.get_chat_history_db(),
+            target.get_chat_history_db(),
+            session_ids,
         ):
             blockers.append(
                 "The destination contains conflicting conversation or question IDs. Choose an empty workspace."
@@ -394,13 +397,17 @@ def _selected_artifact_files(paths, session_ids: set[str]) -> dict[str, list[str
     identifiers = set(session_ids)
     referenced_urls = set()
     local_ids, values = session_workspace_operations().artifact_values(
-        paths.get_chat_history_db(), session_ids,
+        paths.get_chat_history_db(),
+        session_ids,
     )
     identifiers.update(local_ids)
     for value in values:
-        referenced_urls.update(re.findall(
-            r'/files/(?:outputs|workspace-items)/[^\s"\'<>\\)\]]+', value,
-        ))
+        referenced_urls.update(
+            re.findall(
+                r'/files/(?:outputs|workspace-items)/[^\s"\'<>\\)\]]+',
+                value,
+            )
+        )
     result = {}
     for feature in ("chat", "outputs", "attachments"):
         root = _feature_path(paths, feature)
@@ -493,16 +500,6 @@ def migrate_data(
 ) -> dict:
     with data_activity(exclusive=True):
         assert_no_pending_recovery(reject_unreadable=True)
-        if "chat" in features or "attachments" in features:
-            from deeptutor.services.storage.attachment_store import (
-                LocalDiskAttachmentStore,
-                get_attachment_store,
-            )
-
-            with workspace_context(source_id):
-                attachment_store = get_attachment_store()
-                if isinstance(attachment_store, LocalDiskAttachmentStore):
-                    attachment_store.materialize_all_sessions()
         plan = preview(source_id, target_id, features, session_ids=session_ids)
         if plan["blockers"]:
             raise WorkspaceError(" ".join(plan["blockers"]))
