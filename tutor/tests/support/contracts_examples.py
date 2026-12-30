@@ -360,6 +360,27 @@ def build_examples() -> dict[str, Any]:
         out["tm.learning_event.v5/event.turn_focus_off_syllabus.json"] = _turn_focus_example(
             declared_request, relation="teach", action="off_syllabus", current="kp-synthetic"
         )
+        no_course_request = {
+            **minimal_request,
+            "metadata": {"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v5"}}},
+        }
+        from service.tm_service.learning import LearningEventRelay
+        from service.tm_service.schemas import TurnRequest
+
+        no_course_relay = LearningEventRelay(TurnRequest.model_validate(no_course_request))
+        assert no_course_relay.add(
+            {
+                "type": "learning_event",
+                "data": {
+                    "event_type": "turn_focus",
+                    "kp_id": None,
+                    "payload": {"points": [], "navigation": "none"},
+                },
+            }
+        )
+        no_course_wire = dict(no_course_relay.flush()[0].data)
+        no_course_wire["created_at"] = 1800000000.5
+        out["tm.learning_event.v5/event.turn_focus_no_course.json"] = no_course_wire
         # The citation rows of an answer, built by the real row builder from a synthetic bundle.
         out["tm.turn_request.v10/request.citation_sources.json"] = {
             **request,
