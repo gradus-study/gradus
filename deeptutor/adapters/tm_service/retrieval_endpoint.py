@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 import hmac
 import logging
 import time
@@ -24,7 +24,13 @@ from .contracts import (
     WireContractVersion,
 )
 from .errors import TmServiceError
-from .retrieval_grant import RetrievalGrantVerifier
+from .learner_record_detail_contract import (
+    LEARNER_RECORD_DETAIL_V1,
+    LearnerRecordDetailRequest,
+    LearnerRecordDetailResponse,
+)
+from .retrieval_grant import GrantError, RetrievalGrantVerifier
+from .retrieval_scope import InternalUserScope, ScopeError
 from .retrieval_search_v6_contract import RetrievalSearchV6Request, RetrievalSearchV6Response
 from .retrieval_service import (
     FigureRetrievalRequest,
@@ -116,12 +122,20 @@ class TmRetrievalEndpoint:
         session_source_service: TmSessionSourceService | None = None,
         about_me_service: TmAboutMeService | None = None,
         source_text_service: TmSourceTextService | None = None,
+        learner_record_detail_reader: (
+            Callable[[LearnerRecordDetailRequest, str, str], Awaitable[dict]] | None
+        ) = None,
+        grant_verifier: RetrievalGrantVerifier | None = None,
     ) -> None:
         self._settings = settings
         self._service = service
         self._session_source_service = session_source_service
         self._about_me_service = about_me_service
         self._source_text_service = source_text_service
+        if learner_record_detail_reader is not None and grant_verifier is None:
+            raise ValueError("Learner record reads require a grant verifier")
+        self._learner_record_detail_reader = learner_record_detail_reader
+        self._grant_verifier = grant_verifier
         self._search_version = WireContractVersion(SEARCH_SCHEMA_VERSION)
         self._figures_version = WireContractVersion(FIGURES_SCHEMA_VERSION)
 
@@ -243,6 +257,36 @@ class TmRetrievalEndpoint:
                     logger.warning("source_text failed: %s", type(exc).__name__)
                     return TmSourceTextService._response("unavailable", "dependency_unavailable")
 
+        learner_record_detail_reader = self._learner_record_detail_reader
+        grant_verifier = self._grant_verifier
+        if learner_record_detail_reader is not None and grant_verifier is not None:
+
+            @router.post("/internal/tm/learning/record")
+            async def learner_record_detail(request: Request):
+                if not self._bearer_is_valid(request):
+                    return self._error(401, "unauthorized", "Unauthorized")
+                try:
+                    parsed = LearnerRecordDetailRequest.model_validate(await request.json())
+                except (ValueError, TypeError):
+                    return self._error(400, "bad_request", "Invalid request")
+                try:
+                    grant = grant_verifier.verify(parsed.grant)
+                    try:
+                        with InternalUserScope(grant.user_id, grant.workspace):
+                            return await learner_record_detail_reader(
+                                parsed, grant.session_id, grant.turn_id
+                            )
+                    except ScopeError:
+                        return LearnerRecordDetailResponse(
+                            schema_version=LEARNER_RECORD_DETAIL_V1,
+                            outcome="not_found",
+                        ).model_dump(mode="json", exclude_none=True)
+                except GrantError as exc:
+                    return self._error(403, exc.code, exc.message)
+                except Exception:
+                    logger.warning("learner record detail read failed")
+                    return self._error(500, "learner_record_failed", "Learner record read failed")
+
         return router
 
     def _bearer_is_valid(self, request: Request) -> bool:
@@ -290,7 +334,18 @@ class TmRetrievalMount:
         cls,
         app: FastAPI,
         environ: Mapping[str, str] | None = None,
+        *,
+        learner_record_detail_reader: (
+            Callable[[LearnerRecordDetailRequest, str, str], Awaitable[dict]] | None
+        ) = None,
     ) -> bool:
+        """Mount once; the first successful call fixes all routes and callbacks.
+
+        True confirms that the bridge is mounted, not that a newly supplied
+        optional reader was installed. Repeated calls neither add optional
+        routes nor replace callbacks. An unconfigured call returns False and
+        does not prevent a later configured call from mounting the bridge.
+        """
         try:
             settings = TmRetrievalSettings.from_env(environ)
         except TmServiceError as exc:
@@ -322,6 +377,8 @@ class TmRetrievalMount:
                 TmSessionSourceService(verifier),
                 TmAboutMeService(verifier),
                 TmSourceTextService(verifier),
+                learner_record_detail_reader=learner_record_detail_reader,
+                grant_verifier=verifier,
             ).build_router()
         )
         return True

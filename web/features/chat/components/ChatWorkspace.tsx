@@ -39,7 +39,6 @@ import { retainedKnowledgeBases } from "@/lib/resource-reuse";
 import { isGrantedLibraryRef, knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { moveWithinChat, navigateTask, scopedUrl } from "@/lib/workspace-scope";
 
-import { useChatWorkspaces } from "@/hooks/useChatWorkspaces";
 import { useComposerResources } from "@/hooks/useComposerResources";
 import { useActiveWorkspaceId } from "@/hooks/useActiveWorkspaceId";
 import dynamic from "next/dynamic";
@@ -375,10 +374,9 @@ export default function ChatWorkspace() {
   // Which workspace's files this conversation shares. The list is shared with
   // the sidebar groups and the settings page through one hook, so a workspace
   // created or renamed elsewhere shows up here without a reload.
-  const { workspaces } = useChatWorkspaces();
   // What the composer's skill / MCP pickers may offer, clipped to what this
   // conversation's workspace already allows.
-  const resourceCatalog = useComposerResources(state.workspaceId, workspaces);
+  const resourceCatalog = useComposerResources(state.workspaceId);
   const appliedLaunchKeyRef = useRef<string | null>(null);
   const {
     options: llmOptions,

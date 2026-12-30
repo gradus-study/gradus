@@ -35,11 +35,27 @@ class TeachingRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
+    def conversation_summaries(
+        self, session_id: str, *, user_id: str, workspace_id: str
+    ) -> dict[str, str]:
+        """Return existing teaching summaries, never regenerate from tutor text."""
+        result: dict[str, list[str]] = {}
+        for row in self._connection.execute(
+            """SELECT turn_id,taught FROM learning_record_index
+               WHERE user_id=? AND workspace_id=? AND session_id=?
+                 AND entry_type='teaching_turn' ORDER BY occurred_at,id""",
+            (user_id, workspace_id, session_id),
+        ):
+            values = result.setdefault(row["turn_id"], [])
+            if row["taught"] not in values:
+                values.append(row["taught"])
+        return {key: "；".join(values)[:1000] for key, values in result.items()}
+
     def point_records(self, path_id: str, user_id: str, workspace_id: str) -> list[dict[str, Any]]:
         records = [
             dict(r)
             for r in self._connection.execute(
-                "SELECT * FROM point_learning_records WHERE user_id=? AND workspace_id=? "
+                "SELECT * FROM learning_record_index WHERE user_id=? AND workspace_id=? "
                 "AND path_id=? ORDER BY occurred_at,id",
                 (user_id, workspace_id, path_id),
             )
@@ -177,6 +193,13 @@ class TeachingRepository:
         now: float,
     ) -> None:
         """Persist recognition work in the accepted focus event's transaction."""
+        if not course_id:
+            self._connection.execute(
+                "INSERT OR IGNORE INTO student_off_course_turns "
+                "(user_id,session_id,turn_id,path_id,created_at) VALUES (?,?,?,?,?)",
+                (user_id, session_id, turn_id, path_id, now),
+            )
+            return
         self._connection.execute(
             "INSERT OR IGNORE INTO mastery_off_course_queue "
             "(user_id,workspace_id,session_id,turn_id,course_id,source_path_id,path_id,created_at) "
@@ -187,7 +210,7 @@ class TeachingRepository:
     def pending_off_course(
         self, path_id: str, *, user_id: str, workspace_id: str
     ) -> list[dict[str, Any]]:
-        return [
+        bound = [
             dict(row)
             for row in self._connection.execute(
                 "SELECT * FROM mastery_off_course_queue WHERE user_id=? AND workspace_id=? "
@@ -195,10 +218,54 @@ class TeachingRepository:
                 (user_id, workspace_id, path_id),
             )
         ]
+        unbound = [
+            {**dict(row), "course_id": None}
+            for row in self._connection.execute(
+                "SELECT * FROM student_off_course_turns WHERE user_id=? "
+                "AND path_id=? AND status='pending' ORDER BY created_at,id",
+                (user_id, path_id),
+            )
+        ]
+        return sorted([*bound, *unbound], key=lambda row: (row["created_at"], row["turn_id"]))
+
+    def pending_learning_paths(
+        self, turn_id: str, *, user_id: str, workspace_id: str
+    ) -> list[tuple[str, str]]:
+        """Return paths whose pending work can now read this turn's saved answer."""
+        rows = self._connection.execute(
+            "SELECT path_id,1 AS off_course FROM student_off_course_turns "
+            "WHERE user_id=? AND turn_id=? AND status='pending' UNION "
+            "SELECT path_id,1 FROM mastery_off_course_queue "
+            "WHERE user_id=? AND workspace_id=? AND turn_id=? AND status='pending' UNION "
+            "SELECT q.path_id,EXISTS (SELECT 1 FROM mastery_off_course_paths p "
+            "WHERE p.user_id=q.user_id AND p.workspace_id=q.workspace_id "
+            "AND p.path_id=q.path_id) FROM mastery_judgement_queue q "
+            "WHERE q.user_id=? AND q.workspace_id=? AND q.turn_id=? AND q.status='pending'",
+            (user_id, turn_id, user_id, workspace_id, turn_id, user_id, workspace_id, turn_id),
+        )
+        paths = {}
+        for row in rows:
+            paths[row["path_id"]] = paths.get(row["path_id"], "") or (
+                row["path_id"] if row["off_course"] else ""
+            )
+        return list(paths.items())
 
     def skip_off_course(
-        self, *, user_id: str, workspace_id: str, session_id: str, turn_id: str
+        self,
+        *,
+        user_id: str,
+        workspace_id: str,
+        session_id: str,
+        turn_id: str,
+        no_course: bool = False,
     ) -> None:
+        if no_course:
+            self._connection.execute(
+                "UPDATE student_off_course_turns SET status='skipped' WHERE user_id=? "
+                "AND session_id=? AND turn_id=? AND status='pending'",
+                (user_id, session_id, turn_id),
+            )
+            return
         self._connection.execute(
             "UPDATE mastery_off_course_queue SET status='skipped' WHERE user_id=? "
             "AND workspace_id=? AND session_id=? AND turn_id=? AND status='pending'",
@@ -206,8 +273,20 @@ class TeachingRepository:
         )
 
     def off_course_task(
-        self, *, user_id: str, workspace_id: str, session_id: str, turn_id: str
+        self,
+        *,
+        user_id: str,
+        workspace_id: str,
+        session_id: str,
+        turn_id: str,
+        no_course: bool = False,
     ) -> sqlite3.Row | None:
+        if no_course:
+            return self._connection.execute(
+                "SELECT *,source_course_id AS course_id FROM student_off_course_turns "
+                "WHERE user_id=? AND session_id=? AND turn_id=? AND status='pending'",
+                (user_id, session_id, turn_id),
+            ).fetchone()
         return self._connection.execute(
             "SELECT * FROM mastery_off_course_queue WHERE user_id=? AND workspace_id=? "
             "AND session_id=? AND turn_id=? AND status='pending'",
@@ -215,8 +294,22 @@ class TeachingRepository:
         ).fetchone()
 
     def finish_off_course(
-        self, *, user_id: str, workspace_id: str, session_id: str, turn_id: str, kp_id: str
+        self,
+        *,
+        user_id: str,
+        workspace_id: str,
+        session_id: str,
+        turn_id: str,
+        kp_id: str,
+        no_course: bool = False,
     ) -> None:
+        if no_course:
+            self._connection.execute(
+                "UPDATE student_off_course_turns SET status='done',kp_id=? WHERE user_id=? "
+                "AND session_id=? AND turn_id=? AND status='pending'",
+                (kp_id, user_id, session_id, turn_id),
+            )
+            return
         self._connection.execute(
             "UPDATE mastery_off_course_queue SET status='done',kp_id=? WHERE user_id=? "
             "AND workspace_id=? AND session_id=? AND turn_id=? AND status='pending'",
@@ -227,7 +320,7 @@ class TeachingRepository:
         return [
             dict(row)
             for row in self._connection.execute(
-                "SELECT kp_id,MAX(occurred_at) AS updated_at FROM point_learning_records "
+                "SELECT kp_id,MAX(occurred_at) AS updated_at FROM learning_record_index "
                 "WHERE user_id=? AND workspace_id=? AND path_id=? GROUP BY kp_id "
                 "ORDER BY updated_at DESC",
                 (user_id, workspace_id, path_id),
@@ -256,7 +349,7 @@ class TeachingRepository:
 
     def point_session_refs(self, user: str, workspace: str, session: str) -> list[sqlite3.Row]:
         return self._connection.execute(
-            "SELECT turn_id,message_id FROM point_learning_records "
+            "SELECT turn_id,message_id FROM learning_record_index "
             "WHERE user_id=? AND workspace_id=? AND session_id=? UNION "
             "SELECT n.turn_id,t.message_id FROM point_learning_navigation_facts n "
             "LEFT JOIN tm_turn_records t ON t.turn_id=n.turn_id AND t.session_id=n.session_id "
@@ -286,6 +379,24 @@ class TeachingRepository:
                 "AND session_id=? AND revoked_at IS NOT NULL AND "
                 "((ref_kind='turn' AND ref_id=?) OR (ref_kind='message' AND ref_id=?)) LIMIT 1",
                 (user, workspace, session, turn, message),
+            ).fetchone()
+            is not None
+        )
+
+    def trait_source_revoked(self, user_id: str, session_id: str, turn_id: str) -> bool:
+        """Check a student's trait source across workspaces in the caller's transaction."""
+        row = self.point_turn_context(session_id, turn_id)
+        if self.point_session_deleted(session_id) or (
+            row is not None
+            and (row["status"] != "active" or row["course_user_id"] not in (None, "", user_id))
+        ):
+            return True
+        return (
+            self._connection.execute(
+                "SELECT 1 FROM point_learning_record_receipts WHERE user_id=? "
+                "AND session_id=? AND revoked_at IS NOT NULL AND "
+                "((ref_kind='turn' AND ref_id=?) OR (ref_kind='message' AND ref_id=?)) LIMIT 1",
+                (user_id, session_id, turn_id, str(row["message_id"] or "") if row else ""),
             ).fetchone()
             is not None
         )
@@ -327,9 +438,14 @@ class TeachingRepository:
         return "accepted"
 
     def append_point(self, **record: Any) -> bool:
+        table = "point_learning_records"
+        if record["course_id"] is None:
+            table = "off_course_learning_records"
+            record.pop("course_id", None)
+            record.pop("workspace_id", None)
         columns = tuple(record)
         cursor = self._connection.execute(
-            f"INSERT INTO point_learning_records ({','.join(columns)}) "
+            f"INSERT INTO {table} ({','.join(columns)}) "
             f"VALUES ({','.join('?' for _ in columns)}) ON CONFLICT DO NOTHING",
             tuple(record.values()),
         )
@@ -410,6 +526,10 @@ class TeachingRepository:
             "AND session_id=?",
             identity,
         ).fetchall()
+        off_course_rows = self._connection.execute(
+            "SELECT * FROM off_course_learning_records WHERE user_id=? AND session_id=?",
+            (user_id, session_id),
+        ).fetchall()
         navigation_rows = self._connection.execute(
             "SELECT * FROM point_learning_navigation_facts "
             "WHERE user_id=? AND workspace_id=? AND session_id=?",
@@ -430,6 +550,18 @@ class TeachingRepository:
                     (*identity, kind, ref, now, change_event_id),
                 )
         affected = [r for r in rows if r["turn_id"] in turns or r["message_id"] in messages]
+        affected_off_course = [
+            r for r in off_course_rows if r["turn_id"] in turns or r["message_id"] in messages
+        ]
+        for turn_id in turns:
+            self._connection.execute(
+                "DELETE FROM student_off_course_turns WHERE user_id=? AND session_id=? AND turn_id=?",
+                (user_id, session_id, turn_id),
+            )
+        for r in affected_off_course:
+            self._connection.execute(
+                "DELETE FROM off_course_learning_records WHERE id=?", (r["id"],)
+            )
         for turn_id in turns:
             self._connection.execute(
                 "DELETE FROM mastery_off_course_queue WHERE user_id=? AND workspace_id=? "
@@ -444,7 +576,9 @@ class TeachingRepository:
                 self._connection.execute(
                     "DELETE FROM point_learning_navigation_facts WHERE id=?", (row["id"],)
                 )
-        return {r["path_id"] for r in [*affected, *affected_navigation]}, turns
+        return {
+            r["path_id"] for r in [*affected, *affected_off_course, *affected_navigation]
+        }, turns
 
     def reset_points(self, path_id: str, user_id: str, workspace_id: str) -> None:
         refs = self._connection.execute(
@@ -1543,33 +1677,3 @@ class TeachingRepository:
             sql += " AND path_id = ?"
             params = (path_id,)
         return {row[0] for row in self._connection.execute(sql, params).fetchall()}
-
-    URL_TABLES = {
-        "tm_notation",
-        "tm_attempt_meta",
-        "tm_kp_facets",
-        "tm_misconceptions",
-        "tm_events",
-        "tm_misconception_evidence",
-        "tm_answer_exposures",
-        "tm_error_tags",
-        "tm_turn_records",
-    }
-
-    def rebind_workspace_urls(self, table, name, target_id):
-        from deeptutor.services.workspace.references import rebind_local_urls
-
-        if table not in self.URL_TABLES:
-            raise ValueError(table)
-        quoted = '"' + table.replace('"', '""') + '"'
-        column = '"' + name.replace('"', '""') + '"'
-        values = self._connection.execute(
-            f"SELECT DISTINCT {column} FROM {quoted} WHERE {column} LIKE '%/files/%'"
-        ).fetchall()
-        for (value,) in values:
-            updated = rebind_local_urls(value, target_id)
-            if updated != value:
-                self._connection.execute(
-                    f"UPDATE {quoted} SET {column}=? WHERE {column}=?",
-                    (updated, value),
-                )

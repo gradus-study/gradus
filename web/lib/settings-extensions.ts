@@ -8,7 +8,6 @@
 export const EXTENSION_ENDPOINTS = {
   ui: "/api/settings/ui",
   tools: "/api/settings/enabled-tools",
-  workspace: "/api/settings/workspace",
   "chat-attachments": "/api/settings/chat-attachments",
   "chat-timeout": "/api/settings/chat-response-timeout",
   capabilities: "/api/capabilities/settings",

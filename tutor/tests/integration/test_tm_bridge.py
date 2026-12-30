@@ -206,7 +206,8 @@ def model_backend() -> Iterator[LocalTeachingBackend]:
 @pytest.fixture
 def service_files(tmp_path: Path, model_backend: LocalTeachingBackend) -> SimpleNamespace:
     runtime = tmp_path / "runtime"
-    shutil.copytree(PLUGIN / "runtime", runtime)
+    # Other tests may have written journals beside source prompts; never inherit them.
+    shutil.copytree(PLUGIN / "runtime", runtime, ignore=shutil.ignore_patterns("logs"))
     valves = tmp_path / "valves.json"
     valves.write_text(
         json.dumps(
@@ -237,6 +238,21 @@ def service_files(tmp_path: Path, model_backend: LocalTeachingBackend) -> Simple
         },
     )
     return SimpleNamespace(root=tmp_path, config=config, backend=model_backend)
+
+
+def test_service_files_excludes_prior_runtime_logs(tmp_path, monkeypatch, request):
+    source = tmp_path / "source-plugin"
+    shutil.copytree(PLUGIN / "runtime", source / "runtime", ignore=shutil.ignore_patterns("logs"))
+    old_log = source / "runtime" / "logs" / "tm.log"
+    old_log.parent.mkdir()
+    old_log.write_text('{"code":"synthetic-prior-turn"}\n', encoding="utf-8")
+    monkeypatch.setitem(globals(), "PLUGIN", source)
+
+    isolated = request.getfixturevalue("service_files")
+
+    assert (isolated.config.runtime_dir / "model_registry.json").is_file()
+    assert not (isolated.config.runtime_dir / "logs").exists()
+    assert old_log.read_text(encoding="utf-8") == '{"code":"synthetic-prior-turn"}\n'
 
 
 def _turn_body(
@@ -677,6 +693,108 @@ def test_bridge_success_uses_endpoint_only_and_planner_and_writer_see_all_ten(
     writer = json.dumps(calls[-1], ensure_ascii=False)
     assert WRITER_MARK in writer
     assert set(re.findall(r'<source id=\\"(\d+)\\"', writer)) == {str(n) for n in range(1, 11)}
+
+
+@pytest.mark.parametrize("record_outcome", ["ok", "not_found", "invalid"])
+def test_v4_and_read_record_details_do_not_reach_writer(
+    service_files: SimpleNamespace, monkeypatch, caplog, record_outcome,
+) -> None:
+    import logging
+
+    import snapshot_v4 as V4
+    from test_dialogue_turn import Script, _dialogue, plan
+
+    contracts = ROOT.parent / "contracts/examples"
+    record = json.loads(
+        (contracts / "deeptutor.learner_record.v1/record.course.json").read_text("utf-8")
+    )
+    detail = json.loads(
+        (contracts / "dt.learner_record_detail.v1/response.trait.json").read_text("utf-8")
+    )
+    record["traits"][0]["situation"] = "SUMMARY_PRIVATE_SENTINEL"
+    detail["detail"]["situation"] = "DETAIL_PRIVATE_SENTINEL"
+    snapshot = V4.example("mid_course")
+    snapshot["current"]["conditions"][0]["text"] = "CONDITION_PRIVATE_SENTINEL"
+    body = _turn_body()
+    body["metadata"]["deeptutor"] = {"mastery_snapshot": snapshot, "learner_record": record}
+
+    class RecordScript(Script):
+        opened = False
+
+        def planning_events(self, request):
+            named = request.get("tool_choice")
+            forced = isinstance(named, dict) and named.get("name") == "search_material"
+            if not self.opened and not forced:
+                self.opened = True
+                self.calls.append(("record", json.dumps(request, ensure_ascii=False)))
+                item = {
+                    "type": "function_call", "id": "fc_record", "call_id": "call_record",
+                    "name": "read_learner_record", "arguments": '{"ref":"t1"}',
+                }
+                return [
+                    {"type": "response.output_item.done", "output_index": 0, "item": item},
+                    {"type": "response.completed",
+                     "response": {"status": "completed", "output": [item]}},
+                ]
+            return super().planning_events(request)
+
+    def respond(path, _body):
+        if path != "/internal/tm/learning/record":
+            return _success_payload(1)
+        if record_outcome == "not_found":
+            return {"schema_version": "dt.learner_record_detail.v1", "outcome": "not_found"}
+        if record_outcome == "invalid":
+            return {"private": "DETAIL_PRIVATE_SENTINEL"}
+        return detail
+
+    caplog.set_level(logging.INFO)
+    script = RecordScript([plan()], writer=["合成讲解正文。"])
+    _configure_service_valves(service_files, **_dialogue())
+    monkeypatch.setattr("local_teaching_backend._model_reply", script.model_reply)
+    monkeypatch.setattr("dialogue_tool_protocol.planning_events", script.planning_events)
+    log_path = service_files.config.runtime_dir / "logs" / "tm.log"
+    log_offset = log_path.stat().st_size if log_path.exists() else 0
+    with _LoopbackRetrieval(_success_payload(1), responder=respond) as endpoint:
+        app = create_app(service_files.config, retrieval=FakeRetrieval(),
+                         bridge=_bridge_factory(endpoint.url))
+        with TestClient(app) as http:
+            response = http.post(
+                "/v1/turns", json=body, headers={"Authorization": f"Bearer {TOKEN}"}
+            )
+    assert response.status_code == 200
+    events = _events(response.text)
+    assert events[-1]["type"] == "done"
+    assert any(event["type"] == "content" for event in events)
+    assert not any(event["type"] == "error" for event in events)
+    assert "SUMMARY_PRIVATE_SENTINEL" in "".join(script.bodies("record"))
+    assert "CONDITION_PRIVATE_SENTINEL" in "".join(script.bodies("record"))
+    planner = "".join(script.bodies("planner"))
+    if record_outcome == "ok":
+        assert "DETAIL_PRIVATE_SENTINEL" in planner
+    elif record_outcome == "not_found":
+        assert "not_found" in planner
+    else:
+        assert "could not be read" in planner
+    assert script.bodies("writer")
+    for private in (
+        "SUMMARY_PRIVATE_SENTINEL", "DETAIL_PRIVATE_SENTINEL", "CONDITION_PRIVATE_SENTINEL",
+        "dt.learner_record_detail", "deeptutor.learner_record", "<learner_record>",
+    ):
+        assert private not in "".join(script.bodies("writer"))
+        assert private not in response.text
+        assert private not in caplog.text
+        with log_path.open() as handle:
+            handle.seek(log_offset)
+            assert private not in handle.read()
+    record_requests = [
+        request for request in endpoint.requests
+        if request["path"] == "/internal/tm/learning/record"
+    ]
+    assert len(record_requests) == 1
+    assert record_requests[0]["body"] == {
+        "schema_version": "dt.learner_record_detail.v1", "grant": GRANT, "ref": "t1",
+    }
+    assert record_requests[0]["headers"]["Authorization"] == f"Bearer {RETRIEVAL_TOKEN}"
 
 
 def test_without_a_bridge_a_search_fails_and_the_turn_is_answered(

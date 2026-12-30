@@ -144,66 +144,6 @@ def test_notebook_exception_does_not_cover_a_transcript_call():
     assert {site.key for site in storage_sites(changed, path)} - approved
 
 
-@pytest.mark.parametrize(
-    "source,allowed",
-    [
-        (
-            """import sqlite3
-def generic(path):
-    if path.name == "chat_history.db":
-        session_workspace_operations().rebind_urls(path, "target")
-        return
-    sqlite3.connect(path)
-""",
-            True,
-        ),
-        (
-            """import sqlite3
-def generic(path):
-    if path.name == "chat_history.db":
-        session_workspace_operations().rebind_urls(path, "target")
-    sqlite3.connect(path)
-""",
-            False,
-        ),
-        (
-            """import sqlite3
-def generic(path):
-    if path.name == "chat_history.db":
-        session_workspace_operations().rebind_urls(path, "target")
-        return
-    path = other
-    sqlite3.connect(path)
-""",
-            False,
-        ),
-        (
-            """import sqlite3
-def restore(snapshot, destination):
-    if "chat_history.db" in {snapshot.name, destination.name}:
-        session_workspace_operations().backup(snapshot, destination)
-        return
-    sqlite3.connect(snapshot)
-    sqlite3.connect(destination)
-""",
-            True,
-        ),
-        (
-            """import sqlite3
-def generic(path, other):
-    if path.name == "chat_history.db":
-        session_workspace_operations().rebind_urls(path, "target")
-        return
-    sqlite3.connect(other)
-""",
-            False,
-        ),
-    ],
-)
-def test_workspace_generic_sql_requires_owner_dispatch(source, allowed):
-    assert bool(storage_sites(source, "deeptutor/services/workspace/data_migration.py")) != allowed
-
-
 def test_comments_and_unrelated_sql_pass():
     assert not storage_sites(
         '# SELECT * FROM messages\n"""SELECT * FROM sessions"""\n'

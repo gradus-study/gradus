@@ -13,6 +13,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from deeptutor.learning.db import LearningDatabase
+from deeptutor.learning.teaching_repository import TeachingRepository
 from deeptutor.services.session.events import SessionScope
 
 TraitKind = Literal[
@@ -162,13 +163,23 @@ class CounterexampleInput(TraitEvidenceInput):
 
 
 class TraitStore:
-    """Store learning traits scoped to one user."""
+    """Store learning traits scoped to one user.
+
+    Summary actions pass their batch and opened turns as ``summary_sources``;
+    revoked inputs reject the whole action inside its write transaction.
+    """
 
     def __init__(self, database: LearningDatabase, *, scope: SessionScope) -> None:
         self._database = database
         self._user_id = scope.user_id
 
-    def create(self, draft: TraitInput, *, now: float) -> dict[str, Any]:
+    def create(
+        self,
+        draft: TraitInput,
+        *,
+        now: float,
+        summary_sources: Iterable[tuple[str, str]] = (),
+    ) -> dict[str, Any]:
         """Save accepted support atomically, or raise ValueError without writing.
 
         Input model validation reports invalid content and quotes. Following a single
@@ -177,6 +188,7 @@ class TraitStore:
         """
         evidence = self._accepted_support(draft.evidence)
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, summary_sources)
             sessions = {item.session_id for item in evidence}
             for removal in self._removals_in(conn, kind=draft.kind):
                 old_support = {
@@ -218,27 +230,43 @@ class TraitStore:
             return self._traits_in(conn, trait_id=trait_id)[0]
 
     def add_support(
-        self, trait_id: str, evidence: list[TraitEvidenceInput], *, now: float
+        self,
+        trait_id: str,
+        evidence: list[TraitEvidenceInput],
+        *,
+        now: float,
+        summary_sources: Iterable[tuple[str, str]] = (),
+        verified_evidence_ids: set[int] | None = None,
     ) -> dict[str, Any]:
         """Append support and recompute confidence atomically.
 
         Only support roles are accepted. Single-route following is discarded just
         as for create; no remaining support, a missing trait or a foreign ID raises
-        ValueError without writing.
+        ValueError without writing. A supplied verified ID set limits old evidence
+        and is extended with newly accepted IDs only after commit.
         """
         accepted = self._accepted_support(evidence)
+        qualified = None if verified_evidence_ids is None else set(verified_evidence_ids)
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, summary_sources)
             if self._owned_trait_in(conn, trait_id) is None:
                 raise ValueError("Trait not found")
             for item in accepted:
-                self._insert_evidence(conn, trait_id, item, excluded=0)
-            confidence = self.confidence_in(conn, trait_id)
+                evidence_id = self._insert_evidence(conn, trait_id, item, excluded=0)
+                if qualified is not None:
+                    qualified.add(evidence_id)
+            confidence = self._confidence_in(
+                conn, trait_id, user_id=self._user_id, verified_evidence_ids=qualified
+            )
             conn.execute(
                 """UPDATE learning_traits SET confidence=?,updated_at=?
                    WHERE id=? AND user_id=?""",
                 (confidence, now, trait_id, self._user_id),
             )
-            return self._traits_in(conn, trait_id=trait_id)[0]
+            result = self._traits_in(conn, trait_id=trait_id)[0]
+        if verified_evidence_ids is not None:
+            verified_evidence_ids.update(qualified)
+        return result
 
     def _accepted_support(self, evidence: list[TraitEvidenceInput]) -> list[TraitEvidenceInput]:
         accepted = []
@@ -265,23 +293,41 @@ class TraitStore:
         return self._confidence_in(conn, trait_id, user_id=self._user_id)
 
     @staticmethod
-    def _confidence_in(conn: sqlite3.Connection, trait_id: str, *, user_id: str) -> str:
+    def _confidence_in(
+        conn: sqlite3.Connection,
+        trait_id: str,
+        *,
+        user_id: str,
+        verified_evidence_ids: set[int] | None = None,
+    ) -> str:
         trait = conn.execute(
             """SELECT counterexample_searched FROM learning_traits
                WHERE id=? AND user_id=?""",
             (trait_id, user_id),
         ).fetchone()
         evidence = conn.execute(
-            """SELECT role,session_id FROM learning_trait_evidence
+            """SELECT id,role,session_id FROM learning_trait_evidence
                WHERE trait_id=? AND user_id=? AND excluded=0""",
             (trait_id, user_id),
         ).fetchall()
+        return TraitStore.evidence_confidence(
+            [
+                row
+                for row in evidence
+                if verified_evidence_ids is None or row["id"] in verified_evidence_ids
+            ],
+            counterexample_searched=bool(trait and trait["counterexample_searched"]),
+        )
+
+    @staticmethod
+    def evidence_confidence(evidence: Iterable[Any], *, counterexample_searched: bool) -> str:
+        """Apply the same confirmation rule to stored or owner-verified evidence."""
+        evidence = list(evidence)
         stuck_sessions = {row["session_id"] for row in evidence if row["role"] == "support_stuck"}
         worked_sessions = {row["session_id"] for row in evidence if row["role"] == "support_worked"}
         return (
             "confirmed"
-            if trait is not None
-            and trait["counterexample_searched"]
+            if counterexample_searched
             and any(stuck != worked for stuck in stuck_sessions for worked in worked_sessions)
             and not any(row["role"] == "counterexample" for row in evidence)
             else "weak"
@@ -397,12 +443,24 @@ class TraitStore:
                     "UPDATE learning_traits SET confidence=? WHERE id=? AND user_id=?",
                     (confidence, trait_id, user_id),
                 )
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        TurnRecordRepository(conn).prune_traits(user_id=user_id)
 
     def read(self, trait_id: str) -> dict[str, Any] | None:
         """Return one own trait, or None for missing and foreign IDs alike."""
         with self._database.connect() as conn:
             rows = self._traits_in(conn, trait_id=trait_id)
             return rows[0] if rows else None
+
+    def list_traits(self) -> list[dict[str, Any]]:
+        """Return all live own traits, weak and confirmed, in creation/ID order.
+
+        Includes full content, evidence and support dates, without a row limit.
+        Like read(), this is student-scoped rather than workspace-scoped.
+        """
+        with self._database.connect() as conn:
+            return self._traits_in(conn)
 
     def summary_context(self, *, record_limit: int) -> dict[str, Any]:
         """Read all own traits/removals and a bounded chronological turn index.
@@ -423,14 +481,14 @@ class TraitStore:
             rows = conn.execute(
                 """WITH recent AS (
                        SELECT session_id,turn_id,MAX(occurred_at) AS occurred_at
-                       FROM point_learning_records WHERE user_id=?
+                       FROM learning_record_index WHERE user_id=?
                        GROUP BY session_id,turn_id
                        ORDER BY occurred_at DESC,session_id,turn_id LIMIT ?
                    )
                    SELECT r.session_id,r.turn_id,r.occurred_at,r.kp_id,r.learner_said,
                           r.taught,r.answer_ref,p.state_json
                    FROM recent
-                   JOIN point_learning_records r USING(session_id,turn_id)
+                   JOIN learning_record_index r USING(session_id,turn_id)
                    LEFT JOIN mastery_paths p ON p.path_id=r.path_id
                    WHERE r.user_id=?
                    ORDER BY recent.occurred_at,r.session_id,r.turn_id,r.id""",
@@ -471,8 +529,14 @@ class TraitStore:
         now: float,
         clue: NonemptyText | None = None,
         narrowed_situation: NonemptyText | None = None,
+        summary_sources: Iterable[tuple[str, str]] = (),
+        verified_evidence_ids: set[int] | None = None,
     ) -> str:
-        """Narrow, downgrade, or overturn a trait using new counterexample evidence."""
+        """Revise using verified old evidence plus new evidence.
+
+        When supplied, the verified ID set is extended only after commit, so later
+        actions in this summary can count this batch's newly accepted evidence.
+        """
         if not evidence:
             raise ValueError("At least one counterexample is required")
         if (clue is None) != (narrowed_situation is None):
@@ -483,13 +547,17 @@ class TraitStore:
             and (not clue.strip() or not narrowed_situation.strip())
         ):
             raise ValueError("clue and narrowed_situation must be nonempty")
+        qualified = None if verified_evidence_ids is None else set(verified_evidence_ids)
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, summary_sources)
             trait = self._owned_trait_in(conn, trait_id)
             if trait is None:
                 raise ValueError("Trait not found")
             excluded = int(clue is not None)
             for item in evidence:
-                self._insert_evidence(conn, trait_id, item, excluded=excluded)
+                evidence_id = self._insert_evidence(conn, trait_id, item, excluded=excluded)
+                if qualified is not None:
+                    qualified.add(evidence_id)
             if clue is not None:
                 conn.execute(
                     """UPDATE learning_trait_evidence SET excluded=1
@@ -503,27 +571,48 @@ class TraitStore:
                 )
                 result = "narrowed"
             else:
-                result = self._overturn_if_qualified_in(conn, trait, now)
+                result = self._overturn_if_qualified_in(
+                    conn, trait, now, verified_evidence_ids=qualified
+                )
                 if result != "overturned":
                     result = "downgraded_or_kept"
             if result != "overturned":
-                confidence = self.confidence_in(conn, trait_id)
+                confidence = self._confidence_in(
+                    conn, trait_id, user_id=self._user_id, verified_evidence_ids=qualified
+                )
                 conn.execute(
                     """UPDATE learning_traits SET confidence=?,updated_at=?
                        WHERE id=? AND user_id=?""",
                     (confidence, now, trait_id, self._user_id),
                 )
-            return result
+        if verified_evidence_ids is not None:
+            verified_evidence_ids.update(qualified)
+        return result
 
-    def confirm_alternative(self, trait_id: str, alternative_index: int, *, now: float) -> None:
+    def confirm_alternative(
+        self,
+        trait_id: str,
+        alternative_index: int,
+        *,
+        now: float,
+        summary_sources: Iterable[tuple[str, str]] = (),
+        verified_evidence_ids: set[int] | None = None,
+    ) -> None:
         """Remove a trait after one of its alternative explanations is confirmed."""
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, summary_sources)
             trait = self._owned_trait_in(conn, trait_id)
             if trait is None:
                 raise ValueError("Trait not found")
             if not 0 <= alternative_index < len(json.loads(trait["alternatives_json"])):
                 raise ValueError("Alternative index out of range")
-            self._write_removal_in(conn, trait, "alternative_confirmed", now)
+            self._write_removal_in(
+                conn,
+                trait,
+                "alternative_confirmed",
+                now,
+                verified_evidence_ids=verified_evidence_ids,
+            )
 
     def _owned_trait_in(self, conn: sqlite3.Connection, trait_id: str) -> sqlite3.Row | None:
         return conn.execute(
@@ -531,9 +620,23 @@ class TraitStore:
             (trait_id, self._user_id),
         ).fetchone()
 
+    def _ensure_sources_live_in(
+        self, conn: sqlite3.Connection, sources: Iterable[tuple[str, str]]
+    ) -> None:
+        """Fence cached model inputs under the same write lock as the resulting action."""
+        repository = TeachingRepository(conn)
+        if any(
+            repository.trait_source_revoked(self._user_id, session_id, turn_id)
+            for session_id, turn_id in sources
+        ):
+            raise ValueError("Learning trait source was revoked")
+
     def _insert_evidence(
         self, conn: sqlite3.Connection, trait_id: str, item: TraitEvidenceInput, *, excluded: int
-    ) -> None:
+    ) -> int:
+        self._ensure_sources_live_in(
+            conn, ((item.session_id, turn_id) for turn_id in item.turn_ids)
+        )
         cursor = conn.execute(
             """INSERT INTO learning_trait_evidence
                (trait_id,user_id,role,source,session_id,hint_level,paths_offered,same_problem,
@@ -559,26 +662,49 @@ class TraitStore:
             "INSERT INTO learning_trait_evidence_turns(evidence_id,turn_id) VALUES (?,?)",
             [(cursor.lastrowid, turn_id) for turn_id in dict.fromkeys(item.turn_ids)],
         )
+        return cursor.lastrowid
 
     def _overturn_if_qualified_in(
-        self, conn: sqlite3.Connection, trait: sqlite3.Row, now: float
+        self,
+        conn: sqlite3.Connection,
+        trait: sqlite3.Row,
+        now: float,
+        *,
+        verified_evidence_ids: set[int] | None = None,
     ) -> str:
         sessions = conn.execute(
-            """SELECT DISTINCT session_id FROM learning_trait_evidence
+            """SELECT id,session_id FROM learning_trait_evidence
                WHERE trait_id=? AND user_id=? AND role='counterexample' AND excluded=0""",
             (trait["id"], self._user_id),
         ).fetchall()
-        if len(sessions) < 2:
+        if (
+            len(
+                {
+                    row["session_id"]
+                    for row in sessions
+                    if verified_evidence_ids is None or row["id"] in verified_evidence_ids
+                }
+            )
+            < 2
+        ):
             return "downgraded_or_kept"
-        self._write_removal_in(conn, trait, "counterexamples", now)
+        self._write_removal_in(
+            conn, trait, "counterexamples", now, verified_evidence_ids=verified_evidence_ids
+        )
         return "overturned"
 
     def _write_removal_in(
-        self, conn: sqlite3.Connection, trait: sqlite3.Row, reason: str, now: float
+        self,
+        conn: sqlite3.Connection,
+        trait: sqlite3.Row,
+        reason: str,
+        now: float,
+        *,
+        verified_evidence_ids: set[int] | None = None,
     ) -> None:
         evidence = conn.execute(
-            """SELECT DISTINCT session_id,role FROM learning_trait_evidence
-               WHERE trait_id=? AND user_id=? AND role IN
+            """SELECT id,session_id,role FROM learning_trait_evidence
+               WHERE trait_id=? AND user_id=? AND excluded=0 AND role IN
                    ('support_stuck','support_worked','counterexample')""",
             (trait["id"], self._user_id),
         ).fetchall()
@@ -607,12 +733,16 @@ class TraitStore:
                         "counterexample" if item["role"] == "counterexample" else "support",
                     )
                     for item in evidence
+                    if verified_evidence_ids is None or item["id"] in verified_evidence_ids
                 }
             ),
         )
         conn.execute(
             "DELETE FROM learning_traits WHERE id=? AND user_id=?", (trait["id"], self._user_id)
         )
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        TurnRecordRepository(conn).prune_traits(user_id=self._user_id)
 
     def _traits_in(
         self, conn: sqlite3.Connection, *, trait_id: str | None = None

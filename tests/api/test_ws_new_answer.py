@@ -12,7 +12,6 @@ import pytest
 from deeptutor.access.account import account_context
 from deeptutor.services.session import get_session_store
 from deeptutor.services.settings import interface_settings
-from deeptutor.services.workspace import get_content_workspace_service
 from tests._support.chat import DEFAULT_MODEL, OTHER_MODEL, RecordingTutor, Turn
 from tests.casdoor_fake import load_grant, save_grant
 from tests.services.session.runtime_test_helpers import turn_application_service
@@ -253,24 +252,3 @@ async def test_the_old_answer_stays_when_the_model_is_no_longer_allowed(
     chat.model.answer = "four"
     await chat.regenerate(turn, **overrides, llm_selection=DEFAULT_MODEL)
     assert (await _rows(chat, turn.session_id))[-1][2] == "four"
-
-
-@pytest.mark.parametrize("overrides", [{}, RESEND])
-async def test_the_old_answer_stays_when_the_conversation_is_in_another_workspace(
-    chat, overrides
-) -> None:
-    """The page was opened before the conversation was moved."""
-    chat.model.answer = "4"
-    turn = await chat.ask("what is 2+2?")
-    before = await _rows(chat, turn.session_id)
-    workspace = get_content_workspace_service().create_workspace("Moved to")["workspace_id"]
-    await chat.store.update_session_preferences(turn.session_id, {"workspace_id": workspace})
-
-    refusal = await chat.regenerate_refusal(turn, **overrides)
-
-    assert refusal["error_code"] == "regenerate_rejected"
-    assert refusal["message"] == "Conversations in explicit content workspaces are unsupported."
-    assert await _rows(chat, turn.session_id) == before
-    assert before[-1] == (turn.answer_id, "assistant", "4")
-    assert await chat.store.get_active_turn(turn.session_id) is None
-    assert len(chat.model.requests) == 1

@@ -2,7 +2,6 @@
 // Modified by the Gradus project, 2026.
 
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
-import { resourceUsage } from "@/lib/workspaces-api";
 import { apiFetch, apiUrl } from "@/core/http/client";
 
 import dynamic from "next/dynamic";
@@ -256,14 +255,9 @@ export default function KnowledgePage() {
   const handleDelete = useCallback(
     async (name: string) => {
       try {
-        const workspaces = await resourceUsage("knowledge_bases", name);
-        const impact = workspaces.length
-          ? "\n\n" +
-            t("Used by workspaces: {{names}}", { names: workspaces.join(", ") })
-          : "";
         if (
           !window.confirm(
-            t('Delete knowledge base "{{name}}"?', { name }) + impact,
+            t('Delete knowledge base "{{name}}"?', { name }),
           )
         )
           return;

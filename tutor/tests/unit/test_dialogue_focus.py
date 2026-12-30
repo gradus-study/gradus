@@ -334,6 +334,19 @@ def test_the_planner_sees_each_point_and_what_was_explained_before():
     assert "kp-b" not in text and "Synthetic learner sentence" not in text and "<!--" not in text
 
 
+def test_current_conditions_reach_real_candidates_and_planner_without_tier_conversion():
+    snap = V3.example("mid_course")
+    snap["current"]["conditions"][0]["text"] = "Synthetic <objective> condition"
+    view = MasterySnapshotView(snap)
+    points = CoursePoints.from_view(view)
+    current = next(row for row in points.rows.values() if row["current"])
+    assert current["conditions"] == snap["current"]["conditions"]
+    gateway = FakeGateway([responses_call(plan(turn_focus=declared()))])
+    run(gateway, course=points)
+    assert "condition cond-1: Synthetic &lt;objective&gt; condition" in _sent(gateway)
+    assert all(not row["conditions"] for row in points.rows.values() if not row["current"])
+
+
 @pytest.mark.parametrize("model", ["resp", "chat", "json-chat"])
 def test_declaration_travels_beside_the_plan_in_one_call(model):
     raw = plan(turn_focus=declared(point()))

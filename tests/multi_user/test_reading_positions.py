@@ -353,32 +353,6 @@ def test_writes_at_the_same_moment_leave_the_latest(catalog) -> None:
         assert positions.of(item).page == 60
 
 
-def test_rejected_workspace_move_keeps_library_positions(catalog) -> None:
-    from deeptutor.services.kb_catalog.reading import ReadingPositions
-    from deeptutor.services.workspace import WorkspaceError
-    from deeptutor.services.workspace.context import workspace_context
-    from deeptutor.services.workspace.kb_move import move_kb
-
-    positions = ReadingPositions(user_id=catalog.alice.id, is_admin=False)
-    with account_context(catalog.alice.id), workspace_context():
-        old = item_of(catalog.alice.id, ("user:kb:alice-private", "mine.pdf"))
-        positions.save(old, page=3, read_at=NOW - 10)
-        with pytest.raises(WorkspaceError, match="no longer supported"):
-            move_kb("account:kb:alice-private", "retired")
-        assert [(r.item.document_key, r.position.page) for r in positions.recent(5)] == [
-            ("mine.pdf", 3)
-        ]
-        with workspace_context():
-            inside = positions.recent(5)
-            assert [r.position.page for r in inside] == [3]
-            item = inside[0].item
-            assert item.kb_id == old.kb_id
-            positions.save(item, page=4, read_at=NOW)
-        assert [r.position.page for r in positions.recent(5)] == [4]
-        positions.clear(item.kb_id, item.document_id)
-        assert positions.recent(5) == []
-
-
 def test_libraries_of_one_name_in_two_accounts_stay_apart(catalog) -> None:
     from deeptutor.access.knowledge import current_kb_base_dir
     from deeptutor.services.kb_catalog.reading import ReadingPositions

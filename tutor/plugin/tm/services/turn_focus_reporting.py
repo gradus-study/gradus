@@ -11,7 +11,7 @@ from .academic_contracts import CODE_PATTERN, MAX_PAYLOAD_BYTES, TurnFocusPoint
 
 
 def focus_candidates(view: Any) -> dict[str, dict[str, Any]]:
-    """Freeze the snapshot v3 points (prerequisites, previous, current); ambiguous ids disable reporting."""
+    """Freeze the snapshot v4 points (prerequisites, previous, current); ambiguous ids disable reporting."""
     if not view.active:
         return {}
     rows, seen = [], set()
@@ -21,7 +21,8 @@ def focus_candidates(view: Any) -> dict[str, dict[str, Any]]:
             return {}
         seen.add(pid)
         rows.append({"id": pid, "name": point.get("name") or pid,
-                     "objective": point.get("learning_objective"), "current": point.get("role") == "current"})
+                     "objective": point.get("learning_objective"), "current": point.get("role") == "current",
+                     "conditions": point.get("conditions", []) if point.get("role") == "current" else []})
     return {f"kp_{i}": row for i, row in enumerate(rows)}
 
 

@@ -72,6 +72,16 @@ class PathRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
+    def owned_record_path(self, path_id: str, *, user_id: str, workspace_id: str):
+        """Load a detail source only when its course or hidden path belongs to the caller."""
+        owned = self._connection.execute(
+            """SELECT 1 FROM tm_courses WHERE path_id=? AND user_id=?
+               UNION ALL SELECT 1 FROM mastery_off_course_paths
+               WHERE path_id=? AND user_id=? AND workspace_id=?""",
+            (path_id, user_id, path_id, user_id, workspace_id),
+        ).fetchone()
+        return self.load(path_id, project=False) if owned is not None else None
+
     def ensure_off_course(self, *, user_id: str, workspace_id: str, now: float) -> str:
         """Return the owner's hidden path inside the caller's write transaction."""
         row = self._connection.execute(
@@ -105,7 +115,7 @@ class PathRepository:
         surviving = {
             r[0]
             for r in self._connection.execute(
-                "SELECT DISTINCT kp_id FROM point_learning_records "
+                "SELECT DISTINCT kp_id FROM learning_record_index "
                 "WHERE user_id=? AND workspace_id=? AND path_id=?",
                 (user_id, workspace_id, progress.book_id),
             )
@@ -1438,33 +1448,3 @@ class PathRepository:
             (path_id, event_type),
         ).fetchall()
         return dict(row) if row is not None else None, [dict(row) for row in events]
-
-    URL_TABLES = {
-        "mastery_review_strategies",
-        "mastery_interactions",
-        "mastery_path_leases",
-        "mastery_topic_meta",
-        "mastery_learning_evidence",
-        "mastery_path_sessions",
-        "mastery_paths",
-        "mastery_events",
-        "mastery_topic_sources",
-    }
-
-    def rebind_workspace_urls(self, table, name, target_id):
-        from deeptutor.services.workspace.references import rebind_local_urls
-
-        if table not in self.URL_TABLES:
-            raise ValueError(table)
-        quoted = '"' + table.replace('"', '""') + '"'
-        column = '"' + name.replace('"', '""') + '"'
-        values = self._connection.execute(
-            f"SELECT DISTINCT {column} FROM {quoted} WHERE {column} LIKE '%/files/%'"
-        ).fetchall()
-        for (value,) in values:
-            updated = rebind_local_urls(value, target_id)
-            if updated != value:
-                self._connection.execute(
-                    f"UPDATE {quoted} SET {column}=? WHERE {column}=?",
-                    (updated, value),
-                )

@@ -61,11 +61,12 @@ class _ReadOnlyStore(SQLiteSessionStore):
 
 
 class SQLiteSessionReader:
-    """Read existing storage only; absent databases are empty snapshots."""
+    """Read existing storage; source verification must distinguish failures from absence."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, source_verification: bool = False) -> None:
         self._store = _ReadOnlyStore(Path(path).absolute())
         self._path = self._store.db_path
+        self._source_verification = source_verification
 
     def get_session(self, session_id):
         if not self._path.exists():
@@ -86,7 +87,7 @@ class SQLiteSessionReader:
     def get_session_summaries(self, session_ids):
         if len(session_ids) > 1000:
             raise ValueError("Session batch requires at most 1000 IDs")
-        if not session_ids or not self._path.exists():
+        if not session_ids or (not self._source_verification and not self._path.exists()):
             return ()
         return tuple(summary_value(row) for row in self._store._get_session_summaries_sync(list(session_ids)))
 
@@ -117,11 +118,13 @@ class SQLiteSessionReader:
         return "WHERE " + " AND ".join(clauses)
 
     def get_messages(self, session_id):
-        if not self._path.exists():
+        if not self._source_verification and not self._path.exists():
             return ()
         try:
             rows = self._store._get_messages_sync(session_id)
         except (sqlite3.Error, TypeError, ValueError):
+            if self._source_verification:
+                raise
             rows = self._raw_messages(session_id)
         else:
             unreadable = self._unreadable_metadata_ids(session_id)
@@ -179,7 +182,7 @@ class SQLiteSessionReader:
         return result
 
     def get_messages_for_context(self, session_id, *, leaf_message_id=None):
-        if not self._path.exists():
+        if not self._source_verification and not self._path.exists():
             return ()
         if leaf_message_id is None:
             with self._store.read_connection() as conn:
@@ -197,7 +200,9 @@ class SQLiteSessionReader:
         return tuple({**row, "session_id": session_id} for row in rows)
 
     def get_turn(self, turn_id):
-        return self._store._get_turn_sync(turn_id) if self._path.exists() else None
+        if not self._source_verification and not self._path.exists():
+            return None
+        return self._store._get_turn_sync(turn_id)
 
     def get_turn_attachment(self, turn_id, attachment_id):
         for item in self._branch_attachments(turn_id) or ():

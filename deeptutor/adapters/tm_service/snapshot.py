@@ -23,7 +23,7 @@ recently used first, at most 60; it is omitted when there is no bound course or 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import json
 import logging
 import sqlite3
@@ -187,7 +187,31 @@ class MasterySnapshotBuilder:
 
     def from_progress(self, progress: Any) -> dict[str, Any]:
         """The ready v4 view of a loaded path whose point records are projected."""
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+        from deeptutor.learning.service import LearningService
         from deeptutor.learning.turn_focus import TurnFocusProjection
+
+        # Disabled reads must not open the student-model repositories.
+        records = (
+            LearningService(self._learning_store()).condition_records
+            if ObjectiveConditions.enabled()
+            else None
+        )
+        assessments: dict[tuple[str, str], Any] = {}
+
+        def assessment_for(kp: Any) -> Any:
+            if (
+                records is None
+                or kp.objective_conditions_status != "ok"
+                or not kp.objective_conditions_version
+            ):
+                return None
+            key = (kp.id, kp.objective_conditions_version)
+            if key not in assessments:
+                assessments[key] = records.read_mastery(
+                    kp.id, kp.objective_conditions_version, conditions=kp.objective_conditions
+                )
+            return assessments[key]
 
         located = {
             kp.id: (module, kp)
@@ -205,18 +229,18 @@ class MasterySnapshotBuilder:
             module, kp = located[cursor]
             module_id, module_title = module.id, str(module.name or "")[: self.MAX_NAME]
             current = {
-                **self._point(progress, kp, states),
-                "conditions": [],
+                **self._point(kp, states, assessment_for, current=True),
                 "recent_turns": [
                     self._turn(record) for record in turns.get(kp.id, [])[-self.MAX_RECENT_TURNS :]
                 ],
             }
-            prerequisites = [
-                self._point(progress, located[ref][1], states)
-                for ref in OutlineGraph.requires(kp)
-                if ref in located and ref != kp.id
+            prerequisite_ids = [
+                ref for ref in OutlineGraph.requires(kp) if ref in located and ref != kp.id
             ][: self.MAX_PREREQUISITES]
-            previous = self._previous(turns, located, cursor)
+            prerequisites = [
+                self._point(located[ref][1], states, assessment_for) for ref in prerequisite_ids
+            ]
+            previous = self._previous(turns, located, cursor, assessment_for)
         reviews = sorted(progress.review_queue, key=lambda task: task.due_at)
         return {
             "schema": self.SCHEMA,
@@ -267,6 +291,7 @@ class MasterySnapshotBuilder:
         turns: Mapping[str, list[dict[str, Any]]],
         located: Mapping[str, Any],
         cursor: str,
+        assessment_for: Callable[[Any], Any],
     ) -> dict[str, Any] | None:
         """The point of the latest explanation turn that is not on the current point."""
         latest = max(
@@ -285,27 +310,53 @@ class MasterySnapshotBuilder:
             "kp_id": kp.id,
             "name": str(kp.name or "")[: self.MAX_NAME],
             "learning_objective": kp.learning_objective or None,
-            "mastery": {"status": "unassessed"},
+            "mastery": self._mastery_fact(assessment_for(kp)),
             "last_turn": self._turn(latest),
         }
 
-    def _point(self, progress: Any, kp: Any, states: Mapping[str, str]) -> dict[str, Any]:
-        return {
+    def _point(
+        self,
+        kp: Any,
+        states: Mapping[str, str],
+        assessment_for: Callable[[Any], Any],
+        *,
+        current: bool = False,
+    ) -> dict[str, Any]:
+        assessment = assessment_for(kp)
+        point = {
             "kp_id": kp.id,
             "name": str(kp.name or "")[: self.MAX_NAME],
             "learning_objective": kp.learning_objective or None,
             "explanation_state": _EXPLANATION_STATE[states[kp.id]],
-            "mastery": self.mastery_fact(progress, kp),
+            "mastery": self._mastery_fact(assessment),
         }
+        if current:
+            point["conditions"] = (
+                [
+                    {
+                        "condition_id": view.condition_number,
+                        "text": view.condition_text,
+                        "attainment": view.attainment,
+                        "evidence_count": view.evidence_count,
+                        "last_date": view.last_date,
+                    }
+                    for view in assessment.condition_views
+                ]
+                if assessment is not None
+                else []
+            )
+        return point
 
     @staticmethod
-    def mastery_fact(progress: Any, kp: Any) -> dict[str, Any]:
-        """Condition-level judgment is not connected yet, so the only honest status is unassessed.
-
-        A seed or recomputed Elo rating alone is not a measurement (a voided only attempt leaves
-        the seed behind), and neither is a learner's own claim of mastery.
-        """
-        return {"status": "unassessed"}
+    def _mastery_fact(assessment: Any) -> dict[str, Any]:
+        """Only the active condition version's persisted mastery is a measurement."""
+        if assessment is None:
+            return {"status": "unassessed"}
+        return {
+            "status": "partial"
+            if assessment.mastery == "partially_mastered"
+            else assessment.mastery
+        }
 
     @staticmethod
     def _turn(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -334,12 +385,6 @@ class MasterySnapshotBuilder:
             if isinstance(point, Mapping) and isinstance(point.get("kp_id"), str):
                 names[point["kp_id"]] = str(point.get("name") or "")
         return names
-
-    @staticmethod
-    def _bank_item_id(pending: Any) -> str | None:
-        """The stored question-bank item id, if present."""
-        provenance = pending.provenance or {}
-        return str(provenance.get("exercise_id") or "") or None
 
     @staticmethod
     def _last_attempt(progress: Any) -> dict[str, Any] | None:

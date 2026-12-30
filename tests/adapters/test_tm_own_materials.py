@@ -45,7 +45,6 @@ from deeptutor.services.rag.pipelines.library_search.web_fallback import (
     WebResult,
 )
 from deeptutor.services.session import get_session_store
-from deeptutor.services.workspace import get_content_workspace_service
 from tests._support.library_seed import seed_library
 from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_figures_endpoint import FigureChoice, _candidate
@@ -726,13 +725,9 @@ def test_libraries_without_a_searchable_file_take_no_place(world):
     assert "Student's own materials not searched yet: 1 files." in response["notes"]
 
 
-def test_default_scope_searches_all_account_libraries_despite_old_workspace_selection(world):
+def test_default_scope_searches_all_account_libraries(world):
     world.own("bob", "a-notes", {"lecture.md": LECTURE})
     world.own("bob", "z-notes", {"other.md": LECTURE + " Again."})
-    with account_context("bob"):
-        workspaces = get_content_workspace_service()
-        general = workspaces.general_binding().workspace_id
-        workspaces.update_workspace(general, resources={"knowledge_bases": ["account:kb:a-notes"]})
     response = world.ask()
     assert sorted(found(response)) == [
         ("own_material", "lecture.md"),

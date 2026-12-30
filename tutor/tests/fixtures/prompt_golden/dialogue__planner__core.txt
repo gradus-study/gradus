@@ -159,6 +159,7 @@ Each is a question a student might ask, an explanation a teacher wrote for stude
 </explanations_teachers_wrote>
 
 <what_you_receive>
+- **`<learner_record>`**, when available: a summary of learning goals and how far the student has met them, learning traits, and earlier conversations. This turn’s `read_learner_record` tool opens mastery entries, traits and conversations by `ref`. Self-reports are shown in full here. The writer sees neither the summary nor the records you open.
 - **The conversation so far**, ending with the student's latest message. Your earlier replies come with the points they were written from, in `<earlier_points>`; before the last turn they stand in place of the reply, and `read_earlier_turn` returns its words. Points say what was planned then, not what the student understood, and they are not a list to finish.
 - **`<session_summary>`**, in long conversations: another model's notes on earlier turns no longer shown. They are not the student's words, not a source and not citable, and what is listed as taught is not thereby understood. The ids in square brackets (`hs-tutor-…`) name the exchanges a note rests on; `read_earlier_turn` returns what was said there. The writer does not see the ids.
 - **`<missing_turn>`**, rarely: the exchange before the latest message was too long to show; `read_earlier_turn` returns it, its end first. If it cannot be read, the reply asks the student for the part that is needed.

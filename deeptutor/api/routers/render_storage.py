@@ -90,26 +90,16 @@ async def remove_chat_output_file(
 ) -> dict:
     """Remove an unchanged workspace copy while retaining the chat snapshot."""
     from deeptutor.services.session import get_session_store
-    from deeptutor.services.workspace.activity import data_activity
-    from deeptutor.services.workspace.data_migration import assert_no_pending_recovery
-
-    lease = getattr(request.state, "workspace_activity", None)
-    if lease is not None:
-        lease.close()
-        del request.state.workspace_activity
-
     async def perform() -> dict:
-        with data_activity(exclusive=True):
-            assert_no_pending_recovery(reject_unreadable=True)
-            if await get_session_store().list_nonterminal_turns():
-                raise WorkspaceError("Wait for running conversations to finish before cleanup.")
-            return await asyncio.to_thread(
-                remove_chat_exec_output,
-                get_content_workspace_service(),
-                workspace_id,
-                workspace_item_id,
-                payload.fingerprint,
-            )
+        if await get_session_store().list_nonterminal_turns():
+            raise WorkspaceError("Wait for running conversations to finish before cleanup.")
+        return await asyncio.to_thread(
+            remove_chat_exec_output,
+            get_content_workspace_service(),
+            workspace_id,
+            workspace_item_id,
+            payload.fingerprint,
+        )
 
     task = asyncio.create_task(perform())
     task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)

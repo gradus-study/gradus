@@ -168,8 +168,6 @@ const RAIL_ORDER = [
   "Attachments",
   "Tools",
   "Capabilities",
-  "Workspace",
-  "Data migration",
   "Usage statistics",
   "Network",
   "Runtime status",

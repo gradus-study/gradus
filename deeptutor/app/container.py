@@ -170,20 +170,10 @@ class ApplicationContainer:
         """
 
         from deeptutor.multi_user.paths import user_context
-        from deeptutor.services.workspace.activity import acquire_activity
-        from deeptutor.services.workspace.models import WorkspaceError
-
         seen: set[str] = set()
         for user in self._local_users():
             with user_context(user):
-                try:
-                    activity = acquire_activity()
-                except WorkspaceError:
-                    continue
-                try:
-                    await self._recover_user_workspaces(seen, deletions_only=deletions_only)
-                finally:
-                    activity.close()
+                await self._recover_user_workspaces(seen, deletions_only=deletions_only)
 
     async def _recover_user_workspaces(
         self, seen: set[str], *, deletions_only: bool = False
@@ -233,66 +223,10 @@ class ApplicationContainer:
 
         return await migrate_all_legacy_chat_scopes(dry_run=dry_run)
 
-    async def migrate_all_workspace_preferences(self) -> list[dict[str, Any]]:
-        """Upgrade legacy Mastery metadata in every account scope."""
-
-        from deeptutor.multi_user.paths import user_context
-
-        users = self._local_users()
-
-        reports: list[dict[str, Any]] = []
-        seen_users: set[str] = set()
-        for user in users:
-            if user.id in seen_users:
-                continue
-            seen_users.add(user.id)
-            with user_context(user):
-                from deeptutor.services.workspace.activity import acquire_activity
-                from deeptutor.services.workspace.models import WorkspaceError
-
-                try:
-                    activity = acquire_activity()
-                except WorkspaceError as exc:
-                    reports.append({"user_id": user.id, "skipped": str(exc)})
-                    continue
-                try:
-                    migrated = await self.store_provider.get().migrate_workspace_preferences()
-                finally:
-                    activity.close()
-            reports.append(
-                {
-                    "user_id": user.id,
-                    "scope": user.scope.cache_key,
-                    "migrated": migrated,
-                }
-            )
-        return reports
-
     async def run_startup_data_migrations(self) -> dict[str, list[dict[str, Any]]]:
         """Run every idempotent migration shared by all server launch modes."""
 
-        result = {
-            "legacy_chat": await self.migrate_all_legacy_chats(),
-            "workspace_preferences": await self.migrate_all_workspace_preferences(),
-        }
-        from deeptutor.multi_user.paths import user_context
-        from deeptutor.services.workspace.session_move import migrate_legacy_bindings
-
-        reports = []
-        for user in self._local_users():
-            with user_context(user):
-                from deeptutor.services.workspace.models import WorkspaceError
-
-                try:
-                    reports.append(
-                        {
-                            "user_id": user.id,
-                            "migrated": await asyncio.to_thread(migrate_legacy_bindings),
-                        }
-                    )
-                except WorkspaceError as exc:
-                    reports.append({"user_id": user.id, "skipped": str(exc)})
-        result["workspace_data"] = reports
+        result = {"legacy_chat": await self.migrate_all_legacy_chats()}
         await self.recover_once(deletions_only=True)
         return result
 

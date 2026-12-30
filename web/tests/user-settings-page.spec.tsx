@@ -51,11 +51,7 @@ let discoverStatus = 200;
 let archiveSessions: SessionSummary[] = [];
 let calls: RecordedFetch[] = [];
 
-const discoverPayload = {
-  features: [
-    { feature: "knowledge_bases", bytes: 1073741824, files: 3, error: "" },
-  ],
-};
+const discoverPayload = { bytes: 1073741824 };
 
 function renderPage(ui: React.ReactElement) {
   return render(
@@ -102,7 +98,7 @@ beforeEach(() => {
         },
       });
     }
-    if (req.pathname === "/api/settings/workspace/data/discover") {
+    if (req.pathname === "/api/settings/library-storage") {
       return discoverStatus === 200
         ? jsonResponse(discoverPayload)
         : jsonResponse({ detail: "Forbidden" }, discoverStatus);

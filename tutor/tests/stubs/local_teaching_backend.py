@@ -46,6 +46,7 @@ class LocalTeachingBackend:
         self.model_error = False
         self.model_error_echo_auth = False
         self.echoed_model_errors = 0
+        self.model_response = None
         self.requests: List[Dict[str, Any]] = []
         self._lock = threading.Lock()
         backend = self
@@ -77,6 +78,11 @@ class LocalTeachingBackend:
                                      "/chat/completions", "/v1/chat/completions"):
                     self._json(404, {"error": "not found"})
                     return
+                if backend.model_response is not None:
+                    response = backend.model_response(body)
+                    if response is not None:
+                        self._json(*response)
+                        return
                 if backend.model_error:
                     message = "stub model failure"
                     if backend.model_error_echo_auth:

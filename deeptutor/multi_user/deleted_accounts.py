@@ -288,16 +288,10 @@ def _expired(row: dict, now: datetime) -> bool:
 
 
 def _own_places(user_id: str) -> list[Path]:
-    """Where only this account's data lies, the folder with its register last."""
-    from deeptutor.services.workspace.ownership import account_folders
-
+    """Delete only this account's fixed directory, never a resolved redirect."""
     home = paths.USERS_ROOT.resolve() / user_id
     _is_there(home)
-    shared, elsewhere = account_folders(home, user_id)
-    if elsewhere:
-        # With the register gone, another account could claim the folder and read it.
-        raise _Refused("it has a workspace in a folder outside its own")
-    return [*shared, home]
+    return [home]
 
 
 def _is_there(folder: Path) -> bool:

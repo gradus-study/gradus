@@ -37,7 +37,7 @@ def off_course_turn(learning_turn, monkeypatch):
     monkeypatch.setattr(
         jobs,
         "submit",
-        lambda _root, _key, work: scheduled.append(work),
+        lambda _root, _key, work, **_kw: scheduled.append(work),
     )
 
     async def tutor(_self, payload):
@@ -378,9 +378,7 @@ async def test_same_point_in_another_conversation_reuses_the_candidate(
 
 
 @pytest.mark.asyncio
-async def test_empty_extraction_completes_without_creating_a_point(
-    off_course_turn, monkeypatch
-):
+async def test_empty_extraction_completes_without_creating_a_point(off_course_turn, monkeypatch):
     import json
 
     from deeptutor.learning import off_course
@@ -533,9 +531,7 @@ async def test_different_matches_in_two_candidate_batches_create_a_new_point(
     assert points[-1].id == queue[0]["kp_id"]
     assert points[-1].name == "矩阵行列式"
     records = rows(store, "point_learning_records")
-    assert [(row["kp_id"], row["path_id"]) for row in records] == [
-        (queue[0]["kp_id"], hidden_id)
-    ]
+    assert [(row["kp_id"], row["path_id"]) for row in records] == [(queue[0]["kp_id"], hidden_id)]
     assert len(jev_bodies) == 2
     assert len(jev_bodies[0]["questions"]["point"]["criteria"]) == 25
     assert len(jev_bodies[1]["questions"]["point"]["criteria"]) == 2
@@ -601,9 +597,12 @@ async def test_switch_disabled_during_extraction_keeps_work_without_writing(
     await send()
     await send.drain_scheduled_jobs()
     assert_pending_without_evidence(store)
-    assert store._application.off_course_candidates(
-        rows(store, "mastery_off_course_paths")[0]["path_id"]
-    ) == []
+    assert (
+        store._application.off_course_candidates(
+            rows(store, "mastery_off_course_paths")[0]["path_id"]
+        )
+        == []
+    )
 
 
 @pytest.mark.asyncio
@@ -629,9 +628,7 @@ async def test_missing_original_conversation_keeps_recognition_pending(off_cours
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role", ["user", "assistant"])
-async def test_empty_original_message_keeps_work_without_creating_a_point(
-    off_course_turn, role
-):
+async def test_empty_original_message_keeps_work_without_creating_a_point(off_course_turn, role):
     store, _, send, _, _ = off_course_turn
     await send()
     with send.chat._connect() as conn:
@@ -672,7 +669,8 @@ async def test_switch_disabled_on_first_item_preserves_the_rest_of_the_queue(
     await send.drain_scheduled_jobs()
     queue = rows(store, "mastery_off_course_queue")
     assert [(item["status"], item["kp_id"]) for item in queue] == [
-        ("pending", None), ("pending", None)
+        ("pending", None),
+        ("pending", None),
     ]
     assert rows(store, "point_learning_records") == []
     assert rows(store, "mastery_judgement_queue") == []
@@ -776,9 +774,7 @@ async def test_source_deleted_during_extraction_does_not_recreate_its_evidence(
     turn = await send()
 
     async def extract(config, **kwargs):
-        store._application.delete_turns(
-            session_id=send.session["id"], turn_ids=[turn["id"]]
-        )
+        store._application.delete_turns(session_id=send.session["id"], turn_ids=[turn["id"]])
         return json.dumps({"point_name": "计数", "scope": "逐项计数"})
 
     monkeypatch.setattr(off_course, "complete_with_config", extract)

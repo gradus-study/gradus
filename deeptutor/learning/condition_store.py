@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import asdict, dataclass, field
 import json
 import sqlite3
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from deeptutor.learning.db import LearningDatabase
 from deeptutor.services.session.events import SessionScope
@@ -43,11 +45,24 @@ class SelfReport:
 
 
 @dataclass(frozen=True)
+class ConditionView:
+    """The current, caller-facing state of one objective condition."""
+
+    condition_number: str
+    condition_text: str
+    attainment: str
+    evidence_count: int
+    last_date: str | None
+
+
+@dataclass(frozen=True)
 class MasteryState:
     knowledge_point_id: str
     conditions_version: str
     mastery: str
     updated_at: float
+    condition_views: tuple[ConditionView, ...] = field(default_factory=tuple)
+    self_reports: tuple[SelfReport, ...] = field(default_factory=tuple)
 
 
 class ConditionRecordStore:
@@ -61,6 +76,24 @@ class ConditionRecordStore:
     ) -> None:
         self._database = database
         self._scope = scope
+
+    def _ensure_sources_live_in(
+        self,
+        connection: sqlite3.Connection,
+        session_id: str,
+        turn_id: str,
+        judgement_source: tuple[str, str] | None = None,
+    ) -> None:
+        """Fence late model output with the revocation receipts in its write transaction."""
+        from deeptutor.learning.teaching_repository import TeachingRepository
+
+        repository = TeachingRepository(connection)
+        for session, turn in {(session_id, turn_id), judgement_source} - {None}:
+            row = repository.point_turn_context(session, turn)
+            if repository.point_revoked(
+                *self._identity(), session, turn, str(row["message_id"] or "") if row else ""
+            ) or (row is not None and row["status"] != "active"):
+                raise ValueError("Learning judgement source was revoked")
 
     def enqueue_in(
         self,
@@ -99,7 +132,7 @@ class ConditionRecordStore:
             points = {
                 row[0]
                 for row in conn.execute(
-                    """SELECT kp_id FROM point_learning_records
+                    """SELECT kp_id FROM learning_record_index
                        WHERE user_id=? AND workspace_id=? AND path_id=?
                          AND session_id=? AND turn_id=? AND entry_type='teaching_turn'""",
                     (*self._identity(), item["path_id"], item["session_id"], item["turn_id"]),
@@ -187,12 +220,15 @@ class ConditionRecordStore:
         conditions_version: str | None = None,
         session_id: str | None = None,
         turn_id: str | None = None,
+        evidence_transaction: Callable[[], AbstractContextManager[sqlite3.Connection]]
+        | None = None,
     ) -> MasteryState:
         """Replace one judgment and synthesize the point's mastery.
 
         ``records`` must contain the model's evidence for one point, one
         conversation turn, and one conditions version.  A condition without
-        evidence is intentionally omitted.
+        evidence is intentionally omitted.  ``evidence_transaction`` lets the
+        caller register first-evidence work in this same write transaction.
         """
         rows = list(records)
         if rows:
@@ -209,14 +245,24 @@ class ConditionRecordStore:
             point, version = str(knowledge_point_id), str(conditions_version)
             target_session, target_turn = str(session_id), str(turn_id)
         current_time = rows[0].assessed_at if rows and now is None else float(now or 0.0)
-        with self._database.transaction() as conn:
+        with (evidence_transaction or self._database.transaction)() as conn:
+            self._ensure_sources_live_in(conn, target_session, target_turn)
+            source_identity = (*self._identity(), point, version, target_session, target_turn)
+            removed = conn.execute(
+                """
+                SELECT condition_number FROM condition_records
+                WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                  AND conditions_version=? AND session_id=? AND turn_id=?
+                """,
+                source_identity,
+            ).fetchall()
             conn.execute(
                 """
                 DELETE FROM condition_records
                 WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
-                  AND session_id=? AND turn_id=?
+                  AND conditions_version=? AND session_id=? AND turn_id=?
                 """,
-                (*self._identity(), point, target_session, target_turn),
+                source_identity,
             )
             conn.executemany(
                 """
@@ -258,6 +304,8 @@ class ConditionRecordStore:
                 target_turn,
                 current_time,
             )
+            if {row[0] for row in removed} - {row.condition_number for row in rows}:
+                self._prune_replaced_sources(conn, point, target_session, target_turn)
         return state
 
     def replace_condition(
@@ -271,8 +319,11 @@ class ConditionRecordStore:
         turn_id: str,
         conditions: Iterable[str],
         now: float,
+        judgement_source: tuple[str, str] | None = None,
+        evidence_transaction: Callable[[], AbstractContextManager[sqlite3.Connection]]
+        | None = None,
     ) -> MasteryState:
-        """Replace or clear one earlier turn's one condition in a single transaction."""
+        """Replace an earlier condition, sharing its transaction with first-evidence work."""
         if record is not None:
             self._validate_records([record])
             if (
@@ -283,8 +334,9 @@ class ConditionRecordStore:
                 or record.turn_id != turn_id
             ):
                 raise ValueError("Condition replacement identity does not match its record")
-        with self._database.transaction() as conn:
-            conn.execute(
+        with (evidence_transaction or self._database.transaction)() as conn:
+            self._ensure_sources_live_in(conn, session_id, turn_id, judgement_source)
+            removed = conn.execute(
                 """
                 DELETE FROM condition_records
                 WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
@@ -299,7 +351,7 @@ class ConditionRecordStore:
                     session_id,
                     turn_id,
                 ),
-            )
+            ).rowcount
             if record is not None:
                 conn.execute(
                     """
@@ -329,7 +381,7 @@ class ConditionRecordStore:
                         record.misconception,
                     ),
                 )
-            return self._synthesize(
+            state = self._synthesize(
                 conn,
                 knowledge_point_id,
                 conditions_version,
@@ -338,10 +390,37 @@ class ConditionRecordStore:
                 turn_id,
                 float(now),
             )
+            if record is None and removed:
+                self._prune_replaced_sources(conn, knowledge_point_id, session_id, turn_id)
+            return state
+
+    def _prune_replaced_sources(
+        self,
+        connection: sqlite3.Connection,
+        point_id: str,
+        session_id: str,
+        turn_id: str,
+    ) -> None:
+        """Prune only paths backed by the changed source, after all replacement writes."""
+        # Derived references use default-scope evidence, never a legacy workspace.
+        if self._scope.workspace_id:
+            return
+        from deeptutor.learning.record_cleanup import RecordCleanup
+
+        paths = connection.execute(
+            """SELECT DISTINCT path_id FROM point_learning_records
+               WHERE user_id=? AND workspace_id=? AND kp_id=?
+                 AND session_id=? AND turn_id=?""",
+            (*self._identity(), point_id, session_id, turn_id),
+        ).fetchall()
+        cleanup = RecordCleanup(connection)
+        for row in paths:
+            cleanup.prune_sources(user_id=self._scope.user_id, path_id=row["path_id"])
 
     def add_self_report(self, report: SelfReport) -> None:
         """Store a student's claim without using it as mastery evidence."""
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, report.session_id, report.turn_id)
             conn.execute(
                 """
                 INSERT INTO student_condition_self_reports (
@@ -360,6 +439,63 @@ class ConditionRecordStore:
                 ),
             )
 
+    def read_self_reports(
+        self, knowledge_point_id: str, *, condition_number: str | None = None
+    ) -> list[SelfReport]:
+        """Read own student claims without treating them as evidence."""
+        query = """
+            SELECT knowledge_point_id,condition_number,learner_quote,
+                   session_id,turn_id,reported_at
+            FROM student_condition_self_reports
+            WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+        """
+        params: list[Any] = [*self._identity(), knowledge_point_id]
+        if condition_number is not None:
+            query += " AND condition_number=?"
+            params.append(condition_number)
+        query += " ORDER BY reported_at,id"
+        with self._database.connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [SelfReport(**dict(row)) for row in rows]
+
+    def _condition_view(
+        self,
+        knowledge_point_id: str,
+        conditions_version: str,
+        conditions: Iterable[str] | Mapping[str, str] = (),
+    ) -> list[ConditionView]:
+        """Internally project active conditions onto evidence and mastery states.
+
+        ``conditions`` is normally the active objective-condition text list.  A
+        mapping or an iterable of ``(number, text)`` pairs may be used when the
+        caller already has stable condition numbers.  Missing records are
+        explicitly returned as ``no_evidence``; self-reports never participate.
+        """
+        evidence = self.records(knowledge_point_id, conditions_version)
+        summary = self.evidence_summary(knowledge_point_id, conditions_version)
+        attainments = self.condition_attainments(evidence)
+        definitions = self._condition_definitions(conditions, evidence)
+        return [
+            ConditionView(
+                condition_number=number,
+                condition_text=text,
+                attainment=attainments.get(number, "no_evidence"),
+                evidence_count=summary.get(number, {}).get("count", 0),
+                last_date=max(summary[number]["dates"], default=None)
+                if number in summary
+                else None,
+            )
+            for number, text in definitions
+        ]
+
+    @classmethod
+    def condition_attainments(cls, records: Iterable[ConditionRecord]) -> dict[str, str]:
+        """Project already-authorized surviving evidence using the shared precedence rules."""
+        return {
+            number: cls._attainment(record)
+            for number, record in cls._latest_by_condition(records).items()
+        }
+
     def read_mastery(
         self,
         knowledge_point_id: str,
@@ -367,6 +503,10 @@ class ConditionRecordStore:
         *,
         conditions: Iterable[str] = (),
     ) -> MasteryState:
+        condition_views = tuple(
+            self._condition_view(knowledge_point_id, conditions_version, conditions)
+        )
+        self_reports = tuple(self.read_self_reports(knowledge_point_id))
         with self._database.connect() as conn:
             row = conn.execute(
                 """
@@ -378,9 +518,21 @@ class ConditionRecordStore:
             ).fetchone()
             if row is not None:
                 return MasteryState(
-                    knowledge_point_id, conditions_version, row["mastery"], row["updated_at"]
+                    knowledge_point_id,
+                    conditions_version,
+                    row["mastery"],
+                    row["updated_at"],
+                    condition_views,
+                    self_reports,
                 )
-            return MasteryState(knowledge_point_id, conditions_version, "unassessed", 0.0)
+            return MasteryState(
+                knowledge_point_id,
+                conditions_version,
+                "unassessed",
+                0.0,
+                condition_views,
+                self_reports,
+            )
 
     def evidence_summary(
         self, knowledge_point_id: str, conditions_version: str
@@ -446,6 +598,7 @@ class ConditionRecordStore:
         turn_id: str,
     ) -> None:
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, session_id, turn_id)
             conn.execute(
                 """
                 INSERT INTO condition_misconceptions(
@@ -474,6 +627,7 @@ class ConditionRecordStore:
         corrected_turn_id: str,
     ) -> None:
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, corrected_session_id, corrected_turn_id)
             conn.execute(
                 """
                 UPDATE condition_misconceptions
@@ -513,6 +667,9 @@ class ConditionRecordStore:
                     "AND knowledge_point_id=?",
                     (user_id, workspace_id, point_id),
                 )
+        from deeptutor.learning.record_cleanup import RecordCleanup
+
+        RecordCleanup(connection).prune_sources(user_id=user_id)
 
     @staticmethod
     def delete_turns_in(
@@ -550,6 +707,13 @@ class ConditionRecordStore:
             """,
             params,
         )
+        from deeptutor.learning.record_cleanup import RecordCleanup
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        TurnRecordRepository(connection).revoke_turns(
+            user_id=user_id, session_id=session_id, turn_ids=ids
+        )
+        RecordCleanup(connection).prune_sources(user_id=user_id)
 
     @staticmethod
     def delete_session_in(
@@ -576,6 +740,11 @@ class ConditionRecordStore:
             """,
             params,
         )
+        from deeptutor.learning.record_cleanup import RecordCleanup
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        TurnRecordRepository(connection).revoke_session(user_id=user_id, session_id=session_id)
+        RecordCleanup(connection).prune_sources(user_id=user_id)
 
     def delete_turns(self, session_id: str, turn_ids: Iterable[str]) -> None:
         ids = tuple(str(turn_id) for turn_id in turn_ids)
@@ -640,23 +809,7 @@ class ConditionRecordStore:
             """,
             (*self._identity(), point, version),
         ).fetchall()
-        current_by_condition: dict[str, sqlite3.Row] = {}
-        for row in records:
-            number = row["condition_number"]
-            if (
-                number in current_by_condition
-                and current_by_condition[number]["session_id"] == row["session_id"]
-                and current_by_condition[number]["turn_id"] == row["turn_id"]
-            ):
-                previous = current_by_condition[number]
-                if row["result"] == "met" and previous["result"] != "met":
-                    current_by_condition[number] = row
-                elif row["result"] == previous["result"] == "met" and (
-                    row["independent"] == "independent" and previous["independent"] != "independent"
-                ):
-                    current_by_condition[number] = row
-            else:
-                current_by_condition[number] = row
+        current_by_condition = self._latest_by_condition(records)
         raw = self._raw_mastery(current_by_condition, conditions, records)
         not_met_this_turn = any(
             row["session_id"] == session_id
@@ -695,6 +848,75 @@ class ConditionRecordStore:
             (*self._identity(), point, version, current, json.dumps(synthesis), updated_at),
         )
         return MasteryState(point, version, current, updated_at)
+
+    @staticmethod
+    def _latest_by_condition(
+        records: Iterable[ConditionRecord | sqlite3.Row],
+    ) -> dict[str, ConditionRecord | sqlite3.Row]:
+        latest: dict[str, ConditionRecord | sqlite3.Row] = {}
+        for row in records:
+            number = ConditionRecordStore._value(row, "condition_number")
+            previous = latest.get(number)
+            if previous is not None and (
+                ConditionRecordStore._value(previous, "session_id")
+                == ConditionRecordStore._value(row, "session_id")
+                and ConditionRecordStore._value(previous, "turn_id")
+                == ConditionRecordStore._value(row, "turn_id")
+            ):
+                row_result = ConditionRecordStore._value(row, "result")
+                previous_result = ConditionRecordStore._value(previous, "result")
+                if row_result == "met" and previous_result != "met":
+                    latest[number] = row
+                elif row_result == previous_result == "met" and (
+                    ConditionRecordStore._value(row, "independent") == "independent"
+                    and ConditionRecordStore._value(previous, "independent") != "independent"
+                ):
+                    latest[number] = row
+            else:
+                latest[number] = row
+        return latest
+
+    @staticmethod
+    def _attainment(record: ConditionRecord | sqlite3.Row | None) -> str:
+        if record is None:
+            return "no_evidence"
+        if ConditionRecordStore._value(record, "result") == "not_met":
+            return "not_met"
+        return (
+            "met_independently"
+            if ConditionRecordStore._value(record, "independent") == "independent"
+            else "met_with_help"
+        )
+
+    @staticmethod
+    def _value(record: ConditionRecord | sqlite3.Row, field: str) -> Any:
+        if isinstance(record, ConditionRecord):
+            return getattr(record, field)
+        return record[field]
+
+    @staticmethod
+    def _condition_definitions(
+        conditions: Iterable[str] | Mapping[str, str],
+        records: Iterable[ConditionRecord | sqlite3.Row],
+    ) -> list[tuple[str, str]]:
+        known_text = {
+            ConditionRecordStore._value(row, "condition_number"): ConditionRecordStore._value(
+                row, "condition_text"
+            )
+            for row in records
+        }
+        if isinstance(conditions, Mapping):
+            return [(str(number), str(text)) for number, text in conditions.items()]
+        values = list(conditions)
+        if values and all(isinstance(value, tuple) and len(value) == 2 for value in values):
+            return [(str(number), str(text)) for number, text in values]
+        return [
+            (
+                value if value in known_text else str(index + 1),
+                known_text.get(value, value),
+            )
+            for index, value in enumerate(values)
+        ]
 
     @staticmethod
     def _raw_mastery(

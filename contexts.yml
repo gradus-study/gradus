@@ -7,6 +7,8 @@ contexts:
       - deeptutor/capabilities/mastery/**
       - deeptutor/capabilities/academic/**
       - deeptutor/adapters/tm_service/snapshot.py
+      - deeptutor/adapters/tm_service/learner_record_detail.py
+      - deeptutor/adapters/tm_service/learner_record.py
       - deeptutor/adapters/tm_service/practice.py
       - deeptutor/adapters/tm_service/capability.py
       - deeptutor/services/persona/**

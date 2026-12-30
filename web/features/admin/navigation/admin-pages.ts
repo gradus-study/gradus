@@ -8,7 +8,6 @@ import {
   Brain,
   Clapperboard,
   Database,
-  FolderOpen,
   Image as ImageIcon,
   KeyRound,
   Library,
@@ -75,8 +74,6 @@ export const ADMIN_PAGE_GROUPS: AdminPageGroup[] = [
   {
     label: { en: "System", zh: "系统" },
     entries: [
-      { key: "workspace", label: { en: "navigation.workspace", zh: "工作区" }, icon: FolderOpen },
-      { key: "data-migration", label: { en: "Data migration", zh: "数据迁移" }, icon: Archive },
       { key: "usage", label: { en: "Usage statistics", zh: "用量统计" }, icon: BarChart3 },
       { key: "network", label: { en: "Network", zh: "网络" }, icon: Network },
       { key: "status", label: { en: "Runtime status", zh: "运行状态" }, icon: Activity },

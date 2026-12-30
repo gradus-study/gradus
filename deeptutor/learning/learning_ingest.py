@@ -343,11 +343,30 @@ class LearningEventValidator:
         for envelope in envelopes:
             if not isinstance(envelope, Mapping):
                 continue
+            no_course_focus = (
+                not request.course_id
+                and "course_id" in envelope
+                and envelope["course_id"] is None
+                and envelope.get("event_type") == "turn_focus"
+                and envelope.get("kp_id") is None
+                and envelope.get("payload") == {"points": [], "navigation": "none"}
+                and self._focus_valid(envelope, envelope["payload"])
+            )
             if (
                 envelope.get("session_id") != request.session_id
                 or envelope.get("turn_id") != request.turn_id
-                or envelope.get("course_id") is None
-                or envelope.get("course_id") != request.course_id
+                or (
+                    not request.course_id
+                    and envelope.get("event_type") == "turn_focus"
+                    and not no_course_focus
+                )
+                or (
+                    not no_course_focus
+                    and (
+                        envelope.get("course_id") is None
+                        or envelope.get("course_id") != request.course_id
+                    )
+                )
             ):
                 return "identity_mismatch"
         return ""
@@ -488,28 +507,44 @@ class LearningEventValidator:
         ids = []
         for point in points:
             if not isinstance(point, dict) or set(point) != {
-                "kp_id", "relation", "coverage", "learner_said", "taught"
+                "kp_id",
+                "relation",
+                "coverage",
+                "learner_said",
+                "taught",
             }:
                 return False
             kp = point["kp_id"]
-            if (not isinstance(kp, str) or not LearningIngestLimits.CODE_PATTERN.fullmatch(kp)
-                    or kp not in self._request.candidate_kp_ids or kp in ids):
+            if (
+                not isinstance(kp, str)
+                or not LearningIngestLimits.CODE_PATTERN.fullmatch(kp)
+                or kp not in self._request.candidate_kp_ids
+                or kp in ids
+            ):
                 return False
             if point["relation"] not in ("teach", "qa") or point["coverage"] not in (
-                "partial", "complete"
+                "partial",
+                "complete",
             ):
                 return False
             for key, maximum in (("learner_said", 120), ("taught", 200)):
                 text = point[key]
-                if (not isinstance(text, str) or not 1 <= len(text) <= maximum
-                        or not text.strip() or any(ord(ch) < 32 or ch in "\u2028\u2029" for ch in text)
-                        or re.search(r"[<>`]|\*\*|__|!?\[[^\]]*\]\(", text)):
+                if (
+                    not isinstance(text, str)
+                    or not 1 <= len(text) <= maximum
+                    or not text.strip()
+                    or any(ord(ch) < 32 or ch in "\u2028\u2029" for ch in text)
+                    or re.search(r"[<>`]|\*\*|__|!?\[[^\]]*\]\(", text)
+                ):
                     return False
             ids.append(kp)
-        selected = next((p["kp_id"] for p in points if p["relation"] == "teach"),
-                        points[0]["kp_id"] if points else None)
+        selected = next(
+            (p["kp_id"] for p in points if p["relation"] == "teach"),
+            points[0]["kp_id"] if points else None,
+        )
         return envelope["kp_id"] == selected and (
-            payload["navigation"] in ("continue", "next", "return", "new_topic") if points
+            payload["navigation"] in ("continue", "next", "return", "new_topic")
+            if points
             else payload["navigation"] == "none"
         )
 
@@ -626,18 +661,20 @@ class LearningIngestBuffer:
             turn_id=str(payload.get("turn_id") or ""),
             course_id=str(deeptutor.get("course_id") or ""),
             learner_message=str(learner if isinstance(learner, str) else user_message or ""),
-            # Only a teaching turn (a context with a course block) has a turn record to write to.
             course_block=metadata.get("course")
             if isinstance(metadata.get("course"), Mapping)
             else None,
             superseded_turn_id=str(metadata.get("superseded_turn_id") or ""),
             abandoned=metadata.get("tm_abandoned_refs"),
         )
-        # The tutor can only name points this turn's snapshot (v3) showed it: the current point, its
+        # The tutor can only name points this turn's snapshot (v4) showed it: the current point, its
         # prerequisites and the previous point.
         snapshot = deeptutor.get("mastery_snapshot") or {}
-        points = [snapshot.get("current"), snapshot.get("previous"),
-                  *(snapshot.get("prerequisites") or [])]
+        points = [
+            snapshot.get("current"),
+            snapshot.get("previous"),
+            *(snapshot.get("prerequisites") or []),
+        ]
         buffer.candidate_kp_ids = frozenset(
             p["kp_id"] for p in points if isinstance(p, Mapping) and isinstance(p.get("kp_id"), str)
         )
@@ -720,7 +757,7 @@ class LearningIngestBuffer:
         """
         if self._flushed:
             return
-        if self._course_block is None or not self._turn_id:
+        if not self.declared or not self._turn_id:
             self._flushed = True
             return
         if outcome == "done" and not (self.events or self.overflow or self.late or self.supersedes):

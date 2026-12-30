@@ -31,6 +31,7 @@ from .schemas import TurnRequest
 
 FIGURES_SCHEMA_VERSION = "dt.retrieval_figures.v4"
 SOURCE_TEXT_SCHEMA_VERSION = "dt.source_text.v3"
+LEARNER_RECORD_DETAIL_SCHEMA_VERSION = "dt.learner_record_detail.v1"
 
 @lru_cache
 def _validator(version: str, role: str) -> Draft202012Validator:
@@ -47,6 +48,7 @@ def _validate_figures(payload: Mapping[str, Any], role: str) -> None:
 _SEARCH_PATH = "/internal/tm/retrieval/search"
 _FIGURES_PATH = "/internal/tm/retrieval/figures"
 ABOUT_ME_PATH = "/internal/tm/learning/about_me"
+LEARNER_RECORD_DETAIL_PATH = "/internal/tm/learning/record"
 SOURCE_TEXT_PATH = "/internal/tm/source/text"
 _MAX_REF_CHUNK_IDS = 16
 _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -515,6 +517,42 @@ class DeepTutorBridgeClient(BridgeRetrievalPort):
             return AboutMeResponse.model_validate(payload).model_dump()
         except ValidationError:
             raise BridgeError("bridge_protocol") from None
+
+    async def learner_record_detail(
+        self, *, ref: str, page: int | None = None
+    ) -> Mapping[str, Any]:
+        """Read one issued ref; the grant alone selects the learner and turn.
+
+        Invalid requests never leave the client. Invalid or mismatched responses
+        raise BridgeError rather than becoming learner material.
+        """
+        if not self.grant:
+            raise BridgeError("grant_missing")
+        body: dict[str, Any] = {
+            "schema_version": LEARNER_RECORD_DETAIL_SCHEMA_VERSION,
+            "grant": self.grant,
+            "ref": ref,
+        }
+        if page is not None:
+            body["page"] = page
+        if not _validator(LEARNER_RECORD_DETAIL_SCHEMA_VERSION, "request").is_valid(body):
+            raise BridgeError("bridge_protocol")
+        payload = await self._post(
+            LEARNER_RECORD_DETAIL_PATH, body, list_key=None,
+            schema_version=LEARNER_RECORD_DETAIL_SCHEMA_VERSION,
+            label="Learner record endpoint",
+            timeout_seconds=min(10.0, self.settings.timeout_seconds),
+        )
+        if not _validator(LEARNER_RECORD_DETAIL_SCHEMA_VERSION, "response").is_valid(payload):
+            raise BridgeError("bridge_protocol")
+        if payload["outcome"] == "ok":
+            detail = payload["detail"]
+            prefix = {"mastery": "m", "trait": "t", "conversation": "c"}[detail["kind"]]
+            if detail["ref"] != ref or not ref.startswith(prefix):
+                raise BridgeError("bridge_protocol")
+            if detail["kind"] == "conversation" and detail["page"] != (page or 1):
+                raise BridgeError("bridge_protocol")
+        return payload
 
     def _http_error(
         self, response: httpx.Response, label: str = "Retrieval endpoint"

@@ -235,16 +235,6 @@ async def _application_lifespan(app: FastAPI):
             sum(int(report.get("skipped") or 0) for report in migrated_reports),
             [report.get("archived_to", "") for report in migrated_reports],
         )
-    workspace_migrated = sum(
-        int(report.get("migrated") or 0) for report in migration_reports["workspace_preferences"]
-    )
-    if workspace_migrated:
-        logger.info(
-            "Workspace session migration complete: migrated=%s scopes=%s",
-            workspace_migrated,
-            len(migration_reports["workspace_preferences"]),
-        )
-
     try:
         if module_enabled("mastery"):
             from deeptutor.access.account import account_context, registered_users
@@ -439,7 +429,6 @@ async def _application_lifespan(app: FastAPI):
 
 from deeptutor.api.session_renewal import SessionRenewalMiddleware  # noqa: E402
 from deeptutor.api.stream_guard import StreamGuardMiddleware  # noqa: E402
-from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware  # noqa: E402
 
 app = FastAPI(
     title="DeepTutor API",
@@ -483,7 +472,6 @@ async def module_unavailable_handler(request: Request, exc: ModuleUnavailable):
     return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
-app.add_middleware(WorkspaceActivityMiddleware)
 app.add_middleware(SessionRenewalMiddleware)
 app.add_middleware(StreamGuardMiddleware)
 
@@ -699,9 +687,12 @@ from deeptutor.api.module_routes import mount_module_routes  # noqa: E402
 mount_module_routes(app, _router_loader)
 # The bridge imports the question-bank adapter, which is mastery-owned code.
 if module_enabled("mastery"):
+    from deeptutor.adapters.tm_service.learner_record_detail import (  # noqa: E402
+        TmLearnerRecordDetailService,
+    )
     from deeptutor.adapters.tm_service.retrieval_endpoint import mount_tm_retrieval  # noqa: E402
 
-    mount_tm_retrieval(app)
+    mount_tm_retrieval(app, learner_record_detail_reader=TmLearnerRecordDetailService().handle)
 
 
 @app.get("/")

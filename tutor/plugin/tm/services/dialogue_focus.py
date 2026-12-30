@@ -71,6 +71,10 @@ class CoursePoints:
                 line += f" | {_STATES[row['state']]}"
             lines.append(line)
             if row["current"]:
+                lines += [
+                    f"  condition {_data(condition['condition_id'])}: {_data(condition['text'])}"
+                    for condition in row.get("conditions", ())
+                ]
                 lines += [f"  explained before ({turn['coverage']}): {_data(turn['taught'])}"
                           for turn in self.recent]
         return prompts.render(ASSET, points="\n".join(lines)).strip()

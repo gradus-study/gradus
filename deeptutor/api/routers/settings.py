@@ -1504,14 +1504,50 @@ async def get_usage_statistics(
         raise HTTPException(status_code=400, detail="Invalid timezone") from exc
     start = datetime(year, 1, 1, tzinfo=zone).timestamp()
     end = datetime(year + 1, 1, 1, tzinfo=zone).timestamp()
-    from deeptutor.services.workspace.activity import data_activity
     from deeptutor.services.workspace.context import workspace_context
 
     records = []
-    with data_activity():
-        with workspace_context():
-            records.extend(await get_session_store().usage_records(start, end))
+    with workspace_context():
+        records.extend(await get_session_store().usage_records(start, end))
     from deeptutor.services.llm.usage_ledger import combined_usage_records
 
     combined = await asyncio.to_thread(combined_usage_records, records, start, end)
     return await asyncio.to_thread(aggregate_usage, combined, year=year, timezone=timezone)
+
+
+@router.get("/resources")
+async def get_account_resources() -> dict:
+    """Return account-permitted resources available to a conversation picker."""
+    from deeptutor.services.workspace.resources import resource_catalog
+
+    return await asyncio.to_thread(resource_catalog)
+
+
+@router.get("/library-storage")
+async def get_library_storage() -> dict[str, int]:
+    """Measure only the signed-in account's default library, without following links."""
+    import os
+
+    from deeptutor.multi_user.paths import get_account_path_service
+
+    root = get_account_path_service().get_knowledge_bases_root()
+
+    def measure() -> int:
+        if root.is_symlink():
+            raise ValueError("Library storage cannot be a symbolic link.")
+        total = 0
+        for directory, dirs, files in os.walk(root, followlinks=False, onerror=fail):
+            parent = root.__class__(directory)
+            for name in dirs + files:
+                if (parent / name).is_symlink():
+                    raise ValueError("Library storage cannot contain symbolic links.")
+            total += sum((parent / name).stat().st_size for name in files)
+        return total
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    try:
+        return {"bytes": await asyncio.to_thread(measure)}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Library storage is temporarily unavailable.") from exc

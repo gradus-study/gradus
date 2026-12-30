@@ -78,6 +78,27 @@ def graph_for_config():
         ("deeptutor.learning.new_module", "deeptutor.learning.new_internal", True),
         ("deeptutor.learning.new_module", "deeptutor.services.session", False),
         ("deeptutor.learning.new_module", "deeptutor.services.kb_catalog.books_private", False),
+        *[
+            (source, target, allowed)
+            for adapter in ("learner_record", "learner_record_detail")
+            for source, target, allowed in (
+                (
+                    f"deeptutor.adapters.tm_service.{adapter}",
+                    "deeptutor.adapters.tm_service.retrieval_grant",
+                    False,
+                ),
+                (
+                    f"deeptutor.adapters.tm_service.{adapter}",
+                    "deeptutor.learning.service",
+                    True,
+                ),
+                (
+                    "deeptutor.adapters.tm_service.retrieval_endpoint",
+                    f"deeptutor.adapters.tm_service.{adapter}",
+                    False,
+                ),
+            )
+        ],
     ],
 )
 def test_configured_boundary(source, target, allowed):
@@ -163,6 +184,27 @@ def test_baseline_is_exact_dated_and_within_limit():
         ("deeptutor.learning.qbank.new_module", "deeptutor.services.session.internal", True),
         ("deeptutor.services.session.new_module", "deeptutor.learning.qbank.internal", True),
         ("deeptutor.learning.tests.test_new", "deeptutor.services.session.internal", True),
+        *[
+            (source, target, allowed)
+            for adapter in ("learner_record", "learner_record_detail")
+            for source, target, allowed in (
+                (
+                    f"deeptutor.adapters.tm_service.{adapter}",
+                    "deeptutor.services.session.internal",
+                    False,
+                ),
+                (
+                    f"deeptutor.adapters.tm_service.{adapter}",
+                    "deeptutor.services.session.ports",
+                    True,
+                ),
+                (
+                    "deeptutor.services.session.new_module",
+                    f"deeptutor.adapters.tm_service.{adapter}",
+                    False,
+                ),
+            )
+        ],
         *[
             (f"deeptutor.api.routers.{router}", "deeptutor.services.session.internal", False)
             for router in (

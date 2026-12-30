@@ -925,28 +925,6 @@ async def test_another_accounts_library_is_not_mistaken_for_my_own_of_that_name(
 
 
 @pytest.mark.asyncio
-async def test_damaged_records_of_moved_libraries_do_not_make_a_book_look_gone(catalog) -> None:
-    from deeptutor.services.workspace.knowledge import _move_aliases_path
-
-    token = set_current_user(catalog.alice)
-    try:
-        path = _move_aliases_path()
-    finally:
-        reset_current_user(token)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{", encoding="utf-8")
-    with pytest.raises(ValueError):
-        await presence(
-            catalog,
-            catalog.alice,
-            kb="admin:kb:shared-x",
-            document_id=document_id_for_path(
-                catalog.root / "shared-x" / "metadata.json", "algebra.pdf"
-            ),
-        )
-
-
-@pytest.mark.asyncio
 async def test_book_presence_is_absent_for_an_unavailable_library(catalog) -> None:
     response = await presence(
         catalog,

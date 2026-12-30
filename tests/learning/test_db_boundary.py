@@ -24,6 +24,30 @@ ALLOWLIST = Path(__file__).with_name("db_boundary_allowlist.json")
 
 
 @pytest.mark.parametrize(
+    "table,owner",
+    [
+        ("turn_record_refs", "turn_record"),
+        ("condition_pairs", "condition_pair"),
+        ("condition_similarity_jobs", "condition_similarity"),
+    ],
+)
+def test_record_tables_have_one_writer_and_cannot_open_or_commit_database(table, owner):
+    source = f'conn.execute("DELETE FROM {table}")'
+    assert not scan(source, f"deeptutor/learning/{owner}_repository.py")
+    assert not scan(source, "deeptutor/learning/db.py")
+    assert f"writer:{table}" in {
+        item.rule for item in scan(source, "deeptutor/learning/teaching_repository.py")
+    }
+    assert {
+        item.rule
+        for item in scan(
+            'import sqlite3\nsqlite3.connect("mastery.sqlite3")\nconn.commit()',
+            f"deeptutor/learning/{owner}_repository.py",
+        )
+    } >= {"physical-open", "repository-lifecycle"}
+
+
+@pytest.mark.parametrize(
     "table",
     [
         "learning_traits",
@@ -36,6 +60,16 @@ ALLOWLIST = Path(__file__).with_name("db_boundary_allowlist.json")
 def test_trait_tables_are_written_only_by_trait_store(table):
     source = f'conn.execute("DELETE FROM {table}")'
     assert not scan(source, "deeptutor/learning/trait_store.py")
+    assert not scan(source, "deeptutor/learning/db.py")
+    assert f"writer:{table}" in {
+        violation.rule for violation in scan(source, "deeptutor/learning/condition_store.py")
+    }
+
+
+@pytest.mark.parametrize("table", ["student_off_course_turns", "off_course_learning_records"])
+def test_unbound_learning_tables_are_written_only_by_teaching_repository(table):
+    source = f'conn.execute("DELETE FROM {table}")'
+    assert not scan(source, "deeptutor/learning/teaching_repository.py")
     assert not scan(source, "deeptutor/learning/db.py")
     assert f"writer:{table}" in {
         violation.rule for violation in scan(source, "deeptutor/learning/condition_store.py")
@@ -76,47 +110,6 @@ def test_strict_database_boundary():
 
 
 @pytest.mark.parametrize(
-    "condition",
-    [
-        'path.name == "mastery.sqlite3" and enabled',
-        'other.name == "mastery.sqlite3"',
-    ],
-)
-def test_generic_dispatch_must_exclude_every_academic_path(condition):
-    source = (
-        "import sqlite3\n"
-        "def _empty_scaffold(path, other, enabled):\n"
-        f"    if {condition}:\n"
-        "        return\n"
-        "    return sqlite3.connect(path)\n"
-    )
-    assert scan(source, "deeptutor/services/workspace/data_migration.py")
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        'if destination.name == "mastery.sqlite3": return\nsqlite3.connect(snapshot)',
-        'if path.name == "mastery.sqlite3": return\nsqlite3.connect(destination)',
-        'if path.name == "mastery.sqlite3": return\npath = other\nsqlite3.connect(path)',
-        'if path.name == "mastery.sqlite3": return\npath /= other\nsqlite3.connect(path)',
-        'if path.name == "mastery.sqlite3": return\nif enabled: path = other\nsqlite3.connect(path)',
-        'if path.name == "mastery.sqlite3": return\nelse: path = other\nsqlite3.connect(path)',
-        'if path.name == "mastery.sqlite3": return\nelse:\n    path = other\n    sqlite3.connect(path)',
-    ],
-)
-def test_generic_dispatch_cannot_cross_variables_or_reassignment(body):
-    source = (
-        "import sqlite3\n"
-        "def _restore_database(path, snapshot, destination, other, enabled):\n"
-        + "\n".join("    " + line for line in body.splitlines())
-    )
-    assert "physical-open" in {
-        v.rule for v in scan(source, "deeptutor/services/workspace/data_migration.py")
-    }
-
-
-@pytest.mark.parametrize(
     "path", ["deeptutor/api/routers/courses.py", "deeptutor/learning/qbank/store.py"]
 )
 @pytest.mark.parametrize(
@@ -143,11 +136,10 @@ def test_generic_dispatch_cannot_cross_variables_or_reassignment(body):
                 for method in (
                     "connect",
                     "transaction",
-                    "maintenance_transaction",
                     "store_connection",
                 )
             ]
-            + [f"opener = {receiver}.maintenance_transaction\nopener()"]
+            + [f"opener = {receiver}.connect\nopener()"]
         ],
         (
             "import sqlite3\nh = LearningDatabase.for_path(p)\nsqlite3.connect(h.db_path)",
@@ -529,7 +521,6 @@ def test_runtime_guard_catches_opaque_paths(tmp_path, monkeypatch, factory):
     [
         "db.connect()",
         "db.transaction()",
-        "db.maintenance_transaction()",
         "db.store_connection(store)",
         "store._application._read()",
         "store._application._write()",
@@ -601,95 +592,6 @@ def test_runtime_guard_allows_domain_transactions(tmp_path, monkeypatch):
     with store.transaction("path-1") as tx:
         assert isinstance(tx, LearningTransaction)
         assert tx.progress.modules == committed.modules
-
-
-@pytest.mark.parametrize(
-    "snapshot_name,destination_name",
-    [("mastery.sqlite3", "restored.sqlite3"), ("snapshot.sqlite3", "mastery.sqlite3")],
-)
-def test_restore_dispatch_checks_both_opened_files(
-    tmp_path, monkeypatch, snapshot_name, destination_name
-):
-    from deeptutor.services.workspace.data_migration import _restore_database
-
-    snapshot = tmp_path / "source" / snapshot_name
-    snapshot.parent.mkdir()
-    destination = tmp_path / "destination" / destination_name
-    original = sqlite3.connect
-    with original(snapshot) as conn:
-        conn.execute("CREATE TABLE sample (value TEXT)")
-        conn.execute("INSERT INTO sample VALUES ('preserved')")
-    monkeypatch.setattr(
-        sqlite3, "connect", guarded_connect(original, {snapshot, destination}, set())
-    )
-    _restore_database(snapshot, destination)
-    with original(destination) as conn:
-        assert conn.execute("SELECT value FROM sample").fetchall() == [("preserved",)]
-
-
-def test_runtime_guard_workspace_scaffold_backup_rewrite_restore(tmp_path, monkeypatch):
-    from deeptutor.services.workspace import data_migration
-
-    live = tmp_path / "live"
-    live.mkdir()
-    database = live / "mastery.sqlite3"
-    backup = tmp_path / "snapshot" / "mastery.sqlite3"
-    restored = tmp_path / "restored" / "mastery.sqlite3"
-    fixture_connect = sqlite3.connect
-    with fixture_connect(database) as connection:
-        connection.execute("CREATE TABLE mastery_paths (path_id TEXT)")
-        connection.execute("CREATE TABLE tm_courses (course_id TEXT)")
-        connection.execute("CREATE TABLE mastery_schema_migrations (name TEXT)")
-        connection.execute("CREATE TABLE sample (url TEXT)")
-    allowed = _runtime_allowlist()
-    monkeypatch.setattr(
-        sqlite3, "connect", guarded_connect(sqlite3.connect, {database, backup, restored}, allowed)
-    )
-    assert data_migration._empty_scaffold(live)
-    with fixture_connect(database) as connection:
-        connection.execute("INSERT INTO sample VALUES ('/files/outputs/example?dt_workspace=old')")
-    assert not data_migration._empty_scaffold(live)
-    assert data_migration._snapshot(live, backup.parent)
-    data_migration._rebind_feature_urls(live, "new")
-    with fixture_connect(database) as connection:
-        assert (
-            connection.execute("SELECT url FROM sample").fetchone()[0] == "/files/outputs/example"
-        )
-    data_migration._restore_database(backup, restored)
-    with fixture_connect(restored) as connection:
-        assert (
-            connection.execute("SELECT url FROM sample").fetchone()[0].endswith("dt_workspace=old")
-        )
-
-
-def test_workspace_academic_backup_preserves_integrity_error(tmp_path, monkeypatch):
-    from deeptutor.learning.db import LearningBackupIntegrityError, LearningDatabase
-    from deeptutor.services.workspace import data_migration
-    from deeptutor.services.workspace.models import WorkspaceError
-
-    database = tmp_path / "mastery.sqlite3"
-    connection = sqlite3.connect(database)
-    try:
-        connection.execute("CREATE TABLE sample (url TEXT)")
-    finally:
-        connection.close()
-
-    def failed_integrity_check(self, destination):
-        raise LearningBackupIntegrityError("Academic database backup failed integrity check")
-
-    monkeypatch.setattr(LearningDatabase, "backup_to", failed_integrity_check)
-    with pytest.raises(WorkspaceError, match=r"^Database verification failed: mastery\.sqlite3$"):
-        data_migration._snapshot(database, tmp_path / "snapshot")
-
-
-def _runtime_allowlist():
-    allowed = set()
-    for entry in json.loads(ALLOWLIST.read_text()):
-        path, function, rule_and_digest = entry["key"].split(":", 2)
-        rule, _digest = rule_and_digest.rsplit(":", 1)
-        if rule == "physical-open":
-            allowed.add((path, function, entry["line"]))
-    return allowed
 
 
 @pytest.mark.parametrize("empty_discipline_alias", [False, True])

@@ -26,7 +26,7 @@ class TurnFocus:
         self._emitted = False
 
     def begin_turn(self, metadata: Any) -> None:
-        """Collect this turn's real candidates: the snapshot v3 points (prerequisites, previous, current).
+        """Collect this turn's real candidates: the snapshot v4 points (prerequisites, previous, current).
 
         No ready snapshot means no candidates, and so no event.
         """

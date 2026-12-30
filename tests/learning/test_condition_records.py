@@ -473,6 +473,152 @@ def test_replacement_version_self_report_and_scope_isolation(tmp_path):
     assert store(tmp_path, "student-2").evidence_summary("kp-synthetic", "v1") == {}
 
 
+def test_condition_view_projects_attainment_counts_dates_and_no_evidence(tmp_path):
+    conditions = store(tmp_path)
+    conditions.replace_turn(
+        [record("1", session="s1", turn="t1", date="2026-01-01", assessed_at=1)],
+        conditions=("1", "2", "3"),
+    )
+    conditions.replace_turn(
+        [
+            record(
+                "2",
+                session="s1",
+                turn="t2",
+                date="2026-01-01",
+                assessed_at=1,
+                independent="prompted",
+            )
+        ],
+        conditions=("1", "2", "3"),
+    )
+    conditions.replace_turn(
+        [
+            record(
+                "3",
+                session="s2",
+                turn="t2",
+                date="2026-01-03",
+                assessed_at=3,
+                result="not_met",
+                independent=None,
+            )
+        ],
+        conditions=("1", "2", "3"),
+    )
+    view = conditions._condition_view(
+        "kp-synthetic",
+        "v1",
+        {
+            "1": "Can do it alone",
+            "2": "Can do it with help",
+            "3": "Can correct it",
+            "4": "Can explain it",
+        },
+    )
+
+    assert [(row.condition_number, row.attainment) for row in view] == [
+        ("1", "met_independently"),
+        ("2", "met_with_help"),
+        ("3", "not_met"),
+        ("4", "no_evidence"),
+    ]
+    assert [(row.evidence_count, row.last_date) for row in view] == [
+        (1, "2026-01-01"),
+        (1, "2026-01-01"),
+        (1, "2026-01-03"),
+        (0, None),
+    ]
+    assert [row.condition_text for row in view] == [
+        "Can do it alone",
+        "Can do it with help",
+        "Can correct it",
+        "Can explain it",
+    ]
+    state = conditions.read_mastery(
+        "kp-synthetic",
+        "v1",
+        conditions=(
+            "Can do it alone",
+            "Can do it with help",
+            "Can correct it",
+            "Can explain it",
+        ),
+    )
+    assert state.condition_views == tuple(view)
+    assert state.self_reports == ()
+
+
+def test_condition_view_isolated_by_version_and_self_reports_are_not_evidence(tmp_path):
+    conditions = store(tmp_path)
+    conditions.replace_turn(
+        [record("1", session="s1", turn="t1", date="2026-01-01", assessed_at=1)],
+        conditions=("1",),
+    )
+    conditions.replace_turn(
+        [
+            record(
+                "1",
+                session="s2",
+                turn="t2",
+                date="2026-01-02",
+                assessed_at=2,
+                version="v2",
+            )
+        ],
+        conditions=("1",),
+    )
+    conditions.add_self_report(SelfReport("kp-synthetic", "2", "I know this", "s3", "t3", 3))
+
+    old_view = conditions._condition_view(
+        "kp-synthetic", "v1", {"1": "Old condition", "2": "New condition"}
+    )
+    new_view = conditions._condition_view("kp-synthetic", "v2", {"1": "New version condition"})
+
+    assert [(row.condition_number, row.condition_text, row.attainment) for row in old_view] == [
+        ("1", "Old condition", "met_independently"),
+        ("2", "New condition", "no_evidence"),
+    ]
+    assert new_view[0].attainment == "met_independently"
+    assert conditions.read_self_reports("kp-synthetic") == [
+        SelfReport("kp-synthetic", "2", "I know this", "s3", "t3", 3)
+    ]
+    state = conditions.read_mastery(
+        "kp-synthetic",
+        "v1",
+        conditions={"1": "Old condition", "2": "New condition"},
+    )
+    assert state.mastery == "partially_mastered"
+    assert state.condition_views == tuple(old_view)
+    assert state.self_reports == (
+        SelfReport("kp-synthetic", "2", "I know this", "s3", "t3", 3),
+    )
+
+
+def test_replacing_a_turn_keeps_records_from_other_condition_versions(tmp_path):
+    conditions = store(tmp_path)
+    conditions.replace_turn(
+        [record("1", session="same-session", turn="same-turn", date="2026-01-01", assessed_at=1)],
+        conditions=("1",),
+    )
+    conditions.replace_turn(
+        [
+            record(
+                "1",
+                session="same-session",
+                turn="same-turn",
+                date="2026-01-01",
+                assessed_at=2,
+                version="v2",
+            )
+        ],
+        conditions=("1",),
+    )
+
+    assert len(conditions.records("kp-synthetic", "v1")) == 1
+    assert len(conditions.records("kp-synthetic", "v2")) == 1
+
+
 def test_session_deletion_removes_evidence_but_keeps_mastery(tmp_path):
     learning = LearningStore(tmp_path, scope=SessionScope("student-1", "workspace-1"))
     conditions = ConditionRecordStore(learning._db, scope=learning.scope)
@@ -486,6 +632,9 @@ def test_session_deletion_removes_evidence_but_keeps_mastery(tmp_path):
     AcademicSessionCleanup(scope, lambda: learning)(deleted_event(scope, "deleted"))
     assert conditions.evidence_summary("kp-synthetic", "v1") == {}
     assert conditions.read_mastery("kp-synthetic", "v1").mastery == "partially_mastered"
+    assert conditions._condition_view("kp-synthetic", "v1", {"1": "Still known"})[0].attainment == (
+        "no_evidence"
+    )
 
 
 def test_same_turn_precedence_and_direct_turn_deletion(tmp_path):

@@ -69,13 +69,29 @@ class EarlierTurnReader:
         if turn is None or turn.get("session_id") != session_id:
             return None
         messages = await reader.get_messages(session_id)
-        students = tuple(
+        answers = tuple(
             message
             for message in messages
             if str((message.get("metadata") or {}).get("turn_id") or "") == turn_id
-            and message.get("role") == "user"
+            and message.get("role") == "assistant"
         )
-        student = students[-1] if students else None
+        if answers:
+            chain = await reader.get_messages_for_context(
+                session_id, leaf_message_id=answers[-1]["id"]
+            )
+            student = next(
+                (message for message in reversed(chain) if message.get("role") == "user"), None
+            )
+        else:
+            student = next(
+                (
+                    message
+                    for message in reversed(messages)
+                    if str((message.get("metadata") or {}).get("turn_id") or "") == turn_id
+                    and message.get("role") == "user"
+                ),
+                None,
+            )
         tutor: SessionMessage | None = None
         if student is not None:
             student_chain = await reader.get_messages_for_context(

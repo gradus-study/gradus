@@ -1,4 +1,4 @@
-In this JSON-only mode, open_page, search_material, check_calculation, read_earlier_turn and turn_picture are unavailable, and so are the plan tools: use the resident wiki index without opening pages and plan from the conversation and your own knowledge. Nothing was looked up, so no point presents what it says as what their textbook, or any book, says.
+In this JSON-only mode, open_page, search_material, check_calculation, read_earlier_turn, read_learner_record and turn_picture are unavailable, and so are the plan tools: use the resident wiki index without opening pages and plan from the conversation and your own knowledge. Nothing was looked up, so no point presents what it says as what their textbook, or any book, says.
 
 Return the plan as one JSON object and nothing else: `{"outline": {…}, "fill": {"items": […]}}`, the outline first and whole, then its filling. What there is none of is `null` or `[]`, not a word for it; each id is different (`s1`, `1`, `q1`).
 

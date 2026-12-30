@@ -115,6 +115,71 @@ class LearningDatabase:
                     """
                     PRAGMA journal_mode = WAL;
 
+                    CREATE TABLE IF NOT EXISTS condition_similarity_jobs (
+                        user_id TEXT NOT NULL,
+                        target TEXT NOT NULL,
+                        reference TEXT NOT NULL,
+                        finished_at_ns INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(user_id,target,reference)
+                    );
+
+                    CREATE TABLE IF NOT EXISTS condition_pairs (
+                        user_id TEXT NOT NULL CHECK(length(trim(user_id))>0),
+                        target_course_id TEXT NOT NULL,
+                        target_path_id TEXT NOT NULL,
+                        target_kp_id TEXT NOT NULL,
+                        target_version TEXT NOT NULL,
+                        target_condition_id TEXT NOT NULL,
+                        reference_course_id TEXT NOT NULL,
+                        reference_path_id TEXT NOT NULL,
+                        reference_kp_id TEXT NOT NULL,
+                        reference_version TEXT NOT NULL,
+                        reference_condition_id TEXT NOT NULL,
+                        is_similar INTEGER NOT NULL CHECK(is_similar IN (0,1)),
+                        decided_at REAL NOT NULL
+                            CHECK(abs(decided_at)<=1.7976931348623157e308),
+                        CHECK(target_course_id!=reference_course_id),
+                        PRIMARY KEY(user_id,target_course_id,target_path_id,target_kp_id,
+                            target_version,target_condition_id,reference_course_id,
+                            reference_path_id,reference_kp_id,reference_version,
+                            reference_condition_id)
+                    );
+
+                    CREATE TABLE IF NOT EXISTS turn_record_refs (
+                        user_id TEXT NOT NULL CHECK(length(trim(user_id))>0),
+                        session_id TEXT NOT NULL CHECK(length(trim(session_id))>0),
+                        turn_id TEXT NOT NULL CHECK(length(trim(turn_id))>0),
+                        ref TEXT NOT NULL CHECK(length(ref) BETWEEN 2 AND 4
+                            AND substr(ref,2) NOT GLOB '*[^0-9]*'),
+                        kind TEXT NOT NULL CHECK(kind IN ('mastery','trait','conversation')),
+                        path_id TEXT CHECK(length(trim(path_id))>0),
+                        kp_id TEXT CHECK(length(trim(kp_id))>0),
+                        conditions_version TEXT CHECK(length(trim(conditions_version))>0),
+                        condition_id TEXT CHECK(length(trim(condition_id))>0),
+                        trait_id TEXT CHECK(length(trim(trait_id))>0),
+                        source_session_id TEXT CHECK(length(trim(source_session_id))>0),
+                        expires_at REAL NOT NULL
+                            CHECK(abs(expires_at)<=1.7976931348623157e308),
+                        PRIMARY KEY(user_id,session_id,turn_id,ref),
+                        CHECK((kind='mastery' AND substr(ref,1,1)='m')
+                            OR (kind='trait' AND substr(ref,1,1)='t')
+                            OR (kind='conversation' AND substr(ref,1,1)='c')),
+                        CHECK(
+                            (kind='mastery' AND path_id IS NOT NULL AND kp_id IS NOT NULL
+                                AND conditions_version IS NOT NULL AND trait_id IS NULL
+                                AND source_session_id IS NULL)
+                            OR (kind='trait' AND trait_id IS NOT NULL AND path_id IS NULL
+                                AND kp_id IS NULL AND conditions_version IS NULL
+                                AND condition_id IS NULL AND source_session_id IS NULL)
+                            OR (kind='conversation' AND source_session_id IS NOT NULL
+                                AND path_id IS NULL AND kp_id IS NULL
+                                AND conditions_version IS NULL AND condition_id IS NULL
+                                AND trait_id IS NULL)
+                        )
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_turn_record_refs_expiry
+                        ON turn_record_refs(expires_at);
+
                     CREATE TABLE IF NOT EXISTS mastery_paths (
                         path_id TEXT PRIMARY KEY,
                         state_json TEXT NOT NULL,
@@ -296,6 +361,65 @@ class LearningDatabase:
     @staticmethod
     def _point_learning_schema(conn: sqlite3.Connection) -> None:
         conn.executescript("""
+            CREATE TABLE IF NOT EXISTS student_off_course_turns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+                path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','done','skipped')),
+                kp_id TEXT, source_course_id TEXT, source_path_id TEXT,
+                created_at REAL NOT NULL,
+                UNIQUE(user_id,session_id,turn_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_student_off_course_pending
+                ON student_off_course_turns(user_id,path_id,status,created_at,id);
+            CREATE TABLE IF NOT EXISTS off_course_learning_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entry_key TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
+                kp_id TEXT NOT NULL CHECK(length(kp_id)>0),
+                entry_type TEXT NOT NULL CHECK(entry_type IN ('teaching_turn','answer')),
+                session_id TEXT NOT NULL CHECK(length(session_id)>0),
+                turn_id TEXT NOT NULL CHECK(length(turn_id)>0), message_id TEXT,
+                source_event_id TEXT, source_ref TEXT NOT NULL,
+                relation TEXT, coverage TEXT, learner_said TEXT, taught TEXT, answer_ref TEXT,
+                origin TEXT NOT NULL CHECK(origin IN ('tm_v3','native','grading','migration')),
+                occurred_at REAL NOT NULL CHECK(abs(occurred_at)<=1.7976931348623157e308),
+                delivered_at REAL CHECK(abs(delivered_at)<=1.7976931348623157e308),
+                delivery_ref_json TEXT,
+                created_at REAL NOT NULL CHECK(abs(created_at)<=1.7976931348623157e308),
+                reported_at REAL CHECK(abs(reported_at)<=1.7976931348623157e308),
+                CHECK(origin!='tm_v3' OR source_event_id IS NOT NULL),
+                CHECK((entry_type='teaching_turn' AND relation IS NOT NULL
+                    AND relation IN ('teach','qa') AND coverage IS NOT NULL
+                    AND coverage IN ('partial','complete')
+                    AND learner_said IS NOT NULL AND length(learner_said) BETWEEN 1 AND 120
+                    AND taught IS NOT NULL AND length(taught) BETWEEN 1 AND 200
+                    AND instr(learner_said,char(10))=0 AND instr(learner_said,char(13))=0
+                    AND instr(taught,char(10))=0 AND instr(taught,char(13))=0
+                    AND answer_ref IS NULL)
+                  OR (entry_type='answer' AND answer_ref IS NOT NULL AND length(answer_ref)>0
+                    AND relation IS NULL AND coverage IS NULL
+                    AND learner_said IS NULL AND taught IS NULL)),
+                UNIQUE(user_id,entry_key)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_off_course_teaching_turn
+                ON off_course_learning_records(user_id,session_id,turn_id,kp_id)
+                WHERE entry_type='teaching_turn';
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_off_course_answer
+                ON off_course_learning_records(user_id,source_ref,kp_id)
+                WHERE entry_type='answer';
+            CREATE INDEX IF NOT EXISTS idx_off_course_time
+                ON off_course_learning_records(user_id,path_id,kp_id,occurred_at,id);
+            CREATE INDEX IF NOT EXISTS idx_off_course_state
+                ON off_course_learning_records(user_id,path_id,kp_id,entry_type,relation,coverage);
+            CREATE INDEX IF NOT EXISTS idx_off_course_turn
+                ON off_course_learning_records(user_id,session_id,turn_id);
+            CREATE INDEX IF NOT EXISTS idx_off_course_message
+                ON off_course_learning_records(user_id,session_id,message_id)
+                WHERE message_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_off_course_session
+                ON off_course_learning_records(user_id,session_id,id);
             CREATE TABLE IF NOT EXISTS point_learning_records (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 entry_key TEXT NOT NULL,
@@ -346,6 +470,14 @@ class LearningDatabase:
                 WHERE message_id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_point_session
                 ON point_learning_records(user_id,workspace_id,session_id,id);
+            CREATE VIEW IF NOT EXISTS learning_record_index AS
+                SELECT * FROM point_learning_records
+                UNION ALL
+                SELECT id,entry_key,user_id,'' AS workspace_id,NULL AS course_id,path_id,kp_id,
+                    entry_type,session_id,turn_id,message_id,source_event_id,source_ref,
+                    relation,coverage,learner_said,taught,answer_ref,origin,occurred_at,
+                    delivered_at,delivery_ref_json,created_at,reported_at
+                FROM off_course_learning_records;
             CREATE TABLE IF NOT EXISTS mastery_judgement_queue (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
@@ -713,49 +845,8 @@ class LearningDatabase:
         database._DB_FILENAME = Path(path).name
         return database
 
-    @contextmanager
-    def maintenance_transaction(self) -> Iterator[sqlite3.Connection]:
-        """Preserve generic maintenance's implicit transaction at the first write."""
-        with self.connect(initialize=False) as conn:
-            conn.isolation_level = ""
-            try:
-                yield conn
-                conn.commit()
-            except BaseException:
-                conn.rollback()
-                raise
 
-    @staticmethod
-    def text_columns(connection: sqlite3.Connection) -> list[tuple[str, str]]:
-        columns = []
-        for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-        ).fetchall():
-            table = str(row[0])
-            quoted = '"' + table.replace('"', '""') + '"'
-            for column in connection.execute(f"PRAGMA table_info({quoted})").fetchall():
-                if str(column[2]).upper() in {"TEXT", "JSON"}:
-                    columns.append((table, str(column[1])))
-        return columns
 
-    @staticmethod
-    def rebind_auxiliary_urls(
-        connection: sqlite3.Connection, table: str, name: str, target_id: str
-    ) -> None:
-        """Retain generic maintenance for the schema ledger and unowned auxiliary tables."""
-        from deeptutor.services.workspace.references import rebind_local_urls
-
-        quoted = '"' + table.replace('"', '""') + '"'
-        column = '"' + name.replace('"', '""') + '"'
-        values = connection.execute(
-            f"SELECT DISTINCT {column} FROM {quoted} WHERE {column} LIKE '%/files/%'"
-        ).fetchall()
-        for (value,) in values:
-            updated = rebind_local_urls(value, target_id)
-            if updated != value:
-                connection.execute(
-                    f"UPDATE {quoted} SET {column}=? WHERE {column}=?", (updated, value)
-                )
 
     @contextmanager
     def transaction(

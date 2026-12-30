@@ -56,6 +56,20 @@ _SCHEMAS = {
 
 def _validate(name: str, role: str, value: Any) -> dict[str, Any]:
     schema = _SCHEMAS[name]
+    definition = schema["$defs"][schema["x-roles"][role]]
+    version_field = definition.get("properties", {}).get("schema_version", {})
+    expected_version = version_field.get("const")
+    if (
+        role == "response"
+        and expected_version
+        and isinstance(value, Mapping)
+        and value.get("schema_version") != expected_version
+    ):
+        actual_version = value.get("schema_version")
+        raise LibrarySearchContractMismatchError(
+            "contract_version_mismatch: "
+            f"{name} expected {expected_version} got {actual_version}"
+        )
     target = {
         "$defs": schema["$defs"],
         "$ref": f"#/$defs/{schema['x-roles'][role]}",
@@ -283,25 +297,27 @@ async def read_documents_passages_batch(
             digest: str | None = None
             async with semaphore:
                 while True:
+                    payload = {
+                        "schema_version": "lib.read.v1",
+                        "kind": "document_passages",
+                        "library_id": library_id,
+                        "document_key": str(document_key),
+                        "source_digest": digest,
+                        "start_ordinal": cursor,
+                        "direction": "forward",
+                        "section_contains": [],
+                        "text_prefix_contains": [],
+                        "limit": 500,
+                    }
+                    _validate("read", "request", payload)
                     response = await http.post(
                         url,
-                        json={
-                            "schema_version": "lib.read.v1",
-                            "kind": "document_passages",
-                            "library_id": library_id,
-                            "document_key": str(document_key),
-                            "source_digest": digest,
-                            "start_ordinal": cursor,
-                            "direction": "forward",
-                            "section_contains": [],
-                            "text_prefix_contains": [],
-                            "limit": 500,
-                        },
+                        json=payload,
                         headers=headers,
                     )
                     if response.is_error:
                         raise LibrarySearchServiceError(f"read_http_{response.status_code}")
-                    body = response.json()
+                    body = _validate("read", "response", response.json())
                     digest = body["source_digest"]
                     for item in body["passages"]:
                         passage = item["passage"]

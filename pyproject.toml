@@ -473,7 +473,6 @@ ignore_imports = [
     "tests.multi_user.test_kb_catalog_api -> deeptutor.multi_user.context",
     "tests.multi_user.test_kb_catalog_api -> deeptutor.multi_user.knowledge_access",
     "tests.multi_user.test_kb_manifest_access -> deeptutor.multi_user.knowledge_access",
-    "tests.multi_user.test_kb_move -> deeptutor.multi_user.knowledge_access",
     "tests.multi_user.test_ocr_queue_delete -> deeptutor.multi_user.context",
     "tests.multi_user.test_ocr_queue_delete -> deeptutor.multi_user.knowledge_access",
     "tests.multi_user.test_owner_bound_models -> deeptutor.multi_user.context",
@@ -482,7 +481,6 @@ ignore_imports = [
     "tests.multi_user.test_shared_library_access -> deeptutor.multi_user.knowledge_access",
     "tests.multi_user.test_shared_library_ocr_views -> deeptutor.multi_user.context",
     "tests.multi_user.test_shared_library_ocr_views -> deeptutor.multi_user.knowledge_access",
-    "tests.multi_user.test_skill_resolution_scoped -> deeptutor.multi_user.context",
     "tests.multi_user.test_skill_resolution_scoped -> deeptutor.multi_user.grants",
     "tests.multi_user.test_skill_resolution_scoped -> deeptutor.multi_user.skill_access",
     "tests.multi_user.test_student_visibility -> deeptutor.multi_user.context",
@@ -531,6 +529,8 @@ source_modules = [
     "deeptutor.capabilities.academic",
     "deeptutor.adapters.tm_service.snapshot",
     "deeptutor.adapters.tm_service.capability",
+    "deeptutor.adapters.tm_service.learner_record",
+    "deeptutor.adapters.tm_service.learner_record_detail",
     "deeptutor.services.persona",
 ]
 excluded_sources = [
@@ -591,6 +591,8 @@ forbidden_modules = [
     "deeptutor.capabilities.academic",
     "deeptutor.adapters.tm_service.snapshot",
     "deeptutor.adapters.tm_service.capability",
+    "deeptutor.adapters.tm_service.learner_record",
+    "deeptutor.adapters.tm_service.learner_record_detail",
     "deeptutor.services.persona",
 ]
 excluded_targets = [
@@ -691,6 +693,8 @@ academic_modules = [
     "deeptutor.capabilities.academic",
     "deeptutor.adapters.tm_service.snapshot",
     "deeptutor.adapters.tm_service.capability",
+    "deeptutor.adapters.tm_service.learner_record",
+    "deeptutor.adapters.tm_service.learner_record_detail",
     "deeptutor.api.routers.courses", "deeptutor.api.routers.mastery_path",
     "deeptutor.api.routers.course_map", "deeptutor.api.routers.dashboard",
     "deeptutor.services.persona",

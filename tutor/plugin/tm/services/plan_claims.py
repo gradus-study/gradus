@@ -98,11 +98,11 @@ class ClaimRunner:
         for claim in read[:MAX_CLAIMS_PER_PLAN]:
             if not isinstance(claim, ClaimResult) and claim[0] not in self._known:
                 waiting[claim[0]] = claim[1]
-        fresh = await self._run(waiting, stop) if waiting else {}
+        fresh, submitted = await self._run(waiting, stop) if waiting else ({}, 0)
         self._known.update({key: result for key, result in fresh.items() if result.final})
         results = [claim if isinstance(claim, ClaimResult)
                    else self._known.get(claim[0]) or fresh.get(claim[0]) or NOT_RUN_LIMIT for claim in read]
-        self.runs.append({"claims": len(claims), "started": len(waiting),
+        self.runs.append({"claims": len(claims), "started": submitted,
                           "seconds": round(time.monotonic() - started, 3),
                           "results": dict(Counter(result.verdict for result in results))})
         return results
@@ -115,18 +115,28 @@ class ClaimRunner:
             return ClaimResult("not read", getattr(exc, "advice", "") or "write lhs, op, rhs and vars")
         return json.dumps(problem, sort_keys=True), problem
 
-    async def _run(self, problems: Dict[str, Any], stop: float) -> Dict[str, ClaimResult]:
+    async def _run(
+        self, problems: Dict[str, Any], stop: float
+    ) -> Tuple[Dict[str, ClaimResult], int]:
         # The pool takes them in this order; the short ones first, so that a slow one does not keep them waiting.
         ordered = sorted(problems.items(), key=lambda item: any(name in item[0] for name in _SLOW))
-        futures = {key: CHECK_POOL.submit(self._check, problem, stop) for key, problem in ordered}
+        futures = {}
+        for key, problem in ordered:
+            if stop <= time.monotonic():
+                break
+            futures[key] = CHECK_POOL.submit(self._check, problem, stop)
+        if not futures:
+            return {key: NOT_RUN_TIME for key in problems}, 0
         try:
             await asyncio.wait([asyncio.wrap_future(future) for future in futures.values()],
                                timeout=max(0.0, stop - time.monotonic()))
         finally:
             unstarted = {key for key, future in futures.items() if future.cancel()}
-        return {key: NOT_RUN_TIME if key in unstarted
-                else future.result() if future.done() else TOO_LONG
-                for key, future in futures.items()}
+        return {
+            key: NOT_RUN_TIME if key not in futures or key in unstarted
+            else futures[key].result() if futures[key].done() else TOO_LONG
+            for key in problems
+        }, len(futures)
 
     def _check(self, problem: Any, stop: float) -> ClaimResult:
         """In a worker thread; it returns by ``stop`` or shortly after."""

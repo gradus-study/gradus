@@ -83,7 +83,7 @@ class MasterySnapshotView:
                     "role": "previous",
                     "learning_objective": snap.previous.learning_objective,
                     "explanation_state": None,
-                    "mastery": None,
+                    "mastery": snap.previous.mastery.model_dump(),
                 }
             )
         if snap.current is not None:
@@ -95,6 +95,7 @@ class MasterySnapshotView:
                     "learning_objective": snap.current.learning_objective,
                     "explanation_state": snap.current.explanation_state,
                     "mastery": snap.current.mastery.model_dump(),
+                    "conditions": [condition.model_dump() for condition in snap.current.conditions],
                 }
             )
         return rows

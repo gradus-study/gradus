@@ -13,11 +13,12 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 import uuid
 
 from pydantic import ValidationError
 
+from deeptutor.learning.condition_pair_repository import ConditionPairRepository, RelatedCondition
 from deeptutor.learning.course_config import CourseMatchSettings
 from deeptutor.learning.course_draft import (
     METADATA_KEYS,
@@ -74,12 +75,17 @@ from deeptutor.learning.path_repository import (
     LearningStoreError,
     PathRepository,
 )
+from deeptutor.learning.record_cleanup import RecordCleanup
 from deeptutor.learning.storage import LearningTransaction
 from deeptutor.learning.teaching_repository import TeachingRepository
 from deeptutor.learning.turn_focus import revoke_turn_focus
 from deeptutor.learning.turn_operations import TurnOperations
+from deeptutor.learning.turn_record_repository import TurnRecordRef
 from deeptutor.services.session.events import SessionDeleted, SessionScope
 from deeptutor.services.session.ports import is_reserved_session_id
+
+if TYPE_CHECKING:
+    from deeptutor.learning.condition_pair_repository import ConditionRef
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -122,6 +128,28 @@ class _CourseOperations:
     def course_for_path(self, path_id: str) -> Course | None:
         with self._read() as conn:
             return CourseRepository(conn).course_for_path(path_id)
+
+    def read_related_conditions(
+        self, path_id: str, kp_id: str
+    ) -> list[tuple[RelatedCondition, list[dict[str, Any]]]]:
+        """Read saved references for the scoped student's actual course, never match on read."""
+        if self.scope.workspace_id:
+            return []
+        with self._read() as conn:
+            course = CourseRepository(conn).course_for_path(path_id)
+            if course is None:
+                return []
+            repository = ConditionPairRepository(conn)
+            related = repository.list_related(
+                user_id=self.scope.user_id, course_id=course.course_id,
+                path_id=path_id, kp_id=kp_id, limit=None,
+            )
+            return [
+                (row, [dict(evidence) for evidence in repository._evidence(
+                    self.scope.user_id, row.reference
+                )])
+                for row in related
+            ]
 
     def list_courses(
         self, *, q: str = "", discipline: str = "", status: str = "active"
@@ -589,6 +617,7 @@ class _CourseOperations:
             # The path goes with the course, atomically. Draft versions / choices / JEV rows
             # cascade from mastery_paths; the caller's store.delete then only touches files.
             PathRepository(conn).course_discard_draft_course_delete_paths((path_id,))
+            RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
         return path_id
 
     def is_legacy_plan_path(self, path_id: str) -> bool:
@@ -864,6 +893,8 @@ class _CourseOperations:
             TeachingRepository(conn).course_finish_turn_update_turn_records(
                 (time.time(), message_id, message_id, terminal, terminal, turn_id)
             )
+        if message_id and not terminal:
+            self.schedule_turn_learning_jobs(turn_id, schedule_traits=True)
 
     def _active_course(self, conn: sqlite3.Connection, course_id: str) -> Course:
         course = self._course(
@@ -1097,11 +1128,40 @@ class _CourseOperations:
 
 
 class _TeachingOperations:
+    def register_turn_record_refs(
+        self, *, user_id: str, session_id: str, turn_id: str, entries: Iterable[TurnRecordRef],
+        expires_at: float, now: float,
+    ) -> None:
+        """Replace the issued whitelist and purge expired pointers atomically."""
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        self._db.ensure_initialized()
+        with self._db.transaction() as conn:
+            repository = TurnRecordRepository(conn)
+            repository.purge_expired(now=now)
+            repository.replace(
+                user_id=user_id, session_id=session_id, turn_id=turn_id,
+                entries=entries, expires_at=expires_at, now=now,
+            )
+
     DT_SCHEMA = LearningDataVocabulary.ENVELOPE_SCHEMA
 
     DELETED_BY = "deleted"
 
     EXPOSURE_KINDS = LearningDataVocabulary.EXPOSURE_KINDS
+
+    def learning_job_progress(self, path_id: str) -> LearningProgress | None:
+        """Read a course or this student's hidden path for internal learning jobs."""
+        progress = self.load(path_id)
+        if progress is not None:
+            return progress
+        with self._read() as conn:
+            owned = conn.execute(
+                "SELECT 1 FROM mastery_off_course_paths "
+                "WHERE user_id=? AND workspace_id=? AND path_id=?",
+                (self.scope.user_id, self.scope.workspace_id, path_id),
+            ).fetchone()
+            return PathRepository(conn).load(path_id, project=False) if owned else None
 
     def pending_off_course(self, path_id: str) -> list[dict[str, Any]]:
         with self._read() as conn:
@@ -1120,6 +1180,7 @@ class _TeachingOperations:
                 workspace_id=self.scope.workspace_id,
                 session_id=item["session_id"],
                 turn_id=item["turn_id"],
+                no_course=item["course_id"] is None,
             )
 
     def off_course_candidates(self, path_id: str) -> list[dict[str, str]]:
@@ -1168,6 +1229,7 @@ class _TeachingOperations:
                 workspace_id=self.scope.workspace_id,
                 session_id=item["session_id"],
                 turn_id=item["turn_id"],
+                no_course=item["course_id"] is None,
             )
             if queue is None:
                 return None
@@ -1175,7 +1237,16 @@ class _TeachingOperations:
             if (
                 turn is None
                 or turn["status"] != "active"
-                or turn["course_id"] != queue["course_id"]
+                # Course resolution can backfill the turn after an unbound task was queued.
+                # The queue, not the mutable turn projection, owns its original identity.
+                or (queue["course_id"] is not None and turn["course_id"] != queue["course_id"])
+                or repository.point_revoked(
+                    self.scope.user_id,
+                    self.scope.workspace_id,
+                    item["session_id"],
+                    item["turn_id"],
+                    str(turn["message_id"] or ""),
+                )
             ):
                 return None
             progress = PathRepository(conn).load(queue["path_id"], project=False)
@@ -1248,6 +1319,7 @@ class _TeachingOperations:
                 session_id=item["session_id"],
                 turn_id=item["turn_id"],
                 kp_id=point_id,
+                no_course=item["course_id"] is None,
             )
             if ObjectiveConditions.enabled():
                 ConditionRecordStore(self._database, scope=self.scope).enqueue_in(
@@ -1313,7 +1385,6 @@ class _TeachingOperations:
         from deeptutor.learning.trait_store import TraitPendingTurns
 
         taught_points: dict[str, str | None] = {}
-        off_course_path = ""
         trait_pending = False
         with self._write() as conn:
             if (request.user_id, request.workspace_id) != (
@@ -1418,13 +1489,18 @@ class _TeachingOperations:
             retained = []
             for row in batch.rows:
                 if row["event_type"] == "turn_focus":
+                    no_course_focus = (
+                        not request.course_id and not keys.course_id and not keys.path_id
+                    )
                     if (
                         not keys.recorded
                         or message_row is None
-                        or not keys.course_id
-                        or not keys.path_id
+                        or (not no_course_focus and (not keys.course_id or not keys.path_id))
                         or keys.course_id != request.course_id
-                        or message_row["course_user_id"] not in ("", request.user_id)
+                        or (
+                            not no_course_focus
+                            and message_row["course_user_id"] not in ("", request.user_id)
+                        )
                     ):
                         batch.rejected += 1
                         continue
@@ -1491,7 +1567,6 @@ class _TeachingOperations:
                             workspace_id=request.workspace_id,
                             now=now,
                         )
-                        off_course_path = hidden_path
                         point_repo.enqueue_off_course(
                             user_id=request.user_id,
                             workspace_id=request.workspace_id,
@@ -1512,6 +1587,9 @@ class _TeachingOperations:
                             if request.occurred_at is not None
                             else float(message_row["created_at"]),
                         )
+                    if not keys.course_id:
+                        # A hidden record never supplies a course cursor or navigation fact.
+                        continue
                     outline = self.outline_kp_ids(conn, keys.path_id) or frozenset()
                     changed = False
                     occurred = (
@@ -1602,34 +1680,55 @@ class _TeachingOperations:
             result = IngestResult(
                 status=status, events_count=written, rejected_count=rejected, error=error
             )
-        # All teaching records and the cursor have committed before background work starts.
+        # Streaming ingest precedes answer persistence. The turn owner's finish hook
+        # schedules new work; a later ingest replay can wake already persisted turns.
+        if message_row is not None and message_row["finished_at"]:
+            self.schedule_turn_learning_jobs(request.turn_id, schedule_traits=trait_pending)
+        return result
+
+    def schedule_turn_learning_jobs(self, turn_id: str, *, schedule_traits: bool = False) -> None:
+        """Wake durable work only after the session owner has saved the answer."""
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled():
+            return
+        try:
+            with self._read() as conn:
+                repository = TeachingRepository(conn)
+                session_id = repository.point_turn_session(turn_id)
+                if session_id is None:
+                    return
+                paths = repository.pending_learning_paths(
+                    turn_id, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id
+                )
+        except Exception:
+            logger.warning("Could not read pending learning jobs", exc_info=True)
+            return
         try:
             from deeptutor.learning.condition_jobs import ConditionJobs
 
-            if (taught_points or off_course_path) and ObjectiveConditions.enabled():
+            for path_id, off_course_path in paths:
                 ConditionJobs.shared().submit(
                     self._root,
-                    f"{request.user_id}:{request.workspace_id}:{off_course_path or keys.path_id}",
-                    lambda: self._drain_learning_jobs(
-                        off_course_path or keys.path_id, off_course_path
+                    f"{self.scope.user_id}:{self.scope.workspace_id}:{path_id}",
+                    lambda path_id=path_id, off_course_path=off_course_path: (
+                        self._drain_learning_jobs(path_id, off_course_path)
                     ),
+                    coalesce=True,
                 )
         except Exception:
             logger.warning("Could not schedule learning objective conditions", exc_info=True)
         try:
             from deeptutor.learning.trait_summary_jobs import TraitSummaryJobs
 
-            if trait_pending and ObjectiveConditions.enabled():
+            if schedule_traits and ObjectiveConditions.enabled():
                 ConditionJobs.shared().submit(
                     self._root,
-                    f"trait:{request.user_id}",
-                    lambda: TraitSummaryJobs(self._database).drain(
-                        request.user_id, keys.session_id
-                    ),
+                    f"trait:{self.scope.user_id}",
+                    lambda: TraitSummaryJobs(self._database).drain(self.scope.user_id, session_id),
                 )
         except Exception:
             logger.warning("Could not schedule learning trait summary", exc_info=True)
-        return result
 
     async def _drain_learning_jobs(self, path_id: str, off_course_path: str) -> None:
         from deeptutor.learning.judgement_jobs import JudgementJobs
@@ -1656,12 +1755,7 @@ class _TeachingOperations:
 
         if not ObjectiveConditions.enabled():
             return
-        progress = self.load(path_id)
-        if progress is None:
-            with self._read() as conn:
-                hidden = PathRepository(conn).load(path_id, project=False)
-                if hidden is not None and hidden.off_course:
-                    progress = hidden
+        progress = self.learning_job_progress(path_id)
         if progress is None:
             return
         location = next(
@@ -1720,13 +1814,143 @@ class _TeachingOperations:
             )
             if target is None or target.objective_conditions_version != version:
                 return
+            first_conditions = target.objective_conditions_status != "ok"
             target.objective_conditions = point.objective_conditions
             target.objective_conditions_status = point.objective_conditions_status
             target.objective_conditions_version = point.objective_conditions_version
             revision, reason = PathRepository(conn).save_with_event(
                 current, expected_revision=current.version, now=time.time()
             )
+            RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
             self._write_local.signals.append((path_id, revision, reason))
+            if first_conditions and outcome == "ok":
+                self._enqueue_condition_similarity(
+                    conn, path_id, kp_id, point.objective_conditions_version or "", "written"
+                )
+        self._schedule_condition_similarity()
+
+    def _enqueue_condition_similarity(
+        self,
+        conn: sqlite3.Connection,
+        path_id: str,
+        kp_id: str,
+        version: str,
+        kind: Literal["written", "evidence"],
+        numbers: set[str] | None = None,
+    ) -> None:
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled() or self.scope.workspace_id:
+            return
+        # Optional context must not roll back committed learning or condition definitions.
+        conn.execute("SAVEPOINT condition_similarity")
+        try:
+            ConditionSimilarityRepository(conn).enqueue(
+                user_id=self.scope.user_id,
+                path_id=path_id,
+                kp_id=kp_id,
+                version=version,
+                kind=kind,
+                numbers=numbers,
+            )
+        except Exception:
+            conn.execute("ROLLBACK TO condition_similarity")
+            logger.warning("Could not enqueue condition similarity", exc_info=True)
+        finally:
+            conn.execute("RELEASE condition_similarity")
+
+    @contextmanager
+    def condition_evidence_transaction(
+        self, path_id: str, kp_id: str, version: str
+    ) -> Iterator[sqlite3.Connection]:
+        """Detect first evidence and register pairs in the evidence write transaction."""
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        numbers: set[str] = set()
+        with self._write() as conn:
+            before = None
+            repository = ConditionSimilarityRepository(conn)
+            if ObjectiveConditions.enabled() and not self.scope.workspace_id:
+                try:
+                    repository.discard_stale(self.scope.user_id)
+                    before = repository.evidenced_numbers(
+                        self.scope.user_id, path_id, kp_id, version
+                    )
+                except Exception:
+                    logger.warning("Could not read first condition evidence", exc_info=True)
+            yield conn
+            if before is not None:
+                try:
+                    numbers = (
+                        repository.evidenced_numbers(self.scope.user_id, path_id, kp_id, version)
+                        - before
+                    )
+                    if numbers:
+                        self._enqueue_condition_similarity(
+                            conn, path_id, kp_id, version, "evidence", numbers
+                        )
+                except Exception:
+                    logger.warning("Could not register first condition evidence", exc_info=True)
+        if numbers:
+            self._schedule_condition_similarity()
+
+    def _schedule_condition_similarity(self) -> None:
+        from deeptutor.learning.condition_similarity_jobs import ConditionSimilarityJobs
+
+        try:
+            ConditionSimilarityJobs(self).schedule()
+        except Exception:
+            logger.warning("Could not schedule condition similarity", exc_info=True)
+
+    def pending_condition_similarity(self) -> list[tuple[ConditionRef, ConditionRef]]:
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+
+        with self._write() as conn:
+            repository = ConditionSimilarityRepository(conn)
+            repository.discard_stale(self.scope.user_id)
+            return repository.pending(self.scope.user_id)
+
+    def condition_similarity_materials(
+        self,
+        target: ConditionRef,
+        reference: ConditionRef,
+    ) -> tuple[int | None, tuple[tuple[str, str, str], tuple[str, str, str]] | None, int]:
+        """Capture the queue incarnation and all model inputs from one read snapshot."""
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+
+        with self._read() as conn:
+            with self._database.transaction(
+                connection=conn, mode=None if conn.in_transaction else "DEFERRED"
+            ):
+                repository = ConditionSimilarityRepository(conn)
+                state = repository.attempt_state(self.scope.user_id, target, reference)
+                return (
+                    state[0] if state else None,
+                    repository.materials(self.scope.user_id, target, reference),
+                    state[1] if state else 0,
+                )
+
+    def finish_condition_similarity(
+        self,
+        target: ConditionRef,
+        reference: ConditionRef,
+        decision: bool | None,
+        *,
+        generation: int | None,
+        finished_at_ns: int | None = None,
+    ) -> None:
+        from deeptutor.learning.condition_similarity_repository import ConditionSimilarityRepository
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled():
+            return
+        with self._write() as conn:
+            ConditionSimilarityRepository(conn).finish(
+                self.scope.user_id, target, reference, decision,
+                generation=generation, now=time.time(), finished_at_ns=finished_at_ns
+            )
 
     async def rewrite_point_conditions(
         self, path_id: str, kp_id: str, request: str, *, expected_revision: int
@@ -1791,13 +2015,21 @@ class _TeachingOperations:
                 raise LearningConflictError(
                     path_id, expected_revision, current.version if current else -1
                 )
+            first_conditions = target.objective_conditions_status != "ok"
             target.objective_conditions = point.objective_conditions
             target.objective_conditions_status = point.objective_conditions_status
             target.objective_conditions_version = point.objective_conditions_version
             revision, reason = PathRepository(conn).save_with_event(
                 current, expected_revision=current.version, now=time.time()
             )
+            RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
             self._write_local.signals.append((path_id, revision, reason))
+            if first_conditions:
+                self._enqueue_condition_similarity(
+                    conn, path_id, kp_id, point.objective_conditions_version or "", "written"
+                )
+        if first_conditions:
+            self._schedule_condition_similarity()
         return {
             "status": "ok",
             "knowledge_point": point.name,
@@ -2060,6 +2292,17 @@ class _TeachingOperations:
                 (turn_id, target, session_id)
             )
         cls.supersede_turns(conn, session_id=session_id, turn_ids=targets, by_turn_id=turn_id)
+        from deeptutor.learning.condition_store import ConditionRecordStore
+        from deeptutor.learning.trait_store import TraitStore
+
+        ConditionRecordStore.delete_turns_in(
+            conn,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            turn_ids=targets,
+        )
+        TraitStore.delete_turns_in(conn, user_id=user_id, session_id=session_id, turn_ids=targets)
         # What a voided turn_focus left on the course (taught marks, cursor) is rebuilt from the rest.
         revoke_turn_focus(
             conn,
@@ -2109,9 +2352,7 @@ class _TeachingOperations:
             session_id=session_id,
             turn_ids=targets,
         )
-        TraitStore.delete_turns_in(
-            conn, user_id=user_id, session_id=session_id, turn_ids=targets
-        )
+        TraitStore.delete_turns_in(conn, user_id=user_id, session_id=session_id, turn_ids=targets)
         cls.supersede_turns(
             conn, session_id=session_id, turn_ids=targets, by_turn_id=cls.DELETED_BY
         )
@@ -2140,6 +2381,18 @@ class _TeachingOperations:
 
     @classmethod
     def void_failed_turn(
+        cls, conn: sqlite3.Connection, *, turn_id: str, status: str, user_id: str, workspace_id: str
+    ) -> int:
+        """Join an existing transaction, or own one for legacy autocommit callers."""
+        arguments = dict(turn_id=turn_id, status=status, user_id=user_id, workspace_id=workspace_id)
+        if conn.in_transaction:
+            return cls._void_failed_turn_in(conn, **arguments)
+        conn.execute("BEGIN IMMEDIATE")
+        with conn:
+            return cls._void_failed_turn_in(conn, **arguments)
+
+    @classmethod
+    def _void_failed_turn_in(
         cls, conn: sqlite3.Connection, *, turn_id: str, status: str, user_id: str, workspace_id: str
     ) -> int:
         session = TeachingRepository(conn).point_turn_session(turn_id)
@@ -2544,6 +2797,7 @@ class _PathOperations:
                 PathRepository(conn).project_progress(
                     progress, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id
                 )
+                RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
         progress.version = revision
         progress.updated_at = now
         from deeptutor.learning.event_hub import publish_topic_signal
@@ -2644,6 +2898,7 @@ class _PathOperations:
                         user_id=scope.user_id,
                         workspace_id=scope.workspace_id,
                     )
+                    RecordCleanup(conn).prune_sources(user_id=scope.user_id, path_id=path_id)
         if committed_revision is not None and in_write:
             self._write_local.signals.append((path_id, committed_revision, committed_reason))
         elif committed_revision is not None:
@@ -2668,7 +2923,9 @@ class _PathOperations:
         path_id = self._validate_id(book_id)
         with self._read() as conn:
             with self._db.transaction(connection=conn):
-                PathRepository(conn).path_delete_delete_paths((path_id,))
+                removed = PathRepository(conn).path_delete_delete_paths((path_id,)).rowcount
+                if removed:
+                    RecordCleanup(conn).prune_sources(user_id=self.scope.user_id, path_id=path_id)
         legacy = self._path(path_id)
         if legacy.exists():
             legacy.unlink()
@@ -2978,6 +3235,7 @@ class _PathOperations:
                         if remaining is None:
                             PathRepository(conn).path_detach_session_delete_paths((path_id,))
                             deleted_paths.append(path_id)
+                RecordCleanup(conn).prune_sources(user_id=user_id)
         for path_id in deleted_paths:
             legacy = self._path(path_id)
             if legacy.exists():
@@ -4218,6 +4476,73 @@ class LearningApplication(
     ) -> list[str]:
         return self._abandon(session_id, turn_ids, deleting=deleting)
 
+    def resolve_record_detail_ref(self, session_id: str, turn_id: str, ref: str, *, now: float):
+        """Authorize the requested ref first, then read already-issued evidence links."""
+        from deeptutor.learning.turn_record_repository import TurnRecordRepository
+
+        with self._point_read() as conn:
+            if TeachingRepository(conn).point_revoked(
+                self.scope.user_id, self.scope.workspace_id, session_id, turn_id
+            ):
+                return None, []
+            repository = TurnRecordRepository(conn)
+            pointer = repository.lookup(
+                user_id=self.scope.user_id,
+                session_id=session_id,
+                turn_id=turn_id,
+                ref=ref,
+                now=now,
+            )
+            if pointer is None:
+                return None, []
+            return pointer, repository.issued(
+                user_id=self.scope.user_id, session_id=session_id, turn_id=turn_id, now=now
+            )
+
+    def record_detail_live_turns(
+        self, session_id: str, messages_by_turn: dict[str, list[str]]
+    ) -> set[str]:
+        """Exclude revoked turns/messages even while source cleanup is pending.
+
+        An empty turn ID identifies legacy groups: each message receipt still applies.
+        """
+        with self._point_read() as conn:
+            repository = TeachingRepository(conn)
+            return {
+                turn_id
+                for turn_id, message_ids in messages_by_turn.items()
+                if not any(
+                    repository.point_revoked(
+                        self.scope.user_id, self.scope.workspace_id, session_id, turn_id, message_id
+                    )
+                    for message_id in message_ids
+                )
+            }
+
+    def record_detail_point(self, path_id: str, kp_id: str):
+        """Recheck path ownership and return the current condition definition, if live."""
+        with self._read() as conn:
+            progress = PathRepository(conn).owned_record_path(
+                path_id, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id
+            )
+            if progress is None:
+                return None
+            return next(
+                (
+                    point
+                    for module in progress.modules
+                    for point in module.knowledge_points
+                    if point.id == kp_id
+                ),
+                None,
+            )
+
+    def conversation_record_summaries(self, session_id: str) -> dict[str, str]:
+        with self._read() as conn:
+            return TeachingRepository(conn).conversation_summaries(
+                session_id, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id
+            )
+
     def session_map(self) -> tuple[list[dict[str, Any]], dict[str, str]]:
         with self._read() as conn:
             return CourseRepository(conn).session_map()
@@ -4316,18 +4641,3 @@ class LearningApplication(
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         with self._read() as conn:
             return PathRepository(conn).imported_path_state(path_id, event_type)
-
-    def rebind_workspace_urls(self, target_id: str) -> None:
-        with self._database.maintenance_transaction() as conn:
-            owners = (
-                PathRepository(conn),
-                CourseRepository(conn),
-                TeachingRepository(conn),
-            )
-            for table, column in self._database.text_columns(conn):
-                for repository in owners:
-                    if table in repository.URL_TABLES:
-                        repository.rebind_workspace_urls(table, column, target_id)
-                        break
-                else:
-                    self._database.rebind_auxiliary_urls(conn, table, column, target_id)
