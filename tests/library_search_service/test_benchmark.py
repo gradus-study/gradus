@@ -233,9 +233,7 @@ def test_cli_concurrency_check_rejects_disabled_vectors(
         (["--inline-faiss"], "--inline-faiss requires --concurrency-check"),
     ],
 )
-def test_cli_rejects_invalid_concurrency_check_parameters(
-    options: list[str], message: str
-) -> None:
+def test_cli_rejects_invalid_concurrency_check_parameters(options: list[str], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         benchmark.main(["--passages", "16", *options])
 
