@@ -60,6 +60,64 @@ def traced_queries(database, monkeypatch):
     return statements
 
 
+@pytest.mark.parametrize("operation", ["empty-turn", "partial-turn"])
+def test_turn_replacement_without_returning_reads_sources_under_write_lock(
+    database, monkeypatch, operation
+):
+    assert save(database)
+    pointer = mastery(REFERENCE, single=True)
+    issue(database, [pointer])
+    connect = database.connect
+    source_reads = []
+
+    class LegacyConnection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def execute(self, sql, parameters=()):
+            normalized = " ".join(sql.upper().split())
+            if "RETURNING" in normalized:
+                raise sqlite3.OperationalError('near "RETURNING": syntax error')
+            if normalized.startswith("SELECT CONDITION_NUMBER FROM CONDITION_RECORDS"):
+                assert self.connection.in_transaction
+                with connect() as competitor:
+                    competitor.execute("PRAGMA busy_timeout=0")
+                    with pytest.raises(sqlite3.OperationalError, match="locked"):
+                        competitor.execute("BEGIN IMMEDIATE")
+                source_reads.append(parameters)
+            return self.connection.execute(sql, parameters)
+
+    @contextmanager
+    def legacy_connect(*args, **kwargs):
+        with connect(*args, **kwargs) as connection:
+            yield LegacyConnection(connection)
+
+    monkeypatch.setattr(database, "connect", legacy_connect)
+    replace_source(database, operation)
+
+    assert source_reads == [
+        (
+            SCOPE.user_id,
+            SCOPE.workspace_id,
+            REFERENCE.kp_id,
+            REFERENCE.conditions_version,
+            "chat",
+            "turn",
+        )
+    ]
+    assert pair_count(database) == 0
+    assert lookup(database) is None
+    remaining = ConditionRecordStore(database, scope=SCOPE).records(
+        REFERENCE.kp_id, REFERENCE.conditions_version
+    )
+    assert [row.condition_number for row in remaining] == (
+        ["2"] if operation == "partial-turn" else []
+    )
+
+
 @pytest.mark.parametrize("operation", ["condition", "empty-turn", "partial-turn"])
 @pytest.mark.parametrize("similar", [True, False])
 def test_replacement_keeps_other_source_then_removes_last_pairs_and_single_ref(

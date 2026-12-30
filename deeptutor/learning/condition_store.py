@@ -223,15 +223,23 @@ class ConditionRecordStore:
             target_session, target_turn = str(session_id), str(turn_id)
         current_time = rows[0].assessed_at if rows and now is None else float(now or 0.0)
         with self._database.transaction() as conn:
+            source_identity = (*self._identity(), point, version, target_session, target_turn)
             removed = conn.execute(
+                """
+                SELECT condition_number FROM condition_records
+                WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                  AND conditions_version=? AND session_id=? AND turn_id=?
+                """,
+                source_identity,
+            ).fetchall()
+            conn.execute(
                 """
                 DELETE FROM condition_records
                 WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
                   AND conditions_version=? AND session_id=? AND turn_id=?
-                RETURNING condition_number
                 """,
-                (*self._identity(), point, version, target_session, target_turn),
-            ).fetchall()
+                source_identity,
+            )
             conn.executemany(
                 """
                 INSERT INTO condition_records (
