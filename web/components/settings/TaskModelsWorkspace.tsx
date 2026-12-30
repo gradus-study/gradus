@@ -64,6 +64,14 @@ export const TASK_TEXT: Record<string, { label: string; detail: string }> = {
     label: "Course planning",
     detail: "Designs a new course's learning path and materials with you.",
   },
+  objective_conditions_write: {
+    label: "Learning objective conditions",
+    detail: "Writes the checkable conditions for a knowledge point the first time it is taught.",
+  },
+  objective_conditions_check: {
+    label: "Condition review",
+    detail: "Looks for conditions two different answers could both meet, and sends them back to be rewritten.",
+  },
   exercise_rules: {
     label: "Exercise extraction rules",
     detail: "Works out how a registered question book prints its exercises, once per book.",

@@ -27,6 +27,7 @@ class LibrarySearchTimeoutError(LibrarySearchServiceError, TimeoutError):
 _ROOT = Path(__file__).resolve().parents[3]
 _SCHEMA_VERSIONS = {
     "search": "v2",
+    "status": "v2",
 }
 _SCHEMAS = {
     name: json.loads(
@@ -40,6 +41,7 @@ _SCHEMAS = {
         "add_document",
         "remove_document",
         "move_document",
+        "delete_library",
         "read",
         "status",
         "rebuild",
@@ -178,7 +180,7 @@ class LibrarySearchClient:
     async def verify_service_compatibility(self) -> dict[str, Any]:
         """Fetch service status and fail when any expected contract version differs."""
         try:
-            payload = await self.status({"schema_version": "lib.status.v1", "library_ids": []})
+            payload = await self.status({"schema_version": "lib.status.v2", "library_ids": []})
         except LibrarySearchServiceError as exc:
             detail = str(exc)
             if (

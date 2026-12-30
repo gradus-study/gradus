@@ -196,6 +196,37 @@ class TurnGrantIssuer:
         return list(dict.fromkeys(names))
 
 
+def issue_academic_retrieval_grant(turn_id: str) -> dict[str, Any]:
+    """Sign for the current student and workspace, using the tutor's shared-library scope.
+
+    Raises:
+        RetrievalSearchError: Retrieval credentials or the turn identity are unavailable.
+    """
+    from deeptutor.access.account import get_current_user
+    from deeptutor.adapters.tm_service.retrieval_endpoint import RetrievalSearchError
+
+    try:
+        settings = TmRetrievalSettings.from_env()
+        service = TmServiceSettings.from_env()
+    except TmServiceError:
+        raise RetrievalSearchError(
+            404, "retrieval_not_configured", "Retrieval is not configured"
+        ) from None
+    if not settings.configured:
+        raise RetrievalSearchError(404, "retrieval_not_configured", "Retrieval is not configured")
+    user_id = str(getattr(get_current_user(), "id", "") or "")
+    if not user_id or not turn_id:
+        raise RetrievalSearchError(400, "bad_request", "Student and turn identity are required")
+    fields = TurnGrantIssuer(settings, service, clock=time.time).issue(
+        user_id=user_id, workspace=_workspace_id(), kb_names=[], turn_id=turn_id
+    )
+    return {
+        "user_id": user_id,
+        "grant": fields["retrieval_grant"],
+        "workspace": fields["workspace"],
+    }
+
+
 def build_turn_request(
     context: UnifiedContext, attachments: Sequence[TmChatAttachment]
 ) -> dict[str, Any]:
@@ -672,4 +703,4 @@ class TmMasteryCapability(TurnCapability):
         return False
 
 
-__all__ = ["TmMasteryCapability", "build_turn_request"]
+__all__ = ["TmMasteryCapability", "build_turn_request", "issue_academic_retrieval_grant"]

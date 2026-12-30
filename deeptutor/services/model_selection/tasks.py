@@ -71,6 +71,8 @@ class TaskKind(StrEnum):
     #: The value keeps the kind's first name: saved overrides use it as their key, and under another
     #: one an administrator's choice would silently stop applying.
     ACADEMIC_AFFAIRS = "mastery_outline"
+    OBJECTIVE_CONDITIONS_WRITE = "objective_conditions_write"
+    OBJECTIVE_CONDITIONS_CHECK = "objective_conditions_check"
     #: Writes the regex rules that cut a registered question source into exercises, once per book.
     EXERCISE_RULES = "exercise_rules"
     #: Writes library-search retrieval queries. Unconfigured, its call site keeps the legacy DeepSeek writer.
@@ -92,6 +94,8 @@ TASK_KINDS: tuple[TaskKindSpec, ...] = (
     TaskKindSpec(TaskKind.SESSION_SUMMARY, "chat"),
     TaskKindSpec(TaskKind.MASTERY_GOAL_NAME, "mastery"),
     TaskKindSpec(TaskKind.ACADEMIC_AFFAIRS, "mastery"),
+    TaskKindSpec(TaskKind.OBJECTIVE_CONDITIONS_WRITE, "mastery"),
+    TaskKindSpec(TaskKind.OBJECTIVE_CONDITIONS_CHECK, "mastery"),
     TaskKindSpec(TaskKind.EXERCISE_RULES, "mastery"),
     TaskKindSpec(TaskKind.RETRIEVAL_QUERY_WRITER, "mastery"),
 )

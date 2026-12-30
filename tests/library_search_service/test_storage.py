@@ -38,7 +38,58 @@ from scripts.migrate.import_library_vectors import (
     import_vectors,
     relocate_library,
 )
-from scripts.migrate.import_library_vectors import main as import_main
+from scripts.migrate.import_library_vectors import (
+    main as import_main,
+)
+
+
+def test_registry_delete_removes_external_store_and_catalog_rows(tmp_path: Path) -> None:
+    external = tmp_path / "external" / "library.sqlite3"
+    external.parent.mkdir()
+    registry = LibraryRegistry(tmp_path, {"registered": external})
+    store = registry.open("registered")
+    store.close()
+    catalog = tmp_path / "service-row-ids.sqlite3"
+    connection = sqlite3.connect(catalog)
+    try:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS move_targets "
+            "(source_path TEXT NOT NULL, target_path TEXT PRIMARY KEY)"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    assert registry.delete("registered") == (True, 0)
+    assert not external.exists()
+    connection = sqlite3.connect(catalog)
+    try:
+        assert (
+            connection.execute(
+                "SELECT 1 FROM library_locations WHERE label='registered'"
+            ).fetchone()
+            is None
+        )
+        assert (
+            connection.execute(
+                "SELECT 1 FROM move_targets WHERE source_path=? OR target_path=?",
+                (str(external), str(external)),
+            ).fetchone()
+            is None
+        )
+    finally:
+        connection.close()
+    assert registry.delete("registered") == (False, 0)
+
+
+def test_missing_vector_index_search_is_empty(tmp_path: Path) -> None:
+    manager = VectorIndexManager(LibraryRegistry(tmp_path))
+    assert manager.search("missing", np.zeros((1, 2), dtype=np.float32), 10) == [[]]
+
+
+def test_registry_delete_rejects_invalid_label(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Invalid library label"):
+        LibraryRegistry(tmp_path).delete("../outside")
 
 
 def _legacy_fingerprint(database: Path) -> str:
@@ -1414,6 +1465,7 @@ def test_import_cli_dry_run_reports_count_without_writes(
         "written": 0,
         "documents": 1,
         "passages": 1,
+        "duplicates_removed": 0,
         "documents_renumbered": 1,
         "passages_renumbered": 1,
         "copied_bytes": database.stat().st_size,
@@ -2306,6 +2358,152 @@ def _keyword_only_export(root: Path) -> Path:
     return version
 
 
+def _identical_export(root: Path, *, dense: bool) -> Path:
+    version = _backend_export(root)
+    database = version / FULLTEXT_DATABASE
+    with sqlite3.connect(database) as connection:
+        for (table,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'library%'"
+        ).fetchall():
+            connection.execute(f"DROP TABLE {table}")
+        columns = [row[1] for row in connection.execute("PRAGMA table_info(chunks)")]
+        original = list(connection.execute("SELECT * FROM chunks").fetchone())
+        terms = connection.execute("SELECT search_text FROM chunks_fts").fetchone()[0]
+        for internal_id, document in ((2, "doc-a"), (3, "doc-a"), (4, "doc-b"), (5, "doc-b")):
+            row = original.copy()
+            row[columns.index("id")] = internal_id
+            row[columns.index("document_key")] = document
+            connection.execute(f"INSERT INTO chunks VALUES ({','.join('?' for _ in row)})", row)
+            connection.execute(
+                "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
+                (internal_id, terms, document),
+            )
+    manifest_path = version / "bge_m3.numpy.manifest.json"
+    if dense:
+        manifest = json.loads(manifest_path.read_text())
+        codes = np.load(version / manifest["codes"])
+        np.save(version / manifest["codes"], np.repeat(codes, 5, axis=0))
+        np.save(version / manifest["ids"], np.array([1, 2, 3, 4, 5], dtype=np.int64))
+        manifest.update(count=5, fingerprint=_legacy_fingerprint(database))
+        manifest_path.write_text(json.dumps(manifest))
+    else:
+        manifest_path.unlink()
+    return version
+
+
+@pytest.mark.parametrize("dense", [True, False])
+@pytest.mark.parametrize("initialized", [True, False])
+def test_identical_legacy_passages_are_counted_and_imported_once(
+    tmp_path: Path, dense: bool, initialized: bool
+) -> None:
+    version = _identical_export(tmp_path / "backend", dense=dense)
+    if initialized:
+        legacy = LibraryRegistry(tmp_path / "backend", {"library": version / FULLTEXT_DATABASE})
+        legacy.open("library", create=False).close()
+    root = tmp_path / "service"
+    original = _tree_bytes(version)
+
+    preview, _ = import_library(version, root, "library", dry_run=True)
+    assert preview["passages"] == 2
+    assert preview["duplicates_removed"] == 3
+    assert not root.exists()
+    result, document_ids = import_library(
+        version, root, "library", dry_run=False, search_terms=True
+    )
+    assert (result["passages"], result["duplicates_removed"]) == (2, 3)
+    assert preview["matched"] == result["written"] == (2 if dense else 0)
+    registry = LibraryRegistry(root)
+    for _ in range(3):
+        store = registry.open("library", create=False)
+        store.close()
+    with sqlite3.connect(root / "library.sqlite3") as connection:
+        assert connection.execute("SELECT id FROM chunks ORDER BY id").fetchall() == [(1,), (4,)]
+        assert connection.execute("SELECT rowid FROM chunks_fts ORDER BY rowid").fetchall() == [
+            (1,),
+            (4,),
+        ]
+        assert {
+            row[0] for row in connection.execute("SELECT document_key FROM library_documents")
+        } == set(document_ids.values())
+        assert connection.execute("SELECT count(*) FROM library_passages").fetchone() == (2,)
+        assert connection.execute("SELECT count(*) FROM library_vectors").fetchone() == (
+            2 if dense else 0,
+        )
+    assert read_migration_id_map(root, "library")["document"] == document_ids
+    before = _tree_bytes(root)
+    repeated, repeated_ids = import_library(version, root, "library", dry_run=False)
+    assert (repeated["written"], repeated["duplicates_removed"]) == (0, 0)
+    assert repeated_ids == document_ids
+    assert _tree_bytes(root) == before
+    if not dense and not initialized:
+        from library_search_service.storage.library import add_document
+
+        # Service identifiers distinguish later passages even if their text is identical.
+        passages = [
+            {
+                "chunk_id": chunk_id,
+                "text": "synthetic later upload",
+                "search_view": "synthetic later upload",
+                "source_digest": "synthetic",
+                "file_name": "synthetic.md",
+                "page_index": 0,
+                "page": 1,
+                "page_label": "1",
+                "section": None,
+                "locator_kind": "page",
+                "block_ids": [],
+                "page_source": None,
+                "alignment_score": None,
+                "alignment_method": None,
+                "reference_text": "",
+            }
+            for chunk_id in (
+                "00000000-0000-4000-8000-0000000000a1",
+                "00000000-0000-4000-8000-0000000000a2",
+            )
+        ]
+        assert (
+            add_document(
+                registry, "library", "00000000-0000-4000-8000-0000000000aa", False, passages, []
+            )
+            == 2
+        )
+        before = _tree_bytes(root)
+        repeated, _ = import_library(version, root, "library", dry_run=False)
+        assert (repeated["passages"], repeated["duplicates_removed"]) == (4, 0)
+        assert _tree_bytes(root) == before
+    assert _tree_bytes(version) == original
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("registered", [True, False])
+def test_broken_published_duplicates_are_refused_without_writes(
+    tmp_path: Path, dry_run: bool, registered: bool
+) -> None:
+    version = _identical_export(tmp_path / "backend", dense=True)
+    root = tmp_path / "service"
+    root.mkdir()
+    importer.shutil.copyfile(version / FULLTEXT_DATABASE, root / "library.sqlite3")
+    registry = LibraryRegistry(root)
+    import_vectors(version, registry, "library", dry_run=False)
+    # Opening again really regenerates the discarded legacy passage identifiers.
+    store = registry.open("library", create=False)
+    assert store.connection.execute("SELECT count(*) FROM library_documents").fetchone()[0] == 4
+    assert store.connection.execute("SELECT count(*) FROM library_passages").fetchone()[0] == 4
+    store.close()
+    before = _tree_bytes(root)
+
+    with pytest.raises(
+        ValueError, match="restore the service data directory from the backup and rerun"
+    ):
+        if registered:
+            relocate_library(root, "library", dry_run=dry_run)
+        else:
+            import_library(version, root, "library", dry_run=dry_run)
+
+    assert _tree_bytes(root) == before
+
+
 def test_documents_a_version_gains_after_an_interrupted_import_are_converted(
     tmp_path: Path,
 ) -> None:
@@ -2466,7 +2664,10 @@ def test_relocation_moves_an_in_place_import_without_renumbering(tmp_path: Path)
     manager = VectorIndexManager(LibraryRegistry(service_root))
     manager.load_all()
     assert manager.statuses(["library"])[0].vector_state == "ready"
-    assert relocate_library(service_root, "library", dry_run=False) == {"action": "done_before"}
+    assert relocate_library(service_root, "library", dry_run=False) == {
+        "action": "done_before",
+        "duplicates_removed": 0,
+    }
 
 
 def test_relocation_refuses_a_missing_or_unreachable_store(tmp_path: Path) -> None:

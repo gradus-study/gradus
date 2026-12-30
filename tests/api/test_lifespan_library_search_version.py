@@ -18,7 +18,7 @@ ROOT = Path(__file__).parents[2]
 
 def _status_example() -> dict:
     return json.loads(
-        (ROOT / "contracts" / "examples" / "lib.status.v1" / "response.disabled.json").read_text(
+        (ROOT / "contracts" / "examples" / "lib.status.v2" / "response.disabled.json").read_text(
             encoding="utf-8"
         )
     )
