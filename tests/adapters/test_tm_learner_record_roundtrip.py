@@ -15,6 +15,7 @@ import pytest
 import pytest_asyncio
 
 from deeptutor.adapters.tm_service.capability import TmMasteryCapability
+from deeptutor.adapters.tm_service.learner_record_detail import TmLearnerRecordDetailService
 from deeptutor.adapters.tm_service.retrieval_endpoint import mount_tm_retrieval
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
 from deeptutor.core.stream import StreamEventType
@@ -231,7 +232,9 @@ async def roundtrip(make_user, monkeypatch, request):
         )
         app = FastAPI()
         assert mount_tm_retrieval(
-            app, {"TM_RETRIEVAL_SECRET": SECRET, "TM_RETRIEVAL_TOKEN": BEARER}
+            app,
+            {"TM_RETRIEVAL_SECRET": SECRET, "TM_RETRIEVAL_TOKEN": BEARER},
+            learner_record_detail_reader=TmLearnerRecordDetailService().handle,
         )
         with PausedTutor() as tutor:
             _configure_env(

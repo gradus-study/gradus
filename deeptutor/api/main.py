@@ -699,9 +699,12 @@ from deeptutor.api.module_routes import mount_module_routes  # noqa: E402
 mount_module_routes(app, _router_loader)
 # The bridge imports the question-bank adapter, which is mastery-owned code.
 if module_enabled("mastery"):
+    from deeptutor.adapters.tm_service.learner_record_detail import (  # noqa: E402
+        TmLearnerRecordDetailService,
+    )
     from deeptutor.adapters.tm_service.retrieval_endpoint import mount_tm_retrieval  # noqa: E402
 
-    mount_tm_retrieval(app)
+    mount_tm_retrieval(app, learner_record_detail_reader=TmLearnerRecordDetailService().handle)
 
 
 @app.get("/")

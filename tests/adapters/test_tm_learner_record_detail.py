@@ -175,7 +175,8 @@ async def harness(tmp_path, monkeypatch):
         TmRetrievalEndpoint(
             TmRetrievalSettings(secret=SECRET, token=TOKEN, configured=True),
             TmRetrievalService(verifier, StubSearcher(), clock=lambda: NOW),
-            learner_record_detail_service=TmLearnerRecordDetailService(verifier, clock=lambda: NOW),
+            learner_record_detail_reader=TmLearnerRecordDetailService(clock=lambda: NOW).handle,
+            grant_verifier=verifier,
         ).build_router()
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -193,6 +194,17 @@ async def request(harness, ref="m1", **changes):
     assert response.status_code == 200, response.text
     assert errors(CONTRACTS / f"{VERSION}.json", "response", response.json()) == []
     return response.json()
+
+
+def test_detail_callback_cannot_be_installed_without_grant_verification():
+    settings = TmRetrievalSettings(secret=SECRET, token=TOKEN, configured=True)
+    verifier = RetrievalGrantVerifier(SECRET, clock=lambda: NOW)
+    with pytest.raises(ValueError, match="require a grant verifier"):
+        TmRetrievalEndpoint(
+            settings,
+            TmRetrievalService(verifier, StubSearcher(), clock=lambda: NOW),
+            learner_record_detail_reader=TmLearnerRecordDetailService().handle,
+        )
 
 
 @pytest.mark.asyncio
@@ -783,6 +795,7 @@ async def test_production_mount_reads_real_authorized_record(harness, monkeypatc
             "TM_RETRIEVAL_SECRET": SECRET,
             "TM_RETRIEVAL_TOKEN": TOKEN,
         },
+        learner_record_detail_reader=TmLearnerRecordDetailService().handle,
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(ROUTE, headers=HEADERS, json=body("c1"))
@@ -803,7 +816,8 @@ async def test_errors_are_sanitized(harness, monkeypatch, caplog):
 @pytest.mark.asyncio
 async def test_production_mount_unconfigured_and_single_registration():
     app = FastAPI()
-    assert mount_tm_retrieval(app, {}) is False
+    reader = TmLearnerRecordDetailService().handle
+    assert mount_tm_retrieval(app, {}, learner_record_detail_reader=reader) is False
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await client.post(ROUTE, json=body())).status_code == 404
     for _ in range(2):
@@ -813,6 +827,7 @@ async def test_production_mount_unconfigured_and_single_registration():
                 "TM_RETRIEVAL_SECRET": SECRET,
                 "TM_RETRIEVAL_TOKEN": TOKEN,
             },
+            learner_record_detail_reader=reader,
         )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await client.post(ROUTE, json=body())).status_code == 401
@@ -824,3 +839,34 @@ async def test_production_mount_unconfigured_and_single_registration():
         )
         == 1
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first_has_reader", [False, True], ids=["without-then-with", "with-then-without"]
+)
+async def test_first_successful_mount_fixes_optional_detail_route(
+    harness, monkeypatch, first_has_reader
+):
+    clock = SimpleNamespace(time=lambda: NOW)
+    monkeypatch.setattr("deeptutor.adapters.tm_service.retrieval_endpoint.time", clock)
+    monkeypatch.setattr("deeptutor.adapters.tm_service.learner_record_detail.time", clock)
+    app = FastAPI()
+    settings = {"TM_RETRIEVAL_SECRET": SECRET, "TM_RETRIEVAL_TOKEN": TOKEN}
+    reader = TmLearnerRecordDetailService().handle
+    assert mount_tm_retrieval(
+        app, settings, learner_record_detail_reader=reader if first_has_reader else None
+    )
+    initial_routes = tuple(app.routes)
+    assert mount_tm_retrieval(
+        app, settings, learner_record_detail_reader=None if first_has_reader else reader
+    )
+    assert tuple(app.routes) == initial_routes
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(ROUTE, headers=HEADERS, json=body("c1"))
+    if first_has_reader:
+        assert response.status_code == 200
+        assert response.json()["outcome"] == "ok"
+        assert response.json()["detail"]["turns"][0]["learner_quote"] == QUOTE
+    else:
+        assert response.status_code == 404

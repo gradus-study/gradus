@@ -1,4 +1,4 @@
-"""Grant-authorized adapter for the academic learner-record reader."""
+"""Academic learner-record reader invoked inside the verified HTTP request scope."""
 
 from __future__ import annotations
 
@@ -13,39 +13,32 @@ from .learner_record_detail_contract import (
     LearnerRecordDetailRequest,
     LearnerRecordDetailResponse,
 )
-from .retrieval_grant import GrantError, RetrievalGrantVerifier
-from .retrieval_scope import InternalUserScope, ScopeError
-from .retrieval_service import RetrievalHttpError
 
 
 class TmLearnerRecordDetailService:
-    """Verify the signed student/session/turn before reading any issued pointer."""
+    """Read issued pointers for the session/turn verified by the HTTP boundary."""
 
-    def __init__(
-        self, verifier: RetrievalGrantVerifier, *, clock: Callable[[], float] | None = None
-    ) -> None:
-        self._verifier = verifier
+    def __init__(self, *, clock: Callable[[], float] | None = None) -> None:
         self._clock = clock or time.time
 
-    async def handle(self, request: LearnerRecordDetailRequest) -> dict:
-        try:
-            grant = self._verifier.verify(request.grant)
-        except GrantError as exc:
-            raise RetrievalHttpError(403, exc.code, exc.message) from None
+    async def handle(
+        self, request: LearnerRecordDetailRequest, session_id: str, turn_id: str
+    ) -> dict:
+        """Read details in the caller's verified account/workspace scope.
+
+        The HTTP boundary verifies the grant and supplies its session/turn.
+        Those identifiers must come from the grant, not the request body.
+        """
         detail = None
         if LearningService.learner_record_enabled():
-            try:
-                with InternalUserScope(grant.user_id, grant.workspace):
-                    learning = await asyncio.to_thread(LearningService.for_point_learning_reads)
-                    detail = await learning.read_learner_record_detail(
-                        session_id=grant.session_id,
-                        turn_id=grant.turn_id,
-                        ref=request.ref,
-                        page=request.page or 1,
-                        now=self._clock(),
-                    )
-            except ScopeError:
-                pass
+            learning = await asyncio.to_thread(LearningService.for_point_learning_reads)
+            detail = await learning.read_learner_record_detail(
+                session_id=session_id,
+                turn_id=turn_id,
+                ref=request.ref,
+                page=request.page or 1,
+                now=self._clock(),
+            )
         return LearnerRecordDetailResponse(
             schema_version=LEARNER_RECORD_DETAIL_V1,
             outcome="ok" if detail is not None else "not_found",
