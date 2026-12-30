@@ -12,6 +12,7 @@
 | `path_repository.py` | 学习路径、大纲、进度、掌握证据 |
 | `course_repository.py` | 课程、对话和课程的绑定、草稿和版本 |
 | `teaching_repository.py` | 讲解事件、作答、误概念、记号、知识点学习记录 |
+| `turn_record_repository.py` | 本轮实际发出的学生记录编号，只保存来源指针 |
 | `application.py` | 把几处写入放进同一个事务 |
 | `service.py` | 别的块使用的入口 |
 | `mastery_judgement.py` | 学务内部单轮掌握度判定入口和引文核对 |
@@ -26,6 +27,17 @@
 - 要一起成功或失败的写入放在 `application.py`，不要拆开。模型和网络请求不放进事务。
 - `tests/learning/test_db_boundary.py` 检查这些规则，没有例外名单。
 - `models.py` 和 `assessment.py` 的记录拒绝未声明的字段。路径状态里的旧键须先经 `scripts/migrate/drop_legacy_learning_path_keys.py` 清理；脚本默认只预览，生产执行仍需项目负责人确认。
+
+`turn_record_refs` 按 `user_id/session_id/turn_id/ref` 保存本轮已发编号，不另存
+workspace 或原文。`TurnRecordRepository(connection).replace(...)` 必须在调用方写事务中
+接收裁剪后的最终条目，整批替换（空列表撤销本轮全部编号）；数据库错误必须让事务回滚。
+`TurnRecordRef` 只接受掌握度的路径、知识点、条件版本和可选条件编号，特点编号，
+或来源对话编号；编号类型固定为 `m=mastery`、`t=trait`、`c=conversation`，
+自述 `s` 只在摘要展示，不登记也不提供单独详情。
+`lookup(..., now=...)` 对未发、跨学生、跨对话、跨轮及到期编号都返回
+`None`；`purge_expired(now=...)` 在调用方事务中清理所有到期指针。时间使用 Unix 秒数，
+到期时刻本身已不可读。仓储不负责开关、grant 或来源授权；调用方只能在总开关打开时
+登记最终发出的条目，读取详情时仍须重查来源和删除状态。
 
 作答记录的 `created_at` 是记录构造时间，`occurred_at` 是作答发生时间，两者都是 Unix 秒数（`float`）。未传 `occurred_at` 的调用和缺少这个字段的旧记录取 `created_at`。会话库按 `occurred_at` 排序作答；恢复保留状态时也使用这个发生时间，不使用恢复时的时间。
 
