@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import json
 import sqlite3
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from deeptutor.learning.db import LearningDatabase
 from deeptutor.services.session.events import SessionScope
@@ -48,6 +48,17 @@ class MasteryState:
     conditions_version: str
     mastery: str
     updated_at: float
+
+
+@dataclass(frozen=True)
+class ConditionView:
+    """The current, caller-facing state of one objective condition."""
+
+    condition_number: str
+    condition_text: str
+    attainment: str
+    evidence_count: int
+    last_date: str | None
 
 
 class ConditionRecordStore:
@@ -360,6 +371,55 @@ class ConditionRecordStore:
                 ),
             )
 
+    def read_self_reports(
+        self, knowledge_point_id: str, *, condition_number: str | None = None
+    ) -> list[SelfReport]:
+        """Read student claims without treating them as condition evidence."""
+        query = """
+            SELECT knowledge_point_id,condition_number,learner_quote,
+                   session_id,turn_id,reported_at
+            FROM student_condition_self_reports
+            WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+        """
+        params: list[Any] = [*self._identity(), knowledge_point_id]
+        if condition_number is not None:
+            query += " AND condition_number=?"
+            params.append(condition_number)
+        query += " ORDER BY reported_at,id"
+        with self._database.connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [SelfReport(**dict(row)) for row in rows]
+
+    def condition_view(
+        self,
+        knowledge_point_id: str,
+        conditions_version: str,
+        conditions: Iterable[str] | Mapping[str, str] = (),
+    ) -> list[ConditionView]:
+        """Project active conditions onto evidence, mastery, and self-contained states.
+
+        ``conditions`` is normally the active objective-condition text list.  A
+        mapping or an iterable of ``(number, text)`` pairs may be used when the
+        caller already has stable condition numbers.  Missing records are
+        explicitly returned as ``no_evidence``; self-reports never participate.
+        """
+        evidence = self.records(knowledge_point_id, conditions_version)
+        summary = self.evidence_summary(knowledge_point_id, conditions_version)
+        latest = self._latest_by_condition(evidence)
+        definitions = self._condition_definitions(conditions, evidence)
+        return [
+            ConditionView(
+                condition_number=number,
+                condition_text=text,
+                attainment=self._attainment(latest.get(number)),
+                evidence_count=summary.get(number, {}).get("count", 0),
+                last_date=max(summary[number]["dates"], default=None)
+                if number in summary
+                else None,
+            )
+            for number, text in definitions
+        ]
+
     def read_mastery(
         self,
         knowledge_point_id: str,
@@ -640,23 +700,7 @@ class ConditionRecordStore:
             """,
             (*self._identity(), point, version),
         ).fetchall()
-        current_by_condition: dict[str, sqlite3.Row] = {}
-        for row in records:
-            number = row["condition_number"]
-            if (
-                number in current_by_condition
-                and current_by_condition[number]["session_id"] == row["session_id"]
-                and current_by_condition[number]["turn_id"] == row["turn_id"]
-            ):
-                previous = current_by_condition[number]
-                if row["result"] == "met" and previous["result"] != "met":
-                    current_by_condition[number] = row
-                elif row["result"] == previous["result"] == "met" and (
-                    row["independent"] == "independent" and previous["independent"] != "independent"
-                ):
-                    current_by_condition[number] = row
-            else:
-                current_by_condition[number] = row
+        current_by_condition = self._latest_by_condition(records)
         raw = self._raw_mastery(current_by_condition, conditions, records)
         not_met_this_turn = any(
             row["session_id"] == session_id
@@ -695,6 +739,75 @@ class ConditionRecordStore:
             (*self._identity(), point, version, current, json.dumps(synthesis), updated_at),
         )
         return MasteryState(point, version, current, updated_at)
+
+    @staticmethod
+    def _latest_by_condition(
+        records: Iterable[ConditionRecord | sqlite3.Row],
+    ) -> dict[str, ConditionRecord | sqlite3.Row]:
+        latest: dict[str, ConditionRecord | sqlite3.Row] = {}
+        for row in records:
+            number = ConditionRecordStore._value(row, "condition_number")
+            previous = latest.get(number)
+            if previous is not None and (
+                ConditionRecordStore._value(previous, "session_id")
+                == ConditionRecordStore._value(row, "session_id")
+                and ConditionRecordStore._value(previous, "turn_id")
+                == ConditionRecordStore._value(row, "turn_id")
+            ):
+                row_result = ConditionRecordStore._value(row, "result")
+                previous_result = ConditionRecordStore._value(previous, "result")
+                if row_result == "met" and previous_result != "met":
+                    latest[number] = row
+                elif row_result == previous_result == "met" and (
+                    ConditionRecordStore._value(row, "independent") == "independent"
+                    and ConditionRecordStore._value(previous, "independent") != "independent"
+                ):
+                    latest[number] = row
+            else:
+                latest[number] = row
+        return latest
+
+    @staticmethod
+    def _attainment(record: ConditionRecord | sqlite3.Row | None) -> str:
+        if record is None:
+            return "no_evidence"
+        if ConditionRecordStore._value(record, "result") == "not_met":
+            return "not_met"
+        return (
+            "met_independently"
+            if ConditionRecordStore._value(record, "independent") == "independent"
+            else "met_with_help"
+        )
+
+    @staticmethod
+    def _value(record: ConditionRecord | sqlite3.Row, field: str) -> Any:
+        if isinstance(record, ConditionRecord):
+            return getattr(record, field)
+        return record[field]
+
+    @staticmethod
+    def _condition_definitions(
+        conditions: Iterable[str] | Mapping[str, str],
+        records: Iterable[ConditionRecord | sqlite3.Row],
+    ) -> list[tuple[str, str]]:
+        known_text = {
+            ConditionRecordStore._value(row, "condition_number"): ConditionRecordStore._value(
+                row, "condition_text"
+            )
+            for row in records
+        }
+        if isinstance(conditions, Mapping):
+            return [(str(number), str(text)) for number, text in conditions.items()]
+        values = list(conditions)
+        if values and all(isinstance(value, tuple) and len(value) == 2 for value in values):
+            return [(str(number), str(text)) for number, text in values]
+        return [
+            (
+                value if value in known_text else str(index + 1),
+                known_text.get(value, value),
+            )
+            for index, value in enumerate(values)
+        ]
 
     @staticmethod
     def _raw_mastery(
