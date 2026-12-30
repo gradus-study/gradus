@@ -62,6 +62,24 @@ class ConditionRecordStore:
         self._database = database
         self._scope = scope
 
+    def _ensure_sources_live_in(
+        self,
+        connection: sqlite3.Connection,
+        session_id: str,
+        turn_id: str,
+        judgement_source: tuple[str, str] | None = None,
+    ) -> None:
+        """Fence late model output with the revocation receipts in its write transaction."""
+        from deeptutor.learning.teaching_repository import TeachingRepository
+
+        repository = TeachingRepository(connection)
+        for session, turn in {(session_id, turn_id), judgement_source} - {None}:
+            row = repository.point_turn_context(session, turn)
+            if repository.point_revoked(
+                *self._identity(), session, turn, str(row["message_id"] or "") if row else ""
+            ) or (row is not None and row["status"] != "active"):
+                raise ValueError("Learning judgement source was revoked")
+
     def enqueue_in(
         self,
         connection: sqlite3.Connection,
@@ -99,7 +117,7 @@ class ConditionRecordStore:
             points = {
                 row[0]
                 for row in conn.execute(
-                    """SELECT kp_id FROM point_learning_records
+                    """SELECT kp_id FROM learning_record_index
                        WHERE user_id=? AND workspace_id=? AND path_id=?
                          AND session_id=? AND turn_id=? AND entry_type='teaching_turn'""",
                     (*self._identity(), item["path_id"], item["session_id"], item["turn_id"]),
@@ -210,6 +228,7 @@ class ConditionRecordStore:
             target_session, target_turn = str(session_id), str(turn_id)
         current_time = rows[0].assessed_at if rows and now is None else float(now or 0.0)
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, target_session, target_turn)
             conn.execute(
                 """
                 DELETE FROM condition_records
@@ -271,6 +290,7 @@ class ConditionRecordStore:
         turn_id: str,
         conditions: Iterable[str],
         now: float,
+        judgement_source: tuple[str, str] | None = None,
     ) -> MasteryState:
         """Replace or clear one earlier turn's one condition in a single transaction."""
         if record is not None:
@@ -284,6 +304,7 @@ class ConditionRecordStore:
             ):
                 raise ValueError("Condition replacement identity does not match its record")
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, session_id, turn_id, judgement_source)
             conn.execute(
                 """
                 DELETE FROM condition_records
@@ -342,6 +363,7 @@ class ConditionRecordStore:
     def add_self_report(self, report: SelfReport) -> None:
         """Store a student's claim without using it as mastery evidence."""
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, report.session_id, report.turn_id)
             conn.execute(
                 """
                 INSERT INTO student_condition_self_reports (
@@ -446,6 +468,7 @@ class ConditionRecordStore:
         turn_id: str,
     ) -> None:
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, session_id, turn_id)
             conn.execute(
                 """
                 INSERT INTO condition_misconceptions(
@@ -474,6 +497,7 @@ class ConditionRecordStore:
         corrected_turn_id: str,
     ) -> None:
         with self._database.transaction() as conn:
+            self._ensure_sources_live_in(conn, corrected_session_id, corrected_turn_id)
             conn.execute(
                 """
                 UPDATE condition_misconceptions

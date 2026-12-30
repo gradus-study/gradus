@@ -127,7 +127,7 @@ class MasteryJudge:
         current = await EarlierTurnReader.read_for_judgement(session_id, turn_id)
         if current is None:
             raise JudgementFormatError("Current turn is unavailable")
-        progress = self._learning._store.load(path_id)
+        progress = self._learning._store._application.learning_job_progress(path_id)
         if progress is None:
             raise JudgementFormatError("Learning path is unavailable")
         requested = set(str(item) for item in kp_ids)
@@ -229,6 +229,7 @@ class MasteryJudge:
                             turn_id=source_key[1],
                             conditions=condition_numbers,
                             now=now,
+                            judgement_source=(session_id, turn_id),
                         )
                         revised = True
                     continue
@@ -267,6 +268,7 @@ class MasteryJudge:
                         turn_id=source_key[1],
                         conditions=condition_numbers,
                         now=now,
+                        judgement_source=(session_id, turn_id),
                     )
                     revised = True
                 accepted[kp_id] += 1

@@ -105,7 +105,7 @@ class PathRepository:
         surviving = {
             r[0]
             for r in self._connection.execute(
-                "SELECT DISTINCT kp_id FROM point_learning_records "
+                "SELECT DISTINCT kp_id FROM learning_record_index "
                 "WHERE user_id=? AND workspace_id=? AND path_id=?",
                 (user_id, workspace_id, progress.book_id),
             )

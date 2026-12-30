@@ -296,6 +296,65 @@ class LearningDatabase:
     @staticmethod
     def _point_learning_schema(conn: sqlite3.Connection) -> None:
         conn.executescript("""
+            CREATE TABLE IF NOT EXISTS student_off_course_turns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+                path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','done','skipped')),
+                kp_id TEXT, source_course_id TEXT, source_path_id TEXT,
+                created_at REAL NOT NULL,
+                UNIQUE(user_id,session_id,turn_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_student_off_course_pending
+                ON student_off_course_turns(user_id,path_id,status,created_at,id);
+            CREATE TABLE IF NOT EXISTS off_course_learning_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entry_key TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
+                kp_id TEXT NOT NULL CHECK(length(kp_id)>0),
+                entry_type TEXT NOT NULL CHECK(entry_type IN ('teaching_turn','answer')),
+                session_id TEXT NOT NULL CHECK(length(session_id)>0),
+                turn_id TEXT NOT NULL CHECK(length(turn_id)>0), message_id TEXT,
+                source_event_id TEXT, source_ref TEXT NOT NULL,
+                relation TEXT, coverage TEXT, learner_said TEXT, taught TEXT, answer_ref TEXT,
+                origin TEXT NOT NULL CHECK(origin IN ('tm_v3','native','grading','migration')),
+                occurred_at REAL NOT NULL CHECK(abs(occurred_at)<=1.7976931348623157e308),
+                delivered_at REAL CHECK(abs(delivered_at)<=1.7976931348623157e308),
+                delivery_ref_json TEXT,
+                created_at REAL NOT NULL CHECK(abs(created_at)<=1.7976931348623157e308),
+                reported_at REAL CHECK(abs(reported_at)<=1.7976931348623157e308),
+                CHECK(origin!='tm_v3' OR source_event_id IS NOT NULL),
+                CHECK((entry_type='teaching_turn' AND relation IS NOT NULL
+                    AND relation IN ('teach','qa') AND coverage IS NOT NULL
+                    AND coverage IN ('partial','complete')
+                    AND learner_said IS NOT NULL AND length(learner_said) BETWEEN 1 AND 120
+                    AND taught IS NOT NULL AND length(taught) BETWEEN 1 AND 200
+                    AND instr(learner_said,char(10))=0 AND instr(learner_said,char(13))=0
+                    AND instr(taught,char(10))=0 AND instr(taught,char(13))=0
+                    AND answer_ref IS NULL)
+                  OR (entry_type='answer' AND answer_ref IS NOT NULL AND length(answer_ref)>0
+                    AND relation IS NULL AND coverage IS NULL
+                    AND learner_said IS NULL AND taught IS NULL)),
+                UNIQUE(user_id,entry_key)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_off_course_teaching_turn
+                ON off_course_learning_records(user_id,session_id,turn_id,kp_id)
+                WHERE entry_type='teaching_turn';
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_off_course_answer
+                ON off_course_learning_records(user_id,source_ref,kp_id)
+                WHERE entry_type='answer';
+            CREATE INDEX IF NOT EXISTS idx_off_course_time
+                ON off_course_learning_records(user_id,path_id,kp_id,occurred_at,id);
+            CREATE INDEX IF NOT EXISTS idx_off_course_state
+                ON off_course_learning_records(user_id,path_id,kp_id,entry_type,relation,coverage);
+            CREATE INDEX IF NOT EXISTS idx_off_course_turn
+                ON off_course_learning_records(user_id,session_id,turn_id);
+            CREATE INDEX IF NOT EXISTS idx_off_course_message
+                ON off_course_learning_records(user_id,session_id,message_id)
+                WHERE message_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_off_course_session
+                ON off_course_learning_records(user_id,session_id,id);
             CREATE TABLE IF NOT EXISTS point_learning_records (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 entry_key TEXT NOT NULL,
@@ -346,6 +405,14 @@ class LearningDatabase:
                 WHERE message_id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_point_session
                 ON point_learning_records(user_id,workspace_id,session_id,id);
+            CREATE VIEW IF NOT EXISTS learning_record_index AS
+                SELECT * FROM point_learning_records
+                UNION ALL
+                SELECT id,entry_key,user_id,'' AS workspace_id,NULL AS course_id,path_id,kp_id,
+                    entry_type,session_id,turn_id,message_id,source_event_id,source_ref,
+                    relation,coverage,learner_said,taught,answer_ref,origin,occurred_at,
+                    delivered_at,delivery_ref_json,created_at,reported_at
+                FROM off_course_learning_records;
             CREATE TABLE IF NOT EXISTS mastery_judgement_queue (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
