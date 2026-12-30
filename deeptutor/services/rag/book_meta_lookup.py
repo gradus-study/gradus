@@ -81,15 +81,6 @@ def valid_doi(doi: Any) -> bool:
     return not any(seg in (".", "..") for seg in doi.split("/"))
 
 
-def _isbn10_form(isbn13: str) -> str | None:
-    if not isbn13.startswith("978"):
-        return None
-    core = isbn13[3:12]
-    total = sum((10 - i) * int(c) for i, c in enumerate(core))
-    chk = (11 - total % 11) % 11
-    return core + ("X" if chk == 10 else str(chk))
-
-
 def canonical_isbn(raw: Any) -> str | None:
     """Valid ISBN as 13 ASCII digits, else None (non-ASCII digits are rejected)."""
     got = normalize_isbn(raw) if isinstance(raw, str) else None
@@ -607,11 +598,6 @@ class _Resolver:
             self.stats["doi_resolved_docs"] += 1
         return {"doi": d, "status": status}
 
-    def finish(self) -> dict[str, Any]:
-        planned = {k for (_kind, k) in self.done}
-        self.stats["alternates_possible"] = len(self.alt_possible - planned)
-        return self.stats
-
 
 def resolve_isbn_chain(
     doc: dict[str, Any], cache: LookupCache, ol: OpenLibraryClient, *, refresh: bool = False
@@ -623,60 +609,3 @@ def resolve_isbn_chain(
 def resolve_doi(doc: dict[str, Any], cache: LookupCache, cr: CrossrefClient, *, refresh: bool = False) -> dict[str, Any]:
     """Resolve one paper's ``doi_primary``: ``{doi, status}`` (``invalid_id`` when malformed)."""
     return _Resolver(cache, None, cr, refresh=refresh).doi(doc)
-
-
-def _run(
-    candidates: dict[str, Any],
-    cache: LookupCache,
-    ol: OpenLibraryClient | None,
-    cr: CrossrefClient | None,
-    *,
-    refresh: bool,
-    limit: int | None,
-    dry: bool,
-) -> dict[str, Any]:
-    rs = _Resolver(cache, ol, cr, refresh=refresh, limit=limit, dry=dry)
-    per_doc: list[dict[str, Any]] = []
-    for doc in candidates.get("documents") or []:
-        if not isinstance(doc, dict):
-            continue
-        rs.stats["documents"] += 1
-        per_doc.append({
-            "source_path": doc.get("source_path"),
-            "kb": doc.get("kb"),
-            "kind": doc.get("kind"),
-            "isbn": rs.isbn_chain(doc),
-            "doi": rs.doi(doc),
-        })
-    out = rs.finish()
-    out["per_document"] = per_doc
-    return out
-
-
-def lookup_all(
-    candidates: dict[str, Any],
-    *,
-    cache: LookupCache,
-    ol: OpenLibraryClient,
-    cr: CrossrefClient,
-    refresh: bool = False,
-    limit: int | None = None,
-) -> dict[str, Any]:
-    """Resolve every ISBN (primary, then alternates on a miss) and DOI through the cache.
-
-    Notes are skipped. Hits, misses and permanent 4xx (``invalid``) are cached and not
-    re-requested unless ``refresh``; errors are retried next run. ``limit`` caps network fetches.
-    Returns statistics plus ``per_document`` (which ID resolved, status, chain tried).
-    """
-    return _run(candidates, cache, ol, cr, refresh=refresh, limit=limit, dry=False)
-
-
-def plan_lookups(
-    candidates: dict[str, Any], cache: LookupCache, *, refresh: bool = False, limit: int | None = None
-) -> dict[str, Any]:
-    """Dry run: how many fetches ``lookup_all`` would start (``would_fetch``), no requests made.
-
-    Alternates count only when their primary is already cached as a miss; otherwise the unique
-    alternates are reported in ``alternates_possible``.
-    """
-    return _run(candidates, cache, None, None, refresh=refresh, limit=limit, dry=True)
