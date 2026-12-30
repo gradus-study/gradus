@@ -18,6 +18,7 @@ the upstream Mastery Path pack keeps following the active UI language.
 from __future__ import annotations
 
 from functools import lru_cache
+import json
 from pathlib import Path
 import re
 from typing import Any
@@ -171,6 +172,23 @@ def topic_generation_prompts(
         "topic.system",
         "You design coherent mastery-learning routes and return JSON only.",
     )
+    from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+    enabled = ObjectiveConditions.enabled()
+    system_prompt = system_prompt.replace(
+        "{learning_objective_block}",
+        "" if enabled else _get_nested(prompts, "topic.learning_objective_block"),
+    )
+    if enabled:
+        lines = system_prompt.splitlines()
+        for index, line in enumerate(lines):
+            if line.lstrip().startswith('{"description":'):
+                example = json.loads(line)
+                for module in example["modules"]:
+                    for point in module["knowledge_points"]:
+                        point.pop("learning_objective", None)
+                lines[index] = json.dumps(example, ensure_ascii=False)
+        system_prompt = "\n".join(lines)
     user_template = _get_nested(
         prompts,
         "topic.user",

@@ -140,6 +140,16 @@ def _fresh_stream_registry(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_exported_student_model_switch(monkeypatch):
+    """Importing the app exports the settings files into the environment.
+
+    A later test's own settings directory would then read that export as an operator
+    override and ignore the switch it saved, so each test starts without it.
+    """
+    monkeypatch.delenv("DEEPTUTOR_STUDENT_MODEL_ENABLED", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_jev_cooldowns(monkeypatch):
     """The cooldown is shared by the process; one test's failing JEV must not silence the next."""
     from deeptutor.services.jev import cooldown
