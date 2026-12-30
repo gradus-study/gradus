@@ -399,6 +399,78 @@ def test_two_unseparated_counterexample_sessions_overturn_across_submissions(sto
     ]
 
 
+def test_verified_summary_actions_keep_new_evidence_but_never_count_stale_old_evidence(store):
+    saved = store.create(draft(observation("support-a")), now=40)
+    verified = {row["id"] for row in saved["evidence"]}
+    store.submit_counterexample(saved["id"], [counterexample("stale-counter")], now=41)
+    store.add_support(
+        saved["id"],
+        [TraitEvidenceInput.model_validate(observation("support-b", "support_worked"))],
+        now=42,
+        verified_evidence_ids=verified,
+    )
+    assert store.read(saved["id"])["confidence"] == "confirmed"
+    assert len(verified) == 2
+    assert (
+        store.submit_counterexample(
+            saved["id"],
+            [counterexample("counter-a")],
+            now=43,
+            verified_evidence_ids=verified,
+        )
+        == "downgraded_or_kept"
+    )
+    assert store.read(saved["id"])["confidence"] == "weak"
+    assert removal_rows(store) == []
+    assert len(verified) == 3
+    assert (
+        store.submit_counterexample(
+            saved["id"],
+            [counterexample("counter-b")],
+            now=44,
+            verified_evidence_ids=verified,
+        )
+        == "overturned"
+    )
+    assert store.read(saved["id"]) is None
+    assert removal_rows(store)[0]["sessions"] == [
+        {"session_id": "counter-a", "role": "counterexample"},
+        {"session_id": "counter-b", "role": "counterexample"},
+        {"session_id": "support-a", "role": "support"},
+        {"session_id": "support-b", "role": "support"},
+    ]
+
+
+@pytest.mark.parametrize("action", ["support", "counterexample"])
+def test_failed_summary_write_does_not_publish_uncommitted_verified_ids(store, action):
+    saved = store.create(draft(observation()), now=40)
+    verified = {row["id"] for row in saved["evidence"]}
+    before = set(verified)
+    with store._database.transaction() as conn:
+        conn.execute(
+            """CREATE TRIGGER reject_trait_update BEFORE UPDATE ON learning_traits
+               BEGIN SELECT RAISE(ABORT,'synthetic trait update failure'); END"""
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic trait update failure"):
+        if action == "support":
+            store.add_support(
+                saved["id"],
+                [TraitEvidenceInput.model_validate(observation("support-b", "support_worked"))],
+                now=42,
+                verified_evidence_ids=verified,
+            )
+        else:
+            store.submit_counterexample(
+                saved["id"],
+                [counterexample()],
+                now=42,
+                verified_evidence_ids=verified,
+            )
+    assert verified == before
+    assert store.read(saved["id"]) == saved
+    assert removal_rows(store) == []
+
+
 def test_overturn_blacklists_same_support_but_allows_new_support(store):
     saved = store.create(
         draft(observation("support-a"), observation("support-b", "support_worked")), now=40

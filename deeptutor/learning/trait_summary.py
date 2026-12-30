@@ -73,7 +73,7 @@ class TraitSummarizer:
             seen: dict[tuple[str, str], EarlierTurn] = {}
             allowed = {(batch.session_id, row["turn_id"]) for row in batch.turns}
             for row in batch.turns:
-                turn = await self._read_turn(batch.session_id, row["turn_id"])
+                turn = await sources.turn(batch.session_id, row["turn_id"])
                 if turn is None:
                     # A known-invalid input discards the whole batch, not just its evidence.
                     return True
@@ -124,8 +124,9 @@ class TraitSummarizer:
                 raise ValueError("Trait supporting evidence must be an action list")
             # All actions depend on the inputs, including alternative confirmations.
             # Keep the complete opened-source history for the transactional source fence.
+            final_sources = await self._source_reader()
             for key, opened in {**context_sources, **seen}.items():
-                live = await self._read_turn(*key)
+                live = await final_sources.turn(*key)
                 if live is None or (
                     live.student_message != opened.student_message
                     or live.tutor_reply != opened.tutor_reply
@@ -139,6 +140,9 @@ class TraitSummarizer:
             return False
         now = max(row["turn_at"] for row in batch.turns)
         existing_ids = {row["id"] for row in context["traits"]}
+        verified_evidence_ids = {
+            item["id"] for trait in context["traits"] for item in trait["evidence"]
+        }
         summary_sources = (
             {(batch.session_id, row["turn_id"]) for row in batch.turns}
             | set(context_sources)
@@ -165,6 +169,7 @@ class TraitSummarizer:
                             item["alternative_index"],
                             now=now,
                             summary_sources=summary_sources,
+                            verified_evidence_ids=verified_evidence_ids,
                         )
                     else:
                         item["evidence"] = self._evidence(
@@ -187,6 +192,7 @@ class TraitSummarizer:
                                 ],
                                 now=now,
                                 summary_sources=summary_sources,
+                                verified_evidence_ids=verified_evidence_ids,
                             )
                         else:
                             evidence = [
@@ -199,6 +205,7 @@ class TraitSummarizer:
                                 narrowed_situation=item.get("narrowed_situation"),
                                 now=now,
                                 summary_sources=summary_sources,
+                                verified_evidence_ids=verified_evidence_ids,
                             )
                 except Exception:
                     # A rejected action must not suppress other independent changes.
@@ -240,6 +247,10 @@ class TraitSummarizer:
                     {
                         **trait,
                         "evidence": evidence,
+                        "confidence": TraitStore.evidence_confidence(
+                            evidence,
+                            counterexample_searched=trait["counterexample_searched"],
+                        ),
                         "last_supported_at": max(
                             item["occurred_at"]
                             for item in evidence
