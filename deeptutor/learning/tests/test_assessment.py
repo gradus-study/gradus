@@ -133,7 +133,7 @@ def test_non_mastery_complete_linkage_is_preserved() -> None:
         turn_id="t",
         question_id="q",
         question="...",
-        source="book",
+        source="import",
         mastery_path_id="path-1",
         knowledge_point_id="kp-1",
     )
@@ -149,7 +149,7 @@ def test_incomplete_linkage_is_dropped() -> None:
         session_id="s",
         question_id="q",
         question="...",
-        source="book",
+        source="import",
         mastery_path_id="path-1",
     )
     diagnostics: list[str] = []
@@ -189,7 +189,7 @@ def test_document_assessment_persists_without_a_chat_session(
         question="Differentiate x².",
         user_answer="2x",
         result="correct",
-        source="book",
+        source="import",
         material_id="calculus",
     )
 
@@ -307,7 +307,7 @@ def test_projection_failure_rolls_back_event(
 def test_unknown_cross_surface_objective_keeps_unlinked_attempt(store: SQLiteSessionStore) -> None:
     asyncio.run(store.create_session(title="S", session_id="session-1"))
     record = _mastery_record(
-        source="book",
+        source="import",
         mastery_path_id="nonexistent-path",
         knowledge_point_id="nonexistent-kp",
         attempt_id="unlinked",
@@ -361,7 +361,7 @@ def test_linked_book_assessment_updates_mastery_retention_once(
         user_answer="Answer",
         result="correct",
         is_correct=True,
-        source="book",
+        source="import",
         assessment_type="focus_check",
         mastery_path_id="path-1",
         knowledge_point_id="kp-1",
@@ -376,7 +376,7 @@ def test_linked_book_assessment_updates_mastery_retention_once(
     linked = learning_store.load("path-1")
     assert len(linked.learning_evidence) == 1
     assert linked.learning_evidence[0].evidence_id == "book-attempt-1"
-    assert linked.learning_evidence[0].source == "book"
+    assert linked.learning_evidence[0].source == "import"
     assert linked.repetition_states["kp-1"].review_count == 1
 
 
@@ -426,7 +426,7 @@ def test_linked_evidence_retries_after_restart_in_event_order(
         user_answer="wrong",
         result="incorrect",
         is_correct=False,
-        source="book",
+        source="import",
         assessment_type="focus_check",
         mastery_path_id="path-1",
         knowledge_point_id="kp-1",

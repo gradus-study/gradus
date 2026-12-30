@@ -7,7 +7,6 @@ import { useTranslation } from "react-i18next";
 import { Dialog, Button } from "@/shared/ui";
 import ProviderIcon from "@/components/common/ProviderIcon";
 import { CodexOAuthCard } from "@/components/settings/CodexOAuthCard";
-import { CodeBuddyAuthCard } from "@/components/settings/CodeBuddyAuthCard";
 import { inputClass } from "@/components/settings/shared";
 import { formatProviderLabel } from "@/lib/provider-branding";
 import { randomUuid } from "@/core/random-uuid";
@@ -266,11 +265,7 @@ function AddProviderFlow({
             </span>
           </div>
           {oauth ? (
-            vendor === "codebuddy" ? (
-              <CodeBuddyAuthCard />
-            ) : (
-              <CodexOAuthCard />
-            )
+            <CodexOAuthCard />
           ) : (
             <>
               {custom && (
