@@ -143,6 +143,27 @@ python -m pytest -q -p no:cacheprovider -p randomly --randomly-seed=N \
 - 测试数据用编的，不用真实对话或课本。
 - `library_search_service/` 的契约测试随后端测试运行，保持契约模型不导入 FAISS。服务行为测试（`tests/library_search_service/`）不随后端测试运行，用 Python 3.14，先安装 `requirements/library-search-service-dev.txt`，再运行 `python -m pytest -q --confcutdir=tests/library_search_service tests/library_search_service` 和 `python -m pytest -q --noconftest tests/checks/test_library_service_boundaries.py`。CI 与改动行覆盖率把服务代码计入后端的 95% 门槛。
 
+## 持续运维检查
+
+部署时可以用 `scripts/ensure_create_library_default.py` 核对 Casdoor
+里是否有允许全体账号建资料库的授权。默认只读；在已经载入部署环境配置的
+应用容器里加 `--apply` 才会补上缺少的授权：
+
+```bash
+compose exec -T app python scripts/ensure_create_library_default.py
+compose exec -T app python scripts/ensure_create_library_default.py --apply
+```
+
+会话数据库的边界检查由 `scripts/checks/session_storage.py` 提供扫描逻辑，
+每次改动后用对应的离线测试验证：
+
+```bash
+python -m pytest -q tests/checks/test_session_storage.py
+```
+
+这两项检查都不需要真实学生数据；默认建库授权的 `--apply` 例外，它只应在
+已确认目标环境和变更范围后运行。
+
 ## 排查
 
 - 后端卡住：主循环停顿超过 `GRADUS_LOOP_LAG_DUMP_SECONDS`（默认 5）秒时，日志里有调用栈。停顿超过 `GRADUS_LEASE_MAX_LOOP_STALL_SECONDS`（默认 120）秒，这个进程就不再续占正在跑的轮次。
