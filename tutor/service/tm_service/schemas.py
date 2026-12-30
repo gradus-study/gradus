@@ -294,6 +294,6 @@ class TurnPointsData(BaseModel):
 
 
 class StreamEvent(BaseModel):
-    type: Literal["status", "content", "error", "done", "practice_request", "learning_event", "sources",
+    type: Literal["status", "content", "error", "done", "learning_event", "sources",
                   "turn_points", "handoff"]
     data: Dict[str, Any]

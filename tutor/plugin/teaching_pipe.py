@@ -152,7 +152,6 @@ class Pipe:
         inject_global_notation: bool = Field(True, description="写作器注入「本课程符号约定」全局符号表（按学科选取）；关闭后写作器提示词与旧版逐字一致。")
         notation_first_use: bool = Field(True, description="符号与术语首次使用：规划器列出 new_notation、写作器首次出现处定义/一句回顾、发出 notation_introduced；关闭后提示词与旧版逐字一致且不发事件。")
         enable_kev_discipline: bool = Field(True, description="学科分类接 Kev choice（关键词回落兜底）。")
-        enable_practice_cards: bool = Field(True, description="题卡载荷构造开关；主管线不在讲解轮次选题。")
 
         # ── 检索（可插拔；v1 默认关，接上后端再开）──────────────────────
         enable_retrieval: bool = Field(True, description="是否启用知识库检索阶段（默认开；三段来源纪律依赖它）。")
@@ -266,13 +265,6 @@ class Pipe:
             self._boot_issues.append("contract_builder")
             log.error("ContractBuilder 构造失败：%s", _e)
             self._cb = None
-        # 题卡练习请求 + DeepTutor 掌握度快照。
-        try:
-            self._practice = tm.PracticeCardPlanner(self)
-        except Exception as _e:  # noqa: BLE001 - same boot pattern as the other services
-            self._boot_issues.append("practice_planner")
-            log.error("PracticeCardPlanner 构造失败（本轮不发题卡）：%s", _e)
-            self._practice = None
         # This turn's knowledge points and turn_focus event; _flow creates it.
         self._turn_focus = None
         # 课程身份（`metadata.deeptutor.course`）。
@@ -634,7 +626,7 @@ class Pipe:
             yield self.pipeline_error_reply(e)
         finally:
             # A handed-over turn is not done here: academic affairs goes on with it, and its stream may
-            # carry no `output` stage (tm.stream_event.v7).
+            # carry no `output` stage (tm.stream_event.v8).
             if state.get("err") or not state.get("handoff"):
                 await self._emit(__event_emitter__, f"完成（{time.time()-t0:.1f}s）", done=True, stage="output")
                 if self.valves.status_feedback and __event_emitter__:

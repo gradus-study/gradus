@@ -136,7 +136,7 @@
           }
         }
       ],
-      "description": "One ``learning_event`` stream line's ``data``, emitted only when the request declared\n``metadata.deeptutor.learning_ingest = {\"schema\": \"tm.learning_event.v3\"}``.\n\nIdentity fields are compared by the receiver, never trusted. At most 64 valid events per turn. A\n``move_executed`` event must carry a non-empty ``move``. Unknown envelope keys are dropped.\n\n``turn_focus`` reports facts about zero to four knowledge points in ``payload.points`` and one\n``payload.navigation`` per turn. Each point has a candidate ``kp_id``, relation teach | qa,\ncoverage partial | complete against its learning objective through this turn, and two one-sentence\nplain summaries in the learner's language (learner_said 1-120 characters, taught 1-200 characters;\nno Markdown or newlines). Candidate ids come from this turn's snapshot, including the current\ncursor id when the snapshot was truncated. Point ids must be unique. Envelope ``kp_id`` equals\nthe first teach item's id, else the first item's id, else explicit null. Empty points means\noff-syllabus: kp_id null and navigation none. Nonempty points take one of the moving\nnavigations continue | next | return | new_topic. The per-item limits keep four plain-text items under the\n8192-byte UTF-8 JSON payload limit, which applies as well.\n\nAt most one ``turn_focus`` per turn, emitted only after normal delivery, as the last buffered\nlearning_event before ``done``. Failed, cancelled, command turns and turns without a navigation\njudgment emit none. How the academic side records these facts and moves its cursor is its own\ndecision, not this contract's. Snapshot membership, unique point ids and envelope-id selection\nrequire semantic validation in addition to standard JSON Schema; x-turn-focus describes the rules.\n\nAbsent and ``null`` are not equivalent on the receiver: an absent optional key takes its default,\nwhile a null value counts as a dropped field. Omit keys with no value, except turn_focus.kp_id:\nit is required and its explicit null is the off-syllabus fact, not a dropped field.",
+      "description": "One ``learning_event`` stream line's ``data``, emitted only when the request declared\n``metadata.deeptutor.learning_ingest = {\"schema\": \"tm.learning_event.v4\"}``.\n\nIdentity fields are compared by the receiver, never trusted. At most 64 valid events per turn. A\n``move_executed`` event must carry a non-empty ``move``. Unknown envelope keys are dropped.\n\n``turn_focus`` reports facts about zero to four knowledge points in ``payload.points`` and one\n``payload.navigation`` per turn. Each point has a candidate ``kp_id``, relation teach | qa,\ncoverage partial | complete against its learning objective through this turn, and two one-sentence\nplain summaries in the learner's language (learner_said 1-120 characters, taught 1-200 characters;\nno Markdown or newlines). Candidate ids come from this turn's snapshot, including the current\ncursor id when the snapshot was truncated. Point ids must be unique. Envelope ``kp_id`` equals\nthe first teach item's id, else the first item's id, else explicit null. Empty points means\noff-syllabus: kp_id null and navigation none. Nonempty points take one of the moving\nnavigations continue | next | return | new_topic. The per-item limits keep four plain-text items under the\n8192-byte UTF-8 JSON payload limit, which applies as well.\n\nAt most one ``turn_focus`` per turn, emitted only after normal delivery, as the last buffered\nlearning_event before ``done``. Failed, cancelled, command turns and turns without a navigation\njudgment emit none. How the academic side records these facts and moves its cursor is its own\ndecision, not this contract's. Snapshot membership, unique point ids and envelope-id selection\nrequire semantic validation in addition to standard JSON Schema; x-turn-focus describes the rules.\n\nAbsent and ``null`` are not equivalent on the receiver: an absent optional key takes its default,\nwhile a null value counts as a dropped field. Omit keys with no value, except turn_focus.kp_id:\nit is required and its explicit null is the off-syllabus fact, not a dropped field.",
       "properties": {
         "course_id": {
           "maxLength": 2000,
@@ -251,7 +251,7 @@
           "title": "Phase"
         },
         "schema": {
-          "pattern": "^tm\\.learning_event\\.v3(\\.\\d+)*$",
+          "pattern": "^tm\\.learning_event\\.v4(\\.\\d+)*$",
           "title": "Schema",
           "type": "string"
         },
@@ -449,20 +449,6 @@
           ],
           "default": null,
           "title": "Chapter Key"
-        },
-        "difficulty": {
-          "anyOf": [
-            {
-              "maxLength": 64,
-              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Difficulty"
         },
         "document_key": {
           "anyOf": [
@@ -840,7 +826,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:gradus:contract:tm.learning_event.v3",
+  "$id": "urn:gradus:contract:tm.learning_event.v4",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "learning_event data",
   "x-roles": {

@@ -18,7 +18,7 @@ INVALID_PIPE_EVENTS = (
 
 
 def _envelope(data: dict) -> dict:
-    return {"schema": "tm.learning_event.v3", "session_id": "s", "turn_id": "t", "course_id": "",
+    return {"schema": "tm.learning_event.v4", "session_id": "s", "turn_id": "t", "course_id": "",
             "seq": 0, **data}
 
 

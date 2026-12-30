@@ -27,7 +27,6 @@ def test_shared_academic_contracts_match_edge_exports_and_schema_files():
 
     assert contracts.PIPE_KEYS == academic_contracts.PIPE_KEYS == learning.PIPE_KEYS
     assert contracts.PAYLOAD_KEYS_BY_TYPE == academic_contracts.PAYLOAD_KEYS_BY_TYPE == learning.PAYLOAD_KEYS_BY_TYPE
-    assert contracts.PracticeRequestData.model_json_schema() == academic_contracts.PracticeRequestData.model_json_schema()
     assert snapshot.SNAPSHOT_SCHEMA == snapshot_validation.SNAPSHOT_SCHEMA
     for name, document in contracts.build_schema_documents().items():
         path = ROOT / "contracts" / name

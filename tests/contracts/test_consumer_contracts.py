@@ -16,7 +16,6 @@ from deeptutor.adapters.tm_service import client as tm_client
 from deeptutor.adapters.tm_service.capability import build_turn_request
 from deeptutor.adapters.tm_service.contracts import TmTurnRequest
 from deeptutor.adapters.tm_service.errors import TmServiceError
-from deeptutor.adapters.tm_service.practice import PracticeRequest
 from deeptutor.adapters.tm_service.turn_points import TurnPoints
 from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
 from deeptutor.learning.learning_data_vocabulary import LearningDataVocabulary
@@ -31,9 +30,8 @@ from tests.adapters.test_tm_retrieval_grant import SYNTHETIC_RETRIEVAL_SECRET, _
 from tests.contracts.helpers import CONTRACTS, errors, example, load_schema
 
 TURN = CONTRACTS / "tm.turn_request.v9.json"
-STREAM = CONTRACTS / "tm.stream_event.v7.json"
-PRACTICE = CONTRACTS / "tm.practice_request.v1.json"
-LEARNING = CONTRACTS / "tm.learning_event.v3.json"
+STREAM = CONTRACTS / "tm.stream_event.v8.json"
+LEARNING = CONTRACTS / "tm.learning_event.v4.json"
 
 
 # ---- I1 request ---------------------------------------------------------------------------------------------
@@ -194,44 +192,6 @@ def test_stream_envelope_types_are_the_clients_known_types_plus_declared_ones() 
     assert set(enum) == set(tm_client._ALLOWED_EVENT_TYPES) | {"learning_event"}
 
 
-PRACTICE_DATA = {
-    "knowledge_point": "二次函数的定义",
-    "knowledge_point_id": "kp-b",
-    "question_type": "choice",
-    "difficulty": "easy",
-    "requirements": "考察顶点与对称轴",
-    "source_refs": [{"document_key": "doc-1", "page": 12, "chunk": "c1"}, {"document_key": "doc-2"}],
-    "source_policy": {"allow_exam_questions": False},
-    "practice_only": True,
-}
-
-
-def test_schema_valid_practice_requests_are_accepted_by_the_parser() -> None:
-    samples = [
-        PRACTICE_DATA,
-        {k: PRACTICE_DATA[k] for k in ("knowledge_point", "question_type", "requirements", "source_policy")},
-    ]
-    for data in samples:
-        assert errors(PRACTICE, "data", data) == []
-        assert errors(STREAM, "event", {"type": "practice_request", "data": data}) == []
-        parsed = PracticeRequest.parse(data, partial_response=False)
-        assert parsed.question_type == data["question_type"]
-
-
-def test_schema_invalid_practice_requests_are_refused_by_the_parser() -> None:
-    for key in ("answer", "expected_answer", "explanation", "correct_label"):
-        data = {**PRACTICE_DATA, key: "x"}
-        assert errors(PRACTICE, "data", data)
-        with pytest.raises(TmServiceError, match="must not carry an answer") as caught:
-            PracticeRequest.parse(data, partial_response=False)
-        assert caught.value.error_code == "tm_service_protocol"
-    data = {**PRACTICE_DATA, "question_type": "essay"}
-    assert errors(PRACTICE, "data", data)
-    with pytest.raises(TmServiceError, match="invalid field") as caught:
-        PracticeRequest.parse(data, partial_response=False)
-    assert caught.value.error_code == "tm_service_protocol"
-
-
 def test_status_content_error_done_samples_match_the_envelope() -> None:
     for event in (
         {"type": "status", "data": {"stage": "planning", "description": "① 选科 → math", "done": False}},
@@ -268,7 +228,7 @@ def test_deeptutor_vocabulary_and_limits_equal_the_schema() -> None:
     assert set(event) == LearningEventValidator.ENVELOPE_KEYS
     assert set(_properties("LearningEventPayload")) == LearningPayloadFilter.ALLOWED_KEYS
     assert event["seq"]["exclusiveMaximum"] == LearningIngestLimits.DT_SEQ_BASE
-    assert LearningDataVocabulary.ENVELOPE_SCHEMA == "tm.learning_event.v3"
+    assert LearningDataVocabulary.ENVELOPE_SCHEMA == "tm.learning_event.v4"
     assert load_schema(LEARNING)["$id"].endswith(LearningDataVocabulary.ENVELOPE_SCHEMA)
     # The turn_focus closed sets and emission rule are copied from x-turn-focus.
     focus = load_schema(LEARNING)["$defs"]["LearningEvent"]["x-turn-focus"]
@@ -284,7 +244,7 @@ def test_deeptutor_vocabulary_and_limits_equal_the_schema() -> None:
 
 def _learning_sample() -> dict[str, Any]:
     return {
-        "schema": "tm.learning_event.v3",
+        "schema": "tm.learning_event.v4",
         "session_id": "s1",
         "turn_id": "t1",
         "course_id": "",
@@ -405,45 +365,35 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
         SimpleNamespace(), extra_event_types=frozenset({"learning_event"})
     )
     seen = set()
-    for path in sorted((CONTRACTS / "examples" / "tm.stream_event.v7").glob("event.*.json")):
+    for path in sorted((CONTRACTS / "examples" / "tm.stream_event.v8").glob("event.*.json")):
         raw = path.read_bytes()
         event = client._parse_line(raw, event_count=0, max_events=10, partial_response=False)
         assert event == _json.loads(raw)
         seen.add(event["type"])
     assert seen == {
-        "status", "content", "error", "done", "practice_request", "learning_event", "sources",
+        "status", "content", "error", "done", "learning_event", "sources",
         "turn_points", "handoff",
     }
     undeclared = tm_client.TmServiceClient(SimpleNamespace())
     with pytest.raises(TmServiceError, match="unknown tm-service event type"):
         undeclared._parse_line(
-            (CONTRACTS / "examples/tm.stream_event.v7/event.learning_event.json").read_bytes(),
+            (CONTRACTS / "examples/tm.stream_event.v8/event.learning_event.json").read_bytes(),
             event_count=0,
             max_events=10,
             partial_response=False,
         )
 
-
-def test_practice_request_example_is_parsed_by_the_receiver() -> None:
-    data = example("tm.practice_request.v1", "data.choice.json")
-    assert example("tm.stream_event.v7", "event.practice_request.json")["data"] == data
-    parsed = PracticeRequest.parse(data, partial_response=False)
-    assert parsed.question_type == data["question_type"]
-    assert [ref.document_key for ref in parsed.source_refs] == [r["document_key"] for r in data["source_refs"]]
-    assert parsed.practice_only is True
-
-
 def test_turn_points_example_is_kept_unchanged() -> None:
-    data = example("tm.stream_event.v7", "event.turn_points.json")["data"]
+    data = example("tm.stream_event.v8", "event.turn_points.json")["data"]
     points = TurnPoints()
     points.accept(data)
     assert points.record == data
 
 
 def test_learning_event_example_is_ingested_without_any_drop() -> None:
-    event = example("tm.learning_event.v3", "event.move_executed.json")
-    assert event["schema"] == "tm.learning_event.v3"
-    assert example("tm.stream_event.v7", "event.learning_event.json")["data"] == event
+    event = example("tm.learning_event.v4", "event.move_executed.json")
+    assert event["schema"] == "tm.learning_event.v4"
+    assert example("tm.stream_event.v8", "event.learning_event.json")["data"] == event
     request = IngestRequest(
         session_id=event["session_id"],
         turn_id=event["turn_id"],
@@ -470,7 +420,7 @@ def test_learning_event_example_is_ingested_without_any_drop() -> None:
 )
 def test_turn_focus_examples_are_ingested_without_any_drop(name: str) -> None:
     """The published focus facts pass the receiver with no dropped field (kp null is a fact)."""
-    event = example("tm.learning_event.v3", name)
+    event = example("tm.learning_event.v4", name)
     assert errors(LEARNING, "event", event) == []
     request = IngestRequest(
         session_id=event["session_id"],
@@ -490,10 +440,10 @@ def test_turn_focus_examples_are_ingested_without_any_drop(name: str) -> None:
 
 
 def test_turn_focus_cross_rules_are_schema_enforced() -> None:
-    teach = example("tm.learning_event.v3", "event.turn_focus_teach_complete.json")
+    teach = example("tm.learning_event.v4", "event.turn_focus_teach_complete.json")
     assert errors(LEARNING, "event", {**teach, "kp_id": None})
     assert errors(LEARNING, "event", {**teach, "payload": {"relation": "teach", "navigation": "none"}})
-    off = example("tm.learning_event.v3", "event.turn_focus_off_syllabus.json")
+    off = example("tm.learning_event.v4", "event.turn_focus_off_syllabus.json")
     assert errors(LEARNING, "event", {**off, "kp_id": "kp-synthetic"})
     assert errors(LEARNING, "event", {**off, "payload": {"relation": "off_syllabus", "navigation": "next"}})
     missing = {k: v for k, v in teach.items() if k != "kp_id"}
@@ -502,7 +452,7 @@ def test_turn_focus_cross_rules_are_schema_enforced() -> None:
 
 def test_move_executed_example_uses_the_vocabulary_declared_by_the_schema() -> None:
     """The move and its vocabulary version are checked against the published schema, not a copy in DT."""
-    event = example("tm.learning_event.v3", "event.move_executed.json")
+    event = example("tm.learning_event.v4", "event.move_executed.json")
     vocab = load_schema(LEARNING)["$defs"]["LearningEvent"]["x-move-vocab"]
     assert event["event_type"] == "move_executed"
     assert event["move_vocab_version"] in vocab
@@ -512,7 +462,7 @@ def test_move_executed_example_uses_the_vocabulary_declared_by_the_schema() -> N
     if event.get("move_subtype"):
         assert event["move_subtype"] in declared["move_subtypes"][event["move"]]
     assert errors(LEARNING, "event", event) == []
-    assert errors(STREAM, "event", example("tm.stream_event.v7", "event.learning_event.json")) == []
+    assert errors(STREAM, "event", example("tm.stream_event.v8", "event.learning_event.json")) == []
 
 
 def test_move_vocabulary_v2_adds_production_moves_and_keeps_v1_valid() -> None:
@@ -601,7 +551,7 @@ def test_every_schema_valid_payload_value_is_kept_by_the_filter(key: str) -> Non
     assert values
     for value in values:
         payload = {key: value}
-        event = example("tm.learning_event.v3", "event.move_executed.json")
+        event = example("tm.learning_event.v4", "event.move_executed.json")
         if key == "points":
             value = [{**point, "kp_id": f"kp-{i}"} for i, point in enumerate(value)]
             payload[key] = value
@@ -629,6 +579,12 @@ def test_payload_keys_and_kinds_equal_the_filter_table() -> None:
              "notation_kind": "string", "points": "array", "navigation": "string"}
     for key, kind in LearningPayloadFilter.KEY_KINDS.items():
         assert _branch(_PAYLOAD[key])["type"] == kinds[kind], key
+
+
+def test_removed_move_difficulty_is_dropped_by_the_learning_receiver() -> None:
+    payload_filter = LearningPayloadFilter()
+    assert payload_filter.apply({"difficulty": "3"}) == {}
+    assert payload_filter.dropped == 1
 
 
 def test_deeptutor_limits_equal_the_schema_limits() -> None:
@@ -679,7 +635,7 @@ def test_values_beyond_the_schema_limits_are_not_kept() -> None:
     too_many = [f"code_{i}" for i in range(LearningPayloadFilter.MAX_CODES + 1)]
     kept = LearningPayloadFilter().apply({"failure_codes": too_many})
     assert kept == {"failure_codes": too_many[: LearningPayloadFilter.MAX_CODES]}
-    event = example("tm.learning_event.v3", "event.move_executed.json")
+    event = example("tm.learning_event.v4", "event.move_executed.json")
     event["payload"] = {"hint_level": 1, "note": "x" * (LearningIngestLimits.MAX_PAYLOAD_BYTES + 1)}
     request = IngestRequest(
         session_id=event["session_id"], turn_id=event["turn_id"], course_id=event["course_id"],
@@ -696,7 +652,7 @@ def _ingest_example(tmp_path: Any, name: str) -> tuple[Any, Any]:
     from deeptutor.learning.learning_data import LearningDataStore
     from deeptutor.learning.storage import LearningStore
 
-    event = example("tm.learning_event.v3", name)
+    event = example("tm.learning_event.v4", name)
     assert errors(LEARNING, "event", event) == []
     store = LearningStore(root=tmp_path / "learning")
     result = LearningDataStore(store).ingest(
@@ -746,7 +702,7 @@ def test_published_chapter_answers_seen_example_excludes_that_chapter_only(tmp_p
 
 
 def test_exercise_ids_limit_is_32_on_both_sides() -> None:
-    base = example("tm.learning_event.v3", "event.hint_given_answer_shown.json")
+    base = example("tm.learning_event.v4", "event.hint_given_answer_shown.json")
     ids = [f"item-synthetic-{i}" for i in range(33)]
     at_limit = {**base, "payload": {**base["payload"], "exercise_ids": ids[:32]}}
     over = {**base, "payload": {**base["payload"], "exercise_ids": ids}}

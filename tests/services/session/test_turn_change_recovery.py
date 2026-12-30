@@ -57,7 +57,7 @@ def ingest_focus(store, bound, turn_id):
             candidate_kp_ids=frozenset({"kp-eigen"}),
             events=[
                 {
-                    "schema": "tm.learning_event.v3",
+                    "schema": "tm.learning_event.v4",
                     "session_id": sid,
                     "turn_id": turn_id,
                     "course_id": cid,
@@ -332,7 +332,7 @@ async def test_void_removes_records_abandons_unanswered_keeps_scores_and_childre
         user_id=store.deletions.scope.user_id, workspace_id="",
         learner_message="B", outcome="done", candidate_kp_ids=frozenset({"kp-eigen"}),
         events=[{
-            "schema": "tm.learning_event.v3", "session_id": sid, "turn_id": graded.turn_id,
+            "schema": "tm.learning_event.v4", "session_id": sid, "turn_id": graded.turn_id,
             "course_id": cid, "seq": 0, "event_type": "turn_focus", "kp_id": "kp-eigen",
             "payload": {"points": [{"kp_id": "kp-eigen", "relation": "teach",
                 "coverage": "complete", "learner_said": "B",

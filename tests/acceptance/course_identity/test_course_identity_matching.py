@@ -1,6 +1,6 @@
 """JEV matching, binding, shift check, unbound turns.
 
-Interface assumptions beyond harness.py A1-A12:
+Interface assumptions beyond harness.py A1-A11:
   M1  Auto attach (case 1): binding source "jev_auto" (or "literal" on fallback), confirmed false. The turn
       record carries course_id and path_id. context.metadata["course"] has status "bound". The attach_notice
       proposal (metadata["tm_course_proposal"], kind "attach_notice") is published before the first CONTENT.
@@ -342,8 +342,10 @@ async def test_shift_proposal_on_bound_turn(course_env: CourseEnv):
     assert third.session_id == first.session_id
 
 
-async def test_unbound_turn_has_no_path_lease_or_snapshot(course_env: CourseEnv, tm_stub, monkeypatch):
-    """Case 7. A pending turn (no course) has no path, no lease and no snapshot. Practice says 'after binding'."""
+async def test_unbound_turn_has_no_path_lease_or_snapshot(
+    course_env: CourseEnv, tm_stub, monkeypatch
+):
+    """A pending turn (no course) has no path, no lease and no snapshot."""
     env = course_env
     await env.create_course("线性代数", "math")
     env.jev.probs = {"线性代数": 0.1}
@@ -361,35 +363,3 @@ async def test_unbound_turn_has_no_path_lease_or_snapshot(course_env: CourseEnv,
     assert deep["mastery_path_id"] == ""
     assert "mastery_snapshot" not in deep
     assert deep["course"]["status"] == "pending"
-
-    from deeptutor.adapters.tm_service.practice import PracticeCardPoser, PracticeRequest
-    from deeptutor.learning.service import LearningService
-
-    class _Stream:
-        def __init__(self) -> None:
-            self.events: list = []
-
-        async def emit(self, event) -> None:
-            self.events.append(event)
-
-    payload = {
-        "knowledge_point": "线性代数的特征值",
-        "question_type": "choice",
-        "difficulty": "medium",
-        "requirements": "请出一道特征值的题",
-        "source_refs": [],
-        "source_policy": {"allow_exam_questions": False},
-        "practice_only": False,
-    }
-    stream = _Stream()
-    poser = PracticeCardPoser(
-        stream=stream,
-        metadata={"mastery_mode": True, "mastery_path_id": "", "language": "zh"},
-        session_id=turn.session_id,
-        turn_id=turn.turn_id,
-        service=LearningService(),
-    )
-    request = PracticeRequest.parse(payload, partial_response=False)
-    assert await poser.pose(request) is None
-    reasons = [e.metadata.get("reason") for e in stream.events if getattr(e, "metadata", None)]
-    assert "practice_unavailable_unbound" in reasons, reasons

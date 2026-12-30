@@ -23,14 +23,13 @@ import test_tm_service as svc  # noqa: E402  the service harness (real pipe, loc
 from service.tm_service import contracts  # noqa: E402
 from service.tm_service.app import create_app  # noqa: E402
 from service.tm_service.bridge import DeepTutorBridgeClient  # noqa: E402
-from service.tm_service.practice import PracticeEventRelay  # noqa: E402
+from service.tm_service.schemas import StreamEvent  # noqa: E402
 from tm.host.ports import BridgeRetrievalPort  # noqa: E402
 
 OWNED = sorted(contracts.build_schema_documents())
-STREAM = CONTRACTS / "tm.stream_event.v7.json"
+STREAM = CONTRACTS / "tm.stream_event.v8.json"
 TURN = CONTRACTS / "tm.turn_request.v9.json"
-PRACTICE = CONTRACTS / "tm.practice_request.v1.json"
-LEARNING = CONTRACTS / "tm.learning_event.v3.json"
+LEARNING = CONTRACTS / "tm.learning_event.v4.json"
 AUTH = {"Authorization": f"Bearer {svc.TOKEN}"}
 
 
@@ -51,7 +50,7 @@ class SchemaFileTests(unittest.TestCase):
         self.assertTrue(errors(STREAM, "event", {**status, "data": {**status["data"], "stage": "guessing"}}))
         done = {"type": "done", "data": {"session_id": "s", "turn_id": "t"}}
         self.assertEqual(errors(STREAM, "event", done), [])
-        schema = contracts.build_schema_documents()["tm.stream_event.v7.json"]
+        schema = contracts.build_schema_documents()["tm.stream_event.v8.json"]
         self.assertNotIn("presentation", schema["$defs"]["DoneData"]["properties"])
         self.assertIn("content event text follows tm.presentation.v2", schema["$comment"])
 
@@ -185,7 +184,7 @@ class HandoffTests(unittest.TestCase):
 
     @staticmethod
     def example(name: str) -> object:
-        return json.loads((CONTRACTS / "examples/tm.stream_event.v7" / name).read_text(encoding="utf-8"))
+        return json.loads((CONTRACTS / "examples/tm.stream_event.v8" / name).read_text(encoding="utf-8"))
 
     def test_the_line_carries_a_bounded_request_and_nothing_else(self) -> None:
         def line(**data):
@@ -225,7 +224,7 @@ class HandoffTests(unittest.TestCase):
             "done without a turn": [handoff, {"type": "done", "data": {"session_id": "s"}}],
             "done with a wrong id": [handoff, {"type": "done", "data": {"session_id": "s", "turn_id": 1}}],
             **{f"with {kind}": [self.example(f"event.{kind}.json"), handoff, done]
-               for kind in ("content", "sources", "practice_request", "learning_event", "error")},
+               for kind in ("content", "sources", "learning_event", "error")},
             **{f"reports {stage}": [at(stage), handoff, done] for stage in ("writing", "review", "output")},
         }
         for label, turn in cases.items():
@@ -249,39 +248,9 @@ class HandoffTests(unittest.TestCase):
         self.assertTrue(errors(STREAM, "turn", [{"type": "content", "data": {}}]))
 
 
-class PracticeRequestTests(unittest.TestCase):
-    DATA = {
-        "knowledge_point": "二次函数的定义",
-        "knowledge_point_id": "kp-b",
-        "question_type": "choice",
-        "difficulty": "easy",
-        "requirements": "考察顶点与对称轴",
-        "source_refs": [{"document_key": "doc-1", "page": 12, "chunk": "c1"}, {"document_key": "doc-2"}],
-        "source_policy": {"allow_exam_questions": False},
-        "practice_only": True,
-    }
-
-    def test_relay_output_matches_event_and_data_schema(self) -> None:
-        event = PracticeEventRelay().map({"type": "practice_request", "data": dict(self.DATA)})
-        self.assertIsNotNone(event)
-        wire = event.model_dump()
-        self.assertEqual(errors(STREAM, "event", wire), [])
-        self.assertEqual(errors(PRACTICE, "data", wire["data"]), [])
-
-    def test_answer_bearing_or_malformed_data_is_not_in_the_schema(self) -> None:
-        for key in ("expected_answer", "answer", "answers", "accepted_answers", "explanation", "correct", "correct_label"):
-            with self.subTest(key=key):
-                self.assertTrue(errors(PRACTICE, "data", {**self.DATA, key: "x"}))
-        self.assertTrue(errors(PRACTICE, "data", {**self.DATA, "question_type": "essay"}))
-        self.assertTrue(errors(PRACTICE, "data", {k: v for k, v in self.DATA.items() if k != "requirements"}))
-        self.assertTrue(
-            errors(PRACTICE, "data", {**self.DATA, "source_refs": [{"document_key": "d", "answer": "x"}]})
-        )
-
-
 class LearningEventTests(unittest.TestCase):
     BASE = {
-        "schema": "tm.learning_event.v3",
+        "schema": "tm.learning_event.v4",
         "session_id": "s1",
         "turn_id": "t1",
         "course_id": "",
@@ -301,7 +270,7 @@ class LearningEventTests(unittest.TestCase):
     }
     #: The turn_focus facts of a delivered teach turn.
     FOCUS = {
-        "schema": "tm.learning_event.v3",
+        "schema": "tm.learning_event.v4",
         "session_id": "s1",
         "turn_id": "t1",
         "course_id": "",
@@ -316,7 +285,7 @@ class LearningEventTests(unittest.TestCase):
         return errors(LEARNING, "event", sample)
 
     def test_vocabulary_is_the_v2_definition(self) -> None:
-        self.assertEqual(contracts.LEARNING_EVENT_SCHEMA, "tm.learning_event.v3")
+        self.assertEqual(contracts.LEARNING_EVENT_SCHEMA, "tm.learning_event.v4")
         self.assertEqual(
             contracts.TM_EVENT_TYPES,
             (
@@ -339,7 +308,7 @@ class LearningEventTests(unittest.TestCase):
                 self.assertEqual(self.ok(event_type=event_type, move="m"), [])
         minimal = {k: self.BASE[k] for k in ("schema", "session_id", "turn_id", "course_id", "seq")}
         self.assertEqual(errors(LEARNING, "event", {**minimal, "event_type": "hint_given"}), [])
-        self.assertEqual(self.ok(schema="tm.learning_event.v3.2"), [])
+        self.assertEqual(self.ok(schema="tm.learning_event.v4.2"), [])
 
     def test_turn_focus_closed_sets_and_cross_rules(self) -> None:
         for relation, navigation, kp in (
@@ -438,7 +407,7 @@ class LearningEventTests(unittest.TestCase):
             {**self.BASE, "created_at": None, "payload": {"hint_level": 1, "reason": None}}
         )
         wire = event.to_wire()
-        self.assertEqual(wire["schema"], "tm.learning_event.v3")
+        self.assertEqual(wire["schema"], "tm.learning_event.v4")
         self.assertNotIn("schema_", wire)
         for key in ("created_at",):
             self.assertNotIn(key, wire)
@@ -446,9 +415,9 @@ class LearningEventTests(unittest.TestCase):
         self.assertEqual(errors(LEARNING, "event", wire), [])
         # populate_by_name: the Python field name works too.
         by_name = contracts.LearningEvent.model_validate(
-            {**{k: v for k, v in self.BASE.items() if k != "schema"}, "schema_": "tm.learning_event.v3"}
+            {**{k: v for k, v in self.BASE.items() if k != "schema"}, "schema_": "tm.learning_event.v4"}
         )
-        self.assertEqual(by_name.to_wire()["schema"], "tm.learning_event.v3")
+        self.assertEqual(by_name.to_wire()["schema"], "tm.learning_event.v4")
 
     def test_schema_documents_that_absent_and_null_differ(self) -> None:
         description = load_schema(LEARNING)["$defs"]["LearningEvent"]["description"]
