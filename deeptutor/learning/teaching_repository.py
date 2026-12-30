@@ -212,14 +212,6 @@ class TeachingRepository:
             (user_id, workspace_id, session_id, turn_id),
         ).fetchone()
 
-    def off_course_record_point(self, *, user_id: str, workspace_id: str, path_id: str,
-                                session_id: str, turn_id: str) -> sqlite3.Row | None:
-        return self._connection.execute(
-            "SELECT kp_id FROM point_learning_records WHERE user_id=? AND workspace_id=? "
-            "AND session_id=? AND turn_id=? AND path_id=? AND entry_type='teaching_turn'",
-            (user_id, workspace_id, session_id, turn_id, path_id),
-        ).fetchone()
-
     def finish_off_course(self, *, user_id: str, workspace_id: str, session_id: str,
                           turn_id: str, kp_id: str) -> None:
         self._connection.execute(

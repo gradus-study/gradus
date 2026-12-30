@@ -63,10 +63,7 @@ class OffCourseRecognition:
             if chosen is False:
                 chosen = None
             if isinstance(chosen, str):
-                if not any(candidate["id"] == chosen for candidate in candidates):
-                    chosen = None
-                else:
-                    item["kp_id"] = chosen
+                item["kp_id"] = chosen
             result = self._application.finish_off_course(
                 item, point_name=name, point_scope=scope
             )

@@ -1179,68 +1179,61 @@ class _TeachingOperations:
             progress = PathRepository(conn).load(queue["path_id"], project=False)
             if progress is None or not progress.off_course:
                 return None
-            existing = repository.off_course_record_point(
-                user_id=self.scope.user_id, workspace_id=self.scope.workspace_id,
-                session_id=item["session_id"], turn_id=item["turn_id"], path_id=queue["path_id"],
+            point = next(
+                (
+                    point
+                    for module in progress.modules
+                    for point in module.knowledge_points
+                    if point.id == item.get("kp_id")
+                ),
+                None,
             )
-            if existing is not None:
-                point_id = str(existing["kp_id"])
-            else:
-                point = next(
-                    (
-                        point
-                        for module in progress.modules
-                        for point in module.knowledge_points
-                        if point.id == item.get("kp_id")
-                    ),
+            if point is None:
+                point = KnowledgePoint(
+                    id=f"off-course-{uuid4().hex}",
+                    name=point_name,
+                    type="concept",
+                    module_id="off-course-records",
+                    learning_objective=point_scope,
+                )
+                module = next(
+                    (module for module in progress.modules if module.id == point.module_id),
                     None,
                 )
-                if point is None:
-                    point = KnowledgePoint(
-                        id=f"off-course-{uuid4().hex}",
-                        name=point_name,
-                        type="concept",
-                        module_id="off-course-records",
-                        learning_objective=point_scope,
+                if module is None:
+                    module = LearningModule(
+                        id=point.module_id, name="课外记录", order=len(progress.modules)
                     )
-                    module = next(
-                        (module for module in progress.modules if module.id == point.module_id),
-                        None,
-                    )
-                    if module is None:
-                        module = LearningModule(
-                            id=point.module_id, name="课外记录", order=len(progress.modules)
-                        )
-                        progress.modules.append(module)
-                    module.knowledge_points.append(point)
-                point_id = point.id
-                progress.current_module_id = ""
-                progress.current_kp_index = 0
-                PathRepository(conn).save(progress, expected_revision=progress.version, now=now)
-                message_row = TeachingRepository(conn).point_turn_context(
-                    item["session_id"], item["turn_id"]
-                )
-                repository.append_point(
-                    entry_key=f"off-course:{item['session_id']}:{item['turn_id']}",
-                    user_id=self.scope.user_id,
-                    workspace_id=self.scope.workspace_id,
-                    course_id=queue["course_id"],
-                    path_id=queue["path_id"],
-                    kp_id=point_id,
-                    entry_type="teaching_turn",
-                    session_id=item["session_id"],
-                    turn_id=item["turn_id"],
-                    message_id=message_row["message_id"],
-                    source_event_id=None,
-                    source_ref=str(queue["turn_id"]),
-                    relation="qa",
-                    coverage="partial",
-                    learner_said=item["student_message"],
-                    taught=item["tutor_reply"],
-                    origin="native",
-                    occurred_at=float(message_row["created_at"]),
-                    created_at=now,
-                )
+                    progress.modules.append(module)
+                module.knowledge_points.append(point)
+            point_id = point.id
+            progress.current_module_id = ""
+            progress.current_kp_index = 0
+            PathRepository(conn).save(progress, expected_revision=progress.version, now=now)
+            message_row = TeachingRepository(conn).point_turn_context(
+                item["session_id"], item["turn_id"]
+            )
+            repository.append_point(
+                entry_key=f"off-course:{item['session_id']}:{item['turn_id']}",
+                user_id=self.scope.user_id,
+                workspace_id=self.scope.workspace_id,
+                course_id=queue["course_id"],
+                path_id=queue["path_id"],
+                kp_id=point_id,
+                entry_type="teaching_turn",
+                session_id=item["session_id"],
+                turn_id=item["turn_id"],
+                message_id=message_row["message_id"],
+                source_event_id=None,
+                source_ref=str(queue["turn_id"]),
+                relation="qa",
+                coverage="partial",
+                learner_said=item["student_message"],
+                taught=item["tutor_reply"],
+                origin="native",
+                occurred_at=float(message_row["created_at"]),
+                created_at=now,
+            )
             version_row = next(
                 point
                 for module in progress.modules
@@ -1591,7 +1584,9 @@ class _TeachingOperations:
                 ConditionJobs.shared().submit(
                     self._root,
                     f"{request.user_id}:{request.workspace_id}:{off_course_path or keys.path_id}",
-                    lambda: self._drain_learning_jobs(keys.path_id, off_course_path),
+                    lambda: self._drain_learning_jobs(
+                        off_course_path or keys.path_id, off_course_path
+                    ),
                 )
         except Exception:
             logger.warning("Could not schedule learning objective conditions", exc_info=True)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi import HTTPException
 import pytest
 
@@ -272,7 +274,17 @@ async def test_recognition_creates_a_hidden_point_and_judges_its_source_turn(
 
     store, course, send, (_, judge_calls), _ = off_course_turn
     course_before = store.load(course.path_id).model_dump()
+    from deeptutor.learning import judgement_jobs
     from tests.learning.test_judgement_turns import rows
+
+    drained_paths = []
+    original_drain = judgement_jobs.JudgementJobs.drain
+
+    async def record_drain(jobs, path_id):
+        drained_paths.append(path_id)
+        await original_drain(jobs, path_id)
+
+    monkeypatch.setattr(judgement_jobs.JudgementJobs, "drain", record_drain)
 
     extraction_calls = []
 
@@ -296,6 +308,7 @@ async def test_recognition_creates_a_hidden_point_and_judges_its_source_turn(
     queue = rows(store, "mastery_off_course_queue")
     assert [(row["status"], row["kp_id"]) for row in queue] == [("done", queue[0]["kp_id"])]
     hidden_id = queue[0]["path_id"]
+    assert drained_paths and set(drained_paths) == {hidden_id}
     with store._database.connect() as conn:
         hidden = PathRepository(conn).load(hidden_id, project=False)
     point = next(p for m in hidden.modules for p in m.knowledge_points)
@@ -312,6 +325,7 @@ async def test_recognition_creates_a_hidden_point_and_judges_its_source_turn(
     assert condition_calls, "temporary-point conditions were not requested"
     assert point.objective_conditions == CONDITIONS
     assert len(extraction_calls) == 1 and judge_calls
+    assert rows(store, "mastery_judgement_queue")[0]["path_id"] == hidden_id
     assert store.load(course.path_id).model_dump() == course_before
     store._application.delete_turns(session_id=send.session["id"], turn_ids=[turn["id"]])
     with store._database.connect() as conn:
@@ -466,12 +480,40 @@ async def test_jev_failure_creates_a_separate_temporary_point(
 
 @pytest.mark.asyncio
 async def test_different_matches_in_two_candidate_batches_create_a_new_point(
-    off_course_turn, monkeypatch
+    off_course_turn, configured, monkeypatch
 ):
     from deeptutor.learning import fill_blank_jev, off_course
 
-    store, _, _, _, _ = off_course_turn
+    store, _, send, _, _ = off_course_turn
+    script, _ = configured
+    script({"conditions": CONDITIONS}, PASS)
+    await send("先准备一轮课外提问")
+    hidden_id = rows(store, "mastery_off_course_paths")[0]["path_id"]
+    with store._database.transaction() as conn:
+        repository = PathRepository(conn)
+        hidden = repository.load(hidden_id, project=False)
+        hidden.modules = [
+            LearningModule(
+                id="candidates",
+                name="编的课外候选",
+                order=0,
+                knowledge_points=[
+                    KnowledgePoint(
+                        id=f"batch-candidate-{index}",
+                        name=f"知识点{index}",
+                        type="concept",
+                        module_id="candidates",
+                        learning_objective="范围",
+                    )
+                    for index in range(25)
+                ],
+            )
+        ]
+        repository.save(hidden, expected_revision=hidden.version, now=10)
     jev_bodies = []
+
+    async def extract(config, **kwargs):
+        return json.dumps({"point_name": "矩阵行列式", "scope": "二阶行列式的意义"})
 
     async def choose(_client, body):
         jev_bodies.append(body)
@@ -479,17 +521,275 @@ async def test_different_matches_in_two_candidate_batches_create_a_new_point(
 
     monkeypatch.setattr(fill_blank_jev, "default_client", lambda: object())
     monkeypatch.setattr(fill_blank_jev, "call", choose)
-    candidates = [
-        {"id": f"batch-candidate-{index}", "name": f"知识点{index}", "scope": "范围"}
-        for index in range(25)
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    await send.drain_scheduled_jobs()
+    queue = rows(store, "mastery_off_course_queue")
+    assert queue[0]["status"] == "done"
+    assert queue[0]["kp_id"] not in {f"batch-candidate-{index}" for index in range(25)}
+    with store._database.connect() as conn:
+        hidden = PathRepository(conn).load(hidden_id, project=False)
+    points = [point for module in hidden.modules for point in module.knowledge_points]
+    assert len(points) == 26
+    assert points[-1].id == queue[0]["kp_id"]
+    assert points[-1].name == "矩阵行列式"
+    records = rows(store, "point_learning_records")
+    assert [(row["kp_id"], row["path_id"]) for row in records] == [
+        (queue[0]["kp_id"], hidden_id)
     ]
-    result = await off_course.OffCourseRecognition(store._application)._match(
-        "矩阵行列式", "二阶行列式的意义", candidates
-    )
     assert len(jev_bodies) == 2
     assert len(jev_bodies[0]["questions"]["point"]["criteria"]) == 25
     assert len(jev_bodies[1]["questions"]["point"]["criteria"]) == 2
-    assert result is None
+
+
+def assert_pending_without_evidence(store):
+    queue = rows(store, "mastery_off_course_queue")
+    assert [(item["status"], item["kp_id"]) for item in queue] == [("pending", None)]
+    assert rows(store, "point_learning_records") == []
+    assert rows(store, "mastery_judgement_queue") == []
+    with store._database.connect() as conn:
+        hidden = PathRepository(conn).load(queue[0]["path_id"], project=False)
+    assert hidden.modules == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param("not json", id="unparseable"),
+        pytest.param([], id="not-an-object"),
+        pytest.param({"point_name": "计数"}, id="missing-scope"),
+        pytest.param({"point_name": "计数", "scope": 3}, id="non-text-scope"),
+        pytest.param({"point_name": "计数", "scope": "", "extra": ""}, id="extra-field"),
+        pytest.param({"point_name": "计数", "scope": ""}, id="name-only"),
+        pytest.param({"point_name": "", "scope": "逐项计数"}, id="scope-only"),
+    ],
+)
+async def test_invalid_or_partial_extraction_keeps_work_without_creating_a_point(
+    off_course_turn, monkeypatch, response
+):
+    from deeptutor.learning import off_course
+
+    store, _, send, _, _ = off_course_turn
+
+    async def extract(config, **kwargs):
+        return response if isinstance(response, str) else json.dumps(response)
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    await send()
+    await send.drain_scheduled_jobs()
+    assert_pending_without_evidence(store)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("empty_extraction", [False, True])
+async def test_switch_disabled_during_extraction_keeps_work_without_writing(
+    off_course_turn, monkeypatch, empty_extraction
+):
+    from deeptutor.learning import off_course
+
+    store, _, send, _, _ = off_course_turn
+
+    async def extract(config, **kwargs):
+        get_runtime_settings_service().save_system({"student_model_enabled": False})
+        return json.dumps(
+            {"point_name": "", "scope": ""}
+            if empty_extraction
+            else {"point_name": "计数", "scope": "逐项计数"}
+        )
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    await send()
+    await send.drain_scheduled_jobs()
+    assert_pending_without_evidence(store)
+    assert store._application.off_course_candidates(
+        rows(store, "mastery_off_course_paths")[0]["path_id"]
+    ) == []
+
+
+@pytest.mark.asyncio
+async def test_recognition_disabled_before_drain_preserves_pending_work(off_course_turn):
+    from deeptutor.learning.off_course import OffCourseRecognition
+
+    store, _, send, _, _ = off_course_turn
+    await send()
+    hidden_id = rows(store, "mastery_off_course_paths")[0]["path_id"]
+    get_runtime_settings_service().save_system({"student_model_enabled": False})
+    await OffCourseRecognition(store._application).drain(hidden_id)
+    assert_pending_without_evidence(store)
+
+
+@pytest.mark.asyncio
+async def test_missing_original_conversation_keeps_recognition_pending(off_course_turn):
+    store, _, send, _, _ = off_course_turn
+    await send()
+    assert await send.chat.delete_session(send.session["id"])
+    await send.drain_scheduled_jobs()
+    assert_pending_without_evidence(store)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["user", "assistant"])
+async def test_empty_original_message_keeps_work_without_creating_a_point(
+    off_course_turn, role
+):
+    store, _, send, _, _ = off_course_turn
+    await send()
+    with send.chat._connect() as conn:
+        conn.execute(
+            "UPDATE messages SET content='' WHERE session_id=? AND role=?",
+            (send.session["id"], role),
+        )
+        conn.commit()
+    await send.drain_scheduled_jobs()
+    assert_pending_without_evidence(store)
+
+
+@pytest.mark.asyncio
+async def test_missing_source_course_keeps_recognition_pending(off_course_turn):
+    store, course, send, _, _ = off_course_turn
+    await send()
+    with store._database.transaction() as conn:
+        conn.execute("DELETE FROM tm_courses WHERE course_id=?", (course.course_id,))
+    await send.drain_scheduled_jobs()
+    assert_pending_without_evidence(store)
+
+
+@pytest.mark.asyncio
+async def test_switch_disabled_on_first_item_preserves_the_rest_of_the_queue(
+    off_course_turn, monkeypatch
+):
+    from deeptutor.learning import off_course
+
+    store, _, send, _, _ = off_course_turn
+    await send("第一条课外提问")
+    await send("第二条课外提问")
+
+    async def extract(config, **kwargs):
+        get_runtime_settings_service().save_system({"student_model_enabled": False})
+        return json.dumps({"point_name": "计数", "scope": "逐项计数"})
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    await send.drain_scheduled_jobs()
+    queue = rows(store, "mastery_off_course_queue")
+    assert [(item["status"], item["kp_id"]) for item in queue] == [
+        ("pending", None), ("pending", None)
+    ]
+    assert rows(store, "point_learning_records") == []
+    assert rows(store, "mastery_judgement_queue") == []
+
+
+@pytest.mark.asyncio
+async def test_ordinary_or_unknown_paths_do_not_expose_off_course_candidates_or_records(
+    off_course_turn,
+):
+    store, course, send, _, _ = off_course_turn
+    await send()
+    hidden_id = rows(store, "mastery_off_course_paths")[0]["path_id"]
+    for path_id in (course.path_id, "unknown-path", hidden_id):
+        assert store._application.off_course_candidates(path_id) == []
+        assert store._application.read_off_course_point_records(path_id, "unknown-point") == []
+    assert_pending_without_evidence(store)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", ["p999", None])
+async def test_invalid_match_or_unavailable_jev_creates_a_separate_point(
+    off_course_turn, configured, monkeypatch, choice
+):
+    from deeptutor.learning import fill_blank_jev, off_course
+
+    store, _, send, _, _ = off_course_turn
+    script, _ = configured
+    script({"conditions": CONDITIONS}, PASS, {"conditions": CONDITIONS}, PASS)
+
+    async def extract(config, **kwargs):
+        return json.dumps({"point_name": "矩阵行列式", "scope": "二阶行列式的意义"})
+
+    async def choose(_client, _body):
+        return {"answers": {"point": {"choice": choice}}}
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    monkeypatch.setattr(
+        fill_blank_jev, "default_client", lambda: None if choice is None else object()
+    )
+    monkeypatch.setattr(fill_blank_jev, "call", choose)
+    first = await send("第一轮课外问题")
+    await send.drain_scheduled_jobs()
+    second = await send("另一轮课外问题")
+    await send.drain_scheduled_jobs()
+    queue = rows(store, "mastery_off_course_queue")
+    assert [item["status"] for item in queue] == ["done", "done"]
+    assert queue[0]["kp_id"] != queue[1]["kp_id"]
+    records = rows(store, "point_learning_records")
+    assert {(row["turn_id"], row["kp_id"]) for row in records} == {
+        (first["id"], queue[0]["kp_id"]),
+        (second["id"], queue[1]["kp_id"]),
+    }
+
+
+@pytest.mark.asyncio
+async def test_hidden_learning_history_only_returns_the_requested_points_sources(
+    off_course_turn, configured, monkeypatch
+):
+    from deeptutor.learning import fill_blank_jev, off_course
+    from deeptutor.learning.mastery_judgement import MasteryJudge
+
+    store, course, send, _, _ = off_course_turn
+    script, _ = configured
+    script({"conditions": CONDITIONS}, PASS, {"conditions": CONDITIONS}, PASS)
+
+    async def extract(config, **kwargs):
+        return json.dumps({"point_name": "计数", "scope": "逐项计数"})
+
+    async def choose(_client, _body):
+        return {"answers": {"point": {"choice": "none"}}}
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    monkeypatch.setattr(fill_blank_jev, "default_client", lambda: object())
+    monkeypatch.setattr(fill_blank_jev, "call", choose)
+    first = await send("第一组编的计数问题")
+    await send.drain_scheduled_jobs()
+    second = await send("另一组编的计数问题")
+    await send.drain_scheduled_jobs()
+    queue = rows(store, "mastery_off_course_queue")
+    assert queue[0]["kp_id"] != queue[1]["kp_id"]
+    history = MasteryJudge(LearningService(store))._learning_records(
+        queue[0]["path_id"], queue[0]["kp_id"]
+    )
+    assert len(history) == 1
+    assert history[0]["turn_id"] == first["id"]
+    assert history[0]["turn_id"] != second["id"]
+    assert history[0]["course_id"] == course.course_id
+    assert history[0]["path_id"] == queue[0]["path_id"]
+    assert history[0]["kp_id"] == queue[0]["kp_id"]
+    assert history[0]["learner_said"] == "第一组编的计数问题"
+    assert history[0]["taught"] == "这里逐个比较两种课外的计数方法。"
+
+
+@pytest.mark.asyncio
+async def test_source_deleted_during_extraction_does_not_recreate_its_evidence(
+    off_course_turn, monkeypatch
+):
+    from deeptutor.learning import off_course
+
+    store, _, send, _, _ = off_course_turn
+    turn = await send()
+
+    async def extract(config, **kwargs):
+        store._application.delete_turns(
+            session_id=send.session["id"], turn_ids=[turn["id"]]
+        )
+        return json.dumps({"point_name": "计数", "scope": "逐项计数"})
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    await send.drain_scheduled_jobs()
+    assert rows(store, "mastery_off_course_queue") == []
+    assert rows(store, "point_learning_records") == []
+    assert rows(store, "mastery_judgement_queue") == []
+    hidden_id = rows(store, "mastery_off_course_paths")[0]["path_id"]
+    with store._database.connect() as conn:
+        hidden = PathRepository(conn).load(hidden_id, project=False)
+    assert hidden.modules == []
 
 
 @pytest.mark.asyncio
