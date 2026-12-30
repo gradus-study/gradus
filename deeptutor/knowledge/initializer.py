@@ -22,7 +22,7 @@ from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
 from deeptutor.knowledge.staging import stage_source
 from deeptutor.services.config import resolve_llm_runtime_config
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
-from deeptutor.services.rag.factory import normalize_provider_name
+from deeptutor.services.rag.factory import NEW_KB_DEFAULT_PROVIDER, resolve_provider_name
 from deeptutor.services.rag.linked_kb import files_inside
 from deeptutor.services.rag.service import RAGService
 from deeptutor.services.setup.data_volume import (
@@ -57,7 +57,11 @@ class KnowledgeBaseInitializer:
         self.api_key = api_key
         self.base_url = base_url
         self.progress_tracker = progress_tracker or ProgressTracker(self.kb_name, self.base_dir)
-        self.rag_provider = normalize_provider_name(rag_provider)
+        self.rag_provider = (
+            resolve_provider_name(rag_provider)
+            if rag_provider is not None and rag_provider.strip()
+            else NEW_KB_DEFAULT_PROVIDER
+        )
         from deeptutor.access.account import get_current_user, resolve_user
 
         self.owner = resolve_user(owner.id) if owner is not None else get_current_user()
