@@ -1,63 +1,48 @@
-"""Persisted generated-book material remains loadable after feature deletion."""
+"""Unknown persisted learning sources must fail when read."""
 
 import sqlite3
+from types import SimpleNamespace
+
+from pydantic import ValidationError
+import pytest
 
 from deeptutor.learning.models import (
     LearningProgress,
     TopicMetadata,
     TopicSource,
-    TopicSourceKind,
 )
 from deeptutor.learning.storage import LearningStore
-from deeptutor.learning.topic_materials import build_topic_materials, render_topic_manifest
+from deeptutor.learning.topic_materials import build_topic_materials
 
 
-def test_persisted_topic_with_generated_book_loads_as_removed_material(tmp_path):
+@pytest.mark.parametrize("kind", ["book", "partner_group", "cowriter", "unknown_material"])
+def test_persisted_topic_with_unknown_source_kind_raises_on_read(tmp_path, kind):
     store = LearningStore(root=tmp_path)
     store.save(LearningProgress(book_id="old-course"))
     store.put_topic(
         TopicMetadata(path_id="old-course", goal="Learn vectors"),
-        [
-            TopicSource(
-                id="legacy-book",
-                kind=TopicSourceKind.BOOK,
-                source_id="bk_deleted",
-                label="Old generated book",
-                excerpt="This stored excerpt must not be offered to the tutor.",
-                metadata={"content_workspace_id": "ws_also_removed"},
-            ),
-            TopicSource(
-                id="textbook",
-                kind=TopicSourceKind.FILE,
-                source_id="vectors.pdf",
-                label="Vectors textbook",
-                metadata={"kb_name": "mechanics"},
-            ),
-        ],
+        [TopicSource(id="source", kind="file", source_id="vectors.pdf", label="Vectors")],
     )
     with sqlite3.connect(store.db_path) as connection:
-        connection.execute(
-            "UPDATE mastery_topic_sources SET available = 1, excerpt = ? WHERE source_id = ?",
-            ("This stored excerpt must not be offered to the tutor.", "legacy-book"),
-        )
+        connection.execute("UPDATE mastery_topic_sources SET kind = ?", (kind,))
 
-    topic = LearningStore(root=tmp_path).get_topic("old-course")
-    assert topic is not None
-    assert topic.sources[0].available is False
-    assert topic.sources[0].excerpt == ""
-    assert topic.sources[1].available is True
-    materials = build_topic_materials(topic.sources)
-    manifest, index = render_topic_manifest(materials)
+    with pytest.raises(ValidationError, match="kind") as error:
+        LearningStore(root=tmp_path).get_topic("old-course")
+    assert error.value.errors()[0]["type"] == "enum"
+    assert error.value.errors()[0]["input"] == kind
 
-    assert index == {}
-    assert materials.warnings == []
-    assert "Old generated book" in manifest
-    assert "removed material" in manifest
-    assert "stored excerpt" not in manifest
-    assert "Vectors textbook" in manifest
-    assert "search with rag" in manifest
+
+def test_unknown_source_kind_in_record_raises_when_materials_are_read(tmp_path):
+    store = LearningStore(root=tmp_path)
+    store.save(LearningProgress(book_id="course"))
+    store.put_topic(
+        TopicMetadata(path_id="course", goal="Learn vectors"),
+        [TopicSource(id="source", kind="file", source_id="vectors.pdf", label="Vectors")],
+    )
     with sqlite3.connect(store.db_path) as connection:
-        assert connection.execute(
-            "SELECT available, excerpt FROM mastery_topic_sources WHERE source_id = ?",
-            ("legacy-book",),
-        ).fetchone() == (1, "This stored excerpt must not be offered to the tutor.")
+        connection.execute("UPDATE mastery_topic_sources SET kind = ?", ("unknown_material",))
+        connection.row_factory = sqlite3.Row
+        record = dict(connection.execute("SELECT * FROM mastery_topic_sources").fetchone())
+
+    with pytest.raises(ValueError, match="Unknown topic source kind: 'unknown_material'"):
+        build_topic_materials([SimpleNamespace(**record)])

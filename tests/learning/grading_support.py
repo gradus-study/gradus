@@ -1,8 +1,8 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""Questions, a learning path and scripted models for the tests of grading and re-grading.
+"""Questions, a learning path and scripted models for grading tests.
 
-Learning records and conversations are the account's real databases. Only the two models are
-scripted: JEV as the client the grader is given, the semantic judge as its provider's HTTP server.
+Learning records use the account's real database. Only the two models are scripted: JEV as the
+client the grader is given, the semantic judge as its provider's HTTP server.
 """
 
 from __future__ import annotations
@@ -13,8 +13,6 @@ from typing import Any
 import httpx
 from openai import AsyncOpenAI
 
-from deeptutor.learning.grader import Grader
-from deeptutor.learning.lesson_evidence import objective_fingerprint
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -25,12 +23,7 @@ from deeptutor.learning.models import (
     TopicMetadata,
     TopicSource,
 )
-from deeptutor.learning.semantic_assessment import fingerprint
 from deeptutor.learning.service import LearningService
-
-#: A legacy card kept these labels only; the turn that posed it still has the texts.
-CITIES = {"A": "London", "B": "Paris", "C": "Rome"}
-CAPITAL_PROMPT = "Which city is the capital of France?"
 
 
 class ScriptedJev:
@@ -56,14 +49,6 @@ class JudgeModel:
     def __init__(self) -> None:
         self.answers: list[str] = []
         self.requests: list[dict[str, Any]] = []
-
-    def will_say(self, question_id: str, result: str, feedback: str) -> None:
-        verdict = {"result": result, "confidence": 0.99, "feedback": feedback}
-        self.answers.append(json.dumps({"verdicts": [{"question_id": question_id, **verdict}]}))
-
-    def asked(self) -> list[list[dict[str, Any]]]:
-        """The questions and answers of each request."""
-        return [json.loads(request["messages"][-1]["content"]) for request in self.requests]
 
     def _respond(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(json.loads(request.content))
@@ -165,45 +150,6 @@ def add_pdf_material(service: LearningService) -> None:
     service.store.mutate("path", lambda tx: tx.put_topic(TopicMetadata(path_id="path"), [source]))
 
 
-async def first_grade(
-    service: LearningService,
-    pending: PendingQuestion,
-    answer: str,
-    *,
-    jev: ScriptedJev | None = None,
-    stored_answer: str | None = None,
-    turn_id: str = "",
-    scheduler=None,
-):
-    """Pose ``pending`` and commit what its own grader says of ``answer``.
-
-    ``stored_answer`` is what the record keeps when the learner typed something else than the label.
-    """
-    _, interaction, _ = service.register_question("path", pending, turn_id=turn_id)
-    outcome = await Grader(jev_client=jev).grade(pending, answer)
-    _, graded, _ = service.grade_interaction(
-        "path",
-        question_id=interaction.interaction_id,
-        answer=answer if stored_answer is None else stored_answer,
-        scheduler=scheduler,
-        _assessment={
-            "state": fingerprint(interaction.model_dump()),
-            "objectives": {
-                pending.knowledge_point_id: objective_fingerprint(
-                    service.store.load("path"), pending.knowledge_point_id
-                )
-            },
-            "verdicts": {pending.question_id: service._book_exercise_receipt(outcome.to_dict())},
-            "sources": {},
-        },
-    )
-    return graded
-
-
-def theta(service: LearningService) -> float:
-    """The stored ability for ``kp1``, or its starting value."""
-    progress = service.store.load("path")
-    return progress.mastery_theta.get("kp1") or service._theta_for(progress, "kp1")
 
 
 def _ask_user_event(prompt: str, bodies: dict[str, str]) -> dict:

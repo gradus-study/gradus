@@ -271,22 +271,22 @@ class TestBuildReviewQueue:
                 evidence_id="older-book-attempt",
                 knowledge_point_id="kp1",
                 timestamp=now - 86400,
-                source="book",
+                source="import",
                 result="incorrect",
             ),
             LearningEvidence(
                 evidence_id="book-attempt-42",
                 knowledge_point_id="kp1",
                 timestamp=now - 2 * 86400,
-                source="book",
+                source="import",
                 result="correct",
             ),
         ]
 
         task = scheduler.build_review_queue(progress, now=now)[0]
-        assert task.evidence_source == "book"
+        assert task.evidence_source == "import"
         assert task.evidence_id == "book-attempt-42"
-        assert "latest Book assessment: correct" in task.reason
+        assert "latest Imported assessment: correct" in task.reason
         assert "book-attempt-42" not in task.reason
 
 

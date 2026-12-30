@@ -85,7 +85,7 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
         env,
         sources=[
             {"kind": "goal", "label": "Learning goal", "excerpt": "掌握线性代数的特征值"},
-            {"kind": "book", "source_id": "bk-a", "label": "Book A"},
+            {"kind": "file", "source_id": "bk-a", "label": "Book A"},
         ],
     )
     created = CourseDraft.build_draft(LearningStore(), path_id)["course"]
@@ -574,7 +574,7 @@ async def test_wizard_book_can_be_removed_and_goal_cannot(env: CourseEnv) -> Non
         env,
         sources=[
             {"kind": "goal", "label": "Learning goal", "excerpt": "x"},
-            {"kind": "book", "source_id": "bk-a", "label": "Book A"},
+            {"kind": "file", "source_id": "bk-a", "label": "Book A"},
         ],
     )
     draft = CourseDraft.build_draft(LearningStore(), path_id)

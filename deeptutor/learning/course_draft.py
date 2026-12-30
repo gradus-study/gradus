@@ -85,7 +85,7 @@ PER_DOCUMENT_GROUPS = frozenset({"textbook", "upload"})
 MAX_TEXTBOOKS = 3
 MAX_LIBRARIES_PER_GROUP = 2
 #: Topic source kinds that count as course books.
-BOOK_SOURCE_KINDS = frozenset({"book", "file"})
+BOOK_SOURCE_KINDS = frozenset({"file"})
 #: Metadata a caller may put on an added source; everything else is dropped.
 METADATA_KEYS = frozenset({"kb_name", "path"})
 #: How much of the materials ``mastery_status`` lists.
@@ -1207,7 +1207,7 @@ class CourseDraft:
             for book in (course.books if course is not None else [])
         ]
         for source in getattr(topic, "sources", []) or []:
-            if source.kind.value not in {"file", "book", "knowledge_base"}:
+            if source.kind.value not in {"file", "knowledge_base"}:
                 continue
             raw_kb = str((getattr(source, "metadata", None) or {}).get("kb_name") or "")
             owner = next((c for c in candidates if SourceRules.matches(c, source)), None)
@@ -1238,7 +1238,7 @@ class CourseDraft:
                             owner["kb_ref"] if owner else raw_kb,
                             None if source.kind.value == "knowledge_base" else source.source_id,
                         )
-                        if source.kind.value in {"file", "book", "knowledge_base"}
+                        if source.kind.value in {"file", "knowledge_base"}
                         else {"available": bool(source.available)}
                     ),
                 }

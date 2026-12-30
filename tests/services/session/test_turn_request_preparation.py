@@ -31,7 +31,6 @@ from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.models import WorkspaceError
 from tests.acceptance.course_identity.harness import CourseEnv, build_env
 from tests.casdoor_fake import save_grant
-from tests.services.session.test_tm_learning_turns import _open_card
 from tests.uploads import upload, upload_id
 
 pytestmark = pytest.mark.asyncio
@@ -614,35 +613,6 @@ async def _lesson(env: CourseEnv) -> tuple[str, str]:
     return first.session_id, course["path_id"]
 
 
-async def test_an_answer_to_a_card_is_refused_while_it_cannot_be_recorded(
-    env: CourseEnv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from deeptutor.learning.models import InteractionStatus
-    from deeptutor.learning.service import LearningService
-
-    sid, path_id = await _lesson(env)
-    card = _open_card(path_id, "q-synthetic")
-    answer = {"question_id": card, "text": "B"}
-    ran, messages = env.turns.entered, await env.turns.store.get_messages(sid)
-
-    async def down(_self: Any, _request: Any) -> None:
-        raise RuntimeError("academic side down")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(AcademicTurnService, "course_context", down)
-        with pytest.raises(RuntimeError, match="retry the answer"):
-            await env.turns.send(sid, "B", mastery_answer=answer)
-    assert env.turns.entered == ran
-    assert await env.turns.store.get_messages(sid) == messages
-    cards = LearningService().store
-    assert cards.get_interaction(path_id, card).status == InteractionStatus.REGISTERED
-
-    await env.turns.send(sid, "B", mastery_answer=answer)
-    assert env.turns.entered == ran + 1
-    assert cards.get_interaction(path_id, card).status in {
-        InteractionStatus.ANSWERED,
-        InteractionStatus.GRADED,
-    }
 
 
 async def test_a_turn_cancelled_while_its_course_is_read_does_not_run(
