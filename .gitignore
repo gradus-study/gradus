@@ -18,6 +18,7 @@ data/
 !/docs/architecture.md
 !/docs/development.md
 !/docs/deployment.md
+!/docs/browser-turn-v9-upgrade.md
 !/docs/design-guidelines.md
 !/docs/DEAD_CODE_REMEDIATION.md
 /docs-for-use/
