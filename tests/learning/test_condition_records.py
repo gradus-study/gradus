@@ -574,6 +574,30 @@ def test_condition_view_isolated_by_version_and_self_reports_are_not_evidence(tm
     assert conditions.read_mastery("kp-synthetic", "v1").mastery == "partially_mastered"
 
 
+def test_replacing_a_turn_keeps_records_from_other_condition_versions(tmp_path):
+    conditions = store(tmp_path)
+    conditions.replace_turn(
+        [record("1", session="same-session", turn="same-turn", date="2026-01-01", assessed_at=1)],
+        conditions=("1",),
+    )
+    conditions.replace_turn(
+        [
+            record(
+                "1",
+                session="same-session",
+                turn="same-turn",
+                date="2026-01-01",
+                assessed_at=2,
+                version="v2",
+            )
+        ],
+        conditions=("1",),
+    )
+
+    assert len(conditions.records("kp-synthetic", "v1")) == 1
+    assert len(conditions.records("kp-synthetic", "v2")) == 1
+
+
 def test_session_deletion_removes_evidence_but_keeps_mastery(tmp_path):
     learning = LearningStore(tmp_path, scope=SessionScope("student-1", "workspace-1"))
     conditions = ConditionRecordStore(learning._db, scope=learning.scope)

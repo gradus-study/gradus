@@ -225,9 +225,9 @@ class ConditionRecordStore:
                 """
                 DELETE FROM condition_records
                 WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
-                  AND session_id=? AND turn_id=?
+                  AND conditions_version=? AND session_id=? AND turn_id=?
                 """,
-                (*self._identity(), point, target_session, target_turn),
+                (*self._identity(), point, version, target_session, target_turn),
             )
             conn.executemany(
                 """
