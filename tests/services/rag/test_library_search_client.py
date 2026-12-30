@@ -289,6 +289,7 @@ async def test_read_documents_passages_batch_empty_paginated_and_http_error(monk
     assert await read_documents_passages_batch("lib", []) == []
 
     base_passage = example("read", "response.passages")["passages"][0]
+    response_template = example("read", "response.passages")
     calls = 0
 
     def respond(_request: httpx.Request) -> httpx.Response:
@@ -298,6 +299,7 @@ async def test_read_documents_passages_batch_empty_paginated_and_http_error(monk
             return httpx.Response(
                 200,
                 json={
+                    **response_template,
                     "source_digest": "digest-1",
                     "passages": [base_passage],
                     "truncated": True,
@@ -308,6 +310,7 @@ async def test_read_documents_passages_batch_empty_paginated_and_http_error(monk
             return httpx.Response(
                 200,
                 json={
+                    **response_template,
                     "source_digest": "digest-1",
                     "passages": [],
                     "truncated": False,
@@ -328,6 +331,39 @@ async def test_read_documents_passages_batch_empty_paginated_and_http_error(monk
 
     with pytest.raises(LibrarySearchServiceError, match="read_http_500"):
         await read_documents_passages_batch("lib", ["doc-2"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("schema_version", ["lib.read.v0", None])
+async def test_read_documents_passages_batch_rejects_mismatched_response_version(
+    monkeypatch: pytest.MonkeyPatch, schema_version: str | None
+) -> None:
+    from deeptutor.services.rag.library_search_client import (
+        LibrarySearchContractMismatchError,
+        read_documents_passages_batch,
+    )
+
+    response = example("read", "response.passages")
+    if schema_version is None:
+        response.pop("schema_version")
+    else:
+        response["schema_version"] = schema_version
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(
+        "deeptutor.services.rag.library_search_client.from_env", lambda **_kwargs: client
+    )
+
+    with pytest.raises(
+        LibrarySearchContractMismatchError,
+        match=r"contract_version_mismatch: read expected lib\.read\.v1",
+    ):
+        await read_documents_passages_batch("lib", ["doc-1"])
 
 
 @pytest.mark.asyncio
