@@ -83,7 +83,7 @@ class MasterySnapshotView:
                     "role": "previous",
                     "learning_objective": snap.previous.learning_objective,
                     "explanation_state": None,
-                    "mastery": None,
+                    "mastery": snap.previous.mastery.model_dump(),
                 }
             )
         if snap.current is not None:

@@ -2,11 +2,11 @@
 
 The schema file under ``contracts/`` is the producer's contract; this module is the tm side's
 single reading of it. A snapshot that fails is a failed turn (the existing error path); the turn never continues
-on empty values. There is no v2 path: contract versions are cut, not bridged.
+on empty values. Only v4 is read: contract versions are cut, not bridged.
 
 The view carries facts only: the current point with its objective, explanation state, mastery
-value and state and at most five recent explanation turns; at most eight prerequisites; the previous point with
-its last explanation turn. Nothing here derives a teaching tier from those facts.
+state, objective conditions and at most five recent explanation turns; at most eight prerequisites;
+the previous point with its last explanation turn. Nothing here derives a teaching tier from those facts.
 
 Error strings are ``<path>: <code>`` and carry no snapshot content.
 """
@@ -21,7 +21,6 @@ from pydantic_core import PydanticCustomError
 SNAPSHOT_SCHEMA = "deeptutor.mastery_snapshot.v4"
 
 ExplanationState = Literal["not_started", "in_progress", "explained", "explained_qa_only"]
-MasteryStatus = Literal["untested", "learning", "mastered"]
 
 
 class MasteryFact(BaseModel):
