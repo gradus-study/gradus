@@ -41,7 +41,7 @@ class TeachingRepository:
         """Return existing teaching summaries, never regenerate from tutor text."""
         result: dict[str, list[str]] = {}
         for row in self._connection.execute(
-            """SELECT turn_id,taught FROM point_learning_records
+            """SELECT turn_id,taught FROM learning_record_index
                WHERE user_id=? AND workspace_id=? AND session_id=?
                  AND entry_type='teaching_turn' ORDER BY occurred_at,id""",
             (user_id, workspace_id, session_id),
