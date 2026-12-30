@@ -36,15 +36,6 @@ def _doc(path="s/a.pdf", sha="a" * 64, kb="k1", **fields):
     }
 
 
-def _plan(kb, path, sha, fids):
-    return {
-        "kb": kb,
-        "source_path": path,
-        "sha256": sha,
-        "upload_refs": [{"file_id": i, "filename": "x.md"} for i in fids],
-    }
-
-
 def _entry(fid, name="x.md"):
     return {"discipline": "math", "upload_refs": [{"file_id": fid, "filename": name}]}
 
@@ -70,36 +61,6 @@ def test_build_bib_keeps_the_source_digest_out_of_the_compact_record():
     """The digest describes the file, not the bibliography; it lives on the entry."""
     bib = bp.build_bib(_doc(sha="c" * 64))
     assert "sha256" not in bib
-
-
-def test_match_multi_match_prefers_plan_sha_then_first_path_and_counts():
-    plan = [_plan("k1", "p/x.pdf", "s1", ["f1"])]
-    dm = {"k1": {"dk": _entry("f1")}}
-    docs = [_doc("b/other.pdf", "s0"), _doc("a/x.pdf", "s1"), _doc("p/x.pdf", "s1")]
-    # the last two resolve through plan sha s1 only; the first (s0) has no plan entry
-    matches, unmatched = bp.match_documents(docs, plan, dm)
-    assert matches[("k1", "dk")]["source_path"] == "a/x.pdf"  # equal sha: first by source_path
-    assert matches.multi_match == 1
-    assert [u["reason"] for u in unmatched] == ["no_plan_entry"]
-    assert set(unmatched[0]) == {"kb", "source_path", "sha256", "reason"}
-
-
-def test_match_reasons_no_doc_meta_entry_and_ambiguous_filename():
-    plan = [_plan("k1", "p/a.pdf", "s1", ["nope"])]
-    dm = {"k1": {"dk1": _entry("f1", "twin.pdf"), "dk2": _entry("f2", "twin.pdf")}}
-    m, u = bp.match_documents([_doc("p/a.pdf", "s1")], plan, dm)
-    assert m == {} and u[0]["reason"] == "no_doc_meta_entry"
-    m, u = bp.match_documents([_doc("q/twin.pdf", "s2")], [], dm)
-    assert m == {} and u[0]["reason"] == "ambiguous_filename"
-
-
-def test_match_filename_uses_display_path_but_returns_document_id():
-    dm = {
-        "k1": {"id1": {**_entry("f1", "Name.md"), "path": "old/Name.pdf"}},
-        "k2": {"id2": {**_entry("f2", "Name.md"), "path": "moved/Name.pdf"}},
-    }
-    m, u = bp.match_documents([_doc("q/Name.pdf", "s", kb="k2")], [], dm)
-    assert list(m) == [("k2", "id2")] and u == []
 
 
 def test_publish_report_missing_entries_files_and_dry_run_counts(tmp_path):

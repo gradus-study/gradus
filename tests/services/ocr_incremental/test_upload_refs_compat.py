@@ -8,7 +8,6 @@ from pathlib import Path
 
 from deeptutor.services.ocr_incremental import dedupe, ingest
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
-from deeptutor.services.rag.book_meta_publish import match_documents
 from tests._support.document_metadata import write_document_metadata
 
 REF1 = {"kb": "kb1", "file_id": "x1", "filename": "a.pdf"}

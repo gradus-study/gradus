@@ -41,7 +41,7 @@ import unicodedata
 
 from deeptutor.core.errors import AccessError
 from deeptutor.knowledge.document_registry import document_path_for_id, document_registry
-from deeptutor.knowledge.kb_types import SUBAGENT_KB_TYPE, is_connected_kb
+from deeptutor.knowledge.kb_types import is_connected_kb
 from deeptutor.knowledge.manifest import iter_kb_documents
 from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.services.rag.book_meta import clean_filename, normalize_isbn

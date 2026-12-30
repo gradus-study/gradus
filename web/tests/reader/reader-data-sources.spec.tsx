@@ -40,7 +40,7 @@ describe("reader adapters", () => {
       pageCount: 24,
     }));
     const source = new ExistingApiReaderDataSource(load);
-    const bookId = encodeReaderBookId("math kb", "unit/source.pdf");
+    const bookId = encodeReaderBookId("math kb", "unit/source.pdf", "doc-linear-1");
 
     const book = await source.getBook(bookId);
     const toc = await source.getToc(bookId);
@@ -49,6 +49,7 @@ describe("reader adapters", () => {
     expect(decodeReaderBookId(bookId)).toEqual({
       kbName: "math kb",
       documentKey: "unit/source.pdf",
+      documentId: "doc-linear-1",
     });
     expect(book.title).toBe("线性代数");
     expect(book.authors).toEqual(["作者"]);
@@ -100,7 +101,7 @@ describe("reader adapters", () => {
     vi.stubGlobal("fetch", fetchMock);
     try {
       const source = new ExistingApiReaderDataSource();
-      const bookId = encodeReaderBookId("math kb", "unit/source.pdf");
+      const bookId = encodeReaderBookId("math kb", "unit/source.pdf", "doc-linear-1");
       const book = await source.getBook(bookId);
       expect(book.title).toBe("线性代数");
       const lists = fetchMock.mock.calls
@@ -151,7 +152,7 @@ describe("reader adapters", () => {
     try {
       const source = new ExistingApiReaderDataSource();
       const book = await source.getBook(
-        encodeReaderBookId("math kb", "unit/main.pdf"),
+        encodeReaderBookId("math kb", "unit/main.pdf", "doc-main-1"),
       );
       expect(book.title).toBe("Main: Subtitle");
     } finally {

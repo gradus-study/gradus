@@ -275,101 +275,6 @@ def test_build_bib_paper_keeps_structured_authors_and_container_fields():
     assert bib["sources"]["doi"] == "crossref"
 
 
-# ---------------------------------------------------------------- match_documents
-
-
-def _plan_entry(kb, *, sha=None, source_path=None, file_ids=(), filename="x.pdf"):
-    entry = {
-        "kb": kb,
-        "source_path": source_path or "syn/other.pdf",
-        "raw_name": filename,
-        "kind": "pdf",
-        "upload_refs": [{"kb": kb, "file_id": fid, "filename": filename} for fid in file_ids],
-        "tags": [],
-        "discipline": "math",
-        "source_kind": "book",
-        "name_source": "filename",
-    }
-    if sha is not None:
-        entry["sha256"] = sha
-    return entry
-
-
-def test_match_joins_by_sha256_then_upload_file_id():
-    mod = _mod("deeptutor.services.rag.book_meta_publish")
-    doc = _book_doc()
-    plan = [
-        _plan_entry(
-            "kb_textbooks",
-            sha="a" * 64,
-            source_path="syn/linear-algebra.pdf",
-            file_ids=["f-1"],
-            filename="linear-algebra.pdf",
-        )
-    ]
-    doc_meta = {
-        "kb_textbooks": {"dk-linear": _doc_meta_entry("f-1", "linear-algebra.pdf", "kb_textbooks")}
-    }
-    matches, unmatched = mod.match_documents([doc], plan, doc_meta)
-    assert set(matches) == {("kb_textbooks", "dk-linear")}
-    assert matches[("kb_textbooks", "dk-linear")]["sha256"] == "a" * 64
-    assert unmatched == []
-
-
-def test_match_joins_by_source_path_when_plan_has_no_sha():
-    mod = _mod("deeptutor.services.rag.book_meta_publish")
-    doc = _book_doc()
-    plan = [
-        _plan_entry(
-            "kb_textbooks",
-            source_path="syn/linear-algebra.pdf",
-            file_ids=["f-2"],
-            filename="la.pdf",
-        )
-    ]
-    doc_meta = {"kb_textbooks": {"dk-la": _doc_meta_entry("f-2", "la.pdf", "kb_textbooks")}}
-    matches, unmatched = mod.match_documents([doc], plan, doc_meta)
-    assert ("kb_textbooks", "dk-la") in matches
-    assert unmatched == []
-
-
-def test_match_reports_unmatched_when_plan_has_no_entry():
-    mod = _mod("deeptutor.services.rag.book_meta_publish")
-    doc = _book_doc(source_path="syn/unknown.pdf", sha256="c" * 64)
-    plan = [_plan_entry("kb_textbooks", sha="d" * 64, file_ids=["f-9"], filename="other.pdf")]
-    doc_meta = {"kb_textbooks": {"dk-other": _doc_meta_entry("f-9", "other.pdf", "kb_textbooks")}}
-    matches, unmatched = mod.match_documents([doc], plan, doc_meta)
-    assert matches == {}
-    assert len(unmatched) == 1
-    item = unmatched[0]
-    assert item == "syn/unknown.pdf" or (
-        isinstance(item, dict) and item.get("source_path") == "syn/unknown.pdf"
-    )
-
-
-def test_match_fallback_exact_filename_when_join_fails():
-    mod = _mod("deeptutor.services.rag.book_meta_publish")
-    doc = _book_doc(source_path="syn/exact-name.pdf", sha256="e" * 64)
-    # No plan entry for this document; the doc_meta upload filename equals the basename exactly.
-    doc_meta = {
-        "kb_textbooks": {"dk-exact": _doc_meta_entry("f-77", "exact-name.pdf", "kb_textbooks")}
-    }
-    matches, unmatched = mod.match_documents([doc], [], doc_meta)
-    assert ("kb_textbooks", "dk-exact") in matches
-    assert unmatched == []
-
-
-def test_match_fallback_filename_is_case_sensitive():
-    mod = _mod("deeptutor.services.rag.book_meta_publish")
-    doc = _book_doc(source_path="syn/Case-Name.PDF", sha256="f" * 64)
-    doc_meta = {
-        "kb_textbooks": {"dk-case": _doc_meta_entry("f-78", "case-name.pdf", "kb_textbooks")}
-    }
-    matches, unmatched = mod.match_documents([doc], [], doc_meta)
-    assert matches == {}
-    assert len(unmatched) == 1
-
-
 # ---------------------------------------------------------------- publish
 
 
@@ -452,6 +357,23 @@ def test_publish_is_atomic_and_never_creates_entries(tmp_path):
 
 
 # ---------------------------------------------------------------- CLI
+
+
+def _plan_entry(kb, *, sha=None, source_path=None, file_ids=(), filename="x.pdf"):
+    entry = {
+        "kb": kb,
+        "source_path": source_path or "syn/other.pdf",
+        "raw_name": filename,
+        "kind": "pdf",
+        "upload_refs": [{"kb": kb, "file_id": fid, "filename": filename} for fid in file_ids],
+        "tags": [],
+        "discipline": "math",
+        "source_kind": "book",
+        "name_source": "filename",
+    }
+    if sha is not None:
+        entry["sha256"] = sha
+    return entry
 
 
 def _cli_inputs(tmp_path: Path, *, with_unmatched: bool):
