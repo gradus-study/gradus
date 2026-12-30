@@ -298,6 +298,7 @@ async def test_replacing_recognition_rebuilds_the_current_search_chunks(world, m
     mark_each_recognition_attempt(world, monkeypatch)
     world.ocr.transport.missing = {24}
     content = blank_pdf(25)
+    await world.store.put(**ORIGINAL, data=content)
 
     first = await submit(content)
     scope = attachments._scope("s", "d")
@@ -397,6 +398,7 @@ async def test_a_late_answer_cannot_undo_a_finished_parse(world, state):
 
 async def test_a_late_reader_of_one_recognition_keeps_its_completed_products(world):
     content = blank_pdf(25)
+    await world.store.put(**ORIGINAL, data=content)
     submitted = await submit(content)
     scope = attachments._scope("s", "d")
     completed = await world.ocr.get(submitted["request_id"], billing_context=scope)

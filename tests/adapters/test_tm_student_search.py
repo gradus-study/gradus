@@ -36,6 +36,12 @@ from tests.adapters.test_tm_own_materials import (
     outcome,
     scores,
 )
+from tests.adapters.test_tm_own_materials import (  # noqa: F401
+    generous_search_deadline as generous_search_deadline,
+)
+from tests.adapters.test_tm_own_materials import (  # noqa: F401
+    real_search_deadline as real_search_deadline,
+)
 from tests.adapters.test_tm_own_materials import world as world  # noqa: F401
 from tests.adapters.test_tm_retrieval_endpoint import NOW, SECRET
 from tests.adapters.test_tm_search_material_kind import Reranker
@@ -199,9 +205,7 @@ def test_weak_passages_of_a_sent_file_leave_room_for_the_match(chat):
     assert identities == ["from_student"] * 3 + ["own_material"]
 
 
-def test_many_own_passages_leave_room_for_the_sent_file(chat, monkeypatch):
-    # This is about how places are shared, so a busy machine must not time the search out.
-    monkeypatch.setattr(own_libraries, "WAIT_SECONDS", HANG_GUARD_S)
+def test_many_own_passages_leave_room_for_the_sent_file(chat):
     chat.own("bob", "notes", {f"{n}.md": f"{LECTURE} Part {n}." for n in range(8)})
     send(chat, *(f"Spectral leakage, exercise {n}." for n in range(8)))
     chat.reranker.scores = scores(Hann=0.9, exercise=0.2)
@@ -340,7 +344,7 @@ def test_nothing_more_is_said_only_after_every_page_was_ranked(chat, monkeypatch
 
 
 @pytest.mark.parametrize("kind", ["from_student", "reference"])
-def test_scores_that_arrived_in_time_are_kept(chat, monkeypatch, kind):
+def test_scores_that_arrived_in_time_are_kept(chat, monkeypatch, kind, real_search_deadline):
     """A slow batch hangs at the model boundary. Completed scores are kept and failure is noted."""
     chat.own("bob", "notes", handout(80, target=10))
     chat.reranker.scores = reads_both_languages
@@ -365,7 +369,9 @@ def test_scores_that_arrived_in_time_are_kept(chat, monkeypatch, kind):
     assert any(note.startswith("部分检索不可用:") for note in response["notes"])
 
 
-def test_a_request_that_hangs_leaves_the_next_ones_their_time(chat, monkeypatch):
+def test_a_request_that_hangs_leaves_the_next_ones_their_time(
+    chat, monkeypatch, real_search_deadline
+):
     chat.own("bob", "notes", handout(120, target=100))
     chat.reranker.scores = reads_both_languages
     score = chat.reranker.models.score
@@ -487,7 +493,7 @@ def test_given_passages_that_cannot_be_read_are_reported(chat, tmp_path, broken)
         chat.own("bob", "more", {"third.md": f"{LECTURE} Third."})
     if broken == "sent files":
         send(chat, SENT)
-    places = {"book.md"} if broken == "textbook" else {"lecture.md", "attachment:a1"}
+    places = {"book.md"} if broken == "textbook" else {"lecture.md", "a1"}
     initial = chat.ask(material_kind="reference") if broken == "textbook" else ask(chat)
     given = [row["chunk_id"] for row in initial["sources"] if row["document_key"] in places]
     assert len(given) == 1
@@ -548,7 +554,9 @@ def test_what_cannot_be_reached_this_turn_does_not_keep_it_open(chat):
     assert LIMIT_NOTE in response["notes"]
 
 
-def test_slow_own_libraries_end_with_the_time_of_the_search(chat, monkeypatch):
+def test_slow_own_libraries_end_with_the_time_of_the_search(
+    chat, monkeypatch, real_search_deadline
+):
     from deeptutor.services.rag.library_search_client import LibrarySearchClient
 
     chat.own("bob", "notes", {"lecture.md": LECTURE})
@@ -565,7 +573,7 @@ def test_slow_own_libraries_end_with_the_time_of_the_search(chat, monkeypatch):
 
 @pytest.mark.parametrize("kind", ["from_student", "reference"])
 @pytest.mark.parametrize("slow", ["ranking", "queries"])
-def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow):
+def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow, real_search_deadline):
     """``reference`` without its textbook takes the same way."""
     chat.own("bob", "notes", {"lecture.md": LECTURE})
 
@@ -599,7 +607,9 @@ def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow):
         assert any(note.startswith("部分检索不可用:") for note in response["notes"])
 
 
-def test_a_slow_search_of_the_sent_files_leaves_time_for_the_saved_ones(chat, monkeypatch):
+def test_a_slow_search_of_the_sent_files_leaves_time_for_the_saved_ones(
+    chat, monkeypatch, real_search_deadline
+):
     chat.own("bob", "notes", {"lecture.md": LECTURE})
     send(chat, SENT)
     release = threading.Event()
