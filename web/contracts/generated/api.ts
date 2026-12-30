@@ -9393,10 +9393,6 @@ export interface components {
     /**
      * TurnRequest
      * @description Validated turn input; ``config`` contains capability options only.
-     *
-     *     The model keeps the historical keyword construction style. Runtime-only
-     *     keys nested in ``config`` are translated for one major version so older
-     *     clients continue to work while receiving a deprecation warning.
      */
     readonly TurnRequest: {
       /**
