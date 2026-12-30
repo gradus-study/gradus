@@ -13,6 +13,7 @@ from test_dialogue_turn import Script, _dialogue, _turn, plan
 from test_tm_bridge import (  # noqa: F401
     TOKEN,
     FakeRetrieval,
+    _events,
     _turn_body,
     create_app,
     model_backend,
@@ -205,25 +206,29 @@ def test_invalid_summary_does_not_relax_other_request_validation(
 
 
 @pytest.mark.parametrize("damage", ["missing-mastery", "old-version"])
-def test_bad_summary_and_bad_snapshot_still_abort_before_models(service_files, damage):
+def test_bad_summary_and_bad_snapshot_still_abort_before_models(service_files, caplog, damage):
     snapshot = V4.snapshot(V4.current("synthetic-current", "Synthetic point"))
     if damage == "missing-mastery":
         del snapshot["current"]["mastery"]
     else:
         snapshot["schema"] = "deeptutor.mastery_snapshot.v3"
-    script = Script([plan()])
+    body = _turn_body()
+    body["metadata"]["deeptutor"] = {"learner_record": PRIVATE, "mastery_snapshot": snapshot}
+    log_path = service_files.config.runtime_dir / "logs" / "tm.log"
+    assert not log_path.exists()
     before = len(service_files.backend.requests)
-    result = _turn(
-        service_files,
-        script,
-        valves=_dialogue(),
-        deeptutor={"learner_record": PRIVATE, "mastery_snapshot": snapshot},
-    )
-    assert result.types == ["error", "done"]
-    assert result.events[0]["data"]["code"] == "invalid_snapshot"
-    assert result.text == ""
-    assert script.calls == []
+    # Snapshot rejection precedes Pipe/Journal construction, unlike a normal dialogue turn.
+    with TestClient(create_app(service_files.config, retrieval=FakeRetrieval())) as client:
+        response = client.post("/v1/turns", json=body, headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 200
+    events = _events(response.text)
+    assert [event["type"] for event in events] == ["error", "done"]
+    assert events[0]["data"]["code"] == "invalid_snapshot"
     assert len(service_files.backend.requests) == before
+    assert not log_path.exists()
+    assert "discarding invalid learner record summary" in caplog.text
+    assert PRIVATE not in response.text
+    assert PRIVATE not in caplog.text
 
 
 def test_authentication_still_precedes_summary_validation(service_files, caplog):

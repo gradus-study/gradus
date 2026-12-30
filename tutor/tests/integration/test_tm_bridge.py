@@ -206,7 +206,8 @@ def model_backend() -> Iterator[LocalTeachingBackend]:
 @pytest.fixture
 def service_files(tmp_path: Path, model_backend: LocalTeachingBackend) -> SimpleNamespace:
     runtime = tmp_path / "runtime"
-    shutil.copytree(PLUGIN / "runtime", runtime)
+    # Other tests may have written journals beside source prompts; never inherit them.
+    shutil.copytree(PLUGIN / "runtime", runtime, ignore=shutil.ignore_patterns("logs"))
     valves = tmp_path / "valves.json"
     valves.write_text(
         json.dumps(
@@ -237,6 +238,21 @@ def service_files(tmp_path: Path, model_backend: LocalTeachingBackend) -> Simple
         },
     )
     return SimpleNamespace(root=tmp_path, config=config, backend=model_backend)
+
+
+def test_service_files_excludes_prior_runtime_logs(tmp_path, monkeypatch, request):
+    source = tmp_path / "source-plugin"
+    shutil.copytree(PLUGIN / "runtime", source / "runtime", ignore=shutil.ignore_patterns("logs"))
+    old_log = source / "runtime" / "logs" / "tm.log"
+    old_log.parent.mkdir()
+    old_log.write_text('{"code":"synthetic-prior-turn"}\n', encoding="utf-8")
+    monkeypatch.setitem(globals(), "PLUGIN", source)
+
+    isolated = request.getfixturevalue("service_files")
+
+    assert (isolated.config.runtime_dir / "model_registry.json").is_file()
+    assert not (isolated.config.runtime_dir / "logs").exists()
+    assert old_log.read_text(encoding="utf-8") == '{"code":"synthetic-prior-turn"}\n'
 
 
 def _turn_body(
