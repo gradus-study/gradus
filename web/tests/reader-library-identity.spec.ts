@@ -27,7 +27,7 @@ function row(kbId: string, kbName: string, kbSource: "admin" | "user", title: st
     kb_name: kbName,
     kb_source: kbSource,
     document_id: `doc-${title.toLowerCase().replace(/\s+/g, "-")}`,
-    document_key: KEY,
+    path: KEY,
     title,
     display_label: title,
   });

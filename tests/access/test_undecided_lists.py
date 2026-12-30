@@ -10,6 +10,7 @@ from tests.access.test_casdoor_owners import owner_files as owner_files
 from tests.access.test_casdoor_runtime import _start_student_turn
 from tests.access.test_casdoor_runtime import casdoor as casdoor
 from tests.access.test_casdoor_runtime import shared_model as shared_model
+from tests.access.test_raw_file_event_loop import BOOK_DOC_ID
 from tests.access.test_raw_file_event_loop import http as http
 
 BUSY = {"detail": "Access check is busy; retry shortly"}
@@ -23,7 +24,7 @@ LISTS = [
     "/api/knowledge-bases/list?resource_library=true",
     "/api/dashboard/source-library/knowledge",
     "/api/kb-catalog/books",
-    "/api/kb-catalog/book?kb=admin:kb:visible&document_key=book.pdf",
+    f"/api/kb-catalog/book?kb=admin:kb:visible&document_id={BOOK_DOC_ID}",
     "/api/settings/workspace/resources",
 ]
 FAILURES = [httpx.ReadTimeout("slow"), httpx.ConnectError("down"), 502]
@@ -76,7 +77,7 @@ async def test_a_book_is_not_called_gone_when_only_its_library_is_undecided(http
     from deeptutor.access import knowledge
     from deeptutor.core.errors import AccessError
 
-    url = "/api/kb-catalog/book?kb=admin:kb:visible&document_key=book.pdf"
+    url = f"/api/kb-catalog/book?kb=admin:kb:visible&document_id={BOOK_DOC_ID}"
     before = await http.get(url)
     assert before.json()["book"]["file_name"] == "book.pdf"
 
@@ -94,7 +95,7 @@ async def test_a_book_is_not_called_gone_when_only_its_library_is_undecided(http
 @pytest.mark.parametrize("failure", FAILURES, ids=["timeout", "refused", "502"])
 async def test_recent_reading_is_not_called_empty_without_a_decision(http, outage, failure):
     url = "/api/kb-catalog/reading"
-    book = "/api/kb-catalog/book/position?kb=admin:kb:visible&document_key=book.pdf"
+    book = f"/api/kb-catalog/book/position?kb=admin:kb:visible&document_id={BOOK_DOC_ID}"
     written = await http.put(book, json={"page": 3, "read_at": 1000})
     assert written.status_code == 200, written.text
     before = await http.get(url)

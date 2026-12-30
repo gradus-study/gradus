@@ -738,7 +738,7 @@
       },
       "BookPresenceModel": {
         "additionalProperties": false,
-        "description": "One exact book's presence and catalogue row, independent of any page.\n\n``book`` is the row ``GET /books`` lists for it. It is null when the book is\nnot present, and for a waiting upload that a newer one of the same file\nreplaced.\n\n``book_id`` is computed from the request as it was written; to open the book\nuse ``book.book_id``, which can differ.\n\n``position`` is where the caller stopped reading, null when nothing is recorded\nor it could not be looked up.",
+        "description": "One exact book's presence and catalogue row, independent of any page.\n\n``book`` is the row ``GET /books`` lists for it. It is null when the book is\nnot present, and for a waiting upload that a newer one of the same file\nreplaced.\n\n``document_id`` identifies the exact registered document, independent of its path.\n\n``position`` is where the caller stopped reading, null when nothing is recorded\nor it could not be looked up.",
         "properties": {
           "book": {
             "anyOf": [
@@ -750,8 +750,8 @@
               }
             ]
           },
-          "book_id": {
-            "title": "Book Id",
+          "document_id": {
+            "title": "Document Id",
             "type": "string"
           },
           "position": {
@@ -770,7 +770,7 @@
           }
         },
         "required": [
-          "book_id",
+          "document_id",
           "present",
           "book",
           "position"
@@ -943,17 +943,6 @@
             ],
             "title": "Document Id"
           },
-          "document_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Document Key"
-          },
           "edition": {
             "anyOf": [
               {
@@ -1059,6 +1048,17 @@
             ],
             "title": "Page Count"
           },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
           "publisher": {
             "anyOf": [
               {
@@ -1134,7 +1134,7 @@
           "kb_id",
           "kb_name",
           "kb_source",
-          "document_key",
+          "path",
           "file_name",
           "title",
           "ocr"
@@ -12933,11 +12933,11 @@
           },
           {
             "in": "query",
-            "name": "document_key",
+            "name": "document_id",
             "required": true,
             "schema": {
               "minLength": 1,
-              "title": "Document Key",
+              "title": "Document Id",
               "type": "string"
             }
           },
@@ -13004,7 +13004,7 @@
     },
     "/api/kb-catalog/book/position": {
       "delete": {
-        "description": "Forgets the page as well. Takes `kb_id` and `document_key` as the list gives them, and succeeds when nothing is recorded.",
+        "description": "Forgets the page as well. Takes `kb_id` and `document_id` as the list gives them, and succeeds when nothing is recorded.",
         "operationId": "clear_position_api_kb_catalog_book_position_delete",
         "parameters": [
           {
@@ -13019,11 +13019,11 @@
           },
           {
             "in": "query",
-            "name": "document_key",
+            "name": "document_id",
             "required": true,
             "schema": {
               "minLength": 1,
-              "title": "Document Key",
+              "title": "Document Id",
               "type": "string"
             }
           },
@@ -13096,11 +13096,11 @@
           },
           {
             "in": "query",
-            "name": "document_key",
+            "name": "document_id",
             "required": true,
             "schema": {
               "minLength": 1,
-              "title": "Document Key",
+              "title": "Document Id",
               "type": "string"
             }
           },

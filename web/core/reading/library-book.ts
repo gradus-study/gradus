@@ -108,7 +108,7 @@ export function catalogRecord(row: unknown): CatalogBookRecord | null {
     kbName: text(item.kb_name),
     kbSource: text(item.kb_source),
   });
-  const documentKey = text(item.document_key) || text(item.file_name);
+  const documentKey = text(item.path) || text(item.file_name);
   if (!kbName || !documentKey) return null;
   const title = text(item.title);
   const subtitle = text(item.subtitle);

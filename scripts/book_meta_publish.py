@@ -52,14 +52,18 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     plan_docs = [
         {**d, "kb": kb}
-        for kb, spec in kbs.items() if isinstance(spec, dict)
-        for d in (spec.get("documents") or []) if isinstance(d, dict)
+        for kb, spec in kbs.items()
+        if isinstance(spec, dict)
+        for d in (spec.get("documents") or [])
+        if isinstance(d, dict)
     ]
     if not args.kb_root.is_dir():
         print(f"--kb-root is not a directory: {args.kb_root}", file=sys.stderr)
         return 2
     doc_meta: dict[str, dict[str, Any]] = {}
     if args.kb_root.is_dir():
+        from deeptutor.knowledge.document_registry import document_registry
+
         for child in sorted(args.kb_root.iterdir()):
             f = child / DOC_META_NAME
             if f.is_file():
@@ -69,19 +73,30 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"cannot read {f}", file=sys.stderr)
                     return 2
                 if isinstance(data, dict):
-                    doc_meta[child.name] = data
+                    paths = document_registry(child / "metadata.json")
+                    doc_meta[child.name] = {
+                        document_id: {**entry, "path": paths[document_id]["path"]}
+                        for document_id, entry in data.items()
+                        if document_id in paths and isinstance(entry, dict)
+                    }
     if not doc_meta and docs:
         print(f"no {DOC_META_NAME} found under --kb-root {args.kb_root}", file=sys.stderr)
         return 2
-    matches, unmatched = match_documents([d for d in docs if isinstance(d, dict)], plan_docs, doc_meta)
+    matches, unmatched = match_documents(
+        [d for d in docs if isinstance(d, dict)], plan_docs, doc_meta
+    )
     report = publish(args.kb_root, matches, dry_run=args.dry_run)
     reasons: dict[str, int] = {}
     for u in unmatched:
         reasons[u["reason"]] = reasons.get(u["reason"], 0) + 1
     mode = "dry run (nothing written)" if args.dry_run else "published"
-    print(f"{mode}: matched {report['matched']}, unmatched {len(unmatched)}, written {report['written']}")
-    print(f"unchanged {report['unchanged']}, would_write {report['would_write']}, multi_match {report['multi_match']}, "
-          f"missing_entries {report['missing_entries']}, missing_files {report['missing_files']}")
+    print(
+        f"{mode}: matched {report['matched']}, unmatched {len(unmatched)}, written {report['written']}"
+    )
+    print(
+        f"unchanged {report['unchanged']}, would_write {report['would_write']}, multi_match {report['multi_match']}, "
+        f"missing_entries {report['missing_entries']}, missing_files {report['missing_files']}"
+    )
     print(f"unmatched reasons: {json.dumps(reasons, ensure_ascii=False)}")
     for u in unmatched[:200]:
         print(f"  unmatched [{u['reason']}] {u['kb']} {u['source_path']}")

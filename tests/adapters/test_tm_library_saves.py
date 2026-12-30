@@ -18,10 +18,11 @@ from deeptutor.access import entry
 from deeptutor.access.account import account_context
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import CasdoorClient, Denied
-from deeptutor.access.knowledge import account_kb_manager
+from deeptutor.access.knowledge import account_kb_manager, resolve_kb
 from deeptutor.api.main import access_error_handler
 from deeptutor.api.routers import attachments, kb_catalog
 from deeptutor.core.errors import AccessError
+from deeptutor.knowledge.document_registry import document_id_for_path
 from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services.config import get_kb_config_service
 from deeptutor.services.rag import attachment_library
@@ -71,10 +72,14 @@ def opened(place: tuple[str, str], user: str = "bob") -> dict:
     async def act():
         transport = httpx.ASGITransport(app=application())
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            params = {"kb": place[0], "document_key": place[1]}
+            params = {"kb": place[0], "document_id": document_id}
             return (await client.get("/api/kb-catalog/book", params=params)).json()
 
     with account_context(user):
+        resource = resolve_kb(place[0])
+        document_id = document_id_for_path(
+            resource.base_dir / resource.name / "metadata.json", place[1]
+        )
         return asyncio.run(act())
 
 
@@ -85,7 +90,7 @@ def test_the_first_save_creates_a_library_and_names_where_the_file_is(chat):  # 
     assert chat.libraries() == {MINE: [place[1]]}
     answer = opened(place)
     assert answer["present"] is True
-    assert (answer["book"]["kb_id"], answer["book"]["document_key"]) == place
+    assert (answer["book"]["kb_id"], answer["book"]["path"]) == place
     assert len(chat.indexed) == 1
 
 

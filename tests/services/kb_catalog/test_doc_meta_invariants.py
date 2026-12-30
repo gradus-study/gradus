@@ -15,6 +15,7 @@ import socket
 
 import pytest
 
+from deeptutor.knowledge.document_registry import document_id_for_path, register_library_document
 from deeptutor.services.kb_catalog.page_count_backfill import PageCountBackfill
 from deeptutor.services.ocr_incremental import bib as bib_mod
 from deeptutor.services.ocr_incremental.ingest import IngestJob, write_doc_meta
@@ -44,8 +45,19 @@ def _offline(monkeypatch):
 
 
 def _job(base: Path, name: str, pdf: Path, **extra) -> IngestJob:
+    metadata = base / "kb" / "metadata.json"
+    metadata.parent.mkdir(parents=True, exist_ok=True)
+    if not metadata.exists():
+        metadata.write_text(
+            json.dumps({"library_search_label": "synthetic-doc-meta"}),
+            encoding="utf-8",
+        )
+    register_library_document(metadata, name)
     ocr = base.parent / f"ocr-{file_digest(pdf)[:8]}.json"
-    page = {"page_index": 0, "elements": [{"category": "text", "content": TEXT, "bbox": [0, 0, 1, 1]}]}
+    page = {
+        "page_index": 0,
+        "elements": [{"category": "text", "content": TEXT, "bbox": [0, 0, 1, 1]}],
+    }
     ocr.write_text(json.dumps({"pages": [page]}), encoding="utf-8")
     return IngestJob(
         kb_id="kb",
@@ -76,6 +88,17 @@ def _ingest(job: IngestJob, *, step=None) -> None:
     (step or _bib_step())(job)
 
 
+def test_metadata_is_not_written_before_the_raw_document_exists(tmp_path: Path) -> None:
+    source = tmp_path / "staged.pdf"
+    make_pdf(source, 1)
+    job = _job(tmp_path / "kbs", "missing.pdf", source)
+
+    with pytest.raises(ValueError, match="doc_meta is written only after the document"):
+        write_doc_meta(job)
+
+    assert not (job.kb_dir / "doc_meta.json").exists()
+
+
 def _stage_d_record(name: str, sha: str, title: str) -> dict:
     return {
         "source_path": name,
@@ -89,6 +112,10 @@ def _stage_d_record(name: str, sha: str, title: str) -> dict:
             "language": {"value": "en", "source": "cip", "confidence": "high"},
         },
     }
+
+
+def _document_id(base: Path, name: str) -> str:
+    return document_id_for_path(base / "kb" / "metadata.json", name)
 
 
 def _tree(root: Path) -> dict[str, bytes]:
@@ -115,7 +142,13 @@ def test_facts_keep_their_digest_through_every_bib_rebuild(tmp_path):
     assert entry["bib"]["page_count"] == 3 and entry["bib"]["has_text_layer"] is True
     assert entry["sha256"] == digest and "sha256" not in entry["bib"]
 
-    assert publish(base, {("kb", name): _stage_d_record(name, digest, "Synthetic Beta")})["written"] == 1
+    assert (
+        publish(
+            base,
+            {("kb", _document_id(base, name)): _stage_d_record(name, digest, "Synthetic Beta")},
+        )["written"]
+        == 1
+    )
     entry = read_meta(kb)[name]
     assert entry["bib"]["title"] == "Synthetic Beta"
     assert entry["bib"]["page_count"] == 3 and entry["bib"]["has_text_layer"] is True
@@ -153,15 +186,10 @@ def test_the_same_digest_only_fills_missing_facts(tmp_path, monkeypatch, library
     pdf = make_pdf(kb / "raw" / name, 3, text=TEXT)
     digest = file_digest(pdf)
     write_doc_meta(_job(base, name, pdf))
-    (kb / "metadata.json").write_text(
-        json.dumps(
-            {
-                "library_search_label": library_search.fresh_label(),
-                "file_hashes": {name: digest},
-            }
-        ),
-        encoding="utf-8",
-    )
+    metadata = json.loads((kb / "metadata.json").read_text(encoding="utf-8"))
+    metadata["library_search_label"] = library_search.fresh_label()
+    metadata["file_hashes"] = {name: digest}
+    (kb / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
     # An index of the same digest that disagrees by two pages.
     version = write_index(kb, page_counts={name: 5}, digest=digest)
     patch_index(monkeypatch, version, {})
@@ -201,7 +229,9 @@ def test_a_replacement_never_keeps_the_old_files_bib(tmp_path, monkeypatch, bib_
 
     write_doc_meta(job)
     if bib_step == "failing":
-        monkeypatch.setattr(bib_mod, "_candidates", lambda _job: (_ for _ in ()).throw(RuntimeError("boom")))
+        monkeypatch.setattr(
+            bib_mod, "_candidates", lambda _job: (_ for _ in ()).throw(RuntimeError("boom"))
+        )
         with pytest.raises(RuntimeError):
             _bib_step()(job)
     elif bib_step != "absent":
@@ -241,9 +271,12 @@ def test_a_reduced_bib_without_user_fields_is_generated_later(tmp_path, bib_step
     assert read_meta(kb)[new_name]["bib"] == {"page_count": 2, "has_text_layer": True}
 
     retry = _job(base, new_name, new_pdf)
-    assert bib_mod.write_bib(
-        retry, lookup=bib_mod.BibLookup(cache=None), clock=SimClock(0), allow_network=False
-    ) == "final"
+    assert (
+        bib_mod.write_bib(
+            retry, lookup=bib_mod.BibLookup(cache=None), clock=SimClock(0), allow_network=False
+        )
+        == "final"
+    )
     regenerated = read_meta(kb)[new_name]["bib"]
     assert regenerated["title"] == "New Synthetic Title"
     assert regenerated["page_count"] == 2
@@ -277,7 +310,7 @@ def test_publish_skips_a_record_of_another_version(tmp_path):
     write_doc_meta(_job(base, name, second))
     before = (kb / "doc_meta.json").read_bytes()
 
-    report = publish(base, {("kb", name): old_record})
+    report = publish(base, {("kb", _document_id(base, name)): old_record})
 
     assert report["stale_source"] == 1 and report["written"] == 0
     assert (kb / "doc_meta.json").read_bytes() == before
@@ -293,18 +326,25 @@ def test_dry_runs_write_nothing(tmp_path, monkeypatch):
     pdf = make_pdf(kb / "raw" / name, 3, text=TEXT)
     other = make_pdf(kb / "raw" / "unmeasured.pdf", 4, text=TEXT)
     write_doc_meta(_job(base, name, pdf))
-    data = read_meta(kb)
-    data["unmeasured.pdf"] = {"tags": []}
+    register_library_document(kb / "metadata.json", "unmeasured.pdf")
+    data = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
+    data[_document_id(base, "unmeasured.pdf")] = {"tags": [], "path": "unmeasured.pdf"}
     (kb / "doc_meta.json").write_text(json.dumps(data), encoding="utf-8")
-    (kb / "metadata.json").write_text(
-        json.dumps({"file_hashes": {"unmeasured.pdf": file_digest(other)}}), encoding="utf-8"
-    )
+    metadata = json.loads((kb / "metadata.json").read_text(encoding="utf-8"))
+    metadata.setdefault("file_hashes", {})["unmeasured.pdf"] = file_digest(other)
+    (kb / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
     patch_index(monkeypatch, None, {})
     before = _tree(base)
 
     report = PageCountBackfill.run(kb, dry_run=True)
     published = publish(
-        base, {("kb", name): _stage_d_record(name, file_digest(pdf), "Synthetic Beta")}, dry_run=True
+        base,
+        {
+            ("kb", _document_id(base, name)): _stage_d_record(
+                name, file_digest(pdf), "Synthetic Beta"
+            )
+        },
+        dry_run=True,
     )
 
     assert report.would_write == 1 and published["would_write"] == 1

@@ -48,6 +48,7 @@ export interface CatalogBook {
   kbId: string;
   kbName: string;
   kbSource: CatalogSource;
+  documentId?: string | null;
   documentKey: string | null;
   fileName: string;
   /** The file's digest when the catalogue carries one; null otherwise. */
@@ -940,7 +941,8 @@ export class KnowledgeCatalog {
       kbId,
       kbName: KnowledgeCatalog.text(record.kb_name),
       kbSource: record.kb_source === "user" ? "user" : "admin",
-      documentKey: KnowledgeCatalog.nullableText(record.document_key),
+      documentId: KnowledgeCatalog.nullableText(record.document_id),
+      documentKey: KnowledgeCatalog.nullableText(record.path),
       fileName: KnowledgeCatalog.text(record.file_name),
       sha256: KnowledgeCatalog.nullableText(record.sha256),
       title: KnowledgeCatalog.text(record.title),

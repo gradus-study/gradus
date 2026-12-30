@@ -1162,7 +1162,7 @@ export interface paths {
     readonly post?: never;
     /**
      * Take a book off the caller's recent reading
-     * @description Forgets the page as well. Takes `kb_id` and `document_key` as the list gives them, and succeeds when nothing is recorded.
+     * @description Forgets the page as well. Takes `kb_id` and `document_id` as the list gives them, and succeeds when nothing is recorded.
      */
     readonly delete: operations["clear_position_api_kb_catalog_book_position_delete"];
     readonly options?: never;
@@ -6649,16 +6649,15 @@ export interface components {
      *     not present, and for a waiting upload that a newer one of the same file
      *     replaced.
      *
-     *     ``book_id`` is computed from the request as it was written; to open the book
-     *     use ``book.book_id``, which can differ.
+     *     ``document_id`` identifies the exact registered document, independent of its path.
      *
      *     ``position`` is where the caller stopped reading, null when nothing is recorded
      *     or it could not be looked up.
      */
     readonly BookPresenceModel: {
       readonly book: components["schemas"]["CatalogBookModel"] | null;
-      /** Book Id */
-      readonly book_id: string;
+      /** Document Id */
+      readonly document_id: string;
       readonly position: components["schemas"]["ReadingPositionModel"] | null;
       /** Present */
       readonly present: boolean;
@@ -6752,8 +6751,6 @@ export interface components {
       readonly display_label?: string | null;
       /** Document Id */
       readonly document_id?: string | null;
-      /** Document Key */
-      readonly document_key: string | null;
       /** Edition */
       readonly edition?: string | null;
       /** File Name */
@@ -6785,6 +6782,8 @@ export interface components {
       readonly ocr: components["schemas"]["OcrStatusModel"];
       /** Page Count */
       readonly page_count?: number | null;
+      /** Path */
+      readonly path: string | null;
       /** Publisher */
       readonly publisher?: string | null;
       /** Sha256 */
@@ -12790,7 +12789,7 @@ export interface operations {
   readonly book_presence_api_kb_catalog_book_get: {
     readonly parameters: {
       readonly query: {
-        readonly document_key: string;
+        readonly document_id: string;
         readonly kb: string;
       };
       readonly header?: {
@@ -12826,7 +12825,7 @@ export interface operations {
   readonly save_position_api_kb_catalog_book_position_put: {
     readonly parameters: {
       readonly query: {
-        readonly document_key: string;
+        readonly document_id: string;
         readonly kb: string;
       };
       readonly header?: {
@@ -12866,7 +12865,7 @@ export interface operations {
   readonly clear_position_api_kb_catalog_book_position_delete: {
     readonly parameters: {
       readonly query: {
-        readonly document_key: string;
+        readonly document_id: string;
         readonly kb: string;
       };
       readonly header?: {

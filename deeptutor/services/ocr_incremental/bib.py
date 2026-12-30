@@ -42,6 +42,7 @@ import threading
 import time
 from typing import Any, Callable, Iterator
 
+from deeptutor.knowledge.document_registry import document_id_for_path
 from deeptutor.services.rag import book_meta as bm
 from deeptutor.services.rag.book_meta_lookup import (
     CACHED_STATUSES,
@@ -382,9 +383,11 @@ def _drop_verified(
         return
     try:
         with doc_meta_lock(job.kb_base):
-            entry = _read_meta(job.kb_dir / DOC_META_FILENAME).get(job.raw_name)
-            bib = entry.get("bib") if isinstance(entry, dict) else None
-            if not isinstance(entry, dict) or still(bib):
+            document_id = document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)
+            entry = _read_meta(job.kb_dir / DOC_META_FILENAME).get(document_id)
+            current = entry.get("bib") if isinstance(entry, dict) else None
+            exists = isinstance(entry, dict)
+            if not exists or still(current):
                 _index_remove(index, job)
     except Exception:  # noqa: BLE001
         logger.warning("bib pending index: could not verify %s/%s", job.kb_id, job.raw_name)
@@ -445,7 +448,13 @@ def derive_classification(job: IngestJob, plan_path: Path | None = None) -> None
     meta = _read_meta(job.kb_dir / DOC_META_FILENAME)
     sources: list[dict] = []
     for name in (job.raw_name, safe_raw_name(job.replaces) if job.replaces else None):
-        entry = meta.get(name) if name else None
+        if not name:
+            continue
+        try:
+            document_id = document_id_for_path(job.kb_dir / "metadata.json", name)
+        except KeyError:
+            continue
+        entry = meta.get(document_id)
         if isinstance(entry, dict):
             sources.append(entry)
     plan_doc = _plan_doc(plan_path, job)
@@ -725,9 +734,7 @@ def _merged_bib(
         disambiguate_labels([*labels, mine])
         merged["display_label"] = mine["display_label"]
     bib = build_bib(merged, prior)
-    carried = {
-        k: v for k, v in user.items() if k not in bib
-    }  # user fields the merge cannot hold
+    carried = {k: v for k, v in user.items() if k not in bib}  # user fields the merge cannot hold
     if carried:
         bib.update(carried)
         bib["sources"] = {**bib.get("sources", {}), **{k: "user" for k in carried}}
@@ -782,7 +789,11 @@ def _read_meta(path: Path) -> dict:
 
 def _peek(job: IngestJob) -> tuple[bool, Any]:
     """``(entry exists, its bib)`` without the lock (a quick pre-check; the write re-checks)."""
-    entry = _read_meta(job.kb_dir / DOC_META_FILENAME).get(job.raw_name)
+    try:
+        document_id = document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)
+    except KeyError:
+        return False, None
+    entry = _read_meta(job.kb_dir / DOC_META_FILENAME).get(document_id)
     return isinstance(entry, dict), (entry or {}).get("bib") if isinstance(entry, dict) else None
 
 
@@ -797,9 +808,10 @@ def _update_bib(
     path = job.kb_dir / DOC_META_FILENAME
     if not job.kb_dir.is_dir():
         raise ValueError(f"knowledge base {job.kb_id} is gone; bib not written")
+    document_id = document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)
     with doc_meta_lock(job.kb_base):
         meta = _read_meta(path)
-        entry = meta.get(job.raw_name)
+        entry = meta.get(document_id)
         if not isinstance(entry, dict):
             raise ValueError(
                 f"{job.raw_name} has no doc_meta entry in {job.kb_id}; bib is written only after it"
@@ -807,7 +819,7 @@ def _update_bib(
         siblings = [
             e["bib"]
             for k, e in meta.items()
-            if k != job.raw_name and isinstance(e, dict) and isinstance(e.get("bib"), dict)
+            if k != document_id and isinstance(e, dict) and isinstance(e.get("bib"), dict)
         ]
         result, bib = decide(entry.get("bib"), siblings)
         migrated = DocMetaPageCount.migrate_digest(entry)
@@ -834,7 +846,8 @@ def reset_replaced_bib(job: IngestJob) -> None:
         with doc_meta_lock(job.kb_base):
             path = job.kb_dir / DOC_META_FILENAME
             meta = _read_meta(path)
-            entry = meta.get(job.raw_name)
+            document_id = document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)
+            entry = meta.get(document_id)
             cur = entry.get("bib") if isinstance(entry, dict) else None
             if not isinstance(cur, dict) or "status" in cur:
                 return  # no bib, or the bib step's own record of this document

@@ -37,7 +37,7 @@ test('catalogue adapter helpers normalize labels, pages, identities, and encoded
       kb_name: 'Course',
       kb_source: 'admin',
       document_id: 'doc-course-1',
-      document_key: 'chapter one/课本.pdf',
+      path: 'chapter one/课本.pdf',
       title: '标题',
       subtitle: '副标题',
       authors: [' Ada ', { name: ' Lin ' }, { name: ' ' }, 7],
@@ -56,7 +56,7 @@ test('catalogue adapter helpers normalize labels, pages, identities, and encoded
       isRecognizing: true,
     }
   )
-  assert.equal(catalogRecord({ kb_name: '', document_key: 'x' }), null)
+  assert.equal(catalogRecord({ kb_name: '', path: 'x' }), null)
   assert.equal(isPdfDocumentKey('  UNIT.PDF '), true)
   assert.equal(isPdfDocumentKey('unit.docx'), false)
   assert.equal(

@@ -28,7 +28,7 @@ const LINEAR = rawBook({
   title: 'Linear Algebra',
   authors: ['Gilbert Strang'],
   kb_name: 'Textbooks',
-  document_key: 'books/linear.pdf',
+  path: 'books/linear.pdf',
 })
 
 function session(id: string, title: string): SessionSummary {
@@ -188,7 +188,7 @@ it('ignores a stale response when a newer query has already answered', async () 
       jsonResponse(
         rawCatalog({
           total: 1,
-          items: [rawBook({ title: 'Stale result', document_key: 'books/stale.pdf', ocr: { state: 'done' } })],
+          items: [rawBook({ title: 'Stale result', path: 'books/stale.pdf', ocr: { state: 'done' } })],
         }),
       ),
     )
@@ -243,7 +243,7 @@ it('retires an older request as soon as a cache hit writes its rows', async () =
     jsonResponse(
       rawCatalog({
         total: 1,
-        items: [rawBook({ title: 'Stale result', document_key: 'books/stale.pdf' })],
+        items: [rawBook({ title: 'Stale result', path: 'books/stale.pdf' })],
       }),
     ),
   )

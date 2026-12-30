@@ -12,7 +12,10 @@ from pathlib import Path
 from PIL import Image
 import pytest
 
-from deeptutor.knowledge.document_registry import document_registry, register_library_document
+from deeptutor.knowledge.document_registry import (
+    document_registry,
+    register_library_document,
+)
 from deeptutor.services.kb_catalog.page_count_backfill import (
     SOURCE_INDEX,
     SOURCE_PARSE_CACHE,
@@ -43,6 +46,10 @@ def make_pdf(path: Path, pages: int, *, text: str | None = None) -> Path:
         if text:
             page.text((72, 72), text)
     doc.write(path)
+    raw_root = next((parent for parent in path.parents if parent.name == "raw"), None)
+    metadata = raw_root.parent / "metadata.json" if raw_root else None
+    if metadata and metadata.is_file():
+        _register_test_document(metadata, path.relative_to(raw_root).as_posix())
     return path
 
 
@@ -64,7 +71,19 @@ def make_image_pdf(path: Path, pages: int = 1) -> Path:
     for _ in range(pages):
         doc.add_page(width=width, height=height).image((0, 0, width, height), stream=png.getvalue())
     doc.write(path)
+    raw_root = next((parent for parent in path.parents if parent.name == "raw"), None)
+    metadata = raw_root.parent / "metadata.json" if raw_root else None
+    if metadata and metadata.is_file():
+        _register_test_document(metadata, path.relative_to(raw_root).as_posix())
     return path
+
+
+def _register_test_document(metadata: Path, path: str) -> str:
+    payload = json.loads(metadata.read_text(encoding="utf-8"))
+    if not payload.get("library_search_label"):
+        payload["library_search_label"] = "synthetic-page-count"
+        metadata.write_text(json.dumps(payload), encoding="utf-8")
+    return register_library_document(metadata, path)[1]
 
 
 def make_sparse_text_pdf(path: Path, *, pages: int = 10, sampled_figure: float = 0.0) -> Path:
@@ -113,9 +132,13 @@ def make_kb(tmp_path: Path, *, entries: dict[str, dict] | None = None) -> tuple[
         json.dumps({"library_search_label": "synthetic-page-count"}),
         encoding="utf-8",
     )
-    (kb / "doc_meta.json").write_text(
-        json.dumps(entries or {}, ensure_ascii=False), encoding="utf-8"
-    )
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    stored = {}
+    for path, entry in (entries or {}).items():
+        document_id = register_library_document(kb / "metadata.json", path)[1]
+        stored[document_id] = {**entry, "path": path}
+    (kb / "doc_meta.json").write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
     return base, kb
 
 
@@ -230,7 +253,31 @@ def write_cache(cache_root: Path, pages: int) -> Path:
 
 
 def read_meta(kb: Path) -> dict:
-    return json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
+    raw = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
+    paths = {
+        document_id: str(entry["path"])
+        for document_id, entry in document_registry(kb / "metadata.json").items()
+        if isinstance(entry.get("path"), str)
+    }
+    return {paths.get(key, key): value for key, value in raw.items()}
+
+
+def document_id(kb: Path, path: str) -> str:
+    return next(
+        key
+        for key, entry in document_registry(kb / "metadata.json").items()
+        if entry["path"] == path
+    )
+
+
+def register_ingest_document(kb: Path, path: str) -> str:
+    metadata = kb / "metadata.json"
+    if not metadata.exists():
+        metadata.write_text(
+            json.dumps({"library_search_label": "synthetic-page-count"}),
+            encoding="utf-8",
+        )
+    return _register_test_document(metadata, path)
 
 
 def patch_index(monkeypatch, version: Path | None, sigs: dict[str, dict[str, str]]):
@@ -328,6 +375,7 @@ def test_absent_bib_is_created_with_only_the_page_count(tmp_path, monkeypatch):
 
     assert read_meta(kb)["a.pdf"] == {
         "tags": ["keep"],
+        "path": "a.pdf",
         "bib": {"page_count": 3},
     }
 
@@ -379,7 +427,10 @@ def test_dry_run_never_rebuilds_the_tree_catalog_of_an_old_index(tmp_path):
     report = PageCountBackfill.run(kb, dry_run=True)
 
     assert snapshot_files(kb) == before
-    assert set(artifacts.iterdir()) == {artifacts / "source_pages.json", artifacts / "parse_signatures.json"}
+    assert set(artifacts.iterdir()) == {
+        artifacts / "source_pages.json",
+        artifacts / "parse_signatures.json",
+    }
     assert report.would_write == 1 and report.written == 0
     assert report.source_counts[SOURCE_INDEX] == 1
 
@@ -478,9 +529,7 @@ def _write_current_parse_records(
     return ids
 
 
-def test_reingested_key_reads_the_current_digest_in_dry_run_and_real_run(
-    tmp_path, library_search
-):
+def test_reingested_key_reads_the_current_digest_in_dry_run_and_real_run(tmp_path, library_search):
     from tests._support.library_seed import seed_library
 
     _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
@@ -564,9 +613,7 @@ def test_stale_index_chunks_are_not_a_page_count_on_the_fallback(
     assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 2
 
 
-def test_matching_index_chunks_still_produce_the_last_page_candidate(
-    tmp_path, library_search
-):
+def test_matching_index_chunks_still_produce_the_last_page_candidate(tmp_path, library_search):
     from tests._support.library_seed import seed_library
 
     _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
@@ -660,9 +707,7 @@ def test_tree_catalog_resolves_a_reingested_key_to_the_parse_record_digest(
     assert catalog is not None
     assert catalog.document.source_digest == CURRENT_DIGEST
     assert (
-        TreeCatalogBuilder.indexed_page_count(
-            resource, document_id, CURRENT_DIGEST, immutable=True
-        )
+        TreeCatalogBuilder.indexed_page_count(resource, document_id, CURRENT_DIGEST, immutable=True)
         == 5
     )
 
@@ -779,6 +824,7 @@ def test_nested_document_with_changed_content_gets_no_stale_index_candidate(tmp_
         ),
         encoding="utf-8",
     )
+    _register_test_document(kb / "metadata.json", "sub/book.pdf")
     version = write_index(kb, page_counts={"sub/book.pdf": 99}, digest=SUPERSEDED_DIGEST)
     patch_index(monkeypatch, version, {})
 
@@ -795,6 +841,7 @@ def test_nested_document_with_a_matching_digest_uses_its_own_index_count(tmp_pat
     (kb / "metadata.json").write_text(
         json.dumps({"file_hashes": {"sub/book.pdf": CURRENT_DIGEST}}), encoding="utf-8"
     )
+    _register_test_document(kb / "metadata.json", "sub/book.pdf")
     version = kb / "parse_artifacts"
     version.mkdir()
     (version / "source_pages.json").write_text(
@@ -802,12 +849,12 @@ def test_nested_document_with_a_matching_digest_uses_its_own_index_count(tmp_pat
             {
                 "pages": [
                     {
-                        "document_key": "sub/book.pdf",
+                        "document_key": document_id(kb, "sub/book.pdf"),
                         "source_digest": CURRENT_DIGEST,
                         "page_count": 5,
                     },
                     {
-                        "document_key": "sub/book.pdf",
+                        "document_key": document_id(kb, "sub/book.pdf"),
                         "source_digest": SUPERSEDED_DIGEST,
                         "page_count": 9,
                     },
@@ -860,6 +907,10 @@ def test_kb_without_doc_meta_writes_without_a_backup(tmp_path, monkeypatch):
     base = tmp_path / "data" / "knowledge_bases"
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
+    (kb / "metadata.json").write_text(
+        json.dumps({"library_search_label": "synthetic-page-count"}),
+        encoding="utf-8",
+    )
     make_pdf(kb / "raw" / "a.pdf", 3)
     patch_index(monkeypatch, None, {})
 
@@ -980,9 +1031,9 @@ def test_write_missing_replaces_the_text_layer_when_the_digest_changed(tmp_path,
 
     result = DocMetaPageCount.write_missing(
         kb,
-        {"a.pdf": 3},
-        text_layers={"a.pdf": measured},
-        digests={"a.pdf": CURRENT_DIGEST},
+        {document_id(kb, "a.pdf"): 3},
+        text_layers={document_id(kb, "a.pdf"): measured},
+        digests={document_id(kb, "a.pdf"): CURRENT_DIGEST},
     )
 
     assert result.written == 1
@@ -1008,9 +1059,9 @@ def test_write_missing_keeps_the_text_layer_for_the_same_digest(tmp_path):
 
     result = DocMetaPageCount.write_missing(
         kb,
-        {"a.pdf": 3},
-        text_layers={"a.pdf": False},
-        digests={"a.pdf": DIGEST},
+        {document_id(kb, "a.pdf"): 3},
+        text_layers={document_id(kb, "a.pdf"): False},
+        digests={document_id(kb, "a.pdf"): DIGEST},
     )
 
     assert result.already == 1
@@ -1029,9 +1080,9 @@ def test_write_missing_adds_the_digest_to_matching_facts_that_have_none(tmp_path
 
     result = DocMetaPageCount.write_missing(
         kb,
-        {"a.pdf": 3},
-        text_layers={"a.pdf": True},
-        digests={"a.pdf": DIGEST},
+        {document_id(kb, "a.pdf"): 3},
+        text_layers={document_id(kb, "a.pdf"): True},
+        digests={document_id(kb, "a.pdf"): DIGEST},
     )
 
     assert result.already == 1
@@ -1055,9 +1106,9 @@ def test_write_missing_clears_unknown_measurements_when_the_digest_changed(tmp_p
 
     result = DocMetaPageCount.write_missing(
         kb,
-        {"a.pdf": None},
-        text_layers={"a.pdf": True},
-        digests={"a.pdf": CURRENT_DIGEST},
+        {document_id(kb, "a.pdf"): None},
+        text_layers={document_id(kb, "a.pdf"): True},
+        digests={document_id(kb, "a.pdf"): CURRENT_DIGEST},
     )
 
     entry = read_meta(kb)["a.pdf"]
@@ -1084,9 +1135,9 @@ def test_backfill_records_the_digest_so_a_later_build_replaces_derived_facts(tmp
     # The new digest must invalidate facts measured from the previous content.
     result = DocMetaPageCount.write_missing(
         kb,
-        {"book.pdf": 5},
-        text_layers={"book.pdf": False},
-        digests={"book.pdf": CURRENT_DIGEST},
+        {document_id(kb, "book.pdf"): 5},
+        text_layers={document_id(kb, "book.pdf"): False},
+        digests={document_id(kb, "book.pdf"): CURRENT_DIGEST},
     )
 
     assert result.written == 1
@@ -1112,6 +1163,7 @@ def test_backfill_replaces_both_facts_when_the_recorded_digest_changed(tmp_path,
     (kb / "metadata.json").write_text(
         json.dumps({"file_hashes": {"a.pdf": current}}), encoding="utf-8"
     )
+    _register_test_document(kb / "metadata.json", "a.pdf")
     patch_index(monkeypatch, None, {})
 
     report = PageCountBackfill.run(kb)
@@ -1131,6 +1183,7 @@ def test_incremental_ingest_writes_page_count(tmp_path):
     base = tmp_path / "data"
     kb = base / "kb"
     pdf = make_pdf(kb / "raw" / "book.pdf", 6, text="Synthetic text layer " * 4)
+    register_ingest_document(kb, "book.pdf")
     ocr = tmp_path / "ocr.json"
     ocr.write_text(
         json.dumps({"pages": [{"page_index": index} for index in range(6)]}),
@@ -1162,10 +1215,11 @@ def test_ingest_replaces_the_page_count_when_the_same_path_content_changed(tmp_p
     base = tmp_path / "data"
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
+    register_ingest_document(kb, "book.pdf")
     (kb / "doc_meta.json").write_text(
         json.dumps(
             {
-                "book.pdf": {
+                document_id(kb, "book.pdf"): {
                     "tags": [],
                     "bib": {
                         "status": "final",
@@ -1195,10 +1249,11 @@ def test_ingest_keeps_the_page_count_for_the_same_digest(tmp_path):
     base = tmp_path / "data"
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
+    register_ingest_document(kb, "book.pdf")
     (kb / "doc_meta.json").write_text(
         json.dumps(
             {
-                "book.pdf": {
+                document_id(kb, "book.pdf"): {
                     "tags": [],
                     "bib": {
                         "status": "final",
@@ -1270,9 +1325,9 @@ def test_ingest_digest_survives_the_bib_rebuild_and_invalidates_old_facts(tmp_pa
     assert second != first
     DocMetaPageCount.write_missing(
         kb,
-        {name: facts.page_count},
-        text_layers={name: facts.has_text_layer},
-        digests={name: second},
+        {document_id(kb, name): facts.page_count},
+        text_layers={document_id(kb, name): facts.has_text_layer},
+        digests={document_id(kb, name): second},
     )
 
     final_entry = read_meta(kb)[name]
@@ -1291,6 +1346,7 @@ def test_document_adder_publishes_the_page_count(tmp_path):
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
     pdf = make_pdf(kb / "raw" / "book.pdf", 5, text="Synthetic text layer " * 4)
+    register_ingest_document(kb, "book.pdf")
     adder = DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")
 
     adder._record_page_count(pdf)
@@ -1308,11 +1364,12 @@ def test_ingest_records_the_digest_beside_facts_that_still_match(tmp_path):
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
     pdf = make_pdf(kb / "raw" / "book.pdf", 5, text="Synthetic text layer " * 4)
+    register_ingest_document(kb, "book.pdf")
     digest = file_digest(pdf)
     (kb / "doc_meta.json").write_text(
         json.dumps(
             {
-                "book.pdf": {
+                document_id(kb, "book.pdf"): {
                     "bib": {
                         "status": "final",
                         "title": "Synthetic Title",
@@ -1325,9 +1382,9 @@ def test_ingest_records_the_digest_beside_facts_that_still_match(tmp_path):
         encoding="utf-8",
     )
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
-        pdf
-    )
+    DocumentAdder(
+        kb_name="kb", base_dir=str(base), rag_provider="library_search"
+    )._record_page_count(pdf)
 
     entry = read_meta(kb)["book.pdf"]
     bib = entry["bib"]
@@ -1346,11 +1403,12 @@ def test_ingest_records_the_digest_when_only_the_page_count_was_measured(tmp_pat
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
     pdf = make_pdf(kb / "raw" / "book.pdf", 5, text="Synthetic text layer " * 4)
+    register_ingest_document(kb, "book.pdf")
     digest = file_digest(pdf)
     (kb / "doc_meta.json").write_text(
         json.dumps(
             {
-                "book.pdf": {
+                document_id(kb, "book.pdf"): {
                     "bib": {
                         "status": "final",
                         "title": "Synthetic Title",
@@ -1368,9 +1426,9 @@ def test_ingest_records_the_digest_when_only_the_page_count_was_measured(tmp_pat
         classmethod(lambda cls, path: PdfFacts(page_count=5)),
     )
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
-        pdf
-    )
+    DocumentAdder(
+        kb_name="kb", base_dir=str(base), rag_provider="library_search"
+    )._record_page_count(pdf)
 
     entry = read_meta(kb)["book.pdf"]
     assert entry["sha256"] == digest
@@ -1385,9 +1443,9 @@ def test_ingest_records_the_digest_when_only_the_page_count_was_measured(tmp_pat
         classmethod(lambda cls, path: PdfFacts(page_count=7)),
     )
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
-        pdf
-    )
+    DocumentAdder(
+        kb_name="kb", base_dir=str(base), rag_provider="library_search"
+    )._record_page_count(pdf)
 
     entry = read_meta(kb)["book.pdf"]
     assert entry["bib"]["page_count"] == 7
@@ -1402,18 +1460,24 @@ def test_ingest_re_measures_facts_it_cannot_attribute_to_the_current_file(tmp_pa
     base = tmp_path / "data" / "knowledge_bases"
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
+    register_ingest_document(kb, "book.pdf")
     pdf = make_pdf(kb / "raw" / "book.pdf", 5, text="Synthetic text layer " * 4)
+    register_ingest_document(kb, "book.pdf")
     digest = file_digest(pdf)
     (kb / "doc_meta.json").write_text(
         json.dumps(
-            {"book.pdf": {"bib": {"status": "final", "title": "Synthetic Title", "page_count": 99}}}
+            {
+                document_id(kb, "book.pdf"): {
+                    "bib": {"status": "final", "title": "Synthetic Title", "page_count": 99}
+                }
+            }
         ),
         encoding="utf-8",
     )
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
-        pdf
-    )
+    DocumentAdder(
+        kb_name="kb", base_dir=str(base), rag_provider="library_search"
+    )._record_page_count(pdf)
 
     entry = read_meta(kb)["book.pdf"]
     bib = entry["bib"]
@@ -1432,6 +1496,7 @@ def test_ingest_skips_the_write_when_the_file_changes_while_measured(tmp_path, m
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
     pdf = make_pdf(kb / "raw" / "book.pdf", 5, text="Synthetic text layer " * 4)
+    register_ingest_document(kb, "book.pdf")
 
     def swapping_facts(cls, path):
         make_pdf(path, 7, text="Synthetic replacement text layer " * 4)
@@ -1482,6 +1547,10 @@ def _stub_book_candidate(job):
 def _ingest_job(base: Path, name: str, pdf: Path, *, sha256: str = "a" * 64, **extra):
     from deeptutor.services.ocr_incremental.ingest import IngestJob
 
+    kb = base / "kb"
+    register_ingest_document(kb, name)
+    if extra.get("replaces"):
+        register_ingest_document(kb, str(extra["replaces"]))
     ocr = base.parent / "ocr-pages.json"
     ocr.write_text(json.dumps({"pages": [{"page_index": 0, "elements": []}]}), encoding="utf-8")
     return IngestJob(
@@ -1541,10 +1610,11 @@ def test_replacement_bib_keeps_the_fresh_measurement(tmp_path, monkeypatch):
     base = tmp_path / "data"
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
+    register_ingest_document(kb, "Old Book.pdf")
     (kb / "doc_meta.json").write_text(
         json.dumps(
             {
-                "Old Book.pdf": {
+                document_id(kb, "Old Book.pdf"): {
                     "bib": {
                         "title": "Old Title",
                         "page_count": 99,
@@ -1706,10 +1776,11 @@ def test_duplicate_upload_still_carries_measurements(tmp_path, monkeypatch):
     base = tmp_path / "data"
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
+    register_ingest_document(kb, "Book.pdf")
     (kb / "doc_meta.json").write_text(
         json.dumps(
             {
-                "Book.pdf": {
+                document_id(kb, "Book.pdf"): {
                     "bib": {
                         "status": "pending",
                         "title": "Old Title",
@@ -1789,10 +1860,11 @@ def test_publish_keeps_measurements_when_rebuilding_the_bib(tmp_path):
     root = tmp_path / "knowledge_bases"
     kb = root / "kb"
     make_pdf(kb / "raw" / "book.pdf", 3, text="Synthetic text layer " * 4)
+    register_ingest_document(kb, "book.pdf")
     (kb / "doc_meta.json").write_text(
         json.dumps(
             {
-                "book.pdf": {
+                document_id(kb, "book.pdf"): {
                     "tags": ["keep"],
                     "bib": {"page_count": 3, "has_text_layer": True},
                 }
@@ -1813,7 +1885,7 @@ def test_publish_keeps_measurements_when_rebuilding_the_bib(tmp_path):
         },
     }
 
-    report = publish(root, {("kb", "book.pdf"): merged})
+    report = publish(root, {("kb", document_id(kb, "book.pdf")): merged})
 
     assert report["written"] == 1
     entry = read_meta(kb)["book.pdf"]
@@ -1832,7 +1904,7 @@ def test_publish_keeps_measurements_when_rebuilding_the_bib(tmp_path):
             "title": {"value": "Synthetic Title Beta", "source": "cip", "confidence": "high"},
         },
     }
-    assert publish(root, {("kb", "book.pdf"): republished})["written"] == 1
+    assert publish(root, {("kb", document_id(kb, "book.pdf")): republished})["written"] == 1
     bib = read_meta(kb)["book.pdf"]["bib"]
     assert bib["title"] == "Synthetic Title Beta"
     assert bib["page_count"] == 3
@@ -1867,7 +1939,7 @@ def test_publish_preserves_the_ingest_digest_beside_the_measurements(tmp_path):
         },
     }
 
-    assert publish(root, {("kb", name): merged})["written"] == 1
+    assert publish(root, {("kb", document_id(kb, name)): merged})["written"] == 1
     entry = read_meta(kb)[name]
     bib = entry["bib"]
     assert bib["title"] == "Synthetic Title"
@@ -1884,7 +1956,7 @@ def test_publish_preserves_the_ingest_digest_beside_the_measurements(tmp_path):
             "title": {"value": "Synthetic Title Beta", "source": "cip", "confidence": "high"},
         },
     }
-    assert publish(root, {("kb", name): republished})["written"] == 1
+    assert publish(root, {("kb", document_id(kb, name)): republished})["written"] == 1
     entry = read_meta(kb)[name]
     bib = entry["bib"]
     assert bib["title"] == "Synthetic Title Beta"

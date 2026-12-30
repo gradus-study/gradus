@@ -48,7 +48,7 @@ function answer(input: RequestInfo | URL): Response {
 const ROW = {
   kb_name: 'my-files',
   document_id: 'doc-notes-1',
-  document_key: 'notes.pdf',
+  path: 'notes.pdf',
   title: 'My notes',
   page_count: 12,
 }

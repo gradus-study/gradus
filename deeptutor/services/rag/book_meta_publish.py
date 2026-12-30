@@ -646,10 +646,10 @@ def _file_ids(entry: dict[str, Any]) -> set[str]:
     return {str(r.get("file_id")) for r in UploadRefs.read(entry) if r.get("file_id")}
 
 
-def _filenames(key: str, entry: dict[str, Any]) -> set[str]:
-    names = {key}
+def _filenames(entry: dict[str, Any]) -> set[str]:
+    names = {str(entry.get("path") or "")} - {""}
     names |= {str(r.get("filename")) for r in UploadRefs.read(entry) if r.get("filename")}
-    return names
+    return {os.path.basename(name) for name in names}
 
 
 def match_documents(
@@ -709,7 +709,7 @@ def match_documents(
                 (kb, key)
                 for kb in kbs
                 for key, entry in doc_meta[kb].items()
-                if base in _filenames(key, entry)
+                if base in _filenames(entry)
             ]
             if len(hits) == 1:
                 claims.setdefault(hits[0], []).append((doc, None))

@@ -154,13 +154,6 @@ class IndexPageCounts:
         pages = payload.get("pages") if isinstance(payload, dict) else None
         if not isinstance(pages, list):
             return cls()
-        from deeptutor.knowledge.document_registry import document_registry
-
-        paths = {
-            document_id: str(entry["path"])
-            for document_id, entry in document_registry(library_path / "metadata.json").items()
-            if isinstance(entry.get("path"), str)
-        }
         by_key_digest: dict[tuple[str, str], int] = {}
         by_key: dict[str, int] = {}
         for page in pages:
@@ -170,7 +163,6 @@ class IndexPageCounts:
             count = page.get("page_count")
             if not isinstance(key, str) or not key:
                 continue
-            key = paths.get(key, key)
             if type(count) is not int or count <= 0:
                 continue
             by_key[key] = max(by_key.get(key, 0), count)
@@ -180,7 +172,7 @@ class IndexPageCounts:
                 by_key_digest[pair] = max(by_key_digest.get(pair, 0), count)
         return cls(by_key_digest, by_key)
 
-    def for_document(self, document_key: str, source_digest: str = "") -> int | None:
+    def for_document(self, document_id: str, source_digest: str = "") -> int | None:
         """The recorded count, matching the digest when one is known.
 
         Only a digest-matching entry proves a count for the current file. A
@@ -191,7 +183,7 @@ class IndexPageCounts:
         of every version win.
         """
         if source_digest:
-            return self._by_key_digest.get((document_key, source_digest))
+            return self._by_key_digest.get((document_id, source_digest))
         return None
 
     @property
@@ -533,7 +525,7 @@ class DocMetaPageCount:
     def record(
         cls,
         kb_dir: str | Path,
-        document_key: str,
+        document_id: str,
         count: Any,
         *,
         create_missing: bool = True,
@@ -542,10 +534,10 @@ class DocMetaPageCount:
     ) -> PageCountWriteResult:
         return cls.write_missing(
             kb_dir,
-            {document_key: count},
+            {document_id: count},
             create_missing=create_missing,
-            text_layers=({document_key: text_layer} if isinstance(text_layer, bool) else None),
-            digests={document_key: source_digest} if source_digest else None,
+            text_layers=({document_id: text_layer} if isinstance(text_layer, bool) else None),
+            digests={document_id: source_digest} if source_digest else None,
         )
 
     @classmethod

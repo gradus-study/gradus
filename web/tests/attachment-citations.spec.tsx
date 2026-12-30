@@ -435,7 +435,7 @@ describe("the reader showing a sent file", () => {
           items: [
             {
               kb_name: "我的资料",
-              document_key: "第一章/培训.pptx",
+              path: "第一章/培训.pptx",
               document_id: "doc-from-catalog",
             },
           ],

@@ -309,7 +309,9 @@ class LibrarySearchPipeline:
             figures.append(
                 {
                     "asset_id": str(record["asset_id"]),
-                    "source_document_key": str(record.get("source_path") or ""),
+                    "source_document_key": document_id_for_path(
+                        kb_dir / "metadata.json", str(record["source_path"])
+                    ),
                     "caption": str(record.get("caption") or ""),
                     "page_index": record.get("page_index"),
                     "page": record.get("page_number"),
@@ -379,13 +381,15 @@ class LibrarySearchPipeline:
         client = library_search_client()
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
         library_id = ensure_library_label(kb_dir / "metadata.json")
-        figures = self._figure_inputs(visuals, kb_dir)
         written: list[str] = []
-        document_ids: dict[str, str] = {}
+        document_ids = {
+            path_key: register_library_document(kb_dir / "metadata.json", path_key)[1]
+            for path_key in grouped
+        }
+        figures = self._figure_inputs(visuals, kb_dir)
         try:
             for path_key, rows in grouped.items():
-                _, document_id = register_library_document(kb_dir / "metadata.json", path_key)
-                document_ids[path_key] = document_id
+                document_id = document_ids[path_key]
                 passages = self._passages(path_key, rows)
                 await client.add_document(
                     {
@@ -402,7 +406,7 @@ class LibrarySearchPipeline:
                                 if key != "source_document_key"
                             }
                             for figure in figures
-                            if figure["source_document_key"] == path_key
+                            if figure["source_document_key"] == document_id
                         ],
                     }
                 )

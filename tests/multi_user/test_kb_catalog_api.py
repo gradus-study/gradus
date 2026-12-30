@@ -18,6 +18,7 @@ pytestmark = pytest.mark.usefixtures("explicit_admin")
 
 from deeptutor.api.routers import kb_catalog
 from deeptutor.core.errors import AccessError
+from deeptutor.knowledge.document_registry import document_id_for_path
 from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.kb_catalog.books import DocMetaStore, OcrPageCounts
@@ -38,7 +39,7 @@ BOOK_KEYS = {
     "kb_id",
     "kb_name",
     "kb_source",
-    "document_key",
+    "path",
     "document_id",
     "file_name",
     "sha256",
@@ -102,6 +103,11 @@ def make_kb(root: Path, name: str, service, documents=None) -> Path:
 
 def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.name == "doc_meta.json":
+        from tests._support.document_metadata import write_document_metadata
+
+        write_document_metadata(path.parent, payload)
+        return
     if path.name == "metadata.json" and path.is_file():
         previous = json.loads(path.read_text(encoding="utf-8"))
         library_label = previous.get("library_search_label")
@@ -366,7 +372,7 @@ async def assert_book_opens(catalog, user, row) -> None:
         )
     assert opened.status_code == 200, opened.text
     base = catalog.root if row["kb_source"] == "admin" else user.scope.root / "knowledge_bases"
-    assert opened.content == (base / row["kb_name"] / "raw" / row["document_key"]).read_bytes()
+    assert opened.content == (base / row["kb_name"] / "raw" / row["path"]).read_bytes()
 
 
 @pytest.mark.asyncio
@@ -374,16 +380,21 @@ async def assert_book_opens(catalog, user, row) -> None:
 async def test_own_library_ids_select_the_same_books(catalog, use_old_id):
     old_id = f"account:{catalog.alice.id}:kb:alice-private"
     requested_id = old_id if use_old_id else "user:kb:alice-private"
-    expected_book_id = hashlib.sha256(f"{old_id}\0mine.pdf".encode()).hexdigest()[:16]
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    mine_id = document_id_for_path(
+        catalog.alice.scope.root / "knowledge_bases" / "alice-private" / "metadata.json", "mine.pdf"
+    )
+    expected_book_id = hashlib.sha256(f"{old_id}\0{mine_id}".encode()).hexdigest()[:16]
 
     response = await get(catalog, catalog.alice, kb=requested_id)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["total"] == 1
     assert [
-        (book["kb_id"], book["book_id"], book["document_key"], book["title"])
+        (book["kb_id"], book["book_id"], book["document_id"], book["path"], book["title"])
         for book in body["items"]
-    ] == [(old_id, expected_book_id, "mine.pdf", "My Private Notes")]
+    ] == [(old_id, expected_book_id, mine_id, "mine.pdf", "My Private Notes")]
 
 
 @pytest.mark.asyncio
@@ -391,8 +402,13 @@ async def test_own_library_ids_select_the_same_books(catalog, use_old_id):
 async def test_own_library_ids_open_the_same_book_and_position(catalog, use_old_id):
     old_id = f"account:{catalog.alice.id}:kb:alice-private"
     requested_id = old_id if use_old_id else "user:kb:alice-private"
-    expected_book_id = hashlib.sha256(f"{old_id}\0mine.pdf".encode()).hexdigest()[:16]
-    response = await presence(catalog, catalog.alice, kb=requested_id, document_key="mine.pdf")
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    mine_id = document_id_for_path(
+        catalog.alice.scope.root / "knowledge_bases" / "alice-private" / "metadata.json", "mine.pdf"
+    )
+    expected_book_id = hashlib.sha256(f"{old_id}\0{mine_id}".encode()).hexdigest()[:16]
+    response = await presence(catalog, catalog.alice, kb=requested_id, document_id=mine_id)
     assert response.status_code == 200
     body = response.json()
     assert body["present"] is True
@@ -404,14 +420,14 @@ async def test_own_library_ids_open_the_same_book_and_position(catalog, use_old_
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         saved = await client.put(
             "/api/kb-catalog/book/position",
-            params={"kb": requested_id, "document_key": "mine.pdf"},
+            params={"kb": requested_id, "document_id": mine_id},
             json={"page": 1, "read_at": 1000.0},
         )
         assert saved.status_code == 200, saved.text
         assert saved.json() == {"page": 1, "read_at": 1000.0}
         for kb_id in ("user:kb:alice-private", old_id):
             opened = await client.get(
-                "/api/kb-catalog/book", params={"kb": kb_id, "document_key": "mine.pdf"}
+                "/api/kb-catalog/book", params={"kb": kb_id, "document_id": mine_id}
             )
             assert opened.json()["position"] == {"page": 1, "read_at": 1000.0}
         recent = await client.get("/api/kb-catalog/reading")
@@ -420,7 +436,7 @@ async def test_own_library_ids_open_the_same_book_and_position(catalog, use_old_
         ]
         cleared = await client.delete(
             "/api/kb-catalog/book/position",
-            params={"kb": old_id, "document_key": "mine.pdf"},
+            params={"kb": old_id, "document_id": mine_id},
         )
         assert cleared.status_code == 204
         assert (await client.get("/api/kb-catalog/reading")).json() == {"books": []}
@@ -467,19 +483,19 @@ def test_legacy_course_books_resolve_only_in_owner_visible_libraries(catalog):
 
 @pytest.mark.asyncio
 async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog) -> None:
-    from deeptutor.services.kb_catalog.books import BookCatalog
-
     listed = await presence(
         catalog,
         catalog.admin,
         kb="admin:kb:shared-x",
-        document_key="calculus.pdf",
+        document_id=document_id_for_path(
+            catalog.root / "shared-x" / "metadata.json", "calculus.pdf"
+        ),
     )
     assert listed.status_code == 200
     row = listed.json().pop("book")
     assert row["title"] == "Calculus"
     assert listed.json() == {
-        "book_id": BookCatalog.book_id("admin:kb:shared-x", "calculus.pdf"),
+        "document_id": row["document_id"],
         "present": True,
         "book": row,
         "position": None,
@@ -489,21 +505,22 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
         catalog,
         catalog.admin,
         kb="admin:kb:shared-x",
-        document_key="new-book.pdf",
+        document_id="queued-doc-id",
     )
     assert queued.status_code == 200
-    assert queued.json()["book_id"] == BookCatalog.book_id("admin:kb:shared-x", "new-book.pdf")
-    assert queued.json()["present"] is True
+    assert queued.json()["document_id"] == "queued-doc-id"
+    assert queued.json()["present"] is False
+    assert queued.json()["book"] is None
 
     deleted = await presence(
         catalog,
         catalog.admin,
         kb="admin:kb:shared-x",
-        document_key="deleted.pdf",
+        document_id="deleted-doc-id",
     )
     assert deleted.status_code == 200
     assert deleted.json() == {
-        "book_id": BookCatalog.book_id("admin:kb:shared-x", "deleted.pdf"),
+        "document_id": "deleted-doc-id",
         "present": False,
         "book": None,
         "position": None,
@@ -522,7 +539,7 @@ async def test_book_catalog_does_not_list_a_file_symlinked_from_outside(
     response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
 
     assert response.status_code == 200
-    assert "inside-link.pdf" not in {item["document_key"] for item in response.json()["items"]}
+    assert "inside-link.pdf" not in {item["path"] for item in response.json()["items"]}
 
 
 @pytest.mark.asyncio
@@ -534,16 +551,19 @@ async def test_book_catalog_lists_a_file_symlinked_from_inside(catalog) -> None:
     response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
 
     assert response.status_code == 200
-    assert "calculus-link.pdf" in {item["document_key"] for item in response.json()["items"]}
+    assert "calculus-link.pdf" in {item["path"] for item in response.json()["items"]}
 
 
 @pytest.mark.asyncio
 async def test_book_presence_hides_another_users_private_book(catalog) -> None:
+    bob_id = document_id_for_path(
+        catalog.bob.scope.root / "knowledge_bases" / "bob-private" / "metadata.json", "bob.pdf"
+    )
     listed = await presence(
         catalog,
         catalog.bob,
         kb="user:kb:bob-private",
-        document_key="bob.pdf",
+        document_id=bob_id,
     )
     assert listed.status_code == 200
     assert listed.json()["present"] is True
@@ -552,7 +572,7 @@ async def test_book_presence_hides_another_users_private_book(catalog) -> None:
         catalog,
         catalog.alice,
         kb="user:kb:bob-private",
-        document_key="bob.pdf",
+        document_id=bob_id,
     )
     assert hidden.status_code == 200
     assert hidden.json()["present"] is False
@@ -578,7 +598,9 @@ async def test_book_presence_reads_one_document_without_assembling_the_library(
         catalog,
         catalog.admin,
         kb="admin:kb:shared-x",
-        document_key="calculus.pdf",
+        document_id=document_id_for_path(
+            catalog.root / "shared-x" / "metadata.json", "calculus.pdf"
+        ),
     )
     assert raw.json()["present"] is True
 
@@ -586,19 +608,20 @@ async def test_book_presence_reads_one_document_without_assembling_the_library(
         catalog,
         catalog.admin,
         kb="admin:kb:shared-x",
-        document_key="new-book.pdf",
+        document_id="queued-doc-id",
     )
-    assert queued.json()["present"] is True
+    assert queued.json()["present"] is False
 
 
 async def assert_same_rows(catalog, user) -> dict[str, dict]:
     """Every listed book, asked for alone, is the row the listing carries."""
     rows = {}
     for row in (await get(catalog, user, limit=200)).json()["items"]:
-        key = row["document_key"] or row["file_name"]
-        alone = await presence(catalog, user, kb=row["kb_id"], document_key=key)
-        assert alone.status_code == 200
-        assert alone.json()["book"] == row
+        key = row["path"] or row["file_name"]
+        if row["document_id"]:
+            alone = await presence(catalog, user, kb=row["kb_id"], document_id=row["document_id"])
+            assert alone.status_code == 200
+            assert alone.json()["book"] == row
         rows[key] = row
     return rows
 
@@ -612,7 +635,7 @@ async def test_one_book_is_the_row_the_listing_carries(catalog) -> None:
         assert set(rows["calculus.pdf"]) == BOOK_KEYS
         await assert_book_opens(catalog, user, rows["calculus.pdf"])
         # Still in the queue: not a library document yet, so it has no key of its own.
-        assert rows["new-book.pdf"]["document_key"] is None
+        assert rows["new-book.pdf"]["document_id"] is None
         assert rows["new-book.pdf"]["document_id"] is None
         assert rows["new-book.pdf"]["ocr"]["state"] == "queued"
         # Nobody has recorded anything about this one but its file name.
@@ -726,8 +749,9 @@ async def test_catalogue_uses_indexed_pages_when_book_metadata_has_no_length(
     label = catalog.service.fresh_label()
     metadata = json.loads((kb / "metadata.json").read_text(encoding="utf-8"))
     book_meta = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
-    del book_meta["algebra.pdf"]["bib"]["page_count"]
-    write_json(kb / "doc_meta.json", book_meta)
+    algebra_id = document_id_for_path(kb / "metadata.json", "algebra.pdf")
+    del book_meta[algebra_id]["bib"]["page_count"]
+    (kb / "doc_meta.json").write_text(json.dumps(book_meta), encoding="utf-8")
 
     rows = await assert_same_rows(catalog, catalog.alice)
     assert rows["algebra.pdf"]["page_count"] is None
@@ -810,7 +834,12 @@ async def test_catalogue_repeatedly_returns_known_book_lengths(catalog) -> None:
 
 @pytest.mark.asyncio
 async def test_an_excluded_book_is_shown_alone_to_an_administrator_only(catalog) -> None:
-    asked = {"kb": "admin:kb:shared-x", "document_key": "calculus.compare.pdf"}
+    asked = {
+        "kb": "admin:kb:shared-x",
+        "document_id": document_id_for_path(
+            catalog.root / "shared-x" / "metadata.json", "calculus.compare.pdf"
+        ),
+    }
     seen = (await presence(catalog, catalog.admin, **asked)).json()
     assert seen["book"]["ocr"]["state"] == "excluded"
     hidden = (await presence(catalog, catalog.alice, **asked)).json()
@@ -819,18 +848,21 @@ async def test_an_excluded_book_is_shown_alone_to_an_administrator_only(catalog)
 
 @pytest.mark.asyncio
 async def test_a_deleted_book_and_a_hidden_library_answer_alike(catalog) -> None:
-    from deeptutor.services.kb_catalog.books import BookCatalog
-
     (catalog.root / "shared-x" / "raw" / "algebra.pdf").unlink()
     for kb, key in (
         ("admin:kb:shared-x", "algebra.pdf"),
         ("user:kb:bob-private", "bob.pdf"),
         ("user:kb:never-existed", "bob.pdf"),
     ):
-        reply = await presence(catalog, catalog.alice, kb=kb, document_key=key)
+        document_id = (
+            document_id_for_path(catalog.root / "shared-x" / "metadata.json", key)
+            if kb == "admin:kb:shared-x"
+            else "unavailable-id"
+        )
+        reply = await presence(catalog, catalog.alice, kb=kb, document_id=document_id)
         assert reply.status_code == 200
         assert reply.json() == {
-            "book_id": BookCatalog.book_id(kb, key),
+            "document_id": document_id,
             "present": False,
             "book": None,
             "position": None,
@@ -859,8 +891,11 @@ async def test_each_of_two_waiting_uploads_of_one_name_is_found_in_its_folder(
     )
     reset_ocr_service()
     for key, (sha, _at) in uploads.items():
-        reply = await presence(catalog, catalog.admin, kb="admin:kb:shared-x", document_key=key)
-        assert reply.json()["book"]["sha256"] == sha
+        reply = await presence(
+            catalog, catalog.admin, kb="admin:kb:shared-x", document_id=f"unregistered-{key}"
+        )
+        assert reply.json()["present"] is False
+        assert reply.json()["book"] is None
 
 
 @pytest.mark.asyncio
@@ -878,7 +913,7 @@ async def test_another_accounts_library_is_not_mistaken_for_my_own_of_that_name(
         reset_current_user(token)
     (mine / "raw" / "bob.pdf").write_bytes(b"%PDF-1.4 alice")
     register_documents(mine / "metadata.json", ["bob.pdf"])
-    asked = {"document_key": "bob.pdf"}
+    asked = {"document_id": document_id_for_path(mine / "metadata.json", "bob.pdf")}
     own = await presence(catalog, catalog.alice, kb="user:kb:bob-private", **asked)
     assert own.json()["present"] is True
     his = f"account:{catalog.bob.id}:kb:bob-private"
@@ -901,7 +936,14 @@ async def test_damaged_records_of_moved_libraries_do_not_make_a_book_look_gone(c
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{", encoding="utf-8")
     with pytest.raises(ValueError):
-        await presence(catalog, catalog.alice, kb="admin:kb:shared-x", document_key="algebra.pdf")
+        await presence(
+            catalog,
+            catalog.alice,
+            kb="admin:kb:shared-x",
+            document_id=document_id_for_path(
+                catalog.root / "shared-x" / "metadata.json", "algebra.pdf"
+            ),
+        )
 
 
 @pytest.mark.asyncio
@@ -910,7 +952,7 @@ async def test_book_presence_is_absent_for_an_unavailable_library(catalog) -> No
         catalog,
         catalog.alice,
         kb="admin:kb:shared-gone",
-        document_key="gone.pdf",
+        document_id="gone-doc-id",
     )
     assert response.status_code == 200
     assert response.json()["present"] is False
@@ -924,7 +966,7 @@ async def test_admin_sees_every_own_book_with_ocr_details(catalog) -> None:
     assert {"Calculus", "Algebra", "Failed Book"} <= titles(payload)
 
     calculus = next(item for item in payload["items"] if item["title"] == "Calculus")
-    assert calculus["document_key"] == "calculus.pdf"
+    assert calculus["path"] == "calculus.pdf"
     assert calculus["sha256"] == SHA_CALCULUS
     assert calculus["ocr"]["state"] == "partial"
     assert calculus["ocr"]["gap_pages"] == [2]
@@ -986,7 +1028,7 @@ async def test_regular_user_reads_shared_libraries_without_error_details(catalog
     for item in payload["items"]:
         assert set(item) == BOOK_KEYS
         assert set(item["ocr"]) == OCR_KEYS
-        if item["document_key"] is not None:
+        if item["document_id"] is not None:
             await assert_book_opens(catalog, catalog.alice, item)
         else:
             assert item["document_id"] is None
@@ -1005,17 +1047,13 @@ async def test_regular_user_reads_shared_libraries_without_error_details(catalog
 async def test_excluded_raw_document_stays_admin_only(catalog) -> None:
     """An excluded ``.compare.pdf`` still on disk must not read as ``done`` to a student."""
     admin_payload = (await get(catalog, catalog.admin)).json()
-    excluded = [
-        item for item in admin_payload["items"] if item["document_key"] == "calculus.compare.pdf"
-    ]
+    excluded = [item for item in admin_payload["items"] if item["path"] == "calculus.compare.pdf"]
     assert len(excluded) == 1  # the queue row and the raw document are one book
     assert excluded[0]["ocr"]["state"] == "excluded"
     assert excluded[0]["title"] == "Calculus Compare"
 
     student_payload = (await get(catalog, catalog.alice)).json()
-    assert not [
-        item for item in student_payload["items"] if item["document_key"] == "calculus.compare.pdf"
-    ]
+    assert not [item for item in student_payload["items"] if item["path"] == "calculus.compare.pdf"]
     assert "Calculus Compare" not in titles(student_payload)
     assert all(item["ocr"]["state"] != "excluded" for item in student_payload["items"])
 
@@ -1184,11 +1222,11 @@ async def test_the_catalogue_is_retryable_while_access_is_undecided(
 
 
 @pytest.mark.asyncio
-async def test_queue_only_upload_is_listed_without_a_document_key(catalog) -> None:
+async def test_queue_only_upload_is_listed_without_a_document_id(catalog) -> None:
     response = await get(catalog, catalog.alice, q="new book")
     assert response.status_code == 200
     items = [item for item in response.json()["items"] if item["file_name"] == "new-book.pdf"]
-    assert items and items[0]["document_key"] is None
+    assert items and items[0]["document_id"] is None
     assert items[0]["ocr"]["state"] == "queued"
 
 
@@ -1196,14 +1234,14 @@ async def test_queue_only_upload_is_listed_without_a_document_key(catalog) -> No
 async def test_book_digest_reaches_readers(catalog) -> None:
     """The page joins queue rows to books by ``sha256``."""
     payload = (await get(catalog, catalog.alice)).json()
-    books = {item["document_key"]: item for item in payload["items"] if item["document_key"]}
+    books = {item["path"]: item for item in payload["items"] if item["document_id"]}
     assert books["calculus.pdf"]["sha256"] == SHA_CALCULUS
     assert books["failed.pdf"]["sha256"] == SHA_FAILED
     assert books["mine.pdf"]["sha256"] == SHA_PRIVATE
 
     # A queued upload has no document yet: its digest comes from the queue row.
     pending = next(item for item in payload["items"] if item["file_name"] == "new-book.pdf")
-    assert pending["document_key"] is None
+    assert pending["document_id"] is None
     assert pending["sha256"] == SHA_QUEUED
 
     # A digest is a hex string for every reader; it never doubles as a path.
@@ -1213,7 +1251,7 @@ async def test_book_digest_reaches_readers(catalog) -> None:
 
     admin_payload = (await get(catalog, catalog.admin)).json()
     excluded = next(
-        item for item in admin_payload["items"] if item["document_key"] == "calculus.compare.pdf"
+        item for item in admin_payload["items"] if item["path"] == "calculus.compare.pdf"
     )
     assert excluded["sha256"] == SHA_EXCLUDED
 

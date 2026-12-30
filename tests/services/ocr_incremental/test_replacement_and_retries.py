@@ -765,21 +765,22 @@ def test_a_refused_part_bisects_within_its_own_budget_while_others_run(tmp_path,
 
 
 def test_duplicate_and_reindex_paths_keep_existing_doc_meta(tmp_path):
+    from tests._support.document_metadata import write_document_metadata
+
     base = kb(tmp_path)
     raw = base / "kb1" / "raw"
     (raw / "a.pdf").write_bytes(b"%PDF-1.4")
-    (base / "kb1" / "doc_meta.json").write_text(
-        json.dumps(
-            {
-                "a.pdf": {
-                    "tags": ["教材"],
-                    "discipline": "math",
-                    "source_kind": "book",
-                    "custom": 1,
-                    "upload_refs": [],
-                }
+    ids = write_document_metadata(
+        base / "kb1",
+        {
+            "a.pdf": {
+                "tags": ["教材"],
+                "discipline": "math",
+                "source_kind": "book",
+                "custom": 1,
+                "upload_refs": [],
             }
-        )
+        },
     )
     job = ingest.IngestJob(
         "kb1",
@@ -796,7 +797,7 @@ def test_duplicate_and_reindex_paths_keep_existing_doc_meta(tmp_path):
         owner="test-admin",
     )
     ingest.write_doc_meta(job)
-    entry = json.loads((base / "kb1" / "doc_meta.json").read_text())["a.pdf"]
+    entry = json.loads((base / "kb1" / "doc_meta.json").read_text())[ids["a.pdf"]]
     assert entry["tags"] == ["教材"] and entry["discipline"] == "math" and entry["custom"] == 1
     assert entry["source_kind"] == "book" and [r["file_id"] for r in entry["upload_refs"]] == ["n"]
 

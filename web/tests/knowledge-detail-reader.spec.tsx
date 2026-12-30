@@ -70,7 +70,7 @@ describe("KnowledgeBookDetail", () => {
               kb_id: "user:kb:我的资料",
               kb_name: "我的资料",
               kb_source: "user",
-              document_key: "题库/错题.pdf",
+              path: "题库/错题.pdf",
               file_name: "错题.pdf",
               title: "错题精讲",
               page_count: 12,
@@ -135,7 +135,7 @@ describe("KnowledgeBookDetail", () => {
     it("hides the entry when the book is not in the library yet", () => {
       render(
         detailFor(
-          { document_key: null },
+          { path: null },
           "/learning/reader/kb1.book.page",
         ),
       );

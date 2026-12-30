@@ -274,9 +274,9 @@ export class AttachmentReaderDataSource implements ReaderDataSource {
       throw new Error(`Catalog lookup failed (${response.status})`);
     }
     const body = (await response.json()) as {
-      items?: Array<{ document_key?: unknown; document_id?: unknown }>;
+      items?: Array<{ path?: unknown; document_id?: unknown }>;
     };
-    const match = body.items?.find((item) => item.document_key === documentKey);
+    const match = body.items?.find((item) => item.path === documentKey);
     return typeof match?.document_id === "string" && match.document_id.trim()
       ? match.document_id.trim()
       : null;

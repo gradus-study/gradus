@@ -253,7 +253,10 @@ class PageCountBackfill:
 
         for raw_path in iter_kb_documents(raw_dir):
             key = raw_path.relative_to(raw_dir).as_posix()
-            entry = meta.get(key)
+            from deeptutor.knowledge.document_registry import document_id_for_path
+
+            document_id = document_id_for_path(kb_dir / "metadata.json", key)
+            entry = meta.get(document_id)
             previous = DocMetaPageCount.page_count_of(entry)
             recorded_layer = DocMetaPageCount.text_layer_of(entry)
             record = signatures.get(key) or {}
@@ -304,12 +307,14 @@ class PageCountBackfill:
 
         if not dry_run:
             updates = {
-                item.document_key: item.chosen[1]
+                document_id_for_path(kb_dir / "metadata.json", item.document_key): item.chosen[1]
                 for item in report.fillable
                 if item.chosen is not None
             }
             text_layers = {
-                item.document_key: item.text_layer_update
+                document_id_for_path(
+                    kb_dir / "metadata.json", item.document_key
+                ): item.text_layer_update
                 for item in report.documents
                 if item.text_layer_update is not None
             }
@@ -320,7 +325,9 @@ class PageCountBackfill:
                 backup=True,
                 text_layers=text_layers,
                 digests={
-                    item.document_key: item.source_digest
+                    document_id_for_path(
+                        kb_dir / "metadata.json", item.document_key
+                    ): item.source_digest
                     for item in report.documents
                     if item.source_digest
                 },
@@ -411,9 +418,6 @@ class PageCountBackfill:
         chunk the last page describes the superseded book, so no index
         candidate is returned.
         """
-        count = index_counts.for_document(document_key, source_digest)
-        if count is not None:
-            return count
         from deeptutor.knowledge.document_registry import document_id_for_path
         from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
@@ -423,6 +427,9 @@ class PageCountBackfill:
             stored_document_id = document_id_for_path(
                 Path(resource.base_dir) / "metadata.json", document_key
             )
+            count = index_counts.for_document(stored_document_id, source_digest)
+            if count is not None:
+                return count
             count = TreeCatalogBuilder.document_page_count(
                 resource, stored_document_id, source_digest, immutable=True
             )

@@ -38,7 +38,7 @@ const scan = (extra: Parameters<typeof rawBook>[0] = {}) =>
     kb_id: MINE,
     kb_name: "Mine",
     kb_source: "user",
-    document_key: "scan.pdf",
+    path: "scan.pdf",
     file_name: "scan.pdf",
     title: "Scanned notes",
     sha256: "a".repeat(64),
@@ -76,7 +76,7 @@ beforeEach(() => {
 
 it("marks the student's own files without text in the library, asking only about their own", async () => {
   serve(
-    [scan(), scan({ book_id: "notes", document_key: "notes.pdf", file_name: "notes.pdf", title: "Notes" })],
+    [scan(), scan({ book_id: "notes", path: "notes.pdf", file_name: "notes.pdf", title: "Notes" })],
     [],
   );
   render(<TmKnowledgePage />);
