@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Mastery history accounting uses the same routed, image-projected replay as the request."""
 
 from copy import deepcopy
@@ -6,8 +7,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from deeptutor.capabilities.mastery.history import project_mastery_replay
-from deeptutor.capabilities.mastery.memory import MasteryContextBuilder
+from deeptutor.learning.explanation_memory import MasteryContextBuilder
+from deeptutor.learning.explanation_replay import ExplanationReplay
 from deeptutor.services.llm.image_replay import deduplicate_user_images
 from deeptutor.services.session.context_builder import _count_model_context_tokens
 from deeptutor.services.session.model_history import replay_history
@@ -58,7 +59,9 @@ def test_mastery_accounting_uses_requested_route_without_mutating_records(route)
     original = deepcopy(rows)
     builder = MasteryContextBuilder(MagicMock())
     expected = _count_model_context_tokens(
-        deduplicate_user_images(project_mastery_replay(replay_history(rows, route=route)))
+        deduplicate_user_images(
+            ExplanationReplay.project_mastery_replay(replay_history(rows, route=route))
+        )
     )
 
     assert builder._model_tokens(rows, route=route) == expected
@@ -69,7 +72,7 @@ def test_route_free_mastery_accounting_keeps_existing_replay_behavior():
     rows = _routed_rows()
     builder = MasteryContextBuilder(MagicMock())
     assert builder._model_tokens(rows) == _count_model_context_tokens(
-        deduplicate_user_images(project_mastery_replay(replay_history(rows)))
+        deduplicate_user_images(ExplanationReplay.project_mastery_replay(replay_history(rows)))
     )
 
 
@@ -113,7 +116,7 @@ async def test_final_mastery_token_count_projects_duplicate_images_without_chang
     assert built.token_count == _count_model_context_tokens(
         deduplicate_user_images(built.model_history)
     )
-    assert built.model_history == project_mastery_replay(replay_history(rows))
+    assert built.model_history == ExplanationReplay.project_mastery_replay(replay_history(rows))
     assert rows == original
     builder._summarize.assert_not_awaited()
     store.update_summary.assert_not_awaited()

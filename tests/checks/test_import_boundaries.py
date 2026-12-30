@@ -25,7 +25,7 @@ SESSION_RULE = next(
 )
 # Known edges: removals are allowed, new edges require boundary review.
 SESSION_BASELINE = {
-    "deeptutor.services.session.turns.request_preparer -> deeptutor.capabilities.mastery.mode",
+    "deeptutor.services.session.turns.request_preparer -> deeptutor.learning.session_mode",
     "deeptutor.learning.assessment -> deeptutor.services.session",
     "deeptutor.learning.topic_materials -> deeptutor.services.session",
     "deeptutor.learning.topic_materials -> deeptutor.services.session.source_inventory",

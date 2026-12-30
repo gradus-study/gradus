@@ -1692,7 +1692,7 @@ def test_cited_material_that_did_not_fit_the_writer_is_counted(service_files) ->
 
 # ── long conversations ────────────────────────────────────────────────────
 
-#: A summary as the app stores it: one compact JSON object (deeptutor/capabilities/mastery/memory.py).
+#: A summary as the app stores it: one compact JSON object (deeptutor/learning/explanation_memory.py).
 SUMMARY = json.dumps({
     "version": 1, "covered_archive_ids": ["hs-tutor-12", "hs-tutor-14", "hs-tutor-16"],
     "learner_state": [{"note": "学生把 $k$ 当成顶点的横坐标，纠正后改对了一次（见 hs-tutor-14）",

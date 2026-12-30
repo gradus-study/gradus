@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 from deeptutor.capabilities.academic.confirm import ConfirmFirst
+from deeptutor.capabilities.academic.outline_parsing import parse_outline
 from deeptutor.capabilities.academic.records import CourseRecords
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
 from deeptutor.learning.course_models import (
@@ -247,8 +248,6 @@ class WriteOutlineTool(BaseTool):
         course = await asyncio.to_thread(lambda: CourseRecords().course(course_id))
         if course is None:
             return _refused("There is no such course.")
-
-        from deeptutor.capabilities.mastery.tools import parse_outline
 
         try:
             modules, relations, problem = parse_outline(sections, course.path_id)

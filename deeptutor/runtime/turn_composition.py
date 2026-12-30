@@ -6,7 +6,7 @@ from deeptutor.services.session.turn_providers import TurnCompositionProviders
 
 
 def explanation_history(store):
-    from deeptutor.capabilities.mastery.memory import MasteryContextBuilder
+    from deeptutor.learning.explanation_memory import MasteryContextBuilder
     from deeptutor.services.session.ports import adapt_session_store, session_summary_client
 
     ports = adapt_session_store(store)

@@ -454,7 +454,7 @@ async def test_learning_record_tool_returns_cross_conversation_links_and_older_p
 
 
 def _linked_course():
-    from deeptutor.capabilities.mastery.tools import parse_outline
+    from deeptutor.capabilities.academic.outline_parsing import parse_outline
 
     course = _course("Synthetic recall", 0)
     sections = [
