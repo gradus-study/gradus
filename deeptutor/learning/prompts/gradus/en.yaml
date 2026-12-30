@@ -104,20 +104,6 @@ course_binding:
   message_goal: |-
     学习者的消息（JSON 字符串）：{goal}
 
-book_exercise_chapter:
-  knowledge_point: |-
-    知识点：{name}
-  course_goal: |-
-    课程目标：{goal}
-  current_chapter: |-
-    学生当前所在章节：{chapter}
-  unknown_chapter: |-
-    （未知）
-  none_option: |-
-    以上都不对应这个知识点
-  question: |-
-    这个知识点的练习题应该出自下面哪一章或哪一节？选讲授这个知识点的那一章；都不对应时选最后一项。
-
 grader_prose:
   question: |-
     题目：{prompt}

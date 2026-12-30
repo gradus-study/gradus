@@ -91,7 +91,6 @@ def test_gradus_modules_do_not_read_a_pack_while_importing() -> None:
             patch.object(learning_prompts.LearningPrompts, "load", _must_not_read),
             patch.object(PromptManager, "load_module_prompts", _must_not_read),
         ):
-            import deeptutor.learning.book_exercise
             import deeptutor.learning.course_binding
             import deeptutor.learning.course_draft
             import deeptutor.learning.course_matcher
