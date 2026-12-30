@@ -16,6 +16,7 @@ from deeptutor.services.public_errors import error_text
 from deeptutor.services.session.artifact_attachments import (
     artifact_attachments,
     fill_preview_text,
+    store_generated_attachments,
 )
 from deeptutor.services.session.model_history import SOURCE_MESSAGE_METADATA_KEY
 from deeptutor.services.session.ports import TURN_POINTS_METADATA_KEY
@@ -1228,7 +1229,8 @@ class TurnExecutor:
             # out now, while the files are still on disk, or their preview card
             # opens empty. Skipped on the cancelled path below: that one is
             # already unwinding and must not start new blocking work.
-            await fill_preview_text(generated_attachments)
+            await store_generated_attachments(session_id, generated_attachments)
+            await fill_preview_text(generated_attachments, session_id=session_id)
 
             # Persist every published content segment. Apply the CJK Markdown
             # repair only after every streamed segment has

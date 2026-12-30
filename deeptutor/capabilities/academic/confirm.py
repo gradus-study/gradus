@@ -39,9 +39,10 @@ class ConfirmFirst(ToolResult):
         yes: str,
         no: str,
         write: Callable[[], Awaitable[ToolResult]],
+        card_id_prefix: str = "confirm-",
     ) -> ConfirmFirst:
         """Put ``prompt`` to the student, who may also answer in their own words."""
-        card_id = f"confirm-{uuid.uuid4().hex[:12]}"
+        card_id = f"{card_id_prefix}{uuid.uuid4().hex[:12]}"
         question = AskUserQuestion(
             id=card_id,
             header=header,

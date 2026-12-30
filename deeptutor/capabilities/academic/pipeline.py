@@ -10,10 +10,17 @@ from typing import Any
 from deeptutor.agents._shared.capability_result import emit_capability_result
 from deeptutor.agents.loop.pipeline import AgenticLoopPipeline
 from deeptutor.agents.loop.prompt_blocks import LoopPromptAssembler
+from deeptutor.capabilities.academic.about_me_tools import (
+    AboutMeTurnState,
+    DraftAboutMeTool,
+    OfferAboutMeDraftTool,
+    ReadAboutMeTool,
+)
 from deeptutor.capabilities.academic.confirm import Replies, words
 from deeptutor.capabilities.academic.course_tools import (
     CONFIRMED_TOOLS,
     CreateCourseTool,
+    ReviseLearningObjectiveTool,
     ReviseOutlineTool,
     UndoOutlineTool,
     WriteOutlineTool,
@@ -104,9 +111,11 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
         self._web_search_allowed = False
         self._rounds_spent = False
         self._replies: Replies | None = None
+        self._about_me_state = AboutMeTurnState()
 
     async def run(self, context: UnifiedContext, stream: StreamBus) -> dict[str, Any]:
         self._rounds_spent = False
+        self._about_me_state = AboutMeTurnState()
         # Until the first event the page shows the last stage of teaching, and files can take a while.
         await stream.progress("", source=self.event_source, stage=self.event_stage)
         self._files = await SentFiles.load(context, self._count_text)
@@ -206,6 +215,7 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
         schemas would still run; the turn's registry therefore holds only these.
         """
         own: tuple[BaseTool, ...] = (
+            DraftAboutMeTool(),
             AcademicBookTocTool(),
             AcademicStatusTool(),
             CreateCourseTool(),
@@ -214,10 +224,13 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
             FindPracticeMaterialTool(),
             ListCoursesTool(),
             ReadEarlierTurnTool(),
+            ReadAboutMeTool(self._about_me_state),
             ReadPointLearningRecordTool(),
             ReadSentFileTool(self._files),
+            OfferAboutMeDraftTool(self._about_me_state),
             AcademicWriteFileTool(),
             ReviseOutlineTool(),
+            ReviseLearningObjectiveTool(),
             UndoOutlineTool(),
             WriteOutlineTool(),
         )
@@ -329,6 +342,9 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
         if tool_name in CONFIRMED_TOOLS:
             kwargs["_session_id"] = context.session_id
             kwargs["_turn_id"] = context.runtime.turn_id
+            kwargs["_language"] = self.language
+        if tool_name in {"draft_about_me", "offer_about_me_draft", "read_about_me"}:
+            kwargs["_session_id"] = context.session_id
             kwargs["_language"] = self.language
         workspace = context.runtime.workspace
         if tool_name == EXPORT_TOOL:

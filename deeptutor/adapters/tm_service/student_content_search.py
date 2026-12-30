@@ -37,8 +37,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The dialogue planner of the tutor service waits 30 seconds for a whole search.
-RANKING_SECONDS = 10.0
 #: Both steps together. The tutor's 30 seconds also hold the way there and back.
 TOTAL_SECONDS = 25.0
 #: The part of the time left that the sent files may take; the own libraries need the rest.
@@ -213,7 +211,6 @@ async def search_student_content(
     tutor service reads them whole. A search that could not run is ``unavailable``; notes name
     files that could not be searched. ``exclude_hashes``: the texts of ``exclude_chunk_ids``.
     """
-    deadline = time.monotonic() + seconds
     from deeptutor.services.rag import student_files_state
     from deeptutor.services.session.ports import session_reader
 
@@ -229,7 +226,7 @@ async def search_student_content(
             state = await asyncio.to_thread(student_files_state, session_id, files)
             excluded = frozenset(exclude_chunk_ids)
             rows, unread, failures = (
-                await _find(session_id, files, query, excluded, exclude_hashes, deadline)
+                await _candidates(session_id, files, query, excluded, exclude_hashes)
                 if state.passages
                 else ([], 0, [])
             )
@@ -283,27 +280,6 @@ async def search_student_content(
     )
 
 
-async def _find(
-    session_id: str,
-    files: frozenset[str],
-    query: str,
-    excluded: frozenset[str],
-    hashes: Collection[str],
-    deadline: float,
-) -> tuple[list[Mapping[str, Any]], int, list[str]]:
-    """Ranked passages, how many in another language were left out, and why a part is unranked."""
-    from deeptutor.services.rag.hybrid.search import rank_passages
-
-    rows, unread = await _candidates(session_id, files, query, excluded, hashes)
-    # Ranking ends before the step does, so that what was found is returned unscored.
-    left = max(0.0, deadline - time.monotonic() - 0.2)
-    rows, failures = await rank_passages(query, rows, timeout=min(RANKING_SECONDS, left))
-    reasons = {
-        "search_timeout" if isinstance(exc, TimeoutError) else "search_failed" for exc in failures
-    }
-    return rows, unread, sorted(reasons)
-
-
 def _still_there(session_id: str, files: Sequence[str]) -> frozenset[str]:
     """Without the long PDFs whose copy the student deleted from their library."""
     from deeptutor.services.rag import library_copy_state
@@ -317,11 +293,19 @@ async def _candidates(
     query: str,
     excluded: frozenset[str] = frozenset(),
     hashes: Collection[str] = (),
-) -> tuple[list[Mapping[str, Any]], int]:
+) -> tuple[list[Mapping[str, Any]], int, list[str]]:
     from deeptutor.services.rag import other_language_passages, search_attachment_chunks
-    from deeptutor.services.rag.hybrid.other_language import with_other_language
+    from deeptutor.services.rag.hybrid.other_language import MAX_RANKED_PASSAGES
     from deeptutor.services.rag.hybrid.search import RERANK_POOL
 
+    others = await asyncio.to_thread(
+        other_language_passages,
+        session_id,
+        query,
+        attachment_ids=files,
+        exclude_chunk_ids=excluded,
+        exclude_hashes=hashes,
+    )
     rows = await asyncio.to_thread(
         search_attachment_chunks,
         session_id,
@@ -330,16 +314,13 @@ async def _candidates(
         attachment_ids=files,
         exclude_chunk_ids=excluded,
         exclude_hashes=hashes,
+        additional_chunk_ids=[row["chunk_id"] for row in others],
     )
-    others = await asyncio.to_thread(
-        other_language_passages,
-        session_id,
-        query,
-        attachment_ids=files,
-        exclude_chunk_ids=excluded | {row["chunk_id"] for row in rows},
-        exclude_hashes=hashes,
+    return (
+        rows,
+        max(0, len(others) - MAX_RANKED_PASSAGES),
+        ["search_failed"] if any(row["rerank_failed"] for row in rows) else [],
     )
-    return with_other_language(rows, others)
 
 
 def _notes(state: AttachmentSearchState, *, found: bool) -> list[str]:

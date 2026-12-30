@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from deeptutor.access.account import current_principal
 from deeptutor.services.ocr.retention import stored_tasks
 from deeptutor.services.path_service import PathService
 from deeptutor.services.rag import (
@@ -29,6 +30,7 @@ from deeptutor.services.session.attachments import (
     attachment_is_image,
     resolve_attachment_original,
 )
+from deeptutor.services.workspace.context import current_workspace_id
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.services.test_ocr_attachment_provider import FakeGradusOcr, provider
 from tests.services.test_ocr_attachment_provider import pdf as blank_pdf
@@ -119,6 +121,33 @@ async def test_original_store_rejects_reusing_a_document_id(world):
             filename="other.txt",
             data=b"second synthetic file",
         )
+
+
+async def test_put_file_removes_copy_when_deleted_conversation_rejects_registration(
+    world, tmp_path, monkeypatch
+):
+    import deeptutor.services.rag.attachment_store as attachment_store
+
+    source = tmp_path / "generated.txt"
+    source.write_bytes(b"synthetic generated content")
+    monkeypatch.setattr(attachment_store, "uuid4", lambda: SimpleNamespace(hex="generated-id"))
+    from deeptutor.services.rag.attachment_catalog import catalog
+
+    with catalog() as db:
+        db.execute(
+            "INSERT INTO deleted_conversations VALUES (?, ?, ?)",
+            (current_principal().user_id, "s", current_workspace_id()),
+        )
+
+    with pytest.raises(FileNotFoundError, match="Attachment not found"):
+        await world.store.put_file(
+            session_id="s",
+            filename="generated.txt",
+            original=source,
+            mime_type="text/plain",
+        )
+
+    assert list((world.store.root / "generated-id").iterdir()) == []
 
 
 async def test_original_store_removes_file_when_catalog_registration_fails(world, monkeypatch):
@@ -269,6 +298,7 @@ async def test_replacing_recognition_rebuilds_the_current_search_chunks(world, m
     mark_each_recognition_attempt(world, monkeypatch)
     world.ocr.transport.missing = {24}
     content = blank_pdf(25)
+    await world.store.put(**ORIGINAL, data=content)
 
     first = await submit(content)
     scope = attachments._scope("s", "d")
@@ -368,6 +398,7 @@ async def test_a_late_answer_cannot_undo_a_finished_parse(world, state):
 
 async def test_a_late_reader_of_one_recognition_keeps_its_completed_products(world):
     content = blank_pdf(25)
+    await world.store.put(**ORIGINAL, data=content)
     submitted = await submit(content)
     scope = attachments._scope("s", "d")
     completed = await world.ocr.get(submitted["request_id"], billing_context=scope)

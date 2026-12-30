@@ -79,34 +79,6 @@ async def _async_value(value: Any) -> Any:
     return value
 
 
-@pytest.mark.asyncio
-async def test_rank_passages_respects_stop_future(monkeypatch) -> None:
-    rows = [{"chunk_id": "c1", "text": "alpha"}]
-
-    async def slow_rerank(items, _query, *, timeout):
-        await asyncio.Event().wait()
-        return items, []
-
-    monkeypatch.setattr(hybrid_search, "rerank_rows", slow_rerank)
-    stop = asyncio.get_running_loop().create_future()
-    stop.set_result(None)
-    ranked, failures = await hybrid_search.rank_passages("q", rows, timeout=5.0, stop=stop)
-    assert ranked[0]["score"] is None
-    assert len(failures) == 1
-    assert isinstance(failures[0], TimeoutError)
-
-    async def fast_rerank(items, _query, *, timeout):
-        return [dict(item, score=0.9) for item in items], []
-
-    monkeypatch.setattr(hybrid_search, "rerank_rows", fast_rerank)
-    never_stop = asyncio.get_running_loop().create_future()
-    ranked_ok, failures_ok = await hybrid_search.rank_passages(
-        "q", rows, timeout=5.0, stop=never_stop
-    )
-    assert ranked_ok[0]["score"] == 0.9
-    assert failures_ok == []
-
-
 def _setup_search_kb(tmp_path: Path) -> tuple[Path, str]:
     kb_dir = tmp_path / "book"
     (kb_dir / "raw").mkdir(parents=True)
