@@ -713,7 +713,7 @@ class TestTopicProductApi:
                     "goal": "Understand transformations visually",
                     "sources": [
                         {
-                            "kind": "book",
+                            "kind": "file",
                             "source_id": "book-1",
                             "label": "Course book",
                             "excerpt": "Vectors, matrices, eigenvalues",
