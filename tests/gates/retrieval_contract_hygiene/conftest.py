@@ -78,7 +78,9 @@ def purpose_kb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "DEEPSEEK_API_KEY",
     ):
         monkeypatch.delenv(key, raising=False)
-    config = {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "library_search"}}}
+    config = {
+        "knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "library_search"}}
+    }
     (tmp_path / "kb_config.json").write_text(json.dumps(config), encoding="utf-8")
     resource = KnowledgeResource(
         id="admin:kb:kb-a",
@@ -208,7 +210,7 @@ def harness() -> Harness:
 @pytest.fixture
 def ticket() -> str:
     return RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(
-        "test-admin", "", ["kb-a"], "turn-1", 300
+        "test-admin", "", ["kb-a"], "turn-1", 300, session_id="s"
     )
 
 

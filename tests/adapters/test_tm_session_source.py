@@ -42,7 +42,7 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 
 def ticket(user="student-a", turn="turn-a", workspace="", lifetime=300):
     return RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(
-        user, workspace, [], turn, lifetime
+        user, workspace, [], turn, lifetime, session_id="s"
     )
 
 
@@ -70,6 +70,7 @@ def source_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
             (uid, {"role": "user"}) if uid in {"student-a", "student-b", "test-admin"} else None
         ),
     )
+
     async def seed(user, session, turn, answer):
         with InternalUserScope(user, ""):
             store = get_session_store()

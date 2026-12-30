@@ -2,5 +2,5 @@
   "notes": [],
   "outcome": "unavailable",
   "reason_code": "dependency_unavailable",
-  "schema_version": "dt.source_text.v2"
+  "schema_version": "dt.source_text.v3"
 }

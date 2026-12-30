@@ -11,14 +11,14 @@ from typing import Any
 from pydantic import ValidationError
 import pytest
 
-from deeptutor.adapters.tm_service.source_text_v2_contract import (
+from deeptutor.adapters.tm_service.source_text_v3_contract import (
     SourceTextRequest,
     SourceTextResponse,
 )
 from tests.contracts.examples_builder import build_source_text_examples
 from tests.contracts.helpers import CONTRACTS, errors
 
-SCHEMA = CONTRACTS / "dt.source_text.v2.json"
+SCHEMA = CONTRACTS / "dt.source_text.v3.json"
 EXAMPLES = build_source_text_examples()
 
 
@@ -34,7 +34,7 @@ def test_synthetic_examples_in_both_validators(name: str, payload: dict[str, Any
 @pytest.mark.parametrize(
     "role,case,patch",
     [
-        ("request", "all", {"schema_version": "dt.source_text.v1"}),
+        ("request", "all", {"schema_version": "dt.source_text.v2"}),
         ("request", "all", {"grant": ""}),
         ("request", "all", {"max_page_images": 0}),
         ("request", "all", {"max_page_images": 9}),
@@ -56,7 +56,7 @@ def test_synthetic_examples_in_both_validators(name: str, payload: dict[str, Any
 def test_invalid_wire_branches_in_both_validators(
     role: str, case: str, patch: dict[str, Any]
 ) -> None:
-    payload = {**deepcopy(EXAMPLES[f"dt.source_text.v2/{role}.{case}.json"]), **patch}
+    payload = {**deepcopy(EXAMPLES[f"dt.source_text.v3/{role}.{case}.json"]), **patch}
     assert errors(SCHEMA, role, payload)
     model = SourceTextRequest if role == "request" else SourceTextResponse
     with pytest.raises(ValidationError):
@@ -65,15 +65,18 @@ def test_invalid_wire_branches_in_both_validators(
 
 @pytest.mark.parametrize("start,end", [(2, 2), (3, 2)])
 def test_page_range_is_nonempty_and_ordered(start: int, end: int) -> None:
-    payload = deepcopy(EXAMPLES["dt.source_text.v2/request.pages.json"])
+    payload = deepcopy(EXAMPLES["dt.source_text.v3/request.pages.json"])
     payload["range"].update(page_start=start, page_end=end)
     with pytest.raises(ValidationError, match="page_end must exceed"):
         SourceTextRequest.model_validate(payload)
 
 
-def test_material_cap_and_identity_are_closed() -> None:
-    payload = deepcopy(EXAMPLES["dt.source_text.v2/response.ok.json"])
-    for patch in [{"page_count": 21}, {"source_type": "chat_attachment"}, {"attachment_id": "x"}]:
+def test_long_material_identity_is_closed() -> None:
+    payload = deepcopy(EXAMPLES["dt.source_text.v3/response.ok.json"])
+    long_material = deepcopy(payload)
+    long_material["material"]["page_count"] = 21
+    SourceTextResponse.model_validate(long_material)
+    for patch in [{"source_type": "unknown"}, {"attachment_id": "x"}]:
         invalid = deepcopy(payload)
         invalid["material"].update(patch)
         assert errors(SCHEMA, "response", invalid)
@@ -82,7 +85,7 @@ def test_material_cap_and_identity_are_closed() -> None:
 
 
 def test_response_pages_are_unique_and_within_material() -> None:
-    payload = deepcopy(EXAMPLES["dt.source_text.v2/response.ok.json"])
+    payload = deepcopy(EXAMPLES["dt.source_text.v3/response.ok.json"])
     payload["pages"][1]["page_index"] = 0
     with pytest.raises(ValidationError, match="unique physical pages"):
         SourceTextResponse.model_validate(payload)
@@ -92,7 +95,7 @@ def test_response_pages_are_unique_and_within_material() -> None:
 
 
 def test_response_enforces_absolute_image_cap_in_both_validators() -> None:
-    payload = deepcopy(EXAMPLES["dt.source_text.v2/response.ok_image.json"])
+    payload = deepcopy(EXAMPLES["dt.source_text.v3/response.ok_image.json"])
     payload["material"]["page_count"] = 9
     page = payload["pages"][0]
     payload["pages"] = [{**deepcopy(page), "page_index": index} for index in range(9)]
@@ -102,7 +105,7 @@ def test_response_enforces_absolute_image_cap_in_both_validators() -> None:
 
 
 def _photo() -> dict[str, Any]:
-    return deepcopy(EXAMPLES["dt.source_text.v2/response.ok_photo.json"])
+    return deepcopy(EXAMPLES["dt.source_text.v3/response.ok_photo.json"])
 
 
 def test_text_is_required_even_when_there_is_none() -> None:
@@ -120,11 +123,21 @@ def test_unseen_photo_must_be_counted() -> None:
         SourceTextResponse.model_validate(payload)
 
 
-def test_library_page_always_has_text() -> None:
-    payload = deepcopy(EXAMPLES["dt.source_text.v2/response.ok_image.json"])
+def test_textbook_page_always_has_text() -> None:
+    payload = deepcopy(EXAMPLES["dt.source_text.v3/response.ok_image.json"])
+    payload["material"]["source_type"] = "textbook"
     payload["pages"][0]["text"] = None
-    with pytest.raises(ValidationError, match="library pages"):
+    with pytest.raises(ValidationError, match="textbook pages"):
         SourceTextResponse.model_validate(payload)
+
+
+def test_saved_photo_keeps_its_picture_without_inventing_recognized_text() -> None:
+    payload = _photo()
+    payload["material"]["source_type"] = "my_materials"
+    assert (
+        SourceTextResponse.model_validate(payload).model_dump(mode="json", exclude_unset=True)
+        == payload
+    )
 
 
 @pytest.mark.parametrize("media_type", ["image/heic", "image/webp", "image/svg+xml"])

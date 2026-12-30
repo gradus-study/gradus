@@ -582,6 +582,8 @@ source_modules = [
     "deeptutor.adapters.tm_service.retrieval_endpoint", "deeptutor.adapters.tm_service.retrieval_grant",
     "deeptutor.adapters.tm_service.retrieval_scope", "deeptutor.adapters.tm_service.retrieval_settings",
     "deeptutor.adapters.tm_service.retrieval_purpose", "deeptutor.adapters.tm_service.citation_sources",
+    "deeptutor.adapters.tm_service.source_text", "deeptutor.adapters.tm_service.source_documents",
+    "deeptutor.adapters.tm_service.source_text_v3_contract",
     "deeptutor.api.routers.uploads", "deeptutor.api.routers.attachments",
     "deeptutor.api.routers.file_preview",
 ]
@@ -632,6 +634,8 @@ source_modules = [
     "deeptutor.adapters.tm_service.retrieval_grant", "deeptutor.adapters.tm_service.retrieval_scope",
     "deeptutor.adapters.tm_service.retrieval_settings", "deeptutor.adapters.tm_service.retrieval_purpose",
     "deeptutor.adapters.tm_service.citation_sources", "deeptutor.api.routers.uploads",
+    "deeptutor.adapters.tm_service.source_text", "deeptutor.adapters.tm_service.source_documents",
+    "deeptutor.adapters.tm_service.source_text_v3_contract",
     "deeptutor.api.routers.attachments", "deeptutor.api.routers.file_preview",
 ]
 forbidden_modules = ["deeptutor.services.session"]

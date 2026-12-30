@@ -17,7 +17,7 @@ NOT_FOUND = {"error": {"code": "session_source_not_found", "message": "Session s
 
 def build_session_source_v2_examples() -> dict[str, Any]:
     grant = RetrievalGrantSigner("SYNTH-session-source-secret", clock=lambda: 2_000_000_000).issue(
-        "SYNTH-student", "", [], "SYNTH-requesting-turn", 300
+        "SYNTH-student", "", [], "SYNTH-requesting-turn", 300, session_id="s"
     )
     common = {
         "schema_version": SESSION_SOURCE_V2_SCHEMA_VERSION,

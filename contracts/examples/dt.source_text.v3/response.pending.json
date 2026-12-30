@@ -3,5 +3,5 @@
   "outcome": "not_ready",
   "parse_state": "pending",
   "reason_code": "parsing",
-  "schema_version": "dt.source_text.v2"
+  "schema_version": "dt.source_text.v3"
 }

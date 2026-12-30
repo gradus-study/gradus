@@ -566,6 +566,7 @@ def _service_and_request(
         [name],
         "turn-contract",
         300,
+        session_id="s",
     )
     request = RetrievalSearchV5Request(
         schema_version="dt.retrieval_search.v5",
@@ -635,6 +636,7 @@ def test_grant_textbook_routes_when_request_mentions_only_untagged_kb(
         ["route_textbook", "explicit_untagged"],
         "turn-grant-routing",
         300,
+        session_id="s",
     )
     service = TmRetrievalService(
         RetrievalGrantVerifier(secret, clock=clock),
@@ -685,6 +687,7 @@ def test_inaccessible_explicit_kb_does_not_use_textbook_from_grant(
         ["route_textbook", "inaccessible"],
         "turn-explicit-access",
         300,
+        session_id="s",
     )
     service = TmRetrievalService(
         RetrievalGrantVerifier(secret, clock=clock),
@@ -788,7 +791,7 @@ def test_explicit_kb_access_loss_is_forbidden_before_web(
 
         request.grant = RetrievalGrantSigner(
             "synthetic-contract-secret-0123456789", clock=clock
-        ).issue(reader.id, "", ["admin:kb:book"], request.turn_id, 300)
+        ).issue(reader.id, "", ["admin:kb:book"], request.turn_id, 300, session_id="s")
     web = _WebRetryHarness(monkeypatch, [], good_urls=set())
     with account_context(request.user_id), pytest.raises(RetrievalHttpError) as caught:
         asyncio.run(service.handle(request))

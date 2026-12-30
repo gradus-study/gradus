@@ -107,10 +107,10 @@ class BridgeRetrievalPort(Protocol):
         """Return a dt.session_source.v1 page using this turn's identity, or raise BridgeError."""
         ...
 
-    async def source_text(self, *, attachment_id: str, page_index: Optional[int] = None,
+    async def source_text(self, *, document_id: str, page_index: Optional[int] = None,
                           pictures: int = 4, rotation: int = 0,
                           timeout_seconds: float = 15.0) -> Mapping[str, Any]:
-        """Read one attachment of this conversation: any dt.source_text.v2 answer, or raise BridgeError.
+        """Read one attachment of this conversation: any dt.source_text.v3 answer, or raise BridgeError.
 
         ``page_index`` limits the read to one page. ``pictures`` is how many page images to return, 0 for
         none; a photo is one. ``rotation`` turns them clockwise, counted from the original.

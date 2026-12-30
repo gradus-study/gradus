@@ -29,7 +29,7 @@ from .own_materials import (
 )
 from .retrieval_purpose import KbPurposeResolution
 from .retrieval_search_v5_contract import RetrievalSearchV5Response
-from .source_text_v2_contract import SHORT_MATERIAL_MAX_PAGES
+from .source_text_v3_contract import SHORT_MATERIAL_MAX_PAGES
 
 if TYPE_CHECKING:
     from deeptutor.multi_user.models import KnowledgeResource
