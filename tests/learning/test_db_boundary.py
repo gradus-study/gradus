@@ -23,18 +23,22 @@ from tests.learning.db_boundary import (
 ALLOWLIST = Path(__file__).with_name("db_boundary_allowlist.json")
 
 
-def test_turn_refs_have_one_writer_and_cannot_open_or_commit_database():
-    source = 'conn.execute("DELETE FROM turn_record_refs")'
-    assert not scan(source, "deeptutor/learning/turn_record_repository.py")
+@pytest.mark.parametrize(
+    "table,owner",
+    [("turn_record_refs", "turn_record"), ("condition_pairs", "condition_pair")],
+)
+def test_record_tables_have_one_writer_and_cannot_open_or_commit_database(table, owner):
+    source = f'conn.execute("DELETE FROM {table}")'
+    assert not scan(source, f"deeptutor/learning/{owner}_repository.py")
     assert not scan(source, "deeptutor/learning/db.py")
-    assert "writer:turn_record_refs" in {
+    assert f"writer:{table}" in {
         item.rule for item in scan(source, "deeptutor/learning/teaching_repository.py")
     }
     assert {
         item.rule
         for item in scan(
             'import sqlite3\nsqlite3.connect("mastery.sqlite3")\nconn.commit()',
-            "deeptutor/learning/turn_record_repository.py",
+            f"deeptutor/learning/{owner}_repository.py",
         )
     } >= {"physical-open", "repository-lifecycle"}
 

@@ -115,6 +115,28 @@ class LearningDatabase:
                     """
                     PRAGMA journal_mode = WAL;
 
+                    CREATE TABLE IF NOT EXISTS condition_pairs (
+                        user_id TEXT NOT NULL CHECK(length(trim(user_id))>0),
+                        target_course_id TEXT NOT NULL,
+                        target_path_id TEXT NOT NULL,
+                        target_kp_id TEXT NOT NULL,
+                        target_version TEXT NOT NULL,
+                        target_condition_id TEXT NOT NULL,
+                        reference_course_id TEXT NOT NULL,
+                        reference_path_id TEXT NOT NULL,
+                        reference_kp_id TEXT NOT NULL,
+                        reference_version TEXT NOT NULL,
+                        reference_condition_id TEXT NOT NULL,
+                        is_similar INTEGER NOT NULL CHECK(is_similar IN (0,1)),
+                        decided_at REAL NOT NULL
+                            CHECK(abs(decided_at)<=1.7976931348623157e308),
+                        CHECK(target_course_id!=reference_course_id),
+                        PRIMARY KEY(user_id,target_course_id,target_path_id,target_kp_id,
+                            target_version,target_condition_id,reference_course_id,
+                            reference_path_id,reference_kp_id,reference_version,
+                            reference_condition_id)
+                    );
+
                     CREATE TABLE IF NOT EXISTS turn_record_refs (
                         user_id TEXT NOT NULL CHECK(length(trim(user_id))>0),
                         session_id TEXT NOT NULL CHECK(length(trim(session_id))>0),
