@@ -1582,7 +1582,6 @@
   "Import ChatGPT exports or connect Claude Code and Codex folders. Open any imported conversation to keep chatting.": "ChatGPTのエクスポートをインポートするか、Claude CodeとCodexのフォルダーを接続します。インポートした会話を開いて、チャットを続けられます。",
   "Import a ChatGPT data export or add a Claude Code or Codex folder, then open any conversation to continue it in Gradus.": "ChatGPTのデータエクスポートをインポートするか、Claude CodeまたはCodexのフォルダーを追加して、Gradusで会話を続けましょう。",
   "Select a connected agent": "接続済みのエージェントを選択",
-  "Consult Subagent": "サブエージェントに相談",
   "Add agent": "エージェントを追加",
   "No agents yet": "エージェントはまだありません",
   "Add your Claude Code or Codex folder to bring its conversations in — then chat with them or refresh anytime.": "Claude CodeまたはCodexのフォルダーを追加して会話を取り込みましょう。取り込んだ会話とチャットしたり、いつでも更新したりできます。",

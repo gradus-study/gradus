@@ -30,7 +30,6 @@ test("generated turn protocol covers the complete v8 lifecycle", () => {
   assert.match(source, /export type ProtocolVersion = "8\.0"/);
   assert.doesNotMatch(source, /consult_partner_id|partner_discussion_group_id|partner_group_references/);
   assert.doesNotMatch(source, /note_document_id|note_generation|NoteGeneration/);
-  assert.match(source, /answer_by\?: AnswerBy/);
 });
 
 test("generated OpenAPI types expose backend-owned browser models", () => {
