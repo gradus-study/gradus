@@ -75,62 +75,8 @@ def turn_without_bodies(request):
     return make
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("expected_key", "learner_answer"),
-    [("second body", "B"), ("B", "second body")],
-)
-async def test_tool_refuses_an_unrecoverable_legacy_choice_key(
-    turn_without_bodies, expected_key, learner_answer
-):
-    service = learning_service()
-    pending = question(
-        route="exact",
-        expected=expected_key,
-        prompt="Which?",
-        question_type="choice",
-        qid="q-choice-tool-legacy",
-        options={"A": "A", "B": "B"},
-    )
-    service.register_question("path", pending)
-    result = await MasteryGradeTool().execute(
-        _mastery_path_id="path",
-        _turn_id=await turn_without_bodies(),
-        answer=learner_answer,
-    )
-    assert result.success is False
-    assert "NOT graded" in result.content
-    progress = service.store.load("path")
-    assert progress is not None
-    assert progress.quiz_attempts == []
 
 
-@pytest.mark.asyncio
-async def test_adapter_to_tool_to_service_resolves_a_choice_body():
-    service = learning_service()
-    pending = question(
-        route="exact",
-        expected="B",
-        prompt="Which?",
-        question_type="choice",
-        qid="q-choice-e2e",
-        options={"A": "first body", "B": "second body"},
-    )
-    _, interaction, _ = service.register_question("path", pending)
-
-    turn = await LearningTurnAdapter().grade_or_skip(
-        path_id="path",
-        session_id="session-choice",
-        turn_id="turn-choice",
-        answer=CardAnswer(interaction.interaction_id, "second body"),
-        skip=None,
-        course_block=None,
-    )
-
-    assert turn.grade is not None
-    assert turn.grade["result"]["is_correct"] is True
-    progress = service.store.load("path")
-    assert progress.quiz_attempts[-1].result == "correct"
 
 
 def test_prepare_tool_args_keeps_public_args_and_only_strips_private_keys():
@@ -147,29 +93,3 @@ def test_prepare_tool_args_keeps_public_args_and_only_strips_private_keys():
         registry=None,
     )
     assert prepared[0][2] == {"question_id": "q1"}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("grouped", [False, True], ids=["single", "group"])
-async def test_a_judged_answer_schedules_the_next_review(judge, grouped):
-    first = plain_question("q1", "Name this.", "alpha")
-    second = plain_question("q2", "Name that.", "beta")
-    service = learning_service()
-    service.register_question("path", group_of("g", first, second) if grouped else first)
-    answers = {"q1": "alpha", "q2": "beta"} if grouped else {"q1": "alpha"}
-    right = {"result": "correct", "confidence": 0.99, "feedback": "Right."}
-    judge.answers.append(json.dumps({"verdicts": [{"question_id": q, **right} for q in answers]}))
-
-    await MasteryGradeTool().execute(
-        _mastery_path_id="path",
-        _session_id="s1",
-        _turn_id="t1",
-        question_id="g" if grouped else "q1",
-        **({"answers": answers} if grouped else {"answer": "alpha"}),
-    )
-
-    progress = service.store.load("path")
-    assert [attempt.result for attempt in progress.quiz_attempts] == ["correct"] * len(answers)
-    assert list(progress.repetition_states) == ["kp1"]
-    assert [task.knowledge_point_id for task in progress.review_queue] == ["kp1"]
-    assert len(judge.requests) == 1

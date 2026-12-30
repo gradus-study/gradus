@@ -18,10 +18,10 @@ const KNOWLEDGE_ICONS: Record<string, string> = {
 export function knowledgeSourceIconId(input: {
   provider?: string | null;
   type?: string | null;
-}): string {
+}): string | null {
   if (input.type === "obsidian") return "obsidian";
   if (input.type === "marginnote4") return "marginnote4";
-  return input.provider || "library_search";
+  return typeof input.provider === "string" ? input.provider.trim() || null : null;
 }
 
 export default function KnowledgeEngineIcon({

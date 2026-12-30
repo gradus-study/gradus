@@ -197,21 +197,29 @@ class OcrEngineSettings:
             logger.warning("OCR engine settings %s must be an object; using defaults", path)
             return cls()
         return cls(
-            cache_preference=cls._names(data.get("cache_preference"), DEFAULT_CACHE_PREFERENCE),
+            cache_preference=cls._cache_preference(data.get("cache_preference")),
             ocr_chain=cls._chain(data.get("ocr_chain")),
             substitutes=cls._substitutes(data.get("substitutes")),
         )
 
     @staticmethod
-    def _names(value: Any, default: tuple[str, ...]) -> tuple[str, ...]:
+    def _cache_preference(value: Any) -> tuple[str, ...]:
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-            return default
+            return DEFAULT_CACHE_PREFERENCE
+        from .ocr_adapters import OcrAdapterRegistry
+
+        known = OcrAdapterRegistry.classes()
+        valid = ", ".join(sorted(known))
         seen: list[str] = []
         for item in value:
             name = item.strip().lower()
-            if name and name not in seen:
+            if name not in known:
+                raise ValueError(
+                    f"Unknown engine {item!r} in cache_preference; valid engines: {valid}"
+                )
+            if name not in seen:
                 seen.append(name)
-        return tuple(seen) if seen else default
+        return tuple(seen) if seen else DEFAULT_CACHE_PREFERENCE
 
     @classmethod
     def _chain(cls, value: Any) -> tuple[str, ...]:

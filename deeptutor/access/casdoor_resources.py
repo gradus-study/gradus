@@ -401,6 +401,14 @@ def model_rows(principal, administrative=False):
         for profile in service.get("profiles", []):
             for model in profile.get("models", []):
                 effective = resolve_profile_provider(catalog, "llm", profile, model)
+                raw_bindings = (
+                    profile.get("binding"),
+                    profile.get("provider"),
+                    effective.get("binding"),
+                    effective.get("provider"),
+                )
+                if any(str(b or "").strip() not in {"", "custom"} for b in raw_bindings):
+                    continue
                 bound = is_owner_bound(profile) or is_owner_bound(effective)
                 if source == "personal" and (administrative or not bound):
                     continue

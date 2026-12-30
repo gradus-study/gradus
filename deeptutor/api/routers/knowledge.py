@@ -107,7 +107,7 @@ from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     LIBRARY_SEARCH_PROVIDER,
     NEW_KB_DEFAULT_PROVIDER,
-    normalize_provider_name,
+    resolve_provider_name,
 )
 from deeptutor.services.rag.linked_kb import (
     LINKABLE_PROVIDERS,
@@ -831,15 +831,18 @@ def _exception_failure_metadata(exc: Exception) -> dict:
 
 
 def _validate_registered_provider(raw_provider: str | None) -> str:
-    """Resolve a requested provider to a known engine.
+    """Resolve a requested provider to a registered engine or raise HTTP 400.
 
-    Empty / legacy / unknown strings coerce to the default (so a stale config or
-    a removed engine never selects a missing pipeline). Returning the real,
-    canonical provider is what makes the per-KB lock meaningful: the upload route
-    compares the requested provider against the KB's bound provider, so asking to
-    add to a ``library_search`` KB with ``weknora`` (or vice versa) is rejected.
+    Trims whitespace and lowercases the requested name. Returning the
+    canonical provider makes the per-KB lock meaningful: the upload route
+    compares the requested provider against the KB's bound provider, so asking
+    to add to a ``library_search`` KB with ``weknora`` (or vice versa) is
+    rejected.
     """
-    return normalize_provider_name(raw_provider)
+    try:
+        return resolve_provider_name(raw_provider)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _resolve_embedding_form(value, provider: str, entry: dict | None = None):
@@ -2309,8 +2312,9 @@ async def probe_linked_folder_route(payload: ProbeFolderRequest):
     folder_path = (payload.folder_path or "").strip()
     if not folder_path:
         raise HTTPException(status_code=400, detail="folder_path is required.")
+    rag_provider = _validate_registered_provider(payload.rag_provider)
     folder = await asyncio.to_thread(_linkable_folder_for_caller, folder_path)
-    result = probe_linked_folder(str(folder), payload.rag_provider)
+    result = probe_linked_folder(str(folder), rag_provider)
     view = KbRecordView(redact=not KbRecordView.is_admin_reader())
     return view.folder_probe(result.to_dict())
 
@@ -2327,10 +2331,11 @@ async def connect_linked_folder_route(payload: ConnectFolderRequest):
     folder_path = (payload.folder_path or "").strip()
     if not name or not folder_path:
         raise HTTPException(status_code=400, detail="Both name and folder_path are required.")
+    rag_provider = _validate_registered_provider(payload.rag_provider)
     folder = await asyncio.to_thread(_linkable_folder_for_caller, folder_path)
     view = KbRecordView(redact=not KbRecordView.is_admin_reader())
 
-    result = probe_linked_folder(str(folder), payload.rag_provider)
+    result = probe_linked_folder(str(folder), rag_provider)
     if not result.ok:
         detail = result.error or "Folder is not linkable."
         if view.redact:
@@ -4733,7 +4738,9 @@ async def _create_knowledge_base_owned(
         if name in manager.list_knowledge_bases():
             raise HTTPException(status_code=400, detail=f"Knowledge base '{name}' already exists")
 
-        rag_provider = _validate_registered_provider(rag_provider or NEW_KB_DEFAULT_PROVIDER)
+        rag_provider = _validate_registered_provider(
+            (rag_provider or "").strip() or NEW_KB_DEFAULT_PROVIDER
+        )
         embedding_selection, embedding_config = _resolve_embedding_form(
             embedding_model, rag_provider
         )

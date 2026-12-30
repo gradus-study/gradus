@@ -88,9 +88,9 @@ export function coursePercent(topic: MasteryTopic | null): number {
   return Math.floor((counts.mastered / counts.total) * 100);
 }
 
-/** The course's books and files (the sources that count as course books). */
+/** The file sources that count as course books. */
 export function courseBooks(topic: MasteryTopic | null): TopicSource[] {
-  return (topic?.sources ?? []).filter((source) => source.kind === "book" || source.kind === "file");
+  return (topic?.sources ?? []).filter((source) => source.kind === "file");
 }
 
 const newestFirst = (a: SessionSummary, b: SessionSummary) => timeMs(b.updated_at) - timeMs(a.updated_at);

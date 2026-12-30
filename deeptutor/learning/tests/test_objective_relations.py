@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Objective relations are structural metadata and must stay internally valid."""
 
 from __future__ import annotations
@@ -58,7 +59,7 @@ def test_validation_deduplicates_and_preserves_first_reference_order():
 
     validate_objective_relations(
         [_module(_kp("kp0"), point, _kp("kp2", prerequisites=["kp0"]))],
-        [_source("source_notes"), _source("source_book", TopicSourceKind.BOOK)],
+        [_source("source_notes"), _source("source_book", TopicSourceKind.FILE)],
     )
 
     assert point.prerequisite_ids == ["kp0", "kp2"]
