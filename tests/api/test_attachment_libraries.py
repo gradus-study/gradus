@@ -54,11 +54,12 @@ def students(make_user):
     )
 
 
-async def send(api, open_chat):
+async def send(api, open_chat, pages=None):
     from deeptutor.services.session import get_session_store
 
     builder = PDFBuilder()
-    builder.add_page().text((72, 72), "A synthetic lantern lights the synthetic harbor.")
+    for text in pages or ["A synthetic lantern lights the synthetic harbor."]:
+        builder.add_page().text((72, 72), text)
     data = builder.to_bytes()
     response = await api.post("/files/uploads", params={"filename": "notes.pdf"}, content=data)
     assert response.status_code == 201, response.text
@@ -73,6 +74,215 @@ async def send(api, open_chat):
     assert unsent_uploads.UnsentUploads.of_account().get(upload["upload_id"]) is None
     url = f"/files/attachments/{turn.session_id}/{upload['upload_id']}/notes.pdf"
     return chat, turn, row, path, url, data
+
+
+async def test_long_sent_attachment_recall_and_conversation_scope(
+    api, open_chat, students, library_search
+):
+    from deeptutor.services.rag import attachment_parse_status, search_attachment_chunks
+
+    texts = [
+        "The synthetic lantern illuminates the harbor entrance.",
+        "A synthetic otter balances a violet pebble.",
+        "Synthetic cloudberries grow beside the copper observatory.",
+        *[f"Synthetic filler chapter {index} describes ordinary material." for index in range(18)],
+    ]
+    with account_context("owner"):
+        _, turn, row, _, _, _ = await send(api, open_chat, texts)
+        assert attachment_parse_status(turn.session_id, row["document_id"])["state"] == "parsed"
+        assert [it["document_key"] for it in await inventory(row["library_id"])] == [
+            row["document_id"]
+        ]
+        for question, expected in (
+            ("Where does the lantern illuminate the harbor?", 0),
+            ("What does the otter balance?", 1),
+            ("Where do cloudberries grow?", 2),
+        ):
+            found = search_attachment_chunks(turn.session_id, question)
+            assert expected in {it["page_index"] for it in found}
+            assert all(it["document_key"] == row["document_id"] for it in found)
+            assert all(it["vector_rank"] is None and it["score"] is not None for it in found)
+        _, other_turn, other, _, _, _ = await send(api, open_chat, texts)
+        with pytest.raises(ValueError, match="not this conversation attachment library"):
+            search_attachment_chunks(turn.session_id, "otter", library_id=other["library_id"])
+        assert all(
+            it["document_key"] == other["document_id"]
+            for it in search_attachment_chunks(other_turn.session_id, "otter")
+        )
+    with account_context("stranger"):
+        with pytest.raises(ValueError, match="not this conversation attachment library"):
+            search_attachment_chunks(turn.session_id, "otter", library_id=row["library_id"])
+    assert not any(it["kind"] == "embeddings" for it in library_search.models.requests)
+
+
+@pytest.mark.parametrize("offset,cleaned", [(-0.001, False), (0, True), (0.001, True)])
+async def test_inactive_attachment_boundary_clears_service_and_text_then_reloads(
+    api, open_chat, students, library_search, monkeypatch, offset, cleaned
+):
+    from deeptutor.services.rag import attachments as products
+    from deeptutor.services.rag.attachment_store import get_attachment_store
+
+    clock = SimpleNamespace(now=1_800_000_000.0)
+    monkeypatch.setattr(products, "time", SimpleNamespace(time=lambda: clock.now))
+    with account_context("owner"):
+        chat, turn, row, original, _, data = await send(
+            api,
+            open_chat,
+            [f"Synthetic lantern harbor navigation chapter {index}." for index in range(21)],
+        )
+        label, document_id = row["library_id"], row["document_id"]
+        status = products.attachment_parse_status(turn.session_id, document_id)
+        assert status["state"] == "parsed"
+        folder = get_attachment_store().root / document_id
+        before = {path.name: path.read_bytes() for path in folder.glob("parsed-*")}
+        assert len(before) == 21
+        last_active = clock.now
+        clock.now += 30 * 86400 + offset
+        assert await products.cleanup_inactive_attachment_products(
+            activity_lookup=lambda _sid: last_active
+        ) == int(cleaned)
+        assert original.read_bytes() == data
+        assert [it["document_key"] for it in await inventory(label)] == (
+            [] if cleaned else [document_id]
+        )
+        assert {path.name: path.read_bytes() for path in folder.glob("parsed-*")} == (
+            {} if cleaned else before
+        )
+        assert products.attachment_search_state(turn.session_id).passages == (0 if cleaned else 21)
+        if cleaned:
+            await chat.ask(
+                "Find the lantern harbor in my previous file", session_id=turn.session_id
+            )
+            assert (
+                products.attachment_parse_status(turn.session_id, document_id)["state"] == "parsed"
+            )
+            assert [it["document_key"] for it in await inventory(label)] == [document_id]
+            assert 0 in {
+                it["page_index"]
+                for it in products.search_attachment_chunks(turn.session_id, "lantern harbor")
+            }
+            assert len(list(folder.glob("parsed-*"))) == 21
+
+
+async def test_short_sent_attachment_does_not_create_a_service_library(
+    api, open_chat, students, library_search
+):
+    from deeptutor.services.rag import attachment_parse_status, search_attachment_chunks
+
+    with account_context("owner"):
+        _, turn, row, _, _, _ = await send(
+            api, open_chat, ["Synthetic short lantern harbor page."] * 20
+        )
+        assert attachment_parse_status(turn.session_id, row["document_id"])["page_count"] == 20
+        assert search_attachment_chunks(turn.session_id, "lantern") == []
+        status = await from_env().status({"schema_version": "lib.status.v2", "library_ids": []})
+        assert row["library_id"] not in [item["library_id"] for item in status["libraries"]]
+
+
+async def test_saved_long_document_is_not_expired_with_its_conversation(
+    api, open_chat, students, library_search
+):
+    from deeptutor.services.rag import attachments as products
+
+    with account_context("owner"):
+        _, turn, row, _, url, data = await send(
+            api, open_chat, [f"Synthetic lantern harbor page {index}." for index in range(21)]
+        )
+        _, label = target()
+        response = await api.post(
+            url.rsplit("/", 1)[0] + "/save", json={"target_kb": "account:kb:my-materials"}
+        )
+        assert response.status_code == 200, response.text
+        assert (
+            await products.cleanup_inactive_attachment_products(
+                now=4e9, activity_lookup=lambda _sid: 0.0
+            )
+            == 0
+        )
+        assert (
+            products.attachment_parse_status(turn.session_id, row["document_id"])["state"]
+            == "parsed"
+        )
+        assert (await api.get(url)).content == data
+        assert [it["document_key"] for it in await inventory(label)] == [row["document_id"]]
+        assert await inventory(row["library_id"]) == []
+
+
+async def test_failed_service_cleanup_is_retryable_without_losing_original_or_text(
+    api, open_chat, students, library_search, monkeypatch
+):
+    from deeptutor.services.rag import attachments as products
+    from deeptutor.services.rag.attachment_store import get_attachment_store
+
+    with account_context("owner"):
+        _, turn, row, original, _, data = await send(
+            api, open_chat, [f"Synthetic lantern harbor page {index}." for index in range(21)]
+        )
+        label, document_id = row["library_id"], row["document_id"]
+        folder = get_attachment_store().root / document_id
+        before = {p.name: p.read_bytes() for p in folder.glob("parsed-*")}
+        send_request = httpx.AsyncHTTPTransport.handle_async_request
+
+        async def refuse_cleanup(transport, request):
+            if request.url.path.endswith("/remove_document"):
+                request.headers["Authorization"] = "Bearer synthetic-refused"
+            return await send_request(transport, request)
+
+        options = {"now": 4e9, "activity_lookup": lambda _sid: 0.0}
+        with monkeypatch.context() as network:
+            network.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse_cleanup)
+            assert await products.cleanup_inactive_attachment_products(**options) == 0
+        assert products.attachment_parse_status(turn.session_id, document_id)["state"] == "parsed"
+        assert original.read_bytes() == data
+        assert {p.name: p.read_bytes() for p in folder.glob("parsed-*")} == before
+        assert [it["document_key"] for it in await inventory(label)] == [document_id]
+        assert await products.cleanup_inactive_attachment_products(**options) == 1
+        assert await inventory(label) == []
+        assert list(folder.glob("parsed-*")) == []
+
+
+async def test_republishing_after_cleanup_retries_a_failed_service_write(
+    api, open_chat, students, library_search, monkeypatch
+):
+    from deeptutor.services.rag import attachments as products
+    from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+
+    with account_context("owner"):
+        _, turn, row, original, _, _ = await send(
+            api, open_chat, [f"Synthetic lantern harbor page {index}." for index in range(21)]
+        )
+        label, document_id = row["library_id"], row["document_id"]
+        assert (
+            await products.cleanup_inactive_attachment_products(
+                now=4e9, activity_lookup=lambda _sid: 0.0
+            )
+            == 1
+        )
+        send_request = httpx.AsyncHTTPTransport.handle_async_request
+
+        async def refuse_write(transport, request):
+            if request.url.path.endswith("/add_document"):
+                request.headers["Authorization"] = "Bearer synthetic-refused"
+            return await send_request(transport, request)
+
+        options = {
+            "filename": row["filename"],
+            "content": original,
+            "media_type": "application/pdf",
+        }
+        with monkeypatch.context() as network:
+            network.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse_write)
+            with pytest.raises(LibrarySearchServiceError, match="add_document_http_401"):
+                await products.submit_attachment_parse(turn.session_id, document_id, **options)
+        assert await inventory(label) == []
+        assert products.attachment_parse_status(turn.session_id, document_id)["state"] == "pending"
+        assert (await products.submit_attachment_parse(turn.session_id, document_id, **options))[
+            "state"
+        ] == "parsed"
+        assert [it["document_key"] for it in await inventory(label)] == [document_id]
+        monkeypatch.setenv("LIBRARY_SEARCH_TOKEN", "synthetic-refused")
+        with pytest.raises(LibrarySearchServiceError, match="search_http_401"):
+            products.search_attachment_chunks(turn.session_id, "lantern")
 
 
 async def index(row):

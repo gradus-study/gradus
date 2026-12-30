@@ -24,8 +24,12 @@ from deeptutor.services.path_service import PathService, get_path_service
 from deeptutor.services.rag.attachment_catalog import (
     DeletedConversation,
     DeletionScope,
+    _run_async,
+    catalog,
+    conversation_library,
     conversation_library_references,
     delete_conversation_library,
+    owned_document,
 )
 
 ATTACHMENT_KEY_PREFIX = "attachment:"
@@ -64,9 +68,6 @@ def _database() -> Iterator[sqlite3.Connection]:
             db.execute("""CREATE TABLE IF NOT EXISTS attachment_jobs (
                 session_id TEXT, attachment_id TEXT, filename TEXT, request_id TEXT,
                 snapshot TEXT, PRIMARY KEY(session_id, attachment_id))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS attachment_chunks (
-                session_id TEXT, attachment_id TEXT, page_index INTEGER, ordinal INTEGER,
-                text TEXT, PRIMARY KEY(session_id, attachment_id, page_index, ordinal))""")
             db.execute("""CREATE TABLE IF NOT EXISTS attachment_copies (
                 session_id TEXT, attachment_id TEXT, library_ref TEXT NOT NULL,
                 PRIMARY KEY(session_id, attachment_id))""")
@@ -960,7 +961,10 @@ async def _retain_products(
             )
 
     def retain() -> Literal["current", "superseded", "deleted"]:
-        with _database() as db:
+        from deeptutor.services.rag.library_search_client import from_env
+
+        # Serialize publication with moves and conversation deletion.
+        with catalog(), _database() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute(
                 "SELECT 1 FROM deleted_sessions WHERE session_id=?", (session_id,)
@@ -978,25 +982,7 @@ async def _retain_products(
                     return "superseded"
             elif current[0] not in {task.request_id, retry_of}:
                 return "superseded"
-            if task.state == "parsed" or not earlier:
-                db.execute(
-                    "DELETE FROM attachment_chunks WHERE session_id=? AND attachment_id=?",
-                    (session_id, attachment_id),
-                )
-            if task.state == "parsed" and task.result.page_count > SHORT_MATERIAL_MAX_PAGES:
-                for page_index, text in sorted(texts.items()):
-                    for ordinal, offset in enumerate(range(0, len(text), 1600)):
-                        db.execute(
-                            "INSERT INTO attachment_chunks VALUES (?, ?, ?, ?, ?)",
-                            (
-                                session_id,
-                                attachment_id,
-                                page_index,
-                                ordinal,
-                                text[offset : offset + 1800],
-                            ),
-                        )
-            if _record_task(
+            if not _record_task(
                 session_id,
                 attachment_id,
                 old["filename"],
@@ -1005,10 +991,55 @@ async def _retain_products(
                 db=db,
                 unread_pages=unread,
             ):
-                return "current"
-            # This attempt already ended otherwise: keep that outcome and its search chunks.
-            db.rollback()
-            return "superseded"
+                db.rollback()
+                return "superseded"
+            passages = []
+            if task.state == "parsed" and task.result.page_count > SHORT_MATERIAL_MAX_PAGES:
+                for page_index, text in sorted(texts.items()):
+                    for part, offset in enumerate(range(0, len(text), 1600)):
+                        passages.append(
+                            {
+                                "chunk_id": f"{ATTACHMENT_KEY_PREFIX}{attachment_id}:{page_index}:{part}",
+                                "text": text[offset : offset + 1800],
+                                "search_view": text[offset : offset + 1800],
+                                "page_index": page_index,
+                                "page": page_index + 1,
+                                "page_label": str(page_index + 1),
+                                "ordinal": len(passages),
+                                "locator_kind": "page",
+                                "block_ids": [],
+                                "page_source": None,
+                                "alignment_score": None,
+                                "alignment_method": None,
+                                "reference_text": "",
+                                "section": None,
+                                "metadata": {},
+                            }
+                        )
+                document = owned_document(session_id, attachment_id)
+                if document is None or document["saved_reference"]:
+                    db.rollback()
+                    return "superseded"
+                for passage in passages:
+                    passage.update(source_digest=document["sha256"], file_name=old["filename"])
+                _run_async(
+                    lambda: from_env().add_document(
+                        {
+                            "schema_version": "lib.add_document.v1",
+                            "library_id": document["library_id"],
+                            "document_key": attachment_id,
+                            "vector_enabled": False,
+                            "passages": passages,
+                        }
+                    )
+                )
+            if task.state == "parsed" or not earlier:
+                db.execute(
+                    "UPDATE attachment_jobs SET snapshot=json_set(snapshot, '$.passage_count', ?) "
+                    "WHERE session_id=? AND attachment_id=?",
+                    (len(passages), session_id, attachment_id),
+                )
+            return "current"
 
     outcome = await asyncio.to_thread(retain)
     if outcome == "deleted":
@@ -1080,7 +1111,7 @@ _FUNCTION_WORDS = re.compile(
 )
 _HAN = re.compile(r"[\u3400-\u9fff]")
 
-#: One search indexes at most this many passages, about 1.6 MB of text; the newest files win.
+#: Bound other-language reads; keyword recall is handled by the service.
 MAX_SEARCHED_PASSAGES = 3000
 
 
@@ -1137,7 +1168,9 @@ def attachment_search_state(
     scope = (session_id, _json_ids(attachment_ids))
     with _database() as db:
         passages = db.execute(
-            f"SELECT count(*) FROM attachment_chunks WHERE session_id=?1 AND {among}", scope
+            "SELECT coalesce(sum(json_extract(snapshot, '$.passage_count')), 0) "
+            f"FROM attachment_jobs WHERE session_id=?1 AND {among}",
+            scope,
         ).fetchone()[0]
         states = dict(
             db.execute(
@@ -1159,29 +1192,37 @@ def attachment_search_state(
 
 
 def _parsed_passages(session_id: str, attachment_ids: Collection[str] | None) -> list[dict]:
-    """Searchable passages of these files: newest file first, each from its first page."""
+    """Read authorized service passages, newest file first and in page order."""
+    from deeptutor.services.rag.library_search_client import read_documents_passages_batch
+
+    label = conversation_library(session_id)
+    if label is None:
+        return []
     with _database() as db:
         rows = db.execute(
-            "SELECT c.attachment_id, c.page_index, c.ordinal, c.text, j.filename "
-            "FROM attachment_chunks c JOIN attachment_jobs j "
-            "ON c.session_id=j.session_id AND c.attachment_id=j.attachment_id "
-            "WHERE c.session_id=?1 AND json_extract(j.snapshot, '$.state')='parsed' "
-            f"AND {_AMONG.format(column='c.attachment_id')} "
-            "ORDER BY j.rowid DESC, c.page_index, c.ordinal LIMIT ?3",
-            (session_id, _json_ids(attachment_ids), MAX_SEARCHED_PASSAGES),
+            "SELECT attachment_id FROM attachment_jobs "
+            "WHERE session_id=?1 AND json_extract(snapshot, '$.state')='parsed' "
+            "AND json_extract(snapshot, '$.passage_count') > 0 "
+            f"AND {_AMONG.format(column='attachment_id')} ORDER BY rowid DESC",
+            (session_id, _json_ids(attachment_ids)),
         ).fetchall()
+    documents = [
+        aid
+        for (aid,) in rows
+        if (document := owned_document(session_id, aid)) and document["library_id"] == label
+    ]
+    passages = _run_async(lambda: read_documents_passages_batch(label, documents))
+    order = {aid: index for index, aid in enumerate(documents)}
+    passages.sort(key=lambda row: (order[row["document_key"]], row["ordinal"]))
     return [
-        {
-            "chunk_id": f"{ATTACHMENT_KEY_PREFIX}{aid}:{page}:{ordinal}",
-            "text": text,
-            "attachment_id": aid,
-            "page_index": page,
-            "page": page + 1,
-            "document_key": f"{ATTACHMENT_KEY_PREFIX}{aid}",
-            "title": filename,
-            "score": None,
-        }
-        for aid, page, ordinal, text, filename in rows
+        dict(
+            row,
+            text=row["content"],
+            attachment_id=row["document_key"],
+            title=row["file_name"],
+            score=None,
+        )
+        for row in passages[:MAX_SEARCHED_PASSAGES]
     ]
 
 
@@ -1223,52 +1264,70 @@ def search_attachment_chunks(
     attachment_ids: Collection[str] | None = None,
     exclude_chunk_ids: Collection[str] = (),
     exclude_hashes: Collection[str] = (),
+    library_id: str | None = None,
+    additional_chunk_ids: Collection[str] = (),
 ) -> list[dict]:
     """Passages of this conversation's long attachments, best first.
 
     A search for a student names the files they still see (see ``attachment_search_state``).
 
-    Tokens and ranking are those of the library's text index, built here for this conversation
-    alone, so other students' files influence nothing. Several queries are fused by rank. The rows
-    carry no match score; only a reranker measures that. A conversation with more than
-    ``MAX_SEARCHED_PASSAGES`` is searched in its newest attachments only.
+    The backend resolves the library from ownership records before calling the service.
+    A supplied library label must belong to this exact conversation.
     """
-    from .hybrid.ranking import reciprocal_rank_fusion
-    from .pipelines.library_search.fulltext_index import storage
-
-    queries = [query] if isinstance(query, str) else list(query)
-    queries = [_search_text(text) for text in queries]
-    if not session_id or not any(queries):
-        return []
-    chunks = _not_held(
-        _parsed_passages(session_id, attachment_ids), exclude_chunk_ids, exclude_hashes
+    from deeptutor.services.rag.library_search_client import (
+        LibrarySearchServiceError,
+        from_env,
+        project_passage,
     )
-    if not chunks:
+
+    label = conversation_library(session_id, library_id)
+    questions = [query] if isinstance(query, str) else list(query)
+    queries = [_search_text(text) for text in questions]
+    if (
+        not label
+        or not any(queries)
+        or not attachment_search_state(session_id, attachment_ids).passages
+    ):
         return []
-    with closing(storage.create_memory_database()) as index:
-        # One document of rows, so an index row number is a position in ``chunks``.
-        storage.replace_document(
-            index,
-            document_key="attachments",
-            chunks=[
-                {
-                    "document_key": "attachments",
-                    "source_digest": "",
-                    "file_name": "",
-                    "locator_kind": "page",
-                    "content": chunk["text"],
-                }
-                for chunk in chunks
-            ],
+    response = _run_async(
+        lambda: from_env().search(
+            {
+                "schema_version": "lib.search.v2",
+                "library_ids": [label],
+                "required_document_keys": (
+                    None if attachment_ids is None else sorted(attachment_ids)
+                ),
+                "exclude_chunk_ids": list(exclude_chunk_ids),
+                "exclude_content_hashes": list(exclude_hashes),
+                "plan": {
+                    "question": " ".join(questions),
+                    "keyword_queries": [
+                        {"query": text, "lane": "attachment"}
+                        for text in dict.fromkeys(queries)
+                        if text
+                    ],
+                    "vector_mode": "disabled",
+                    "merge_mode": "keyword_groups",
+                    "keyword_group_cap": min(top_k, 100),
+                    "candidate_cap": 300,
+                    "additional_chunk_ids": list(additional_chunk_ids)[:300],
+                },
+                "limit": min(top_k, 100),
+            }
         )
-        rankings = [
-            [
-                chunks[hit["chunk_id"] - 1]
-                for hit in storage.search_connection(index, text, top_k=max(top_k, 20))
-            ]
-            for text in dict.fromkeys(queries)
-        ]
-    return reciprocal_rank_fusion(rankings, limit=top_k)
+    )
+    if response["degradations"] and not response["results"]:
+        raise LibrarySearchServiceError("attachment_rerank_unavailable")
+    return [
+        dict(
+            project_passage(row),
+            attachment_id=row["document_key"],
+            title=row["passage"]["file_name"],
+            library_ref=None,
+            rerank_failed=bool(response["degradations"]),
+        )
+        for row in response["results"]
+    ]
 
 
 def other_language_passages(
@@ -1344,7 +1403,14 @@ def _reset_after_cleanup(
             return False
         snapshot = json.loads(row[1])
         if snapshot.get("state") == "parsed" and row[0] == request_id:
-            for key in ("ocr_pages", "unread_pages", "retry", "last_retry", "untaken"):
+            for key in (
+                "ocr_pages",
+                "unread_pages",
+                "retry",
+                "last_retry",
+                "untaken",
+                "passage_count",
+            ):
                 snapshot.pop(key, None)
             snapshot.update(
                 {
@@ -1365,10 +1431,6 @@ def _reset_after_cleanup(
             db.execute(
                 "UPDATE attachment_parses SET state='pending' "
                 "WHERE session_id=? AND attachment_id=?",
-                (session_id, attachment_id),
-            )
-            db.execute(
-                "DELETE FROM attachment_chunks WHERE session_id=? AND attachment_id=?",
                 (session_id, attachment_id),
             )
             return True
@@ -1420,6 +1482,38 @@ async def cleanup_inactive_attachment_products(
     age_s = days * 86400
     lookup = activity_lookup or attachment_last_active_at
     store = attachment_store or get_attachment_store()
+
+    def remove(session_id, attachment_id, request_id):
+        from deeptutor.services.rag.library_search_client import from_env
+
+        with catalog():
+            document = owned_document(session_id, attachment_id)
+            if document and document["saved_reference"]:
+                return False
+            current = attachment_parse_status(session_id, attachment_id)
+            if not current or not (
+                current["request_id"] == request_id
+                or (
+                    current.get("needs_reparse") and current.get("cleanup_request_id") == request_id
+                )
+            ):
+                return False
+            if document and conversation_library(session_id) == document["library_id"]:
+                client = from_env()
+                if _run_async(
+                    lambda: client.contains_document(document["library_id"], attachment_id)
+                ):
+                    _run_async(
+                        lambda: client.remove_document(
+                            {
+                                "schema_version": "lib.remove_document.v1",
+                                "library_id": document["library_id"],
+                                "document_key": attachment_id,
+                            }
+                        )
+                    )
+            return _reset_after_cleanup(session_id, attachment_id, request_id=request_id, now=now)
+
     cleaned = 0
     candidates = await asyncio.to_thread(_cleanup_candidates)
     for session_id, attachment_id, filename, request_id in candidates:
@@ -1431,15 +1525,14 @@ async def cleanup_inactive_attachment_products(
                 session_id,
             )
             continue
-        if last_active is None or now - float(last_active) <= age_s:
+        if last_active is None or now - float(last_active) < age_s:
             continue
         try:
             reset = await asyncio.to_thread(
-                _reset_after_cleanup,
+                remove,
                 session_id,
                 attachment_id,
-                request_id=request_id,
-                now=now,
+                request_id,
             )
             if not reset:
                 continue
@@ -1487,7 +1580,6 @@ class AttachmentSessionCleanup:
         with _database() as db:
             db.execute("DELETE FROM attachment_parses WHERE session_id = ?", (event.session_id,))
             db.execute("DELETE FROM attachment_jobs WHERE session_id = ?", (event.session_id,))
-            db.execute("DELETE FROM attachment_chunks WHERE session_id = ?", (event.session_id,))
             db.execute("DELETE FROM attachment_copies WHERE session_id = ?", (event.session_id,))
             db.commit()
 
