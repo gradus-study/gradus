@@ -371,10 +371,10 @@ class ConditionRecordStore:
                 ),
             )
 
-    def read_self_reports(
+    def _read_self_reports(
         self, knowledge_point_id: str, *, condition_number: str | None = None
     ) -> list[SelfReport]:
-        """Read student claims without treating them as condition evidence."""
+        """Internal read of student claims without treating them as evidence."""
         query = """
             SELECT knowledge_point_id,condition_number,learner_quote,
                    session_id,turn_id,reported_at
@@ -390,13 +390,13 @@ class ConditionRecordStore:
             rows = conn.execute(query, params).fetchall()
         return [SelfReport(**dict(row)) for row in rows]
 
-    def condition_view(
+    def _condition_view(
         self,
         knowledge_point_id: str,
         conditions_version: str,
         conditions: Iterable[str] | Mapping[str, str] = (),
     ) -> list[ConditionView]:
-        """Project active conditions onto evidence, mastery, and self-contained states.
+        """Internally project active conditions onto evidence and mastery states.
 
         ``conditions`` is normally the active objective-condition text list.  A
         mapping or an iterable of ``(number, text)`` pairs may be used when the

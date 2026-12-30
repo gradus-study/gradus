@@ -506,7 +506,7 @@ def test_condition_view_projects_attainment_counts_dates_and_no_evidence(tmp_pat
         ],
         conditions=("1", "2", "3"),
     )
-    view = conditions.condition_view(
+    view = conditions._condition_view(
         "kp-synthetic",
         "v1",
         {
@@ -558,17 +558,17 @@ def test_condition_view_isolated_by_version_and_self_reports_are_not_evidence(tm
     )
     conditions.add_self_report(SelfReport("kp-synthetic", "2", "I know this", "s3", "t3", 3))
 
-    old_view = conditions.condition_view(
+    old_view = conditions._condition_view(
         "kp-synthetic", "v1", {"1": "Old condition", "2": "New condition"}
     )
-    new_view = conditions.condition_view("kp-synthetic", "v2", {"1": "New version condition"})
+    new_view = conditions._condition_view("kp-synthetic", "v2", {"1": "New version condition"})
 
     assert [(row.condition_number, row.condition_text, row.attainment) for row in old_view] == [
         ("1", "Old condition", "met_independently"),
         ("2", "New condition", "no_evidence"),
     ]
     assert new_view[0].attainment == "met_independently"
-    assert conditions.read_self_reports("kp-synthetic") == [
+    assert conditions._read_self_reports("kp-synthetic") == [
         SelfReport("kp-synthetic", "2", "I know this", "s3", "t3", 3)
     ]
     assert conditions.read_mastery("kp-synthetic", "v1").mastery == "partially_mastered"
@@ -611,7 +611,7 @@ def test_session_deletion_removes_evidence_but_keeps_mastery(tmp_path):
     AcademicSessionCleanup(scope, lambda: learning)(deleted_event(scope, "deleted"))
     assert conditions.evidence_summary("kp-synthetic", "v1") == {}
     assert conditions.read_mastery("kp-synthetic", "v1").mastery == "partially_mastered"
-    assert conditions.condition_view("kp-synthetic", "v1", {"1": "Still known"})[0].attainment == (
+    assert conditions._condition_view("kp-synthetic", "v1", {"1": "Still known"})[0].attainment == (
         "no_evidence"
     )
 
