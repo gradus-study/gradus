@@ -209,11 +209,69 @@ def test_a_result_that_came_too_late_is_not_kept(monkeypatch):
     assert verdicts(run(runner, sums(1))) == ["holds"]
 
 
-def test_no_time_left_starts_nothing(monkeypatch):
+@pytest.mark.parametrize("deadline_offset", [-1.0, 0.0], ids=["expired", "at-deadline"])
+def test_no_time_left_starts_nothing(monkeypatch, deadline_offset):
     clock = ManualClock().install(monkeypatch, pc)
     engine = Engine()
-    results = run(pc.ClaimRunner(verify_fn=engine), sums(2), deadline=clock.monotonic() - 1)
-    assert verdicts(results) == ["not run"] * 2 and engine.seen == []
+    runner = pc.ClaimRunner(verify_fn=engine)
+    # A submitted worker need not finish before a zero-time wait returns.
+    pending = concurrent.futures.Future()
+    pending.set_running_or_notify_cancel()
+    with patch.object(pc.CHECK_POOL, "submit", return_value=pending) as submit:
+        try:
+            results = run(runner, sums(2), deadline=clock.monotonic() + deadline_offset)
+        finally:
+            pending.set_result(pc.NOT_RUN_TIME)
+        assert [str(result) for result in results] == ["not run (no time left for it)"] * 2
+        assert all(not result.final for result in results)
+        submit.assert_not_called()
+    assert engine.seen == []
+    assert runner.runs[0]["started"] == 0
+    assert runner.runs[0]["results"] == {"not run": 2}
+    assert verdicts(run(runner, sums(2))) == ["holds"] * 2
+    assert len(engine.seen) == 2
+    assert runner.runs[1]["started"] == 2
+
+
+def test_expired_deadline_reuses_cached_results_without_submitting_new_claims(monkeypatch):
+    clock = ManualClock().install(monkeypatch, pc)
+    engine = Engine()
+    runner = pc.ClaimRunner(verify_fn=engine)
+    assert verdicts(run(runner, sums(1))) == ["holds"]
+    with patch.object(pc.CHECK_POOL, "submit", side_effect=AssertionError("expired submission")):
+        results = run(runner, sums(2), deadline=clock.monotonic() - 1)
+    assert [str(result) for result in results] == ["holds", "not run (no time left for it)"]
+    assert len(engine.seen) == 1
+    assert runner.runs[-1]["started"] == 0
+    assert verdicts(run(runner, sums(2))) == ["holds"] * 2
+    assert len(engine.seen) == 2
+    assert [row["started"] for row in runner.runs] == [1, 0, 1]
+
+
+def test_deadline_during_submission_leaves_remaining_claims_unsubmitted(monkeypatch):
+    clock = ManualClock().install(monkeypatch, pc)
+    engine = Engine()
+    runner = pc.ClaimRunner(verify_fn=engine)
+
+    def submit(check, problem, stop):
+        future = concurrent.futures.Future()
+        future.set_result(check(problem, stop))
+        clock.advance(1.0)
+        return future
+
+    with patch.object(pc.CHECK_POOL, "submit", side_effect=submit) as submitted:
+        results = run(runner, sums(3), deadline=clock.monotonic() + 1.0)
+        assert submitted.call_count == 1
+    assert [str(result) for result in results] == [
+        "holds", "not run (no time left for it)", "not run (no time left for it)"
+    ]
+    assert [result.final for result in results] == [True, False, False]
+    assert len(engine.seen) == 1
+    assert runner.runs[0]["started"] == 1
+    assert runner.runs[0]["results"] == {"holds": 1, "not run": 2}
+    assert verdicts(run(runner, sums(3))) == ["holds"] * 3
+    assert len(engine.seen) == 3
+    assert [row["started"] for row in runner.runs] == [1, 2]
 
 
 def test_a_cancelled_turn_starts_no_further_claim():
