@@ -4,16 +4,13 @@
   "image_rotation": 0,
   "include_page_images": false,
   "material": {
-    "document_key": "synthetic-notes.pdf",
-    "kb_name": "synthetic-library",
-    "kind": "library"
+    "document_id": "synthetic-attachment"
   },
   "max_page_images": 4,
   "range": {
-    "heading": "Synthetic section",
-    "kind": "section"
+    "kind": "all"
   },
-  "schema_version": "dt.source_text.v2",
+  "schema_version": "dt.source_text.v3",
   "turn_id": "synthetic-turn",
   "user_id": "synthetic-user"
 }

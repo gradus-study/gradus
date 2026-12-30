@@ -183,19 +183,17 @@ def build_about_me_examples() -> dict[str, Any]:
 
 
 def build_source_text_examples() -> dict[str, Any]:
-    """Endpoint-independent synthetic records; attachments are not implemented by the endpoint yet."""
+    """Synthetic documents read by stable id from any readable library."""
     from copy import deepcopy
 
-    version = "dt.source_text.v2"
+    version = "dt.source_text.v3"
     request = {
         "schema_version": version,
         "turn_id": "synthetic-turn",
         "user_id": "synthetic-user",
         "grant": "synthetic-per-turn-grant",
         "material": {
-            "kind": "library",
-            "kb_name": "synthetic-library",
-            "document_key": "synthetic-notes.pdf",
+            "document_id": "synthetic-notes",
         },
         "range": {"kind": "all"},
         "include_page_images": False,
@@ -209,10 +207,9 @@ def build_source_text_examples() -> dict[str, Any]:
         "reason_code": "returned",
         "notes": [],
         "material": {
-            "kind": "library",
             "source_type": "my_materials",
             "title": "Synthetic notes",
-            "document_key": "synthetic-notes.pdf",
+            "document_id": "synthetic-notes",
             "page_count": 2,
         },
         "pages": [
@@ -231,9 +228,7 @@ def build_source_text_examples() -> dict[str, Any]:
         "request.attachment": {
             **request,
             "material": {
-                "kind": "attachment",
-                "session_id": "synthetic-session",
-                "attachment_id": "synthetic-attachment",
+                "document_id": "synthetic-attachment",
             },
         },
         "response.ok": returned,
@@ -255,10 +250,9 @@ def build_source_text_examples() -> dict[str, Any]:
     records["response.ok_section"] = section_response
     attachment_response = deepcopy(returned)
     attachment_response["material"] = {
-        "kind": "attachment",
         "source_type": "chat_attachment",
         "title": "Synthetic attachment",
-        "attachment_id": "synthetic-attachment",
+        "document_id": "synthetic-attachment",
         "page_count": 2,
     }
     records["response.ok_attachment"] = attachment_response
@@ -266,9 +260,7 @@ def build_source_text_examples() -> dict[str, Any]:
     records["request.attachment_photo"] = {
         **records["request.attachment"],
         "material": {
-            "kind": "attachment",
-            "session_id": "synthetic-session",
-            "attachment_id": "synthetic-photo",
+            "document_id": "synthetic-photo",
         },
         "include_page_images": True,
     }
@@ -279,7 +271,7 @@ def build_source_text_examples() -> dict[str, Any]:
     }
     photo_response = deepcopy(attachment_response)
     photo_response["material"].update(
-        title="synthetic-photo.jpg", attachment_id="synthetic-photo", page_count=1
+        title="synthetic-photo.jpg", document_id="synthetic-photo", page_count=1
     )
     photo_page = {"page_index": 0, "page": "1", "text": None}
     photo_response["pages"] = [photo_page]
@@ -333,7 +325,7 @@ def _build_examples() -> dict[str, Any]:
     from tests.contracts.session_source_v2_examples import build_session_source_v2_examples
 
     grant = RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(
-        "local-admin", "", ["kb-a"], "turn-1", 300
+        "local-admin", "", ["kb-a"], "turn-1", 300, session_id="s"
     )
     headers = {"Authorization": f"Bearer {TOKEN}"}
     common = {

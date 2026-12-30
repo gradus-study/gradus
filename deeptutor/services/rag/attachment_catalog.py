@@ -231,9 +231,29 @@ def owned_document(session_id: str, document_id: str) -> dict | None:
     """Return an owned reference; missing and foreign references are indistinguishable."""
     with catalog() as db:
         row = db.execute(
-            "SELECT * FROM documents WHERE document_id=? AND owner_id=? AND session_id=? "
-            "AND workspace_id=?",
-            (document_id, current_principal().user_id, session_id, current_workspace_id()),
+            "SELECT d.* FROM documents d WHERE d.document_id=? AND d.owner_id=? "
+            "AND d.session_id=? AND d.workspace_id=? "
+            "AND (d.saved_reference IS NOT NULL OR EXISTS ("
+            "SELECT 1 FROM libraries l WHERE l.library_id=d.library_id "
+            "AND l.owner_id=d.owner_id AND l.session_id=d.session_id "
+            "AND l.workspace_id=d.workspace_id AND l.access_list=?))",
+            (
+                document_id,
+                current_principal().user_id,
+                session_id,
+                current_workspace_id(),
+                json.dumps([current_principal().user_id]),
+            ),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def saved_document(document_id: str) -> dict | None:
+    """Return the evidence-owned saved reference for an id, if one exists."""
+    with catalog() as db:
+        row = db.execute(
+            "SELECT * FROM documents WHERE document_id=? AND saved_reference IS NOT NULL",
+            (document_id,),
         ).fetchone()
         return dict(row) if row else None
 

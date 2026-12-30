@@ -8,11 +8,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
-from deeptutor.adapters.tm_service import source_text
 from deeptutor.adapters.tm_service.retrieval_endpoint import mount_tm_retrieval
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantSigner
-from deeptutor.core.errors import AccessError
-from deeptutor.multi_user.models import KnowledgeResource
+from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services.parsing import cache
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
@@ -21,6 +19,8 @@ from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage impo
 from deeptutor.services.rag.source_pages import parse_artifacts_dir, source_digest
 from tests._support.library_seed import seed_library
 from tests._support.pdf_fixtures import PDFBuilder
+from tests.api.test_library_access import library_api as library_api  # noqa: F401
+from tests.api.test_library_sharing import shared as shared  # noqa: F401
 
 SECRET = "synthetic-source-text-secret-0123456789"
 TOKEN = "synthetic-source-text-token-0123456789"
@@ -28,11 +28,18 @@ ROUTE = "/internal/tm/source/text"
 
 
 @pytest.fixture
-def endpoint(tmp_path, monkeypatch, explicit_account, library_search):
-    base = tmp_path / "knowledge_bases"
+def endpoint(tmp_path, shared, library_search, request):
+    own = getattr(request, "param", "") == "own"
+    if own:
+        shared.create("bob", "books")
+        base = shared.users["bob"].scope.root / "knowledge_bases"
+    else:
+        shared.publish("books")
+        base = get_admin_path_service().get_knowledge_bases_root()
     raw = base / "books" / "raw"
-    raw.mkdir(parents=True)
-    cache_root = tmp_path / "parse_cache"
+    raw.mkdir(parents=True, exist_ok=True)
+    (raw / "public.txt").unlink(missing_ok=True)
+    cache_root = base.parent / "parse_cache"
     documents = (
         ("short.pdf", 3),
         ("long.pdf", 21),
@@ -114,7 +121,7 @@ def endpoint(tmp_path, monkeypatch, explicit_account, library_search):
             work, dict(engine="mineru", signature="synthetic-signature", source_hash=digest)
         )
     pdfs = {name: (raw / name).read_bytes() for name, _count in documents}
-    seed_library(
+    ids = seed_library(
         base / "books",
         library_search.fresh_label(),
         {name: "Synthetic service registration" for name, _count in documents},
@@ -135,8 +142,6 @@ def endpoint(tmp_path, monkeypatch, explicit_account, library_search):
             for name, _count in documents
         },
     )
-    resource = KnowledgeResource(id="admin:kb:books", name="books", base_dir=base, source="admin")
-    monkeypatch.setattr(source_text, "resolve_kb", lambda name: resource)
     app = FastAPI()
     assert mount_tm_retrieval(
         app,
@@ -145,22 +150,52 @@ def endpoint(tmp_path, monkeypatch, explicit_account, library_search):
             "TM_RETRIEVAL_TOKEN": TOKEN,
         },
     )
-    grant = RetrievalGrantSigner(SECRET).issue(explicit_account.id, "", ["books"], "turn", 300)
+    user_id = shared.users["bob"].id
+    grant = RetrievalGrantSigner(SECRET).issue(
+        user_id, "", [] if own else ["admin:kb:books"], "turn", 300, session_id="s"
+    )
     body = dict(
-        schema_version="dt.source_text.v2",
+        schema_version="dt.source_text.v3",
         turn_id="turn",
-        user_id=explicit_account.id,
+        user_id=user_id,
         grant=grant,
-        material=dict(kind="library", kb_name="books", document_key="short.pdf"),
+        material=dict(document_id=ids["short.pdf"]),
         range=dict(kind="all"),
     )
     with TestClient(app) as client:
-        yield client, body
+        yield client, body, ids
 
 
 def post(endpoint, **patch):
-    client, body = endpoint
+    client, body, _ids = endpoint
     return client.post(ROUTE, json={**body, **patch}, headers={"Authorization": f"Bearer {TOKEN}"})
+
+
+@pytest.mark.parametrize("endpoint", ["own"], indirect=True)
+def test_own_library_is_read_by_id_without_a_textbook_grant(endpoint):
+    response = post(endpoint, include_page_images=True)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["material"] == {
+        "document_id": endpoint[2]["short.pdf"],
+        "source_type": "my_materials",
+        "title": "short.pdf",
+        "page_count": 3,
+    }
+    assert [page["text"] for page in result["pages"]] == [
+        f"Section {i}\n\nComplete page {i}: $x={i}$." for i in range(3)
+    ]
+
+
+@pytest.mark.parametrize("endpoint", ["own"], indirect=True)
+def test_another_accounts_own_library_id_is_indistinguishable_from_missing(endpoint):
+    grant = RetrievalGrantSigner(SECRET).issue("owner", "", [], "turn", 300, session_id="s")
+    denied = post(endpoint, user_id="owner", grant=grant).json()
+    missing = post(
+        endpoint, user_id="owner", grant=grant, material={"document_id": "missing"}
+    ).json()
+    assert denied == missing
+    assert denied["reason_code"] == "not_readable"
 
 
 @pytest.mark.parametrize(
@@ -195,7 +230,7 @@ def test_complete_ranges(endpoint, scope, indices):
 def test_blank_and_image_only_pages_keep_empty_text(endpoint, scope, indices):
     response = post(
         endpoint,
-        material=dict(kind="library", kb_name="books", document_key="empty-pages.pdf"),
+        material=dict(document_id=endpoint[2]["empty-pages.pdf"]),
         range=scope,
         include_page_images=True,
         image_max_side=100,
@@ -220,50 +255,45 @@ def test_page_end_exceeding_material_is_bad_request(endpoint):
 def test_duplicate_section_heading_is_bad_request(endpoint):
     response = post(
         endpoint,
-        material=dict(kind="library", kb_name="books", document_key="duplicate-headings.pdf"),
+        material=dict(document_id=endpoint[2]["duplicate-headings.pdf"]),
         range=dict(kind="section", heading="Repeated section"),
     )
     assert response.status_code == 400, response.text
 
 
-def test_refusals_and_attachment(endpoint, monkeypatch):
+def test_refusals_and_attachment(endpoint):
     assert (
-        post(
-            endpoint, material=dict(kind="library", kb_name="books", document_key="long.pdf")
-        ).json()["reason_code"]
+        post(endpoint, material=dict(document_id=endpoint[2]["long.pdf"])).json()["reason_code"]
         == "too_long"
     )
-    assert (
-        post(endpoint, material=dict(kind="attachment", session_id="s", attachment_id="a")).json()[
-            "reason_code"
-        ]
-        == "not_readable"
-    )
-    unknown = post(
-        endpoint, material=dict(kind="library", kb_name="books", document_key="missing.pdf")
-    ).json()
+    assert post(endpoint, material=dict(document_id="a")).json()["reason_code"] == "not_readable"
+    unknown = post(endpoint, material=dict(document_id="missing")).json()
     assert unknown["reason_code"] == "not_readable"
-    monkeypatch.setattr(
-        source_text, "resolve_kb", lambda name: (_ for _ in ()).throw(AccessError(403, "denied"))
-    )
+    config_file = get_admin_path_service().get_knowledge_bases_root() / "kb_config.json"
+    config = json.loads(config_file.read_text())
+    config["knowledge_bases"]["books"]["visible_to_students"] = False
+    config_file.write_text(json.dumps(config))
     assert post(endpoint).json() == unknown
 
 
 def test_replaced_version_is_rejected(endpoint):
-    response = post(endpoint, schema_version="dt.source_text.v1")
+    response = post(endpoint, schema_version="dt.source_text.v2")
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "unsupported_schema_version"
 
 
 def test_transport_auth_and_validation(endpoint):
-    client, body = endpoint
+    client, body, _ids = endpoint
     assert client.post(ROUTE, json=body).status_code == 401
     assert post(endpoint, grant="invalid").status_code == 403
     assert post(endpoint, turn_id="other").status_code == 403
     assert post(endpoint, user_id="other").status_code == 403
     assert (
         post(
-            endpoint, material=dict(kind="library", kb_name="ungranted", document_key="short.pdf")
+            endpoint,
+            grant=RetrievalGrantSigner(SECRET).issue(
+                body["user_id"], "", [], "turn", 300, session_id="s"
+            ),
         ).json()["reason_code"]
         == "not_readable"
     )
@@ -272,28 +302,42 @@ def test_transport_auth_and_validation(endpoint):
 
 
 def test_authorization_dependency_failure_is_unavailable(endpoint, monkeypatch):
-    monkeypatch.setattr(
-        source_text,
-        "resolve_kb",
-        lambda name: (_ for _ in ()).throw(AccessError(503, "unavailable")),
-    )
+    from tests.casdoor_fake import lose_connection
+
+    lose_connection(monkeypatch)
     assert post(endpoint).json()["reason_code"] == "dependency_unavailable"
 
 
 def test_long_material_is_refused_even_for_one_page(endpoint):
-    result = post(
+    document_id = endpoint[2]["long.pdf"]
+    whole = post(endpoint, material=dict(document_id=document_id)).json()
+    assert (whole["outcome"], whole["reason_code"], whole["page_count"]) == (
+        "refused",
+        "too_long",
+        21,
+    )
+    assert "按页范围或按节读取" in whole["notes"][0]
+    pages = post(
         endpoint,
-        material=dict(kind="library", kb_name="books", document_key="long.pdf"),
-        range=dict(kind="pages", page_start=0, page_end=1),
+        material=dict(document_id=document_id),
+        range=dict(kind="pages", page_start=8, page_end=11),
     ).json()
-    assert result["reason_code"] == "too_long"
-    assert result["page_count"] == 21
+    assert pages["reason_code"] == "returned"
+    assert [page["page_index"] for page in pages["pages"]] == [8, 9, 10]
+    section = post(
+        endpoint,
+        material=dict(document_id=document_id),
+        range=dict(kind="section", heading="Section 8"),
+    ).json()
+    assert section["reason_code"] == "returned"
+    assert section["section_heading"] == "Section 8"
+    assert [page["page_index"] for page in section["pages"]] == [8]
 
 
 def test_images_respect_cap_and_size(endpoint):
     result = post(
         endpoint,
-        material=dict(kind="library", kb_name="books", document_key="figures.pdf"),
+        material=dict(document_id=endpoint[2]["figures.pdf"]),
         include_page_images=True,
         max_page_images=1,
         image_max_side=100,
@@ -308,7 +352,7 @@ def test_images_respect_cap_and_size(endpoint):
 
 def test_library_page_images_can_be_turned(endpoint):
     options = dict(
-        material=dict(kind="library", kb_name="books", document_key="figures.pdf"),
+        material=dict(document_id=endpoint[2]["figures.pdf"]),
         include_page_images=True,
         max_page_images=1,
         image_max_side=100,
@@ -327,7 +371,7 @@ def test_missing_published_parse_never_reparses(endpoint, tmp_path, monkeypatch)
 
     monkeypatch.setattr(parsing, "get_parse_service", lambda: pytest.fail("must not reparse"))
     # Leave only an artifact of another signature: fallback must not serve it.
-    root = tmp_path / "parse_cache" / "tm_blocks"
+    root = get_admin_path_service().get_knowledge_bases_root().parent / "parse_cache" / "tm_blocks"
     for path in root.glob("*/synthetic-signature/*.json"):
         other = path.parent.parent / "another-signature"
         other.mkdir(exist_ok=True)

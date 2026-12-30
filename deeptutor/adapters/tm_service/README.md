@@ -6,9 +6,13 @@
 |---|---|
 | `capability.py`、`client.py` | `tm_mastery` 能力：组请求、读事件流、转给界面 |
 | `snapshot.py`、`practice.py`、`about_me.py` | 学生的情况，归学务 |
-| `retrieval_*.py`、`own_materials.py`、`student_content_search.py`、`source_text.py` | 找材料和读文件，归证据 |
+| `retrieval_*.py`、`own_materials.py`、`student_content_search.py`、`source_*.py` | 找材料和读文件，归证据 |
 | `session_source.py` | 读本对话较早的原文 |
 | `retrieval_grant.py` | 签发和核对每轮的授权 |
+
+`dt.source_text.v3` 只接收资料编号。后端组装层把对话编号写入版本为 2 的不透明检索授权；
+证据用授权里的账号、工作区和对话编号核对可读库，不查会话存储。可读范围为本对话的附件库、
+学生自己的资料库和授权允许的课本库。资料移动后仍按原编号读取，未发送的文件不能读。
 
 凭据见 [架构](../../../docs/architecture.md#4-一次请求怎么走)。没有配置检索凭据时，这组接口不会挂上。
 

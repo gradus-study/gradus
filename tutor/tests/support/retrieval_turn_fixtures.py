@@ -39,13 +39,13 @@ def _archive_page(archives, body):
 
 
 def source_text_example(name: str) -> dict[str, Any]:
-    """The backend's own example of one dt.source_text.v2 answer."""
-    folder = Path(__file__).resolve().parents[3] / "contracts/examples/dt.source_text.v2"
+    """The backend's own example of one dt.source_text.v3 answer."""
+    folder = Path(__file__).resolve().parents[3] / "contracts/examples/dt.source_text.v3"
     return json.loads((folder / f"response.{name}.json").read_text(encoding="utf-8"))
 
 
 def _dt(*, chunks=None, archives=None, attachments=None):
-    """``attachments``: ``f(body)`` answering dt.source_text.v2.
+    """``attachments``: ``f(body)`` answering dt.source_text.v3.
 
     ``chunks``: the rows every search returns, or ``f(body)`` returning rows or a whole response."""
     def responder(path, body):

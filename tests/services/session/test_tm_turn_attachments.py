@@ -537,27 +537,26 @@ def _use_attachment_clock(patch: Any) -> None:
 
 
 async def _read_as_tutor(lesson: Lesson, body: dict[str, Any], patch: Any) -> dict[str, Any]:
-    from deeptutor.adapters.tm_service import source_attachment
-    from deeptutor.adapters.tm_service.source_text_v2_contract import SourceTextRequest
+    from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
+    from deeptutor.adapters.tm_service.retrieval_settings import TmRetrievalSettings
+    from deeptutor.adapters.tm_service.source_text import TmSourceTextService
+    from deeptutor.adapters.tm_service.source_text_v3_contract import SourceTextRequest
 
-    reader = adapt_session_store(lesson.turns.store).reader
-    patch.setattr(source_attachment, "session_reader", lambda: reader)
     [item] = body["attachments"]
     request = SourceTextRequest(
-        schema_version="dt.source_text.v2",
+        schema_version="dt.source_text.v3",
         turn_id=body["turn_id"],
         user_id=body["user"]["id"],
         grant=body["retrieval_grant"],
         material={
-            "kind": "attachment",
-            "session_id": lesson.sid,
-            "attachment_id": item["attachment_id"],
+            "document_id": item["attachment_id"],
         },
         range={"kind": "all"},
     )
-    return await source_attachment.AttachmentSourceReader(
-        request, lambda status, reason, **extra: {"status": status, "reason": reason, **extra}
-    ).read()
+    result = await TmSourceTextService(
+        RetrievalGrantVerifier(TmRetrievalSettings.from_env().secret)
+    ).handle(request)
+    return {**result, "status": result["outcome"], "reason": result["reason_code"]}
 
 
 async def _longest_stall(stop: asyncio.Event) -> float:

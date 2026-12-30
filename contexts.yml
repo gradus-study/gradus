@@ -31,6 +31,7 @@ contexts:
       - deeptutor/adapters/tm_service/retrieval_settings.py
       - deeptutor/adapters/tm_service/retrieval_purpose.py
       - deeptutor/adapters/tm_service/citation_sources.py
+      - deeptutor/adapters/tm_service/source_*.py
       - deeptutor/learning/qbank/**
       - deeptutor/learning/book_exercise.py
       - deeptutor/learning/exercise_index.py

@@ -35,7 +35,7 @@ ERROR = CONTRACTS / "dt.error.v1.json"
 COURSE = CONTRACTS / "deeptutor.course.v1.json"
 SNAPSHOT = CONTRACTS / "deeptutor.mastery_snapshot.v3.json"
 SESSION_SOURCE = CONTRACTS / "dt.session_source.v1.json"
-SOURCE_TEXT = CONTRACTS / "dt.source_text.v2.json"
+SOURCE_TEXT = CONTRACTS / "dt.source_text.v3.json"
 ABOUT_ME = CONTRACTS / "dt.about_me.v1.json"
 
 
@@ -572,24 +572,24 @@ class AboutMeContractTests(unittest.TestCase):
         self.assertEqual(errors(SESSION_SOURCE, "request", body), [])
         self.assertEqual(errors(SESSION_SOURCE, "response", page), [])
 
-    def test_source_text_requests_match_v2_and_every_answer_is_returned(self) -> None:
+    def test_source_text_requests_match_v3_and_every_answer_is_returned(self) -> None:
         settings = BridgeSettings("http://dt.test", "synthetic-token-0123456789")
         client = DeepTutorBridgeClient(settings, "grant-1", "ws", "u1", "turn-1", [], session_id="s-1")
-        paths = sorted((CONTRACTS / "examples/dt.source_text.v2").glob("response.*.json"))
+        paths = sorted((CONTRACTS / "examples/dt.source_text.v3").glob("response.*.json"))
         self.assertGreaterEqual(len(paths), 10)
         for path in paths:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            ident = (payload.get("material") or {}).get("attachment_id")
+            ident = (payload.get("material") or {}).get("document_id")
             if payload["outcome"] == "ok" and ident is None:
                 continue                        # a library material: never asked for
             with self.subTest(name=path.name), _Endpoint(200, payload) as endpoint:
-                self.assertEqual(_run(client.source_text(attachment_id=ident or "a-1")), payload)
-                _run(client.source_text(attachment_id=ident or "a-1", pictures=0))
-                _run(client.source_text(attachment_id=ident or "a-1", page_index=2, pictures=1, rotation=270))
+                self.assertEqual(_run(client.source_text(document_id=ident or "a-1")), payload)
+                _run(client.source_text(document_id=ident or "a-1", pictures=0))
+                _run(client.source_text(document_id=ident or "a-1", page_index=2, pictures=1, rotation=270))
                 for route, body in endpoint.requests:
                     self.assertEqual(route, "/internal/tm/source/text")
                     self.assertEqual(errors(SOURCE_TEXT, "request", body), [])
-                    self.assertEqual(body["material"]["session_id"], "s-1")
+                    self.assertEqual(body["material"], {"document_id": ident or "a-1"})
                 whole, text_only, page = (body for _, body in endpoint.requests)
                 self.assertEqual((whole["range"], whole["max_page_images"]), ({"kind": "all"}, 4))
                 self.assertIs(text_only["include_page_images"], False)
@@ -597,13 +597,13 @@ class AboutMeContractTests(unittest.TestCase):
                 self.assertEqual(page["image_rotation"], 270)
 
     def test_a_source_text_answer_for_something_else_is_a_protocol_error(self) -> None:
-        photo = example("dt.source_text.v2", "response.ok_photo.json")
+        photo = example("dt.source_text.v3", "response.ok_photo.json")
         client = _client()
         client.session_id = "s-1"
         for ident, payload in (("another", photo), ("synthetic-photo", {**photo, "extra": 1}),
-                               ("synthetic-photo", {**photo, "schema_version": "dt.source_text.v3"})):
+                               ("synthetic-photo", {**photo, "schema_version": "dt.source_text.v2"})):
             with _Endpoint(200, payload) as endpoint, self.assertRaises(BridgeError) as caught:
-                _run(client.source_text(attachment_id=ident))
+                _run(client.source_text(document_id=ident))
             self.assertEqual(caught.exception.code, "bridge_protocol")
             self.assertEqual(len(endpoint.requests), 1)
 
