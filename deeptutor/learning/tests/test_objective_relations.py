@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Objective relations are structural metadata and must stay internally valid."""
 
 from __future__ import annotations
