@@ -227,3 +227,52 @@ class TestManifestReport:
         manifest = build_manifest(name="Course", kb_dir=kb_dir, entry=_READY)
 
         assert "no documents" in render_manifest_report(manifest, language="en")
+
+
+class TestUnknownPersistedKbTypes:
+    def test_unrecognized_types_are_not_default_shared_or_book_libraries(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        import json
+        from types import SimpleNamespace
+
+        from deeptutor.knowledge.kb_types import is_default_shared_library, is_ordinary_kb
+        from deeptutor.knowledge.manager import KnowledgeBaseManager
+        from deeptutor.services.kb_catalog.books import BookCatalog, CatalogRequest
+
+        assert is_ordinary_kb({}) is True
+        assert is_ordinary_kb({"type": ""}) is True
+        assert is_default_shared_library({}) is True
+
+        config = {
+            "knowledge_bases": {
+                "legacy-unknown": {"type": "unknown_legacy"},
+                "retired-subagent": {
+                    "type": "subagent",
+                    "agent_kind": "codex",
+                    "cwd": str(tmp_path),
+                },
+            }
+        }
+        (tmp_path / "kb_config.json").write_text(json.dumps(config), encoding="utf-8")
+        manager = KnowledgeBaseManager(base_dir=str(tmp_path))
+
+        catalog = BookCatalog(user_id="u1", is_admin=False, request=CatalogRequest())
+        for name, entry in config["knowledge_bases"].items():
+            assert is_ordinary_kb(entry) is False
+            assert is_default_shared_library(entry) is False
+            resource = SimpleNamespace(
+                id=f"admin:kb:{name}",
+                name=name,
+                base_dir=tmp_path,
+                source="admin",
+                assigned=False,
+                read_only=True,
+            )
+            monkeypatch.setattr(
+                "deeptutor.access.knowledge.resolve_kb", lambda _kb_id, r=resource: r
+            )
+            monkeypatch.setattr(
+                "deeptutor.access.knowledge.manager_for_resource", lambda _res: manager
+            )
+            assert catalog._library({"id": resource.id, "name": name, "read_only": True}) is None

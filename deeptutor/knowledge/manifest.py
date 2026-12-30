@@ -182,7 +182,7 @@ def document_root(kb_dir: Path, entry: Mapping[str, Any]) -> Path | None:
 
     Ordinary indexed KBs own ``<kb_dir>/raw``. A connected KB that points at a
     real folder (``linked``, ``obsidian``) is enumerated in place. A remote
-    remote service such as a LightRAG server has no local document set at all.
+    service such as a LightRAG server has no local document set at all.
     """
     external = external_root_of(entry)
     if external:

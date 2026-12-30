@@ -41,7 +41,7 @@ import unicodedata
 
 from deeptutor.core.errors import AccessError
 from deeptutor.knowledge.document_registry import document_registry
-from deeptutor.knowledge.kb_types import is_connected_kb
+from deeptutor.knowledge.kb_types import is_ordinary_kb
 from deeptutor.knowledge.manifest import iter_kb_documents
 from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.services.rag.book_meta import clean_filename, normalize_isbn
@@ -817,9 +817,9 @@ class BookCatalog:
                 raise
             logger.warning("kb_catalog: could not read the entry of %s", resource.id)
             entry, available = None, False
-        # A connected library (Obsidian, linked, LightRAG Server/IMA/WeKnora, Kiwix,
-        # MarginNote) is a pointer, never a shared book library.
-        if is_connected_kb(entry):
+        # Only ordinary indexed KBs (no ``type``) belong in the book catalog;
+        # connected pointers and any unrecognized/retired types are excluded.
+        if entry is not None and not is_ordinary_kb(entry):
             return None
         base_dir = Path(resource.base_dir)
         return LibraryRow(
