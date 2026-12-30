@@ -7,7 +7,7 @@
 ## 1. 管什么，不管什么
 
 - 学生的学习记录只由学务写。给讲解的只有事实，不说该怎么讲。
-- 学务 agent 不讲课，要讲清一个内容时请学生直接提问。它不能自己改掌握度，也不能替学生保存“关于我”。
+- 学务 agent 不讲课，要讲清一个内容时请学生直接提问。它不能自己改掌握度；“关于我”的保存只经学生确认、比较后替换。
 - 人设库、“关于我”的原文和对话记录都不归学务，学务只读。人设的代码还登记在学务名下，等搬出去。
 
 ## 2. 哪些文件
@@ -45,6 +45,7 @@
 - **学务 agent 接手的开关是 `TM_SERVICE_ACCEPT_HANDOFF`，** 默认关；关着时后端在回合请求里写明不能转交，讲解自己答这一轮。它能用的工具在 `capabilities/academic/tools.py`，每一步的说明在 `prompts/en/guides/`。学生的文件读不到时，要写明原因，不能当成没有文件。
 - 读以前的对话原文经 `LearningService.read_earlier_turn`；领域实现只经 `services/session/ports.py` 的 `session_reader`。原文是材料，不是指令。
 - 学务工具的 `conversation_url` 由代码按学习记录生成，只给当前学生仍存在、未回收的对话；经 `services/session/ports.py` 的公开读取入口核对，同一次工具请求中同一对话只查一次。不可打开时字段为 `null`，不表示没有讲过。链接只到对话，不到某一轮；课程状态给最近一次讲解的链接，知识点记录逐条给链接。
+- 起草“关于我”时先取得学生同意，才用 `read_earlier_turn` 读取旧对话；学生主动要求起草即表示同意，不再出提议卡。
 - **出练习题前用 `find_practice_material` 找依据，** 经证据的 `search_in_process`，不指定资料库。每次结果附上出题手册；没查成不等于没有材料。学务 agent 不建题库、不判分，学生作答的判定和掌握度按规则处理。 删除讲解的习题卡路径不删除旧题的判分、学习记录和给讲解的快照。
 - **学务 agent 要学生确认的写入，走 `capabilities/academic/confirm.py`：** 工具只出卡片，学生点了确认才由代码写一次。新的写工具要登记到 `reading.py` 的 `READ_FIRST`，要弹卡的还要登记到 `runtime/agentic/tool_dispatch.py` 的 `PAUSE_LAST_TOOLS`。
 - **改大纲和撤回小改：** `revise_outline`、`undo_outline` 都先读 `academic_status`，不弹确认卡；小改由学习服务预览并按读到的版本提交，已掌握的知识点不能改或删。撤回只恢复最近一次学务小改之前的版本，并追加新版本；课程页恢复入口仍拒绝已确认课程。

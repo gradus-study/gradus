@@ -199,6 +199,34 @@ def test_a_long_pdf_is_kept_in_a_new_library_and_can_be_used_at_once(chat):
     assert all("library_ref" not in row for row in response["sources"])
 
 
+@pytest.mark.parametrize("selected", [None, {"a"}, set(), {"b"}])
+def test_moved_files_are_searched_and_read_only_in_their_conversation(chat, selected):
+    from deeptutor.services.rag import attachments
+    from deeptutor.services.rag.attachment_catalog import conversation_library
+
+    chat.world.own("bob", "notes", {"lecture.md": LECTURE})
+    chat.send(("a", NAME, BOOK))
+    chat.send(("b", "other.pdf", BOOK), session="other", turn="other-turn")
+    with account_context("bob"):
+        rows = attachments.search_attachment_chunks(
+            "s", "Hann window leakage", attachment_ids=selected
+        )
+        others = attachments.other_language_passages(
+            "s", "汉宁窗的频谱泄漏", attachment_ids=selected
+        )
+        expected = {"a"} if selected is None or "a" in selected else set()
+        assert {row["attachment_id"] for row in rows} == expected
+        assert {row["attachment_id"] for row in others} == expected
+        if expected:
+            assert attachments.attachment_passage_texts(
+                "s", [rows[0]["chunk_id"], "not-a-passage"]
+            ) == [rows[0]["text"]]
+        with pytest.raises(ValueError, match="not this conversation attachment library"):
+            attachments.search_attachment_chunks(
+                "s", "Hann window leakage", library_id=conversation_library("other")
+            )
+
+
 def test_it_goes_to_the_library_the_student_has(chat):
     chat.world.own("bob", "notes", {"lecture.md": LECTURE})
     chat.send(("a", NAME, BOOK))

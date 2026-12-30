@@ -332,6 +332,25 @@ def require_conversation_library(db: sqlite3.Connection, label: str) -> None:
         raise ValueError("not a conversation attachment library")
 
 
+def conversation_library(session_id: str, library_id: str | None = None) -> str | None:
+    """Resolve this account's current conversation label; reject a foreign supplied label."""
+    with catalog() as db:
+        row = db.execute(
+            "SELECT library_id FROM libraries WHERE owner_id=? AND session_id=? "
+            "AND workspace_id=? AND access_list=?",
+            (
+                current_principal().user_id,
+                session_id,
+                current_workspace_id(),
+                json.dumps([current_principal().user_id]),
+            ),
+        ).fetchone()
+    label = row[0] if row else None
+    if library_id is not None and library_id != label:
+        raise ValueError("not this conversation attachment library")
+    return label
+
+
 def delete_conversation_library(session_id: str) -> None:
     """Delete remote labels before originals and rows; failures leave a retryable catalog."""
     from deeptutor.services.rag.library_search_client import from_env

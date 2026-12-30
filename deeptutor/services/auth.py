@@ -8,9 +8,13 @@ import os
 import secrets
 import sqlite3
 import time
+from typing import TYPE_CHECKING
 
 from deeptutor.multi_user.models import Role
 from deeptutor.services.config import load_auth_settings
+
+if TYPE_CHECKING:
+    from deeptutor.multi_user.identity import AboutMeReplaceResult
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +185,17 @@ def set_about_me(username: str, about_me: dict[str, str]) -> dict[str, str] | No
     from deeptutor.multi_user.identity import set_about_me as _set_about_me
 
     return _set_about_me(username, about_me)
+
+
+def replace_about_me_if_unchanged(
+    username: str, expected: dict[str, str], new: dict[str, str]
+) -> "AboutMeReplaceResult":
+    """Compare and replace the account's saved 关于我 through the identity store."""
+    from deeptutor.multi_user.identity import (
+        replace_about_me_if_unchanged as _replace_about_me_if_unchanged,
+    )
+
+    return _replace_about_me_if_unchanged(username, expected, new)
 
 
 # ---------------------------------------------------------------------------
