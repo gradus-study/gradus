@@ -241,8 +241,10 @@ async def learning_turn(configured, explicit_account, monkeypatch, tmp_path):
                 "auto_route": False,
             }
         )
+        task = runtime._executions[turn["id"]].task
         async with asyncio.timeout(15):
             events = [event async for event in application.subscribe_turn(turn["id"], after_seq=0)]
+            await task
         saved = await chat.get_turn(turn["id"])
         assert saved["status"] == "completed", events
         messages = await chat.get_messages(sid)

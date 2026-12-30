@@ -66,6 +66,16 @@ def test_trait_tables_are_written_only_by_trait_store(table):
     }
 
 
+@pytest.mark.parametrize("table", ["student_off_course_turns", "off_course_learning_records"])
+def test_unbound_learning_tables_are_written_only_by_teaching_repository(table):
+    source = f'conn.execute("DELETE FROM {table}")'
+    assert not scan(source, "deeptutor/learning/teaching_repository.py")
+    assert not scan(source, "deeptutor/learning/db.py")
+    assert f"writer:{table}" in {
+        violation.rule for violation in scan(source, "deeptutor/learning/condition_store.py")
+    }
+
+
 def test_connection_and_factory_surface_is_guarded():
     root = Path(__file__).resolve().parents[2]
     factories = set()
