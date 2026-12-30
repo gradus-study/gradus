@@ -193,9 +193,10 @@ class TurnRequest(BaseModel):
     @field_validator("config")
     @classmethod
     def _forbid_runtime_keys_in_config(cls, value: dict[str, Any]) -> dict[str, Any]:
-        forbidden = sorted(
-            key for key in value if key in cls.model_fields or key.startswith("_")
-        )
+        # A request field, or one spelled with a leading underscore, belongs on
+        # the request itself. Other underscore keys such as ``_resource_reuse``
+        # are turn-runtime hints the composer sends and the preparer pops.
+        forbidden = sorted(key for key in value if key.lstrip("_") in cls.model_fields)
         if forbidden:
             raise ValueError(
                 "Runtime turn options are not allowed in config; use explicit TurnRequest "

@@ -57,3 +57,11 @@ def test_legacy_memory_references_payload_still_validates():
 def test_runtime_options_in_config_are_rejected(key, value):
     with pytest.raises(ValidationError, match=key):
         TurnRequest.model_validate({"content": "Hello", "config": {key: value}})
+
+
+def test_composer_hints_in_config_are_kept_for_the_preparer():
+    hints = {"_resource_reuse": "keep", "_persistent_knowledge_bases": ["notes"]}
+
+    request = TurnRequest.model_validate({"content": "Hello", "config": hints})
+
+    assert request.config == hints
