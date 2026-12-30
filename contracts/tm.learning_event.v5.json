@@ -1,5 +1,5 @@
 {
-  "$comment": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. A null course_id is allowed only for an empty off-syllabus turn_focus. See CONTRACTS.md.",
+  "$comment": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
   "$defs": {
     "LearningEvent": {
       "additionalProperties": true,

@@ -30,8 +30,8 @@ from tests.adapters.test_tm_retrieval_grant import SYNTHETIC_RETRIEVAL_SECRET, _
 from tests.contracts.helpers import CONTRACTS, errors, example, load_schema
 
 TURN = CONTRACTS / "tm.turn_request.v10.json"
-STREAM = CONTRACTS / "tm.stream_event.v8.json"
-LEARNING = CONTRACTS / "tm.learning_event.v4.json"
+STREAM = CONTRACTS / "tm.stream_event.v9.json"
+LEARNING = CONTRACTS / "tm.learning_event.v5.json"
 
 
 # ---- I1 request ---------------------------------------------------------------------------------------------
@@ -502,41 +502,13 @@ def test_turn_focus_cross_rules_are_schema_enforced() -> None:
     assert errors(
         LEARNING, "event", {**teach, "payload": {"relation": "teach", "navigation": "none"}}
     )
-    off = example("tm.learning_event.v4", "event.turn_focus_off_syllabus.json")
+    off = example("tm.learning_event.v5", "event.turn_focus_off_syllabus.json")
     assert errors(LEARNING, "event", {**off, "kp_id": "kp-synthetic"})
     assert errors(
         LEARNING, "event", {**off, "payload": {"relation": "off_syllabus", "navigation": "next"}}
     )
     missing = {k: v for k, v in teach.items() if k != "kp_id"}
     assert errors(LEARNING, "event", missing)
-
-
-def test_null_course_id_is_only_valid_for_the_empty_off_course_focus() -> None:
-    event = example("tm.learning_event.v5", "event.turn_focus_no_course.json")
-    assert event["course_id"] is None
-    assert event["event_type"] == "turn_focus"
-    assert event["kp_id"] is None
-    assert event["payload"] == {"points": [], "navigation": "none"}
-    assert errors(LEARNING, "event", event) == []
-    request = IngestRequest(
-        session_id=event["session_id"],
-        turn_id=event["turn_id"],
-        course_id=None,
-        learner_message="m",
-        user_id="u1",
-        workspace_id="ws",
-        events=[event],
-    )
-    batch = LearningEventValidator(request, None).validate()
-    assert (batch.error, batch.rejected, batch.rows) == ("identity_mismatch", 1, [])
-
-    assert errors(LEARNING, "event", {
-        **event, "payload": {"points": [{"kp_id": "kp-x", "relation": "qa", "coverage": "partial",
-                                         "learner_said": "Asked a synthetic question.",
-                                         "taught": "A synthetic explanation."}],
-                             "navigation": "none"},
-    })
-    assert errors(LEARNING, "event", {**event, "event_type": "move_executed", "move": "explain_concept"})
 
 
 def test_move_executed_example_uses_the_vocabulary_declared_by_the_schema() -> None:

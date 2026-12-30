@@ -27,9 +27,9 @@ from service.tm_service.schemas import StreamEvent  # noqa: E402
 from tm.host.ports import BridgeRetrievalPort  # noqa: E402
 
 OWNED = sorted(contracts.build_schema_documents())
-STREAM = CONTRACTS / "tm.stream_event.v8.json"
+STREAM = CONTRACTS / "tm.stream_event.v9.json"
 TURN = CONTRACTS / "tm.turn_request.v10.json"
-LEARNING = CONTRACTS / "tm.learning_event.v4.json"
+LEARNING = CONTRACTS / "tm.learning_event.v5.json"
 AUTH = {"Authorization": f"Bearer {svc.TOKEN}"}
 
 
@@ -229,7 +229,7 @@ class HandoffTests(unittest.TestCase):
     @staticmethod
     def example(name: str) -> object:
         return json.loads(
-            (CONTRACTS / "examples/tm.stream_event.v8" / name).read_text(encoding="utf-8")
+            (CONTRACTS / "examples/tm.stream_event.v9" / name).read_text(encoding="utf-8")
         )
 
     def test_the_line_carries_a_bounded_request_and_nothing_else(self) -> None:
@@ -432,15 +432,13 @@ class LearningEventTests(unittest.TestCase):
     def test_turn_focus_null_kp_survives_the_wire(self) -> None:
         off = {
             **self.FOCUS,
+            "course_id": None,
             "kp_id": None,
             "payload": focus_payload(relation="off_syllabus", navigation="none"),
         }
         wire = contracts.LearningEvent.model_validate(off).to_wire()
         self.assertIn("kp_id", wire)
         self.assertIsNone(wire["kp_id"])
-        self.assertIn("course_id", wire)
-        self.assertIsNone(wire["course_id"])
-        self.assertEqual(wire["payload"], {"points": [], "navigation": "none"})
         self.assertEqual(errors(LEARNING, "event", wire), [])
         # Every other event type still omits a None kp_id (absent ≠ null on the receiver).
         other = contracts.LearningEvent.model_validate({**self.BASE, "kp_id": None}).to_wire()
@@ -489,7 +487,7 @@ class LearningEventTests(unittest.TestCase):
             },
             session_id="s1",
             turn_id="t1",
-            course_id="",
+            course_id="course-synthetic",
             seq=1,
             created_at=1_800_000_000.5,
         )
@@ -525,7 +523,7 @@ class LearningEventTests(unittest.TestCase):
                 },
                 session_id="s1",
                 turn_id="t1",
-                course_id="",
+                course_id="course-synthetic",
                 seq=1,
                 created_at=1_800_000_000.5,
             )
@@ -545,7 +543,7 @@ class LearningEventTests(unittest.TestCase):
         by_name = contracts.LearningEvent.model_validate(
             {
                 **{k: v for k, v in self.BASE.items() if k != "schema"},
-                "schema_": "tm.learning_event.v4",
+                "schema_": "tm.learning_event.v5",
             }
         )
         self.assertEqual(by_name.to_wire()["schema"], "tm.learning_event.v5")

@@ -173,8 +173,8 @@ def _schema_document(
     # Annotations that schema keywords cannot express; status lives in CONTRACTS.md.
     comments = {
         "tm.turn_request.v10": "Saved learner information includes the per-turn learner_record summary; it is planner-only. Uniqueness and order of attachments and earlier_turns, and what reply_index names, require producer/receiver validation.",
-        "tm.learning_event.v4": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
-        "tm.stream_event.v8": "Embeds tm.learning_event.v4 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
+        "tm.learning_event.v5": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
+        "tm.stream_event.v9": "Embeds tm.learning_event.v5 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
     }
     if name in comments:
         document["$comment"] = comments[name]

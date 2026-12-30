@@ -24,7 +24,7 @@ def _relay() -> LearningEventRelay:
             "messages": [{"role": "user", "content": "x"}],
             "metadata": {
                 "deeptutor": {
-                    "learning_ingest": {"schema": "tm.learning_event.v4"},
+                    "learning_ingest": {"schema": "tm.learning_event.v5"},
                     "course_id": "c",
                 }
             },

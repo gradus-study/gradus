@@ -23,8 +23,8 @@
 | 接口 | 用途 | 提供 | 使用 |
 |---|---|---|---|
 | `tm.turn_request.v10` | 把一轮对话交给讲解 | 讲解 | 后端 |
-| `tm.stream_event.v8` | 讲解边写边返回的事件 | 讲解 | 后端 |
-| `tm.learning_event.v4` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
+| `tm.stream_event.v9` | 讲解边写边返回的事件 | 讲解 | 后端 |
+| `tm.learning_event.v5` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
 | `tm.blueprint.v2` | 讲解内部的计划格式，不跨程序 | 讲解 | 只有导出和测试在用 |
 | `deeptutor.course.v1` | 这一轮属于哪门课，随请求带去 | 学务 | 讲解 |
 | `deeptutor.mastery_snapshot.v4` | 当前课程的学习进度与掌握情况，随请求带去 | 学务 | 讲解 |
@@ -316,7 +316,7 @@
 | `course` | 这一轮的课程，`deeptutor.course.v1`，整块最多 4096 字节 |
 | `mastery_snapshot` | 学习情况，见[下面](#学习情况) |
 | `learner_record` | 学务给规划器的学生记录摘要，见[下面](#学生记录摘要和按编号读取) |
-| `learning_ingest` | `{"schema": "tm.learning_event.v4"}`，表示后端收学习事件；没有就不发 |
+| `learning_ingest` | `{"schema": "tm.learning_event.v5"}`，表示后端收学习事件；没有就不发 |
 | `citation_sources` | `true`，表示后端收 `sources` 事件；没有就不发 |
 
 **附件。** `attachments` 必填，可以为空，最多 20 项，超过时去掉最早的。只带编号和名字，内容由讲解用 `dt.source_text.v3` 去读。
@@ -416,8 +416,6 @@
 ### 学习事件
 
 `tm.learning_event.v5`。讲解只报告这轮发生了什么，记不记、怎么算进度由学务决定；这些事件不改变掌握程度。
-
-没挂课程的对话，课外的一轮也报，`course_id` 为 `null`。
 
 信封里的 `session_id`、`turn_id` 和 `course_id` 由学务核对，对不上就整批不收。每轮最多 64 个。单个事件不对就丢掉那个，多余的字段去掉，都计数。
 
