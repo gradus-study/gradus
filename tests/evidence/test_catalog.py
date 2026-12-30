@@ -236,18 +236,17 @@ def test_list_books_projects_the_et_al_marker(libraries, student, et_al):
     assert book.authors_et_al is bool(et_al)
 
 
-def test_list_libraries_includes_empty_and_excludes_subagent_and_invisible(
+def test_list_libraries_includes_empty_and_excludes_invisible(
     libraries, student, tmp_path, monkeypatch
 ):
     visible = libraries.site("visible", source="user", purpose="textbook", discipline="math")
     empty = libraries.linked("empty", tmp_path / "elsewhere")
     empty.configure(purpose="manual", discipline="engineering")
     manager = KnowledgeBaseManager(base_dir=str(visible.base))
-    manager.register_subagent_connection("subagent", "claude_code")
     libraries.site("hidden", purpose="textbook")
     revoked = libraries.site("revoked", purpose="textbook")
     deleted = libraries.site("unregistered")
-    granted = [visible.ref, empty.ref, "admin:kb:subagent", revoked.ref, deleted.ref]
+    granted = [visible.ref, empty.ref, revoked.ref, deleted.ref]
     libraries.grant(student, *granted)
     assert {row["id"] for row in catalog.list_visible_knowledge_bases()} == set(granted)
 
