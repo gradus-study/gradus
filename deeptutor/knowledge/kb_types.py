@@ -116,26 +116,9 @@ def is_connected_kb(entry: Any) -> bool:
     return isinstance(entry, dict) and entry.get("type") in CONNECTED_KB_TYPES
 
 
-def is_ordinary_kb(entry: Any) -> bool:
-    """True only for default indexed KBs (no ``type`` field set).
-
-    Any non-empty ``type`` — whether a known connected kind or an unrecognized
-    retired kind — is excluded so retired registrations never silently turn
-    into default-shared book libraries.
-    """
-    if entry is None:
-        return True
-    if not isinstance(entry, dict):
-        return False
-    raw_type = entry.get("type")
-    if raw_type is None:
-        return True
-    return isinstance(raw_type, str) and not raw_type.strip()
-
-
 def is_default_shared_library(entry: Any) -> bool:
     entry = entry or {}
-    return is_ordinary_kb(entry) and entry.get("visible_to_students", True) is not False
+    return not is_connected_kb(entry) and entry.get("visible_to_students", True) is not False
 
 
 def supports_rag_retrieval(entry: Any) -> bool:
@@ -183,7 +166,6 @@ __all__ = [
     "CONNECTED_KB_TYPES",
     "NON_RETRIEVABLE_KB_TYPES",
     "is_connected_kb",
-    "is_ordinary_kb",
     "is_default_shared_library",
     "supports_local_raw_files",
     "supports_rag_retrieval",

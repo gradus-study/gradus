@@ -18,7 +18,6 @@ from deeptutor.access.knowledge import (
     resolve_kb_manifest,
 )
 from deeptutor.core.errors import AccessError
-from deeptutor.knowledge.kb_types import is_connected_kb, is_ordinary_kb
 from deeptutor.tools.rag_tool import rag_search
 
 
@@ -276,7 +275,7 @@ def list_libraries() -> list[LibraryEntry]:
         if resource is None:
             continue
         entry = manager_for_resource(resource).get_kb_entry(resource.name)
-        if entry is None or (not is_ordinary_kb(entry) and not is_connected_kb(entry)):
+        if entry is None:
             continue
         libraries.append(
             LibraryEntry(
