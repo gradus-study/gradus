@@ -38,8 +38,7 @@ DEFAULT_PROVIDER = LIBRARY_SEARCH_PROVIDER
 # Provider a newly created user KB gets when the caller names none.
 NEW_KB_DEFAULT_PROVIDER = LIBRARY_SEARCH_PROVIDER
 
-# Providers the factory can instantiate. Unknown / legacy strings fall back to
-# the default with a re-index hint upstream.
+# Providers the factory can instantiate.
 KNOWN_PROVIDERS = frozenset(
     {
         LIGHTRAG_SERVER_PROVIDER,
@@ -55,13 +54,22 @@ _PIPELINE_CACHE: Dict[Tuple[Optional[str], str], Any] = {}
 
 
 def normalize_provider_name(name: Optional[str] = None) -> str:
-    """Return a known provider name, falling back to the default.
-
-    Unknown / removed provider strings collapse to the default so a stale config
-    never selects a pipeline that no longer exists.
-    """
+    """Return a known provider name for persisted config reads, defaulting when unknown."""
     candidate = (name or "").strip().lower()
     return candidate if candidate in KNOWN_PROVIDERS else DEFAULT_PROVIDER
+
+
+def resolve_provider_name(name: Optional[str]) -> str:
+    """Normalize a requested provider name and reject unknown or empty values.
+
+    Only trims whitespace and lowercases; unknown names raise ``ValueError``
+    listing the available providers.
+    """
+    candidate = (name or "").strip().lower()
+    if candidate in KNOWN_PROVIDERS:
+        return candidate
+    available = ", ".join(sorted(KNOWN_PROVIDERS))
+    raise ValueError(f"Unknown RAG provider: {name!r}. Available providers: {available}")
 
 
 def version_matches_provider(entry: dict[str, Any], provider: Optional[str]) -> bool:
@@ -118,7 +126,7 @@ def get_pipeline(
     **kwargs: Any,
 ):
     """Return a pipeline instance for ``name`` (cached when no custom kwargs)."""
-    provider = normalize_provider_name(name)
+    provider = resolve_provider_name(name)
 
     if kwargs:
         # Custom kwargs (e.g. an injected client/loader): build a fresh instance
@@ -221,5 +229,6 @@ __all__ = [
     "get_pipeline",
     "list_pipelines",
     "normalize_provider_name",
+    "resolve_provider_name",
     "version_matches_provider",
 ]

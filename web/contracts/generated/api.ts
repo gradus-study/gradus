@@ -9292,21 +9292,16 @@ export interface components {
      * @description Source kinds stored with a mastery goal.
      *
      *     Readable or searchable sources include notes, indexed corpora and their
-     *     documents, past conversations, answered questions, and Co-Writer drafts.
-     *     ``BOOK`` and ``PARTNER_GROUP`` remain valid for persisted sources but are
-     *     unavailable during tutoring.
+     *     documents, past conversations, and answered questions.
      * @enum {string}
      */
     readonly TopicSourceKind:
       | "goal"
-      | "book"
       | "notebook"
       | "knowledge_base"
       | "file"
       | "chat"
-      | "question_bank"
-      | "cowriter"
-      | "partner_group";
+      | "question_bank";
     /** TopicSourceRequest */
     readonly TopicSourceRequest: {
       /**

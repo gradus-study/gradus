@@ -31,7 +31,6 @@ from deeptutor.capabilities.mastery.tools import (
     MasteryStatusTool,
 )
 from deeptutor.learning.storage import LearningStore
-from deeptutor.learning.tests.quiz_registration import register_quiz
 
 
 @pytest.fixture

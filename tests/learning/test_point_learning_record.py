@@ -121,7 +121,7 @@ def request(
 
 
 def state(world, kp="kp-0"):
-    return world[2].read_point_learning_states(world[1].course_id, [kp])[kp].state
+    return world[2].read_course_record(world[1].course_id)[0].point_learning_states[kp]
 
 
 @pytest.mark.parametrize(
@@ -137,9 +137,7 @@ def test_deleting_a_session_revokes_its_records_but_keeps_mastery(world, coverag
     progress.mastery_levels["kp-0"] = 0.75
     app.save(progress)
     before_mastery = app.load(course.path_id).mastery_levels.copy()
-    assert (
-        service.read_point_learning_states(course.course_id, ["kp-0"])["kp-0"].state == before_state
-    )
+    assert service.read_course_record(course.course_id)[0].point_learning_states["kp-0"] == before_state
     with app.transaction(course.path_id) as tx:
         tx.put_interaction(
             MasteryInteraction(
@@ -170,10 +168,9 @@ def test_deleting_a_session_revokes_its_records_but_keeps_mastery(world, coverag
         workspace_id=current_workspace_id(),
     )
 
-    assert (
-        service.read_point_learning_states(course.course_id, ["kp-0"])["kp-0"].state == "untaught"
-    )
-    assert service.read_point_learning_states(course.course_id, ["kp-1"])["kp-1"].state == "taught"
+    progress, _ = service.read_course_record(course.course_id)
+    assert progress.point_learning_states["kp-0"] == "untaught"
+    assert progress.point_learning_states["kp-1"] == "taught"
     assert app.load(course.path_id).mastery_levels == before_mastery
     with app._db.connect() as conn:
         records = conn.execute(
@@ -861,8 +858,13 @@ def test_multi_point_and_current_candidate(world):
             ],
         )
     )
-    states = service.read_point_learning_states(world[1].course_id, [f"kp-{i}" for i in range(4)])
-    assert [s.state for s in states.values()] == ["taught_qa", "taught", "taught_qa", "taught"]
+    progress, _ = service.read_course_record(world[1].course_id)
+    assert [progress.point_learning_states[f"kp-{i}"] for i in range(4)] == [
+        "taught_qa",
+        "taught",
+        "taught_qa",
+        "taught",
+    ]
 
 
 def test_concurrent_replay(world):
@@ -910,9 +912,9 @@ def test_background_point_operations_carry_the_owner(world):
         assert store.load(course.path_id).book_id == course.path_id
         assert app.ingest(req).status == "ok"
         assert (
-            LearningService(store)
-            .read_point_learning_states(course.course_id, ["kp-0"])["kp-0"]
-            .state
+            LearningService(store).read_course_record(course.course_id)[0].point_learning_states[
+                "kp-0"
+            ]
             == "in_progress"
         )
         assert app.load(course.path_id).book_id == course.path_id

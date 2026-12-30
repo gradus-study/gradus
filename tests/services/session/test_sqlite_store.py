@@ -505,7 +505,7 @@ def test_non_conversation_origin_upserts_without_a_session(
         "origin_ref": "book:algebra:page-12",
         "question_id": "q1",
         "question": "What is the slope?",
-        "source": "book",
+        "source": "import",
         "material_id": "algebra",
         "is_correct": False,
     }
@@ -699,7 +699,7 @@ def test_question_bank_materials_respect_session_scope(store: SQLiteSessionStore
                     "question_id": "q-a",
                     "question": "A?",
                     "is_correct": False,
-                    "source": "book",
+                    "source": "import",
                     "material_id": "book-a",
                     "material_title": "Book A",
                 }
@@ -714,7 +714,7 @@ def test_question_bank_materials_respect_session_scope(store: SQLiteSessionStore
                     "question_id": "q-b",
                     "question": "B?",
                     "is_correct": True,
-                    "source": "book",
+                    "source": "import",
                     "material_id": "book-b",
                     "material_title": "Book B",
                 }
@@ -724,7 +724,7 @@ def test_question_bank_materials_respect_session_scope(store: SQLiteSessionStore
 
     assert asyncio.run(store.list_question_bank_materials([first["id"]])) == [
         {
-            "source": "book",
+            "source": "import",
             "material_id": "book-a",
             "material_title": "Book A",
             "entry_count": 1,

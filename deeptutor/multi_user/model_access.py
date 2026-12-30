@@ -30,36 +30,13 @@ from deeptutor.access.models import (
     redacted_model_access as redacted_model_access,
 )
 
-#: Bindings whose credential is one person's own subscription login rather than
-#: a billable team key. Codex stamps ``owner_bound`` onto the managed profile it
-#: publishes, but a profile can also be created by hand in the settings editor —
-#: a CodeBuddy profile is, and it reads the operator's own IDE-plugin session —
-#: and there is nowhere for such a profile to acquire the flag. Binding is the
-#: durable fact, so it decides too.
-OWNER_BOUND_BINDINGS = frozenset({"openai_codex", "codebuddy", "github_copilot", "claude_code"})
-
 
 def is_owner_bound(profile: dict[str, Any]) -> bool:
     """Whether a profile is tied to the identity of the operator who set it up.
 
-    OAuth providers such as Codex authenticate one individual's plan rather than
-    a billable team key, so those profiles are never lent to other accounts
+    Owner-bound profiles authenticate one individual's credentials rather than a
+    billable team key, so those profiles are never lent to other accounts
     through grants — each user signs in for themselves or goes without.
     """
-    binding = str(profile.get("binding") or "").strip().lower().replace("-", "_")
-    if binding in OWNER_BOUND_BINDINGS:
-        return True
     return bool(profile.get("owner_bound"))
-
-
-
-
-
-
-
-
-
-
-
-
 

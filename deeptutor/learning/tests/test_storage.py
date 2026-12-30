@@ -400,7 +400,7 @@ class TestSaveLoad:
             evidence_id="late-book-attempt",
             knowledge_point_id="kp1",
             timestamp=start + 86400,
-            source="book",
+            source="import",
             result="correct",
             quality=1.0,
         )
@@ -611,7 +611,7 @@ class TestTopicMetadata:
         sources = [
             TopicSource(
                 id="source-book",
-                kind=TopicSourceKind.BOOK,
+                kind=TopicSourceKind.FILE,
                 source_id="book-1",
                 label="Linear Algebra Notes",
                 position=0,
@@ -633,7 +633,7 @@ class TestTopicMetadata:
         assert topic.metadata.goal == "Understand vectors and linear maps"
         assert topic.metadata.emoji == "🧭"
         assert [source.kind for source in topic.sources] == [
-            TopicSourceKind.BOOK,
+            TopicSourceKind.FILE,
             TopicSourceKind.KNOWLEDGE_BASE,
         ]
         assert topic.sources[1].metadata == {"engine": "library_search"}
@@ -658,7 +658,7 @@ class TestTopicMetadata:
             [
                 TopicSource(
                     id="source-1",
-                    kind=TopicSourceKind.BOOK,
+                    kind=TopicSourceKind.FILE,
                     label="Course book",
                 )
             ],

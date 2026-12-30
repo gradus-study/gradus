@@ -518,31 +518,6 @@ async def test_jev_model_name_is_used_for_the_default_prompt_model(monkeypatch):
     assert client.calls[0]["model"] == "provider/jev-test"
 
 
-def test_question_bank_items_are_wired_to_a_grading_route():
-    item = ItemView(
-        item_id="ex-1",
-        source_id="src-1",
-        source_kind="textbook",
-        source_name="Synthetic book",
-        kb_name=None,
-        document_key="doc-1",
-        chapter_key="ch-1",
-        chapter_label="Chapter 1",
-        number_label="1.1",
-        ordinal=1,
-        stem="How far?",
-        options=[],
-        qtype="calculation",
-        is_proof=False,
-        verifiability="V1",
-        difficulty="easy",
-        answer_status="official",
-        gradable=True,
-    )
-    pending = to_pending_question(item, {"final_answer": "5 km"})
-    assert pending.provenance["source_type"] == "textbook"
-    assert pending.grading_profile["route"] == "numeric"
-    assert Grader.is_routed_book_exercise(pending) is True
 
 
 @pytest.mark.parametrize(
