@@ -1,4 +1,4 @@
-"""Producer-side check of an outline before it is sent to tm-service (``mastery_snapshot.v3``).
+"""Producer-side check of an outline before it is sent to tm-service (``mastery_snapshot.v4``).
 
 Every node of a path must carry ``kind`` and ``weight`` and the prerequisite graph must be valid:
 no duplicate id, no self reference, no dangling reference, no cycle. A path that fails is ``replan_required``:

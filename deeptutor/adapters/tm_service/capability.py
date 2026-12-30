@@ -693,8 +693,8 @@ class TmMasteryCapability(TurnCapability):
         """Attach the mastery snapshot; ``True`` when the turn was answered with the re-plan notice instead.
 
         A ``replan_required`` path sends no snapshot, and neither does a path that cannot be read or whose
-        snapshot fails the v3 shape: all three answer with the notice rather than teaching without a view.
-        Any other answer of ``build_strict`` is attached as it is: a ready view, or the v3 ``unavailable``
+        snapshot fails the v4 shape: all three answer with the notice rather than teaching without a view.
+        Any other answer of ``build_strict`` is attached as it is: a ready view, or the v4 ``unavailable``
         envelope (a path with no nodes), which the
         tutor reads as "no academic facts this turn" instead of teaching as if nothing were known.
         """

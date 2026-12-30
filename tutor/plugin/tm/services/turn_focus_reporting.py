@@ -11,7 +11,7 @@ from .academic_contracts import CODE_PATTERN, MAX_PAYLOAD_BYTES, TurnFocusPoint
 
 
 def focus_candidates(view: Any) -> dict[str, dict[str, Any]]:
-    """Freeze the snapshot v3 points (prerequisites, previous, current); ambiguous ids disable reporting."""
+    """Freeze the snapshot v4 points (prerequisites, previous, current); ambiguous ids disable reporting."""
     if not view.active:
         return {}
     rows, seen = [], set()
