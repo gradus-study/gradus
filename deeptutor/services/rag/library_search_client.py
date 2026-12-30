@@ -62,9 +62,10 @@ def _validate(name: str, role: str, value: Any) -> dict[str, Any]:
     if (
         role == "response"
         and expected_version
-        and (not isinstance(value, Mapping) or value.get("schema_version") != expected_version)
+        and isinstance(value, Mapping)
+        and value.get("schema_version") != expected_version
     ):
-        actual_version = value.get("schema_version") if isinstance(value, Mapping) else None
+        actual_version = value.get("schema_version")
         raise LibrarySearchContractMismatchError(
             "contract_version_mismatch: "
             f"{name} expected {expected_version} got {actual_version}"

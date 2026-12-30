@@ -212,6 +212,31 @@ async def test_search_rejects_missing_match_score() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("response", [[], None])
+@pytest.mark.parametrize(
+    ("operation", "request_name"),
+    [("search", "request.basic"), ("read", "request.passages")],
+)
+async def test_non_object_responses_keep_response_invalid_classification(
+    operation: str, request_name: str, response: object
+) -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        if response is None:
+            return httpx.Response(
+                200, content=b"null", headers={"Content-Type": "application/json"}
+            )
+        return httpx.Response(200, json=response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(LibrarySearchServiceError) as exc_info:
+        await getattr(client, operation)(example(operation, request_name))
+    assert type(exc_info.value) is LibrarySearchServiceError
+    assert str(exc_info.value) == f"{operation}_response_invalid"
+
+
+@pytest.mark.asyncio
 async def test_read_validates_both_contract_sides_and_surfaces_service_error() -> None:
     request = example("read", "request.passages")
     response = example("read", "response.passages")
@@ -364,6 +389,33 @@ async def test_read_documents_passages_batch_rejects_mismatched_response_version
         match=r"contract_version_mismatch: read expected lib\.read\.v1",
     ):
         await read_documents_passages_batch("lib", ["doc-1"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", [[], None])
+async def test_read_documents_passages_batch_non_object_response_is_invalid(
+    monkeypatch: pytest.MonkeyPatch, response: object
+) -> None:
+    from deeptutor.services.rag.library_search_client import read_documents_passages_batch
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        if response is None:
+            return httpx.Response(
+                200, content=b"null", headers={"Content-Type": "application/json"}
+            )
+        return httpx.Response(200, json=response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(
+        "deeptutor.services.rag.library_search_client.from_env", lambda **_kwargs: client
+    )
+
+    with pytest.raises(LibrarySearchServiceError) as exc_info:
+        await read_documents_passages_batch("lib", ["doc-1"])
+    assert type(exc_info.value) is LibrarySearchServiceError
+    assert str(exc_info.value) == "read_response_invalid"
 
 
 @pytest.mark.asyncio
