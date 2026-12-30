@@ -459,6 +459,8 @@ class LearningDatabase:
                 source_path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
                 path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
                 created_at REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','done','skipped')),
+                kp_id TEXT,
                 PRIMARY KEY(user_id,workspace_id,session_id,turn_id)
             );
             CREATE TABLE IF NOT EXISTS point_learning_navigation_facts (

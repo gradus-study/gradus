@@ -1103,6 +1103,165 @@ class _TeachingOperations:
 
     EXPOSURE_KINDS = LearningDataVocabulary.EXPOSURE_KINDS
 
+    def pending_off_course(self, path_id: str) -> list[dict[str, Any]]:
+        with self._read() as conn:
+            return TeachingRepository(conn).pending_off_course(
+                path_id, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id
+            )
+
+    def skip_off_course(self, item: dict[str, Any]) -> None:
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled():
+            return
+        with self._write() as conn:
+            TeachingRepository(conn).skip_off_course(
+                user_id=self.scope.user_id,
+                workspace_id=self.scope.workspace_id,
+                session_id=item["session_id"],
+                turn_id=item["turn_id"],
+            )
+
+    def off_course_candidates(self, path_id: str) -> list[dict[str, str]]:
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled():
+            return []
+        with self._read() as conn:
+            progress = PathRepository(conn).load(path_id, project=False)
+            if progress is None or not progress.off_course:
+                return []
+            recent = TeachingRepository(conn).off_course_candidates(
+                user_id=self.scope.user_id, workspace_id=self.scope.workspace_id, path_id=path_id
+            )
+            updated = {row["kp_id"]: row["updated_at"] for row in recent}
+            result = []
+            for module in progress.modules:
+                for point in module.knowledge_points:
+                    result.append(
+                        {
+                            "id": point.id,
+                            "name": point.name,
+                            "scope": point.learning_objective or "",
+                            "updated_at": str(updated.get(point.id, 0)),
+                        }
+                    )
+            return sorted(result, key=lambda item: float(item["updated_at"]), reverse=True)
+
+    def finish_off_course(
+        self, item: dict[str, Any], *, point_name: str, point_scope: str
+    ) -> tuple[str, str, str | None] | None:
+        """Append the temporary-point record and finish its source task atomically."""
+        from uuid import uuid4
+
+        from deeptutor.learning.condition_store import ConditionRecordStore
+        from deeptutor.learning.models import KnowledgePoint, LearningModule
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+
+        if not ObjectiveConditions.enabled():
+            return None
+        now = time.time()
+        with self._write() as conn:
+            repository = TeachingRepository(conn)
+            queue = repository.off_course_task(
+                user_id=self.scope.user_id, workspace_id=self.scope.workspace_id,
+                session_id=item["session_id"], turn_id=item["turn_id"],
+            )
+            if queue is None:
+                return None
+            turn = TeachingRepository(conn).point_turn_context(item["session_id"], item["turn_id"])
+            if (
+                turn is None
+                or turn["status"] != "active"
+                or turn["course_id"] != queue["course_id"]
+            ):
+                return None
+            progress = PathRepository(conn).load(queue["path_id"], project=False)
+            if progress is None or not progress.off_course:
+                return None
+            existing = repository.off_course_record_point(
+                user_id=self.scope.user_id, workspace_id=self.scope.workspace_id,
+                session_id=item["session_id"], turn_id=item["turn_id"], path_id=queue["path_id"],
+            )
+            if existing is not None:
+                point_id = str(existing["kp_id"])
+            else:
+                point = next(
+                    (
+                        point
+                        for module in progress.modules
+                        for point in module.knowledge_points
+                        if point.id == item.get("kp_id")
+                    ),
+                    None,
+                )
+                if point is None:
+                    point = KnowledgePoint(
+                        id=f"off-course-{uuid4().hex}",
+                        name=point_name,
+                        type="concept",
+                        module_id="off-course-records",
+                        learning_objective=point_scope,
+                    )
+                    module = next(
+                        (module for module in progress.modules if module.id == point.module_id),
+                        None,
+                    )
+                    if module is None:
+                        module = LearningModule(
+                            id=point.module_id, name="课外记录", order=len(progress.modules)
+                        )
+                        progress.modules.append(module)
+                    module.knowledge_points.append(point)
+                point_id = point.id
+                progress.current_module_id = ""
+                progress.current_kp_index = 0
+                PathRepository(conn).save(progress, expected_revision=progress.version, now=now)
+                message_row = TeachingRepository(conn).point_turn_context(
+                    item["session_id"], item["turn_id"]
+                )
+                repository.append_point(
+                    entry_key=f"off-course:{item['session_id']}:{item['turn_id']}",
+                    user_id=self.scope.user_id,
+                    workspace_id=self.scope.workspace_id,
+                    course_id=queue["course_id"],
+                    path_id=queue["path_id"],
+                    kp_id=point_id,
+                    entry_type="teaching_turn",
+                    session_id=item["session_id"],
+                    turn_id=item["turn_id"],
+                    message_id=message_row["message_id"],
+                    source_event_id=None,
+                    source_ref=str(queue["turn_id"]),
+                    relation="qa",
+                    coverage="partial",
+                    learner_said=item["student_message"],
+                    taught=item["tutor_reply"],
+                    origin="native",
+                    occurred_at=float(message_row["created_at"]),
+                    created_at=now,
+                )
+            version_row = next(
+                point
+                for module in progress.modules
+                for point in module.knowledge_points
+                if point.id == point_id
+            )
+            repository.finish_off_course(
+                user_id=self.scope.user_id, workspace_id=self.scope.workspace_id,
+                session_id=item["session_id"], turn_id=item["turn_id"], kp_id=point_id,
+            )
+            if ObjectiveConditions.enabled():
+                ConditionRecordStore(self._database, scope=self.scope).enqueue_in(
+                    conn,
+                    path_id=queue["path_id"],
+                    session_id=item["session_id"],
+                    turn_id=item["turn_id"],
+                    turn_at=float(message_row["created_at"]),
+                    points={point_id: version_row.objective_conditions_version},
+                )
+            return queue["path_id"], point_id, version_row.objective_conditions_version
+
     @staticmethod
     def turn_keys(
         conn: sqlite3.Connection,
@@ -1155,6 +1314,7 @@ class _TeachingOperations:
         from deeptutor.learning.objective_conditions import ObjectiveConditions
 
         taught_points: dict[str, str | None] = {}
+        off_course_path = ""
         with self._write() as conn:
             if (request.user_id, request.workspace_id) != (
                 self.scope.user_id,
@@ -1331,6 +1491,7 @@ class _TeachingOperations:
                             workspace_id=request.workspace_id,
                             now=now,
                         )
+                        off_course_path = hidden_path
                         point_repo.enqueue_off_course(
                             user_id=request.user_id,
                             workspace_id=request.workspace_id,
@@ -1426,24 +1587,47 @@ class _TeachingOperations:
         # All teaching records and the cursor have committed before background work starts.
         try:
             from deeptutor.learning.condition_jobs import ConditionJobs
-            from deeptutor.learning.judgement_jobs import JudgementJobs
-
-            if taught_points and ObjectiveConditions.enabled():
+            if (taught_points or off_course_path) and ObjectiveConditions.enabled():
                 ConditionJobs.shared().submit(
                     self._root,
-                    f"{request.user_id}:{request.workspace_id}:{keys.path_id}",
-                    lambda: JudgementJobs(self).drain(keys.path_id),
+                    f"{request.user_id}:{request.workspace_id}:{off_course_path or keys.path_id}",
+                    lambda: self._drain_learning_jobs(keys.path_id, off_course_path),
                 )
         except Exception:
             logger.warning("Could not schedule learning objective conditions", exc_info=True)
         return result
 
+    async def _drain_learning_jobs(self, path_id: str, off_course_path: str) -> None:
+        from deeptutor.learning.judgement_jobs import JudgementJobs
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
+        from deeptutor.learning.off_course import OffCourseRecognition
+
+        if off_course_path and ObjectiveConditions.enabled():
+            await OffCourseRecognition(self).drain(off_course_path)
+        if path_id and ObjectiveConditions.enabled():
+            await JudgementJobs(self).drain(path_id)
+
     async def _write_point_conditions(
-        self, path_id: str, kp_id: str, expected_version: str | None
+        self,
+        path_id: str,
+        kp_id: str,
+        expected_version: str | None,
+        *,
+        course_name: str | None = None,
+        chapter: str | None = None,
+        prerequisites: Iterable[str] | None = None,
+        course_goal: str | None = None,
     ) -> None:
         from deeptutor.learning.objective_conditions import ObjectiveConditions
 
+        if not ObjectiveConditions.enabled():
+            return
         progress = self.load(path_id)
+        if progress is None:
+            with self._read() as conn:
+                hidden = PathRepository(conn).load(path_id, project=False)
+                if hidden is not None and hidden.off_course:
+                    progress = hidden
         if progress is None:
             return
         location = next(
@@ -1468,10 +1652,22 @@ class _TeachingOperations:
         names = {p.id: p.name for m in progress.modules for p in m.knowledge_points}
         outcome = await ObjectiveConditions.write(
             point,
-            course_name=course.canonical_name if course else progress.name,
-            chapter=module.name,
-            prerequisites=[names[p] for p in point.prerequisite_ids if p in names],
-            course_goal=topic.metadata.goal if topic else "",
+            course_name=(
+                course_name
+                if course_name is not None
+                else course.canonical_name if course else progress.name
+            ),
+            chapter=chapter if chapter is not None else module.name,
+            prerequisites=(
+                list(prerequisites)
+                if prerequisites is not None
+                else [names[p] for p in point.prerequisite_ids if p in names]
+            ),
+            course_goal=(
+                course_goal
+                if course_goal is not None
+                else topic.metadata.goal if topic else ""
+            ),
         )
         if outcome not in ("ok", "needs_rewrite") or not ObjectiveConditions.enabled():
             return
@@ -1479,6 +1675,7 @@ class _TeachingOperations:
         with self._write() as conn:
             current = PathRepository(conn).load(
                 path_id,
+                project=False,
                 user_id=self._point_owner_id(conn, path_id=path_id),
                 workspace_id=self.scope.workspace_id,
             )
@@ -3800,6 +3997,24 @@ class LearningApplication(
                 ]
         except (sqlite3.OperationalError, FileNotFoundError) as exc:
             raise PointLearningUnavailable("Point learning library unavailable") from exc
+
+    def read_off_course_point_records(self, path_id: str, kp_id: str) -> list[dict[str, Any]]:
+        with self._point_read() as conn:
+            progress = PathRepository(conn).load(path_id, project=False)
+            if progress is None or not progress.off_course:
+                return []
+            point_ids = {
+                point.id for module in progress.modules for point in module.knowledge_points
+            }
+            if kp_id not in point_ids:
+                return []
+            return [
+                row
+                for row in TeachingRepository(conn).point_records(
+                    path_id, self.scope.user_id, self.scope.workspace_id
+                )
+                if row["kp_id"] == kp_id and row["entry_type"] != "navigation"
+            ]
 
     @contextmanager
     def point_record_pages(

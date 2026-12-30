@@ -607,6 +607,11 @@ class MasteryJudge:
         )
 
     def _learning_records(self, path_id: str, point_id: str) -> list[dict[str, Any]]:
+        off_course_rows = self._learning._store._application.read_off_course_point_records(
+            path_id, point_id
+        )
+        if off_course_rows:
+            return off_course_rows
         course = CourseStore(self._learning._store).course_for_path(path_id)
         if course is None:
             return []

@@ -7,6 +7,7 @@ import pytest
 
 from deeptutor.adapters.tm_service.client import TmServiceClient
 from deeptutor.api.routers import mastery_path
+from deeptutor.learning.condition_jobs import ConditionJobs
 from deeptutor.learning.condition_store import ConditionRecord, ConditionRecordStore, SelfReport
 from deeptutor.learning.course_models import PathNotFoundError
 from deeptutor.learning.course_store import CourseStore
@@ -20,6 +21,7 @@ from deeptutor.services.config.runtime_settings import get_runtime_settings_serv
 from deeptutor.services.session.deletion_outbox import deleted_event
 from tests.learning.test_condition_turns import learning_turn as learning_turn
 from tests.learning.test_judgement_turns import rows
+from tests.learning.test_objective_conditions import CONDITIONS, PASS
 from tests.learning.test_objective_conditions import configured as configured
 
 
@@ -28,6 +30,13 @@ def off_course_turn(learning_turn, monkeypatch):
     store, course, send, model = learning_turn
     CourseStore(store).confirm_path(course.course_id)
     envelopes = []
+    scheduled = []
+    jobs = ConditionJobs.shared()
+    monkeypatch.setattr(
+        jobs,
+        "submit",
+        lambda _root, _key, work: scheduled.append(work),
+    )
 
     async def tutor(_self, payload):
         event = {
@@ -49,6 +58,12 @@ def off_course_turn(learning_turn, monkeypatch):
         }
 
     monkeypatch.setattr(TmServiceClient, "stream", tutor)
+
+    async def drain_scheduled_jobs():
+        while scheduled:
+            await scheduled.pop(0)()
+
+    send.drain_scheduled_jobs = drain_scheduled_jobs
     return store, course, send, model, envelopes
 
 
@@ -83,6 +98,8 @@ async def test_empty_focus_only_enqueues_when_enabled_without_changing_course(
             "source_path_id": course.path_id,
             "path_id": registry[0]["path_id"],
             "created_at": queue[0]["created_at"],
+            "status": "pending",
+            "kp_id": None,
         }
         with store._database.connect() as conn:
             hidden = PathRepository(conn).load(registry[0]["path_id"], project=False)
@@ -243,6 +260,236 @@ def seed_temporary_point(store, course, sources):
     for item in conditions.pending_judgements(hidden_id):
         conditions.finish_judgement(item, error="编的失败", measurements={"elapsed_seconds": 0})
     return hidden_id
+
+
+@pytest.mark.asyncio
+async def test_recognition_creates_a_hidden_point_and_judges_its_source_turn(
+    off_course_turn, configured, monkeypatch
+):
+    import json
+
+    from deeptutor.learning import fill_blank_jev, off_course
+
+    store, course, send, (_, judge_calls), _ = off_course_turn
+    course_before = store.load(course.path_id).model_dump()
+    from tests.learning.test_judgement_turns import rows
+
+    extraction_calls = []
+
+    async def extract(config, **kwargs):
+        extraction_calls.append(kwargs)
+        return json.dumps({"point_name": "矩阵行列式", "scope": "解释二阶行列式的意义"})
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    monkeypatch.setattr(fill_blank_jev, "default_client", lambda: object())
+    monkeypatch.setattr(
+        fill_blank_jev,
+        "call",
+        lambda client, body: _jev_none(),
+    )
+    conditions_script, condition_calls = configured
+    conditions_script({"conditions": CONDITIONS}, PASS)
+
+    turn = await send("二阶行列式有什么意义？")
+    await send.drain_scheduled_jobs()
+
+    queue = rows(store, "mastery_off_course_queue")
+    assert [(row["status"], row["kp_id"]) for row in queue] == [("done", queue[0]["kp_id"])]
+    hidden_id = queue[0]["path_id"]
+    with store._database.connect() as conn:
+        hidden = PathRepository(conn).load(hidden_id, project=False)
+    point = next(p for m in hidden.modules for p in m.knowledge_points)
+    assert point.name == "矩阵行列式"
+    assert point.learning_objective == "解释二阶行列式的意义"
+    record = rows(store, "point_learning_records")[0]
+    assert (record["session_id"], record["turn_id"], record["kp_id"]) == (
+        send.session["id"],
+        turn["id"],
+        point.id,
+    )
+    assert record["course_id"] == course.course_id
+    assert record["path_id"] == hidden_id and record["relation"] == "qa"
+    assert condition_calls, "temporary-point conditions were not requested"
+    assert point.objective_conditions == CONDITIONS
+    assert len(extraction_calls) == 1 and judge_calls
+    assert store.load(course.path_id).model_dump() == course_before
+    store._application.delete_turns(session_id=send.session["id"], turn_ids=[turn["id"]])
+    with store._database.connect() as conn:
+        after_delete = PathRepository(conn).load(hidden_id, project=False)
+    assert all(not module.knowledge_points for module in after_delete.modules)
+    assert rows(store, "mastery_off_course_queue") == []
+    assert rows(store, "point_learning_records") == []
+
+
+async def _jev_none():
+    return {"answers": {"point": {"choice": "none"}}}
+
+
+@pytest.mark.asyncio
+async def test_same_point_in_another_conversation_reuses_the_candidate(
+    off_course_turn, configured, monkeypatch
+):
+    import json
+
+    from deeptutor.learning import fill_blank_jev, off_course
+    from tests.learning.test_judgement_turns import rows
+
+    store, _, send, _, _ = off_course_turn
+    script, _ = configured
+    script({"conditions": CONDITIONS}, PASS)
+
+    async def extract(config, **kwargs):
+        return json.dumps({"point_name": "矩阵行列式", "scope": "解释二阶行列式的意义"})
+
+    async def choose(_client, body):
+        criteria = body["questions"]["point"]["criteria"]
+        return {"answers": {"point": {"choice": "p1" if "p1" in criteria else "none"}}}
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    monkeypatch.setattr(fill_blank_jev, "default_client", lambda: object())
+    monkeypatch.setattr(fill_blank_jev, "call", choose)
+    first = await send("二阶行列式有什么意义？")
+    await send.drain_scheduled_jobs()
+    first_point = rows(store, "mastery_off_course_queue")[0]["kp_id"]
+    other = await send.chat.create_session(title="另一段编的课外对话")
+    second = await send("二阶行列式有什么意义？", session_id=other["id"])
+    await send.drain_scheduled_jobs()
+
+    queue = rows(store, "mastery_off_course_queue")
+    records = rows(store, "point_learning_records")
+    assert [row["status"] for row in queue] == ["done", "done"]
+    assert [row["kp_id"] for row in queue] == [first_point, first_point]
+    assert {row["turn_id"] for row in records} == {first["id"], second["id"]}
+    assert len(records) == 2
+
+
+@pytest.mark.asyncio
+async def test_empty_extraction_completes_without_creating_a_point(
+    off_course_turn, monkeypatch
+):
+    import json
+
+    from deeptutor.learning import off_course
+    from tests.learning.test_judgement_turns import rows
+
+    store, _, send, (_, model_calls), _ = off_course_turn
+
+    async def extract(config, **kwargs):
+        return json.dumps({"point_name": " ", "scope": ""})
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    turn = await send("你好")
+    await send.drain_scheduled_jobs()
+
+    queue = rows(store, "mastery_off_course_queue")
+    assert queue[0]["status"] == "skipped" and queue[0]["kp_id"] is None
+    assert rows(store, "point_learning_records") == []
+    assert rows(store, "mastery_judgement_queue") == []
+    assert model_calls == []
+    assert turn["id"] == queue[0]["turn_id"]
+
+
+@pytest.mark.asyncio
+async def test_extraction_failure_stays_pending_and_is_retried_before_new_work(
+    off_course_turn, configured, monkeypatch
+):
+    import json
+
+    from deeptutor.learning import fill_blank_jev, off_course
+    from tests.learning.test_judgement_turns import rows
+
+    store, _, send, _, _ = off_course_turn
+    script, _ = configured
+    script({"conditions": CONDITIONS}, PASS, {"conditions": CONDITIONS}, PASS)
+    attempts = []
+
+    async def extract(config, **kwargs):
+        attempts.append(kwargs["prompt"])
+        if len(attempts) == 1:
+            raise TimeoutError("synthetic extraction deadline")
+        return json.dumps(
+            {"point_name": "矩阵行列式", "scope": f"解释二阶行列式的意义 {len(attempts)}"}
+        )
+
+    async def no_match(_client, body):
+        return {"answers": {"point": {"choice": "none"}}}
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    monkeypatch.setattr(fill_blank_jev, "default_client", lambda: object())
+    monkeypatch.setattr(fill_blank_jev, "call", no_match)
+    first = await send("第一轮课外问题")
+    await send.drain_scheduled_jobs()
+    assert rows(store, "mastery_off_course_queue")[0]["status"] == "pending"
+
+    second = await send("第二轮课外问题")
+    await send.drain_scheduled_jobs()
+    queue = rows(store, "mastery_off_course_queue")
+    assert [row["status"] for row in queue] == ["done", "done"]
+    assert [row["turn_id"] for row in queue] == [first["id"], second["id"]]
+    assert len(rows(store, "point_learning_records")) == 2
+    assert len(attempts) == 3
+
+
+@pytest.mark.asyncio
+async def test_jev_failure_creates_a_separate_temporary_point(
+    off_course_turn, configured, monkeypatch
+):
+    import json
+
+    from deeptutor.learning import fill_blank_jev, off_course
+    from tests.learning.test_judgement_turns import rows
+
+    store, _, send, _, _ = off_course_turn
+    script, _ = configured
+    script({"conditions": CONDITIONS}, PASS, {"conditions": CONDITIONS}, PASS)
+
+    async def extract(config, **kwargs):
+        return json.dumps({"point_name": "矩阵行列式", "scope": "二阶行列式的意义"})
+
+    async def unavailable(_client, _body):
+        raise TimeoutError("synthetic JEV deadline")
+
+    monkeypatch.setattr(off_course, "complete_with_config", extract)
+    monkeypatch.setattr(fill_blank_jev, "default_client", lambda: object())
+    monkeypatch.setattr(fill_blank_jev, "call", unavailable)
+    await send("第一轮课外问题")
+    await send.drain_scheduled_jobs()
+    await send("另一轮相似课外问题")
+    await send.drain_scheduled_jobs()
+
+    queue = rows(store, "mastery_off_course_queue")
+    records = rows(store, "point_learning_records")
+    assert [row["status"] for row in queue] == ["done", "done"]
+    assert len(records) == 2
+    assert records[0]["kp_id"] != records[1]["kp_id"]
+
+
+@pytest.mark.asyncio
+async def test_different_matches_in_two_candidate_batches_create_a_new_point(
+    off_course_turn, monkeypatch
+):
+    from deeptutor.learning import fill_blank_jev, off_course
+
+    store, _, _, _, _ = off_course_turn
+    jev_bodies = []
+
+    async def choose(_client, body):
+        jev_bodies.append(body)
+        return {"answers": {"point": {"choice": "p1"}}}
+
+    monkeypatch.setattr(fill_blank_jev, "default_client", lambda: object())
+    monkeypatch.setattr(fill_blank_jev, "call", choose)
+    candidates = [
+        {"id": f"batch-candidate-{index}", "name": f"知识点{index}", "scope": "范围"}
+        for index in range(25)
+    ]
+    result = await off_course.OffCourseRecognition(store._application)._match(
+        "矩阵行列式", "二阶行列式的意义", candidates
+    )
+    assert len(jev_bodies) == 2
+    assert len(jev_bodies[0]["questions"]["point"]["criteria"]) == 25
+    assert len(jev_bodies[1]["questions"]["point"]["criteria"]) == 2
+    assert result is None
 
 
 @pytest.mark.asyncio

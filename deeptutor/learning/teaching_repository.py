@@ -184,6 +184,61 @@ class TeachingRepository:
             (user_id, workspace_id, session_id, turn_id, course_id, source_path_id, path_id, now),
         )
 
+    def pending_off_course(
+        self, path_id: str, *, user_id: str, workspace_id: str
+    ) -> list[dict[str, Any]]:
+        return [
+            dict(row)
+            for row in self._connection.execute(
+                "SELECT * FROM mastery_off_course_queue WHERE user_id=? AND workspace_id=? "
+                "AND path_id=? AND status='pending' ORDER BY created_at,turn_id",
+                (user_id, workspace_id, path_id),
+            )
+        ]
+
+    def skip_off_course(self, *, user_id: str, workspace_id: str, session_id: str, turn_id: str) -> None:
+        self._connection.execute(
+            "UPDATE mastery_off_course_queue SET status='skipped' WHERE user_id=? "
+            "AND workspace_id=? AND session_id=? AND turn_id=? AND status='pending'",
+            (user_id, workspace_id, session_id, turn_id),
+        )
+
+    def off_course_task(
+        self, *, user_id: str, workspace_id: str, session_id: str, turn_id: str
+    ) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM mastery_off_course_queue WHERE user_id=? AND workspace_id=? "
+            "AND session_id=? AND turn_id=? AND status='pending'",
+            (user_id, workspace_id, session_id, turn_id),
+        ).fetchone()
+
+    def off_course_record_point(self, *, user_id: str, workspace_id: str, path_id: str,
+                                session_id: str, turn_id: str) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT kp_id FROM point_learning_records WHERE user_id=? AND workspace_id=? "
+            "AND session_id=? AND turn_id=? AND path_id=? AND entry_type='teaching_turn'",
+            (user_id, workspace_id, session_id, turn_id, path_id),
+        ).fetchone()
+
+    def finish_off_course(self, *, user_id: str, workspace_id: str, session_id: str,
+                          turn_id: str, kp_id: str) -> None:
+        self._connection.execute(
+            "UPDATE mastery_off_course_queue SET status='done',kp_id=? WHERE user_id=? "
+            "AND workspace_id=? AND session_id=? AND turn_id=? AND status='pending'",
+            (kp_id, user_id, workspace_id, session_id, turn_id),
+        )
+
+    def off_course_candidates(self, *, user_id: str, workspace_id: str, path_id: str) -> list[dict]:
+        return [
+            dict(row)
+            for row in self._connection.execute(
+                "SELECT kp_id,MAX(occurred_at) AS updated_at FROM point_learning_records "
+                "WHERE user_id=? AND workspace_id=? AND path_id=? GROUP BY kp_id "
+                "ORDER BY updated_at DESC",
+                (user_id, workspace_id, path_id),
+            )
+        ]
+
     def point_turn_context(self, session_id: str, turn_id: str) -> sqlite3.Row | None:
         return self._connection.execute(
             "SELECT t.*,c.user_id AS course_user_id FROM tm_turn_records t "
