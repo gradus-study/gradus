@@ -175,6 +175,10 @@ async def _application_lifespan(app: FastAPI):
     Gracefully handle startup and shutdown events, avoid CancelledError
     """
     _reject_retired_chat_engine_setting()
+    if module_enabled("knowledge"):
+        from deeptutor.services.rag import RAGService
+
+        RAGService.get_current_provider()
     # Execute on startup
     logger.info("Application startup")
     app.state.ready = False

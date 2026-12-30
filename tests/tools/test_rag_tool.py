@@ -57,7 +57,9 @@ class TestResolveProviderName:
     def test_rejects_unknown_or_empty_provider(self, raw) -> None:
         with pytest.raises(ValueError, match="Unknown RAG provider") as exc_info:
             resolve_provider_name(raw)
-        assert "library_search" in str(exc_info.value)
+        message = str(exc_info.value)
+        for expected in ("ima", "kiwix", "library_search", "lightrag-server", "weknora"):
+            assert expected in message
 
 
 class TestPipelineFactory:
@@ -107,6 +109,21 @@ class TestRAGServiceClassHelpers:
         monkeypatch.setenv("RAG_PROVIDER", "no_such_engine")
         with pytest.raises(ValueError, match="Unknown RAG provider") as exc_info:
             get_current_provider()
+        message = str(exc_info.value)
+        for expected in ("library_search", "lightrag-server", "weknora"):
+            assert expected in message
+
+    @pytest.mark.asyncio
+    async def test_application_startup_fails_on_unknown_rag_provider_env(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fastapi = pytest.importorskip("fastapi")
+        from deeptutor.api import main as api_main
+
+        monkeypatch.setenv("RAG_PROVIDER", "no_such_engine")
+        with pytest.raises(ValueError, match="Unknown RAG provider") as exc_info:
+            async with api_main._application_lifespan(fastapi.FastAPI()):
+                pytest.fail("the application must not start with an unknown RAG_PROVIDER")
         assert "library_search" in str(exc_info.value)
 
     def test_get_current_provider_normalizes_env_and_defaults_when_unset(
