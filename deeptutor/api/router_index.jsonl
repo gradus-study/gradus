@@ -119,14 +119,14 @@
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/files", "name": "list_kb_raw_files", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/folders", "name": "create_kb_folder", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/files/move", "name": "move_kb_file", "kind": "http", "methods": ["POST"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/file-preview-text/{filename:path}", "name": "serve_kb_raw_file_text_preview", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/files/{filename:path}", "name": "serve_kb_raw_file", "kind": "http", "methods": ["GET"]}
+{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/documents/{document_id}/preview-text", "name": "serve_kb_raw_file_text_preview", "kind": "http", "methods": ["GET"]}
+{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/documents/{document_id}/file", "name": "serve_kb_raw_file", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/visual-assets/{asset_id}", "name": "serve_kb_visual_asset", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/visual-coverage", "name": "kb_visual_coverage", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/source-page", "name": "kb_source_page", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/reflow-pages", "name": "kb_reflow_pages", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/book-catalog", "name": "kb_book_catalog", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/files/{filename:path}", "name": "delete_kb_file", "kind": "http", "methods": ["DELETE"]}
+{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/documents/{document_id}", "name": "delete_kb_file", "kind": "http", "methods": ["DELETE"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/delete", "name": "delete_knowledge_base_by_name", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}", "name": "delete_knowledge_base", "kind": "http", "methods": ["DELETE"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/tasks/{task_id}/stream", "name": "stream_task_logs", "kind": "http", "methods": ["GET"]}

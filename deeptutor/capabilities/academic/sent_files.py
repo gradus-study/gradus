@@ -23,11 +23,11 @@ from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter
 from deeptutor.services.rag import (
     attachment_page_texts,
     attachment_parse,
+    get_attachment_store,
     on_picture_thread,
     photo_jpeg,
 )
 from deeptutor.services.session.ports import ListedTurnAttachment, session_reader
-from deeptutor.services.storage import get_attachment_store
 from deeptutor.utils.file_types import FileTypeRouter
 
 logger = logging.getLogger(__name__)

@@ -16,7 +16,7 @@ function resolutionOf(source: Source): CitationResolution {
   const target: ReaderTabTarget = {
     bookId: source.kind === "file"
       ? encodeReaderAttachmentId(source.attachment)
-      : encodeReaderBookId(source.library, source.document),
+      : encodeReaderBookId(source.library, source.document, source.documentId),
     pageId,
     citedPageId: pageId,
     label: source.title,

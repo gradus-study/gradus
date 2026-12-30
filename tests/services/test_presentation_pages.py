@@ -29,8 +29,8 @@ from deeptutor.services.rag import (
     submit_attachment_parse,
 )
 from deeptutor.services.rag.attachment_source import AttachmentParse, attachment_page_texts
+from deeptutor.services.rag.attachment_store import LocalDiskAttachmentStore
 from deeptutor.services.rag.attachments import _database
-from deeptutor.services.storage import LocalDiskAttachmentStore
 from deeptutor.utils import pdf_backend
 from deeptutor.utils.document_extractor import extract_text_from_bytes
 
@@ -69,7 +69,9 @@ def parse(tmp_path: Path, monkeypatch):
     paths = PathService(workspace_root=tmp_path / "data")
     store = LocalDiskAttachmentStore(tmp_path / "attachments")
     monkeypatch.setattr("deeptutor.services.rag.attachments.get_path_service", lambda: paths)
-    monkeypatch.setattr("deeptutor.services.storage.get_attachment_store", lambda: store)
+    monkeypatch.setattr(
+        "deeptutor.services.rag.attachment_store.get_attachment_store", lambda: store
+    )
     monkeypatch.setattr(
         "deeptutor.services.rag.attachment_source.get_attachment_store", lambda: store
     )

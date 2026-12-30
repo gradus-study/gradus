@@ -64,6 +64,7 @@ class CatalogBookModel(BaseModel):
     kb_id: str
     kb_name: str
     kb_source: Literal["admin", "user"]
+    document_id: str | None = None
     document_key: str | None
     file_name: str
     sha256: str | None = None
@@ -94,6 +95,7 @@ class CatalogBookModel(BaseModel):
             kb_id=item.kb_id,
             kb_name=item.kb_name,
             kb_source=item.kb_source,  # type: ignore[arg-type]
+            document_id=item.document_id,
             document_key=item.document_key,
             file_name=item.file_name,
             sha256=item.sha256 or None,

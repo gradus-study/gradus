@@ -182,6 +182,12 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
         target = file_path.resolve()
         metadata = _read_metadata(metadata_file)
         original = deepcopy(metadata)
+        registry = metadata.get("library_search_documents", {})
+        document_id = (
+            registry.get(hash_key, {}).get("document_id")
+            if isinstance(registry, dict) and isinstance(registry.get(hash_key), dict)
+            else None
+        )
         if target.exists():
             saves = metadata.get("attachment_saves", {})
             metadata.setdefault(DELETED_KEY, {})[hash_key] = {
@@ -192,6 +198,8 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
         was_indexed = isinstance(hashes, dict) and hash_key in hashes
         if was_indexed:
             del hashes[hash_key]
+        if isinstance(registry, dict):
+            registry.pop(hash_key, None)
         metadata.get("adders", {}).pop(hash_key, None)
         for key in (TEXTLESS_KEY, UNFINISHED_KEY):
             if hash_key in metadata.get(key, ()):
@@ -211,6 +219,16 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
 
     from deeptutor.services.rag.opening_index import forget as forget_opening_index
 
+    if document_id:
+        from types import SimpleNamespace
+
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
+            TreeCatalogBuilder,
+        )
+
+        TreeCatalogBuilder.forget_document_catalog(
+            SimpleNamespace(name=kb_dir.name, base_dir=kb_dir.parent), document_id
+        )
     try:
         forget_opening_index(kb_dir, hash_key)
     except OSError:  # The sweep at the next start finds it.
@@ -309,8 +327,15 @@ class DocumentAdder:
                 logger.warning(f"Missing file: {source}")
                 continue
 
-            current_hash = self._get_file_hash(source_path)
             resolved_source = source_path.resolve()
+            source_is_raw = resolved_source.is_relative_to(self.raw_dir.resolve())
+            if source_is_raw:
+                raw_relative = resolved_source.relative_to(self.raw_dir.resolve())
+            if source_is_raw and not any(part.startswith(".") for part in raw_relative.parts):
+                from deeptutor.knowledge.document_registry import register_library_document
+
+                register_library_document(self.metadata_file, raw_relative.as_posix())
+            current_hash = self._get_file_hash(source_path)
             # The text indexes take in a second copy as well: the first may be deleted.
             known = (
                 [ingested_hashes.get(_raw_hash_key(source_path, self.raw_dir))]
@@ -325,7 +350,7 @@ class DocumentAdder:
             # Files already saved under raw/ (e.g. by the upload route, possibly
             # inside a folder) are indexed in place — never flattened to the
             # basename — so the uploaded folder structure is preserved verbatim.
-            if resolved_source.is_relative_to(self.raw_dir.resolve()):
+            if source_is_raw:
                 files_to_process.append(source_path)
                 continue
 
@@ -339,6 +364,12 @@ class DocumentAdder:
                 dest_path,
                 source_hash=current_hash,
                 refused=refused_names(self.raw_dir, current_hash, deleted),
+            )
+            from deeptutor.knowledge.document_registry import register_library_document
+
+            register_library_document(
+                self.metadata_file,
+                staged_path.resolve().relative_to(self.raw_dir.resolve()).as_posix(),
             )
             if copied:
                 logger.info(f"Staged to raw: {staged_path.relative_to(self.raw_dir).as_posix()}")

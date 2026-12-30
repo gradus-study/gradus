@@ -1,4 +1,4 @@
-"""Evidence-owned conversation parsing and retrieval; originals remain session-owned."""
+"""Evidence-owned conversation originals, parsing and retrieval."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
@@ -21,8 +21,14 @@ from typing import Iterator, Literal, NamedTuple
 import uuid
 
 from deeptutor.services.path_service import PathService, get_path_service
-from deeptutor.services.session.events import SessionDeleted, SessionScope
-from deeptutor.services.session.ports import ATTACHMENT_KEY_PREFIX
+from deeptutor.services.rag.attachment_catalog import (
+    DeletedConversation,
+    DeletionScope,
+    conversation_library_references,
+    delete_conversation_library,
+)
+
+ATTACHMENT_KEY_PREFIX = "attachment:"
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +140,10 @@ def attachment_parse_attempt(status: dict) -> dict:
 def attachment_parse_status(session_id: str, attachment_id: str) -> dict | None:
     """Detached durable state; called only inside an authorized conversation scope."""
     with _database() as db:
+        if db.execute(
+            "SELECT 1 FROM deleted_sessions WHERE session_id=?", (session_id,)
+        ).fetchone():
+            return None
         row = db.execute(
             "SELECT snapshot FROM attachment_jobs WHERE session_id=? AND attachment_id=?",
             (session_id, attachment_id),
@@ -233,7 +243,7 @@ async def submit_attachment_parse(
     """
     from deeptutor.services.ocr import discard_ocr_scopes, get_ocr_service
     from deeptutor.services.ocr.interface import OcrDocument, OcrError, OcrRequest
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_store import get_attachment_store
     from deeptutor.utils.document_extractor import CorruptDocumentError
 
     scope = _scope(session_id, attachment_id)
@@ -513,7 +523,7 @@ async def _keep_native_pages(
     session_id: str, attachment_id: str, status: dict, pages: Sequence[str]
 ) -> None:
     """Store the text found locally before OCR starts: OCR may end in another process, or fail."""
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     prefix = _product_prefix(status["request_id"])
     for index, text in enumerate(pages):
@@ -712,6 +722,16 @@ async def _record_failure(
         UnsupportedDocumentError,
     )
 
+    if await asyncio.to_thread(_is_deleted, session_id):
+        from deeptutor.services.ocr import discard_ocr_scopes
+        from deeptutor.services.rag.attachment_store import get_attachment_store
+
+        await asyncio.to_thread(discard_ocr_scopes, [_scope(session_id, attachment_id)])
+        await get_attachment_store().delete_parse_products(
+            session_id, attachment_id, original_filename=old["filename"]
+        )
+        return None
+
     # Never expose arbitrary exception text (which may contain document data or credentials).
     if isinstance(exc, OcrError):
         failure = exc.failure
@@ -740,6 +760,16 @@ async def _record_failure(
     await asyncio.to_thread(
         _record_task, session_id, attachment_id, old["filename"], task, retry_of=retry_of
     )
+    if await asyncio.to_thread(_is_deleted, session_id):
+        with _database() as db:
+            db.execute(
+                "DELETE FROM attachment_parses WHERE session_id=? AND attachment_id=?",
+                (session_id, attachment_id),
+            )
+            db.execute(
+                "DELETE FROM attachment_jobs WHERE session_id=? AND attachment_id=?",
+                (session_id, attachment_id),
+            )
     return await asyncio.to_thread(attachment_parse_status, session_id, attachment_id)
 
 
@@ -854,7 +884,7 @@ async def _retain_products(
 ):
     from deeptutor.adapters.tm_service.source_text_v2_contract import SHORT_MATERIAL_MAX_PAGES
     from deeptutor.services.ocr import discard_ocr_scopes
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     store = attachment_store or get_attachment_store()
     prefix = _product_prefix(task.request_id)
@@ -1382,13 +1412,13 @@ async def cleanup_inactive_attachment_products(
     The session module's activity query is the only source for last-active
     timestamps; evidence never opens or interprets session storage.
     """
-    from deeptutor.services.session import conversation_last_active_at
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.rag.attachment_activity import attachment_last_active_at
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     now = time.time() if now is None else now
     days = _retention_days() if retention_days is None else max(0.0, float(retention_days))
     age_s = days * 86400
-    lookup = activity_lookup or conversation_last_active_at
+    lookup = activity_lookup or attachment_last_active_at
     store = attachment_store or get_attachment_store()
     cleaned = 0
     candidates = await asyncio.to_thread(_cleanup_candidates)
@@ -1435,17 +1465,19 @@ async def cleanup_inactive_attachment_products(
 class AttachmentSessionCleanup:
     """Idempotent consumer registered with session's durable deletion outbox."""
 
-    def __init__(self, scope: SessionScope) -> None:
+    def __init__(self, scope: DeletionScope) -> None:
         self.scope = scope
 
-    def __call__(self, event: SessionDeleted) -> None:
+    def __call__(self, event: DeletedConversation) -> None:
         if (event.user_id, event.workspace_id) != (self.scope.user_id, self.scope.workspace_id):
             raise ValueError("Foreign attachment deletion scope")
         from deeptutor.services.ocr import discard_ocr_scopes
 
         with _database() as db:
-            # A delayed upload request must not resurrect deleted parse state.
+            # Mark first: a parser finishing concurrently must not publish a new failure row.
             db.execute("INSERT OR IGNORE INTO deleted_sessions VALUES (?)", (event.session_id,))
+        delete_conversation_library(event.session_id)
+        with _database() as db:
             attachments = db.execute(
                 "SELECT attachment_id FROM attachment_jobs WHERE session_id=?", (event.session_id,)
             ).fetchall()
@@ -1462,7 +1494,7 @@ class AttachmentSessionCleanup:
     def references(self, after: str, limit: int) -> tuple[str, ...]:
         """Bounded session references for the existing periodic reconciliation."""
         with _database() as db:
-            return tuple(
+            parses = tuple(
                 row[0]
                 for row in db.execute(
                     "SELECT DISTINCT session_id FROM attachment_parses "
@@ -1470,8 +1502,11 @@ class AttachmentSessionCleanup:
                     (after, limit),
                 )
             )
+        return tuple(
+            sorted(set(parses) | set(conversation_library_references(after, limit)))[:limit]
+        )
 
 
-def session_deletion_consumer(scope: SessionScope) -> AttachmentSessionCleanup:
+def session_deletion_consumer(scope: DeletionScope) -> AttachmentSessionCleanup:
     """Construct in the authorized scope; session restores that scope on delivery."""
     return AttachmentSessionCleanup(scope)

@@ -13,8 +13,8 @@ import pytest
 from deeptutor.access.casdoor_client import Denied
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from tests._support.auth import signed_session_token
 from tests._knowledge_router_import import import_knowledge_router
+from tests._support.auth import signed_session_token
 
 
 @pytest.fixture
@@ -97,16 +97,27 @@ def test_library_access_and_material_adders(library_api):
     assert metadata["adders"]["notes.txt"] == "bob"
     assert upload("carol").status_code == 403
     assert (path / "raw" / "notes.txt").read_bytes() == b"hello"
-    assert call("carol", "DELETE", ref + "/files/notes.txt").status_code == 403
-    assert call("bob", "DELETE", ref + "/files/notes.txt").status_code == 200
+
+    def doc_id(rel_path: str) -> str:
+        from tests._support.document_registry import register_documents
+
+        return register_documents(path / "metadata.json", [rel_path], raw_dir=path / "raw")[
+            rel_path
+        ]
+
+    notes_id = doc_id("notes.txt")
+    assert call("carol", "DELETE", f"{ref}/documents/{notes_id}").status_code == 403
+    assert call("bob", "DELETE", f"{ref}/documents/{notes_id}").status_code == 200
     assert upload("bob").status_code == 200
-    admin_delete = call("operator", "DELETE", ref + "/files/notes.txt")
+    notes_id = doc_id("notes.txt")
+    admin_delete = call("operator", "DELETE", f"{ref}/documents/{notes_id}")
     assert admin_delete.status_code == 200, admin_delete.text
 
     (path / "raw" / "legacy.txt").write_text("legacy")
-    assert call("bob", "DELETE", ref + "/files/legacy.txt").status_code == 403
+    legacy_id = doc_id("legacy.txt")
+    assert call("bob", "DELETE", f"{ref}/documents/{legacy_id}").status_code == 403
     assert upload("bob", "legacy.txt").status_code == 403
-    assert call("operator", "DELETE", ref + "/files/legacy.txt").status_code == 200
+    assert call("operator", "DELETE", f"{ref}/documents/{legacy_id}").status_code == 200
     assert call("outsider", "GET", ref + "/files").status_code in {403, 404}
     # This search endpoint resolves read access before invoking retrieval.
     assert (
@@ -276,8 +287,7 @@ def test_library_recreation_drops_access_list(library_api):
     ).status_code in {403, 404}
 
 
-@pytest.mark.parametrize("folder", [False, True])
-def test_library_move_requires_adder_and_preserves_metadata(library_api, folder):
+def test_library_move_requires_adder_and_preserves_metadata(library_api):
     call, users = library_api
     assert (
         call(
@@ -321,23 +331,30 @@ def test_library_move_requires_adder_and_preserves_metadata(library_api, folder)
     KnowledgeBaseConfigService.get_instance(path.parent / "kb_config.json").set_kb_config(
         "shared", {"status": "ready"}
     )
-    source = "source" if folder else "source/notes.txt"
-    payload = {"source": source, "dest_folder": "target"}
+    from tests._support.document_registry import register_documents
+
+    notes_id = register_documents(
+        path / "metadata.json", ["source/notes.txt"], raw_dir=path / "raw"
+    )["source/notes.txt"]
+    payload = {"document_id": notes_id, "dest_folder": "target"}
     denied = call("carol", "POST", ref + "/files/move", json=payload)
     assert denied.status_code == 403, denied.text
     moved = call("bob", "POST", ref + "/files/move", json=payload)
     assert moved.status_code == 200, moved.text
-    new_path = "target/source/notes.txt" if folder else "target/notes.txt"
+    new_path = "target/notes.txt"
     metadata = json.loads((path / "metadata.json").read_text())
     assert "source/notes.txt" not in metadata["adders"]
     assert metadata["adders"][new_path] == "bob"
-    assert call("carol", "DELETE", ref + "/files/" + new_path).status_code == 403
-    assert call("bob", "DELETE", ref + "/files/" + new_path).status_code == 200
+    assert call("carol", "DELETE", f"{ref}/documents/{notes_id}").status_code == 403
+    assert call("bob", "DELETE", f"{ref}/documents/{notes_id}").status_code == 200
 
-    # Legacy materials and folders containing them remain admin-only.
+    # Legacy materials remain admin-only.
     (path / "raw" / "legacy").mkdir()
     (path / "raw" / "legacy" / "old.txt").write_text("old")
-    payload = {"source": "legacy" if folder else "legacy/old.txt", "dest_folder": "archive"}
+    legacy_id = register_documents(
+        path / "metadata.json", ["legacy/old.txt"], raw_dir=path / "raw"
+    )["legacy/old.txt"]
+    payload = {"document_id": legacy_id, "dest_folder": "archive"}
     assert call("bob", "POST", ref + "/files/move", json=payload).status_code == 403
     assert call("operator", "POST", ref + "/files/move", json=payload).status_code == 200
 
@@ -482,7 +499,9 @@ def test_creating_a_library_clears_stale_access_rows_for_its_name(library_api):
     assert _access_rows("account:owner:kb:ghost")
 
     assert (
-        call("owner", "POST", "", data={"name": "ghost", "rag_provider": "library_search"}).status_code
+        call(
+            "owner", "POST", "", data={"name": "ghost", "rag_provider": "library_search"}
+        ).status_code
         == 200
     )
     assert _access_rows("account:owner:kb:ghost") == []
@@ -499,7 +518,9 @@ def test_failed_deletion_keeps_the_access_list(library_api, monkeypatch):
     call, _ = library_api
     ref = "/account:owner:kb:kept"
     assert (
-        call("owner", "POST", "", data={"name": "kept", "rag_provider": "library_search"}).status_code
+        call(
+            "owner", "POST", "", data={"name": "kept", "rag_provider": "library_search"}
+        ).status_code
         == 200
     )
     granted = call(

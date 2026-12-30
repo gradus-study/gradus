@@ -184,6 +184,7 @@ class CourseRecords:
                 "explanation": _EXTENT[states[kp.id]],
                 "last_explained": _day(newest[kp.id]["occurred_at"]),
                 "last_explanation": newest[kp.id]["taught"],
+                "session_id": newest[kp.id]["session_id"],
             }
             for kp in explained
             if kp.id in kept

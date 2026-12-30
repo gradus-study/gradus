@@ -124,6 +124,7 @@ async def test_search_rejects_service_503() -> None:
     [
         ("add_document", "request.basic", "response.queued"),
         ("remove_document", "request.library", "response.removed"),
+        ("delete_library", "request.library", "response.deleted"),
     ],
 )
 async def test_document_writes_validate_requests_and_responses(
@@ -316,6 +317,82 @@ async def test_read_documents_passages_batch_empty_paginated_and_http_error(monk
 
     with pytest.raises(LibrarySearchServiceError, match="read_http_500"):
         await read_documents_passages_batch("lib", ["doc-2"])
+
+
+@pytest.mark.asyncio
+async def test_contains_document_follows_service_pages_until_the_document_is_found() -> None:
+    template = example("read", "response.documents")
+    pages = iter(
+        [
+            {
+                "documents": [
+                    {
+                        "document_key": f"doc-{index}",
+                        "versions": [{"source_digest": "synthetic", "passage_count": 1}],
+                    }
+                    for index in range(500)
+                ],
+                "truncated": True,
+                "next_document_key": "doc-499",
+            },
+            {
+                "documents": [
+                    {
+                        "document_key": "wanted-document",
+                        "versions": [{"source_digest": "synthetic", "passage_count": 1}],
+                    }
+                ],
+                "truncated": False,
+                "next_document_key": None,
+            },
+        ]
+    )
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        page = next(pages)
+        return httpx.Response(
+            200,
+            json={
+                **template,
+                **page,
+            },
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test",
+        "token",
+        transport=httpx.MockTransport(respond),
+    )
+
+    assert await client.contains_document("library", "wanted-document")
+    assert [request["after_document_key"] for request in requests] == [None, "doc-499"]
+
+
+@pytest.mark.asyncio
+async def test_contains_document_returns_false_at_end_and_propagates_other_read_errors() -> None:
+    response = example("read", "response.documents")
+    response["documents"] = []
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    assert await client.contains_document("library", "missing-document") is False
+
+    def fail(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503, json={"error": {"code": "storage_unavailable", "message": "synthetic outage"}}
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(fail)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="read_http_503_storage_unavailable"):
+        await client.contains_document("library", "missing-document")
 
 
 @pytest.mark.asyncio

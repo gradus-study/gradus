@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import sqlite3
 import tempfile
+from uuid import uuid4
 
 
 def _backup_path(metadata_file: Path) -> Path:
@@ -118,6 +119,30 @@ def planned_document_ids(store_root: Path, label: str, metadata_file: Path) -> d
     return {path: entry["document_id"] for path, entry in documents.items()}
 
 
+def _include_raw_documents(plan: dict) -> int:
+    """Preserve existing ids and allocate ids for raw files absent from the service map."""
+    original = json.loads(plan["before"])
+    updated = json.loads(plan["after"])
+    documents = updated["library_search_documents"]
+    existing = original.get("library_search_documents", {})
+    for path, entry in existing.items():
+        if path in documents and entry != documents[path]:
+            raise ValueError("An existing document id conflicts with the service import map.")
+        documents[path] = entry
+    raw = plan["metadata_file"].parent / "raw"
+    allocated = 0
+    for file in sorted(raw.rglob("*")):
+        relative = file.relative_to(raw)
+        if not file.is_file() or any(part.startswith(".") for part in relative.parts):
+            continue
+        key = relative.as_posix()
+        if key not in documents:
+            documents[key] = {"document_id": str(uuid4()), "path": key}
+            allocated += 1
+    plan["after"] = (json.dumps(updated, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    return allocated
+
+
 def backfill_registry(
     store_root: Path,
     label: str,
@@ -126,8 +151,14 @@ def backfill_registry(
     dry_run: bool,
 ) -> dict[str, int | bool]:
     plan = _registry_plan(store_root, label, metadata_file)
+    allocated = _include_raw_documents(plan)
     if dry_run:
-        return {"documents": int(plan["document_count"]), "written": False, "dry_run": True}
+        return {
+            "documents": int(plan["document_count"]),
+            "allocated": allocated,
+            "written": False,
+            "dry_run": True,
+        }
     backup = _backup_path(metadata_file)
     before = plan["before"]
     if before is not None and not backup.exists():
@@ -136,6 +167,7 @@ def backfill_registry(
         _atomic_bytes(metadata_file, plan["after"])
     return {
         "documents": int(plan["document_count"]),
+        "allocated": allocated,
         "written": before != plan["after"],
         "dry_run": False,
     }

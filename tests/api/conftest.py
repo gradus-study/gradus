@@ -39,7 +39,6 @@ async def open_chat(monkeypatch, tmp_path, casdoor_models):
     """Opens conversations of the signed-in account through /ws; see ``tests/_support/chat.py``."""
     from deeptutor.services.auth import issue_session
     from deeptutor.services.llm.config import clear_llm_config_cache
-    from deeptutor.services.storage.attachment_store import reset_attachment_store
     from tests._support.chat import Chat, model_catalog
     from tests._support.model_server import serve_models
     from tests.services.session.runtime_test_helpers import new_store
@@ -49,7 +48,6 @@ async def open_chat(monkeypatch, tmp_path, casdoor_models):
     # Looking for plugins among all packages of this machine takes longer than a turn.
     monkeypatch.setattr("deeptutor.plugins.registry.distributions", lambda: ())
     clear_llm_config_cache()
-    reset_attachment_store()
     chats = []
 
     def open_one(*, tutor=None, store=None, account="test-admin", **options):
@@ -63,7 +61,6 @@ async def open_chat(monkeypatch, tmp_path, casdoor_models):
     for chat in chats:
         await chat.close()
     clear_llm_config_cache()
-    reset_attachment_store()
     assert model.unserved + titles.unserved == []
 
 

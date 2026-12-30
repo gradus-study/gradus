@@ -16,11 +16,12 @@ from tests.access.test_casdoor import client as client
 from tests.access.test_casdoor import server as server
 from tests.access.test_casdoor_owners import owner_files as owner_files
 from tests.access.test_casdoor_runtime import casdoor as casdoor
+from tests.access.test_raw_file_event_loop import BOOK_DOC_ID
 from tests.access.test_raw_file_event_loop import http as http
 
-FILE = "/api/knowledge-bases/{}/files/book.pdf"
-IMAGE = "/api/knowledge-bases/visible/source-page?source_path=book.pdf&page=1"
-TEXT = "/api/knowledge-bases/visible/reflow-pages?source_path=book.pdf&first=1&count=8"
+FILE = f"/api/knowledge-bases/{{}}/documents/{BOOK_DOC_ID}/file"
+IMAGE = f"/api/knowledge-bases/visible/source-page?document_id={BOOK_DOC_ID}&page=1"
+TEXT = f"/api/knowledge-bases/visible/reflow-pages?document_id={BOOK_DOC_ID}&first=1&count=8"
 
 
 @pytest.mark.asyncio
@@ -146,7 +147,11 @@ def test_hidden_and_absent_libraries_fail_alike(
         kind = (
             "assignments"
             if operation in {"batch-enforce", "get-permissions"}
-            else "library" if "knowledge" in text else "manage" if "manage" in text else ""
+            else "library"
+            if "knowledge" in text
+            else "manage"
+            if "manage" in text
+            else ""
         )
         if kind == failing:
             raise Denied("http_error")

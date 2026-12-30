@@ -57,17 +57,6 @@
       "order": 566
     },
     {
-      "reference": "deeptutor.api.routers.file_preview:router",
-      "options": {
-        "prefix": "/api/file-preview",
-        "tags": [
-          "file-preview"
-        ]
-      },
-      "auth": "authenticated",
-      "order": 584
-    },
-    {
       "reference": "deeptutor.api.routers.imports:router",
       "options": {
         "prefix": "/api/imports",
@@ -255,28 +244,6 @@
       "order": 772
     },
     {
-      "reference": "deeptutor.api.routers.uploads:router",
-      "options": {
-        "prefix": "/files/uploads",
-        "tags": [
-          "attachments"
-        ]
-      },
-      "auth": "learning",
-      "order": 820
-    },
-    {
-      "reference": "deeptutor.api.routers.attachments:router",
-      "options": {
-        "prefix": "/files/attachments",
-        "tags": [
-          "attachments"
-        ]
-      },
-      "auth": "learning",
-      "order": 821
-    },
-    {
       "reference": "deeptutor.api.routers.unified_ws:router",
       "options": {
         "tags": [
@@ -289,13 +256,7 @@
   ],
   "commands": [],
   "navigation": [],
-  "services": [
-    {
-      "id": "unsent_upload_sweep",
-      "start": "deeptutor.services.session.unsent_uploads:start_unsent_upload_sweep",
-      "stop": "deeptutor.services.session.unsent_uploads:stop_unsent_upload_sweep"
-    }
-  ],
+  "services": [],
   "requirements": [
     "fastapi>=0.100.0",
     "uvicorn>=0.24.0",

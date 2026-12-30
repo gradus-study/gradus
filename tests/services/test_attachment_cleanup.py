@@ -91,3 +91,17 @@ async def test_cleanup_scheduler_runs_first_sweep_and_continues_after_error(monk
         continue_after_interval.set()
         await service.stop()
     assert calls >= 2
+
+
+def test_attachment_activity_port_requires_installation_and_reads_activity(monkeypatch):
+    from deeptutor.services.rag import attachment_activity
+
+    monkeypatch.setattr(attachment_activity, "_lookup", None)
+    with pytest.raises(RuntimeError, match="has not been installed"):
+        attachment_activity.attachment_last_active_at("synthetic-session")
+
+    attachment_activity.install_attachment_activity_lookup(
+        lambda session_id: 123.5 if session_id == "synthetic-session" else None
+    )
+    assert attachment_activity.attachment_last_active_at("synthetic-session") == 123.5
+    assert attachment_activity.attachment_last_active_at("missing-session") is None

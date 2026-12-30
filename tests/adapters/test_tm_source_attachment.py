@@ -29,8 +29,8 @@ from deeptutor.services.rag import (
     attachments,
     cleanup_inactive_attachment_products,
 )
+from deeptutor.services.rag.attachment_store import get_attachment_store
 from deeptutor.services.session import get_session_store
-from deeptutor.services.storage import get_attachment_store
 from deeptutor.utils import pdf_backend
 from tests._support.pdf_fixtures import PDFBuilder
 from tests._support.timing import HANG_GUARD_S

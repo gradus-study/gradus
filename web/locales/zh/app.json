@@ -4588,6 +4588,8 @@
   "Writes the checkable conditions for a knowledge point the first time it is taught.": "知识点第一次讲到时，写出能客观判定的条件。",
   "Condition review": "条件检查",
   "Looks for conditions two different answers could both meet, and sends them back to be rewritten.": "找出两种不同的回答都能满足的条件，退回重写。",
+  "Mastery judgement": "掌握度判定",
+  "Reads what you said in a learning turn and records which conditions of each point you met.": "读你在学习回合里说的话，记下每个知识点的哪些条件已经达到。",
   "Retrieval queries": "检索出词",
   "Writes the search queries used to find course material.": "生成检索课程资料时使用的搜索词。",
   "Default authorization": "默认授权",

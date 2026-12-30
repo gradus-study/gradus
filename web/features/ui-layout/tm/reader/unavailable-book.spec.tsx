@@ -36,12 +36,18 @@ function answer(input: RequestInfo | URL): Response {
       })),
     })
   }
-  if (url.includes('/files/')) return new Response('x', { status: server.file })
+  if (url.includes('/documents/') && url.includes('/file')) return new Response('x', { status: server.file })
+  if (/\/api\/knowledge-bases\/[^/?#]+(?:\?|$)/.test(url)) {
+    return server.pages === 200 || server.pages === 422
+      ? Response.json({ name: 'my-files' })
+      : new Response('{}', { status: server.pages })
+  }
   return new Response('{}', { status: 404 })
 }
 
 const ROW = {
   kb_name: 'my-files',
+  document_id: 'doc-notes-1',
   document_key: 'notes.pdf',
   title: 'My notes',
   page_count: 12,
@@ -112,10 +118,7 @@ describe('a book that is no longer there', () => {
   }
 
   readerTest('says so without waiting for the catalogue', async () => {
-    const answers = fetch
-    vi.stubGlobal('fetch', (input: RequestInfo | URL) =>
-      String(input).includes('/kb-catalog/') ? new Promise(() => {}) : answers(input)
-    )
+    server = { rows: [], file: 404, pages: 200 }
     open()
     expect(await screen.findByRole('alert')).toHaveTextContent(DELETED)
   })
@@ -136,22 +139,30 @@ describe('a book that is there but fails', () => {
     open()
     await waitFor(() => expect(screen.getByLabelText('Page number')).toHaveValue('7'))
     expect(screen.queryByText(DELETED)).toBeNull()
-    expect(requests.some(url => url.includes('/files/notes.pdf'))).toBe(true)
+    expect(requests.some(url => url.includes('/documents/doc-notes-1/file'))).toBe(true)
   })
 
   readerTest('opens when the server never says whether the file is there', async () => {
     server = { rows: [ROW], file: 200, pages: 200 }
     const answers = fetch
     const limit = new AbortController()
+    let fileRequested!: () => void
+    const requested = new Promise<void>(resolve => {
+      fileRequested = resolve
+    })
     vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal)
-    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input).includes('/files/')
-        ? new Promise((_, reject) =>
-            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
-          )
-        : answers(input)
-    )
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/documents/') && String(input).includes('/file')) {
+        fileRequested()
+        return new Promise((_, reject) => {
+          if (init?.signal?.aborted) reject(new Error('aborted'))
+          else init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+      }
+      return answers(input)
+    })
     open()
+    await requested
     limit.abort()
     await waitFor(() => expect(screen.getByLabelText('Page number')).toHaveValue('7'))
     vi.restoreAllMocks()

@@ -33,6 +33,7 @@ describe("reader adapters", () => {
     const load = vi.fn(async () => ({
       kbName: "math kb",
       documentKey: "unit/source.pdf",
+      documentId: "doc-linear-1",
       title: "线性代数",
       authors: ["作者"],
       language: "zh",
@@ -61,7 +62,7 @@ describe("reader adapters", () => {
     expect(page.imageUrl).toContain(
       "/api/knowledge-bases/math%20kb/source-page?",
     );
-    expect(page.imageUrl).toContain("source_path=unit%2Fsource.pdf");
+    expect(page.imageUrl).toContain("document_id=doc-linear-1");
     expect(page.imageUrl).toContain("page=5");
     expect(load).toHaveBeenCalledTimes(1);
   });
@@ -304,7 +305,7 @@ describe("reader adapters", () => {
   it("only accepts the native source-page route for authenticated images", () => {
     expect(
       isNativeSourcePageUrl(
-        "/api/knowledge-bases/math%20kb/source-page?source_path=unit%2Fsource.pdf&page=5",
+        "/api/knowledge-bases/math%20kb/source-page?document_id=doc-linear-1&page=5",
       ),
     ).toBe(true);
     expect(

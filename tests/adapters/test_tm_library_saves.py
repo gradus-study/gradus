@@ -14,6 +14,8 @@ from fastapi import FastAPI
 import httpx
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 from deeptutor.access import entry
 from deeptutor.access.account import account_context
 from deeptutor.access.casdoor_backend import CasdoorBackend
@@ -109,9 +111,11 @@ def test_two_files_saved_at_once_share_one_new_library(chat):  # noqa: F811
 
 def test_saving_the_same_file_again_stores_no_second_one(chat):  # noqa: F811
     chat.send(("a", "guide.txt", GUIDE), ("b", "copy.txt", GUIDE))
-    places = {saved(answer) for answer in (*save("a", "a", "b"), *save("a"))}
-    assert len(places) == 1
-    assert [len(files) for files in chat.libraries().values()] == [1]
+    first, repeated, other = (saved(answer) for answer in save("a", "a", "b"))
+    assert saved(*save("a")) == first == repeated
+    assert other != first
+    assert [len(files) for files in chat.libraries().values()] == [2]
+    assert opened(first)["present"] is opened(other)["present"] is True
 
 
 @pytest.mark.parametrize("change", ["another default", "shared with others"])
@@ -156,6 +160,9 @@ def test_a_file_the_shared_library_has_is_opened_there(chat):  # noqa: F811
     chat.world.textbook({"other.md": LECTURE})
     raw = get_admin_path_service().get_knowledge_bases_root() / "textbooks" / "raw"
     (raw / "guide.txt").write_bytes(GUIDE)
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(raw.parent / "metadata.json", "guide.txt")
     chat.send(("a", "mine.txt", GUIDE))
     place = saved(*save("a"))
     assert place == ("admin:kb:textbooks", "guide.txt")
@@ -181,7 +188,14 @@ def test_a_named_library_is_answered_by_its_catalogue_id(chat):  # noqa: F811
     chat.send(("a", "guide.txt", GUIDE))
     places = {saved(*save("a", target=name)) for name in ("notes", "account:kb:notes")}
     assert len(places) == 1
-    assert opened(places.pop())["present"] is True
+    place = places.pop()
+    assert opened(place)["present"] is True
+    chat.world.own("bob", "other", {"other.md": LECTURE})
+    refused = save("a", target="other")[0]
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "Attachment is already saved in another library"
+    assert chat.libraries()["other"] == ["other.md"]
+    assert opened(place)["present"] is True
 
 
 @pytest.mark.parametrize("outage", ["", "get-permissions"])
@@ -234,7 +248,7 @@ def test_a_library_file_that_cannot_be_read_is_passed_over(chat, caplog, place, 
     library, material = saved(*save("a", target=target))
     assert library == "account:" + chat.id("bob") + ":kb:notes"
     assert (material != "damaged.txt", material in chat.libraries()["notes"]) == (True, True)
-    if (place, target) != ("shared", "notes"):  # Only this one is never looked at.
+    if target is None:  # An explicit target does not look for duplicate content.
         assert "damaged.txt" in caplog.text
 
 

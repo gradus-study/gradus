@@ -9,7 +9,7 @@ export type Source =
   | { kind: "web"; url: string }
   /** `library` and `document` are for opening it and not for the student to read; show the `title`.
    *  Pages count from one. */
-  | { kind: "book"; library: string; document: string; page: number; title: string }
+  | { kind: "book"; library: string; document: string; documentId?: string; page: number; title: string }
   /** A file that was sent in the conversation. */
   | { kind: "file"; attachment: ReaderAttachmentRef; page: number; title: string };
 
@@ -341,11 +341,16 @@ function fileSource(row: Record<string, unknown>): Source | null {
 function bookSource(row: Record<string, unknown>): Source | null {
   const library = citedLibraryName(text(row.kb_name)).trim();
   const document = documentOf(row);
+  const documentId = text(row.document_id) || text(row.documentId);
   const page =
     pageNumber(row.page ?? row.page_number) ?? indexPageNumber(row.page_index);
   if (row.attachment || !library || !document || !page) return null;
   return {
-    kind: "book", library, document, page,
+    kind: "book",
+    library,
+    document,
+    ...(documentId ? { documentId } : {}),
+    page,
     title: text(row.file_name) || text(row.title) || document,
   };
 }

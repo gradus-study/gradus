@@ -23,9 +23,9 @@ from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import CasdoorClient, Config
 from deeptutor.learning.turn_operations import AcademicTurnService
 from deeptutor.services.i18n import t
+from deeptutor.services.rag.unsent_uploads import UnsentUploads
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
-from deeptutor.services.session.unsent_uploads import UnsentUploads
 from deeptutor.services.workspace import get_content_workspace_service
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.models import WorkspaceError
@@ -528,7 +528,7 @@ async def test_a_side_conversation_with_a_deleted_parent_shows_a_chinese_message
         "deeptutor.services.settings.interface_settings.get_turn_response_language",
         lambda: "zh",
     )
-    sid = (await runtime.send())["session_id"]
+    (await runtime.send())["session_id"]
 
     with pytest.raises(RuntimeError) as raised:
         await runtime.send(

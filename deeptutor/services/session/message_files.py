@@ -16,14 +16,11 @@ from typing import Any
 import uuid
 
 from deeptutor.services.i18n import t
-import deeptutor.services.storage as storage
-from deeptutor.services.storage.attachment_store import attachment_url_ids
 from deeptutor.utils.document_validator import DocumentValidator
 from deeptutor.utils.file_types import FileTypeRouter
 
 from .attachments import attachment_is_image
 from .quote_attachments import QUOTE_ATTACHMENT_TYPE, is_quote
-from .unsent_uploads import UnsentUpload, UnsentUploads, run_in_thread
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +66,8 @@ def saved_records(message: dict[str, Any]) -> list[dict[str, Any]]:
         url, filename, mime_type = (
             str(item.get(k) or "") for k in ("url", "filename", "mime_type")
         )
+        from deeptutor.services.rag.attachment_store import attachment_url_ids
+
         named = attachment_url_ids(url)
         record = {
             "type": item.get("type")
@@ -89,9 +88,9 @@ class MessageFiles:
 
     def __init__(self, records: list[dict[str, Any]]) -> None:
         self.records = records
-        self._uploads: UnsentUploads | None = None
-        self._new: list[tuple[UnsentUpload, dict[str, Any]]] = []
-        self._taken: list[tuple[UnsentUpload, Path]] = []
+        self._uploads: Any = None
+        self._new: list[tuple[Any, dict[str, Any]]] = []
+        self._taken: list[tuple[Any, Path]] = []
 
     @property
     def new_ids(self) -> list[str]:
@@ -113,6 +112,8 @@ class MessageFiles:
             AttachmentUnavailable: Some cannot be used; it names all of them.
             AttachmentsTooLarge: The new files are too large together.
         """
+        from deeptutor.services.rag.unsent_uploads import run_in_thread
+
         sent = (
             await store.sent_attachments(session_id)
             if any(item["type"] != QUOTE_ATTACHMENT_TYPE for item in references)
@@ -130,6 +131,8 @@ class MessageFiles:
         sent: dict[str, tuple[dict[str, Any], set[int]]],
         edited_message_id: int | None,
     ) -> MessageFiles:
+        from deeptutor.services.rag.unsent_uploads import UnsentUploads
+
         uploads = UnsentUploads.of_account()
         files = cls([])
         files._uploads = uploads
@@ -171,6 +174,8 @@ class MessageFiles:
             AttachmentUnavailable: Another message took one of them first.
         """
         if self._new:
+            from deeptutor.services.rag.unsent_uploads import run_in_thread
+
             await run_in_thread(lambda: self._take(session_id))
 
     async def give_back(self, store: Any, session_id: str) -> None:
@@ -181,12 +186,17 @@ class MessageFiles:
         if not self._taken:
             return
         try:
+            from deeptutor.services.rag.unsent_uploads import run_in_thread
+
             saved = await store.sent_attachments(session_id)
             await run_in_thread(lambda: self._give_back(saved))
         except Exception:
             logger.exception("the files of a refused message could not be given back")
 
     def _take(self, session_id: str) -> None:
+        from deeptutor.services.rag import attachment_store as storage
+        from deeptutor.services.rag.attachment_catalog import claim_uploads
+
         assert self._uploads is not None
         store = storage.get_attachment_store()
         placed = []
@@ -198,7 +208,7 @@ class MessageFiles:
             )
             placed.append((upload, path))
         try:
-            gone = self._uploads.claim({upload.upload_id: path for upload, path in placed})
+            gone = claim_uploads(self._uploads, session_id, placed)
         except OSError as exc:
             logger.exception("the files of a message could not be moved")
             raise RuntimeError(t("api.upload_storage_full")) from exc
@@ -209,10 +219,13 @@ class MessageFiles:
         self._taken = placed
 
     def _give_back(self, saved: Container[str]) -> None:
+        from deeptutor.services.rag.attachment_catalog import return_uploads
+
         assert self._uploads is not None
         taken, self._taken = self._taken, []
-        self._uploads.give_back(
-            (upload, path) for upload, path in taken if upload.upload_id not in saved
+        return_uploads(
+            self._uploads,
+            ((upload, path) for upload, path in taken if upload.upload_id not in saved),
         )
 
 
@@ -241,6 +254,8 @@ def _quote_record(text: str) -> dict[str, Any]:
 
 def _left_by_a_failed_turn(session_id: str, upload_id: str) -> dict[str, Any] | None:
     """A file that was taken by a turn which stopped before it saved its message."""
+    from deeptutor.services.rag import attachment_store as storage
+
     found = storage.get_attachment_store().find(session_id=session_id, attachment_id=upload_id)
     if found is None:
         return None

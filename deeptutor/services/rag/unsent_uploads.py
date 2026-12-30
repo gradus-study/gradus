@@ -1,5 +1,5 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""Files a student has uploaded and not sent yet.
+"""Evidence-owned files a student has uploaded and not sent yet.
 
 They belong to the account and to no conversation, because a new conversation has
 no id before its first message. They lie outside every workspace, so that no file

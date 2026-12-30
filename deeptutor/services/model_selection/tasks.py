@@ -73,6 +73,7 @@ class TaskKind(StrEnum):
     ACADEMIC_AFFAIRS = "mastery_outline"
     OBJECTIVE_CONDITIONS_WRITE = "objective_conditions_write"
     OBJECTIVE_CONDITIONS_CHECK = "objective_conditions_check"
+    MASTERY_JUDGEMENT = "mastery_judgement"
     #: Writes the regex rules that cut a registered question source into exercises, once per book.
     EXERCISE_RULES = "exercise_rules"
     #: Writes library-search retrieval queries. Unconfigured, its call site keeps the legacy DeepSeek writer.
@@ -96,6 +97,7 @@ TASK_KINDS: tuple[TaskKindSpec, ...] = (
     TaskKindSpec(TaskKind.ACADEMIC_AFFAIRS, "mastery"),
     TaskKindSpec(TaskKind.OBJECTIVE_CONDITIONS_WRITE, "mastery"),
     TaskKindSpec(TaskKind.OBJECTIVE_CONDITIONS_CHECK, "mastery"),
+    TaskKindSpec(TaskKind.MASTERY_JUDGEMENT, "mastery"),
     TaskKindSpec(TaskKind.EXERCISE_RULES, "mastery"),
     TaskKindSpec(TaskKind.RETRIEVAL_QUERY_WRITER, "mastery"),
 )
@@ -201,7 +203,11 @@ def task_service_configured(
         loaded = catalog if catalog is not None else get_model_catalog_service().load()
         # A legacy-default kind with no pin does not name a model: its call
         # site keeps running on its own historical configuration.
-        if kind is not None and kind in LEGACY_DEFAULT_KINDS and task_override(loaded, kind) is None:
+        if (
+            kind is not None
+            and kind in LEGACY_DEFAULT_KINDS
+            and task_override(loaded, kind) is None
+        ):
             return False
         loaded = catalog_for_task(loaded, kind)
         service = _task_service(loaded)

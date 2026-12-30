@@ -16,8 +16,8 @@ import pytest
 
 from deeptutor.access.account import account_context, resolve_user, set_current_user
 from deeptutor.api.routers import uploads
-from deeptutor.services.session import unsent_uploads
-from deeptutor.services.session.unsent_uploads import MB, UnsentUploads, UploadRefused
+from deeptutor.services.rag import unsent_uploads
+from deeptutor.services.rag.unsent_uploads import MB, UnsentUploads, UploadRefused
 from deeptutor.utils.file_types import FileTypeRouter
 
 NOW = 1_700_000_000.0
@@ -426,7 +426,7 @@ async def test_an_expired_upload_is_gone_before_the_sweep(client, monkeypatch):
 
 def test_unsent_files_are_outside_the_workspace_and_on_its_disk():
     from deeptutor.multi_user.paths import get_account_path_service
-    from deeptutor.services.storage.attachment_store import get_attachment_store
+    from deeptutor.services.rag.attachment_store import get_attachment_store
 
     with account_context("student"):
         paths = get_account_path_service()

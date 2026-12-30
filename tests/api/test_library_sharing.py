@@ -2,6 +2,7 @@
 """Shared libraries in the list, and who may change a material without an adder."""
 
 import json
+from pathlib import Path
 import threading
 
 import httpx
@@ -50,6 +51,9 @@ def shared(library_api, monkeypatch):  # noqa: F811
             path = self.root / "raw" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("legacy")
+            from deeptutor.knowledge.document_registry import register_library_document
+
+            register_library_document(self.root / "metadata.json", name)
 
         def upload(self, user, name):
             files = {"files": (name, b"new", "text/plain")}
@@ -73,6 +77,9 @@ def shared(library_api, monkeypatch):  # noqa: F811
             (base / "kb_config.json").write_text(json.dumps(config))
             (base / name / "raw").mkdir(parents=True, exist_ok=True)
             (base / name / "raw" / "public.txt").write_text("public")
+            from deeptutor.knowledge.document_registry import register_library_document
+
+            register_library_document(base / name / "metadata.json", "public.txt")
 
         def catalogue(self, user):
             """Library ids and (library, document) pairs of the book catalogue."""
@@ -102,23 +109,32 @@ def shared(library_api, monkeypatch):  # noqa: F811
     return shared
 
 
+def _doc_id(root: Path, rel_path: str) -> str:
+    from tests._support.document_registry import register_documents
+
+    return register_documents(root / "metadata.json", [rel_path], raw_dir=root / "raw")[rel_path]
+
+
 def test_the_owner_changes_a_material_without_an_adder(shared):
     shared.grant("bob", "write")
     for name in ("delete.txt", "replace.txt", "move.txt", "folder/inner.txt"):
         shared.legacy(name)
-    move = {"source": "move.txt", "dest_folder": "target"}
-    folder = {"source": "folder", "dest_folder": "target"}
+    delete_id = _doc_id(shared.root, "delete.txt")
+    inner_id = _doc_id(shared.root, "folder/inner.txt")
+    move_id = _doc_id(shared.root, "move.txt")
+    move = {"document_id": move_id, "dest_folder": "target"}
+    move_inner = {"document_id": inner_id, "dest_folder": "target"}
 
-    for name in ("delete.txt", "folder/inner.txt"):
-        assert shared("bob", "DELETE", f"/{SHARED}/files/{name}").status_code == 403
+    for doc_id in (delete_id, inner_id):
+        assert shared("bob", "DELETE", f"/{SHARED}/documents/{doc_id}").status_code == 403
     assert shared.upload("bob", "replace.txt").status_code == 403
-    for payload in (move, folder):
+    for payload in (move, move_inner):
         assert shared("bob", "POST", f"/{SHARED}/files/move", json=payload).status_code == 403
 
     # The owner's own reference and the qualified one name the same library.
-    deleted = shared("owner", "DELETE", "/shared/files/delete.txt")
+    deleted = shared("owner", "DELETE", f"/shared/documents/{delete_id}")
     assert deleted.status_code == 200, deleted.text
-    for ref, payload in ((SHARED, move), ("account:kb:shared", folder)):
+    for ref, payload in ((SHARED, move), ("account:kb:shared", move_inner)):
         moved = shared("owner", "POST", f"/{ref}/files/move", json=payload)
         assert moved.status_code == 200, moved.text
     replaced = shared.upload("owner", "replace.txt")
@@ -134,13 +150,13 @@ def test_the_owner_cannot_change_what_another_account_added(shared):
     metadata = json.loads((shared.root / "metadata.json").read_text())
     metadata["adders"] = {"mixed/theirs.txt": "bob"}
     (shared.root / "metadata.json").write_text(json.dumps(metadata))
+    theirs_id = _doc_id(shared.root, "mixed/theirs.txt")
 
-    delete = shared("owner", "DELETE", f"/{SHARED}/files/mixed/theirs.txt")
+    delete = shared("owner", "DELETE", f"/{SHARED}/documents/{theirs_id}")
     assert delete.status_code == 403
-    # One material of another account keeps the whole folder in place.
-    payload = {"source": "mixed", "dest_folder": "target"}
+    payload = {"document_id": theirs_id, "dest_folder": "target"}
     assert shared("owner", "POST", f"/{SHARED}/files/move", json=payload).status_code == 403
-    assert shared("bob", "DELETE", f"/{SHARED}/files/mixed/theirs.txt").status_code == 200
+    assert shared("bob", "DELETE", f"/{SHARED}/documents/{theirs_id}").status_code == 200
 
 
 def test_slash_named_library_cannot_delete_or_reach_another_accounts_parent(shared):
@@ -278,9 +294,14 @@ def test_a_non_owner_cannot_delete_a_shared_library(shared):
 @pytest.mark.parametrize("content", ["{", "[]", '{"adders": ["bob"]}'])
 def test_unreadable_adder_records_do_not_pass_for_missing_ones(shared, content):
     shared.legacy("notes.txt")
+    doc_id = _doc_id(shared.root, "notes.txt")
+    if content == '{"adders": ["bob"]}':
+        metadata = json.loads((shared.root / "metadata.json").read_text())
+        metadata["adders"] = ["bob"]
+        content = json.dumps(metadata)
     (shared.root / "metadata.json").write_text(content)
 
-    assert shared("owner", "DELETE", f"/{SHARED}/files/notes.txt").status_code == 403
+    assert shared("owner", "DELETE", f"/{SHARED}/documents/{doc_id}").status_code == 403
     assert (shared.root / "raw" / "notes.txt").exists()
 
 
@@ -289,11 +310,13 @@ def test_only_an_administrator_changes_an_administrator_library_material(shared)
 
     shared.create("operator", "textbooks")
     shared.grant("bob", "write", ref="admin:kb:textbooks", by="operator")
-    raw = get_admin_path_service().get_knowledge_bases_root() / "textbooks" / "raw"
+    kb_root = get_admin_path_service().get_knowledge_bases_root() / "textbooks"
+    raw = kb_root / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     (raw / "legacy.txt").write_text("legacy")
+    doc_id = _doc_id(kb_root, "legacy.txt")
 
-    path = "/admin:kb:textbooks/files/legacy.txt"
+    path = f"/admin:kb:textbooks/documents/{doc_id}"
     assert shared("bob", "DELETE", path).status_code == 403
     assert shared("operator", "DELETE", path).status_code == 200
 
@@ -337,12 +360,13 @@ def test_a_library_of_a_deleted_account_is_not_listed_or_opened(shared):
 
     shared.grant("bob", "write")
     shared.legacy("notes.txt")
+    doc_id = _doc_id(shared.root, "notes.txt")
     assert SHARED in shared.listed("bob")
     assert delete_user("owner")
 
     assert shared.listed("bob") == {}
     assert shared("bob", "GET", f"/{SHARED}/files").status_code in {403, 404}
-    assert shared("bob", "DELETE", f"/{SHARED}/files/notes.txt").status_code in {403, 404}
+    assert shared("bob", "DELETE", f"/{SHARED}/documents/{doc_id}").status_code in {403, 404}
 
 
 def test_the_next_account_of_a_deleted_name_gets_none_of_its_shares(shared, make_user):
@@ -374,6 +398,9 @@ def test_a_failed_grant_lookup_hides_only_granted_libraries(shared, monkeypatch)
     mine = shared.users["bob"].scope.root / "knowledge_bases" / "mine" / "raw"
     mine.mkdir(parents=True, exist_ok=True)
     (mine / "own.txt").write_text("own")
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(mine.parent / "metadata.json", "own.txt")
 
     def seen():
         """What each reader of the list shows: page, catalogue, tutor and access layer."""
@@ -602,7 +629,8 @@ def test_a_github_source_leaves_materials_of_others_alone(shared, repository):
     assert (result["files_removed"], result["files_kept"]) == (0, ["guide.md"])
     assert _raw_texts(shared) == {"guide.md": "legacy", "new.md": "two"}
 
-    path = f"/{SHARED}/files/new.md"
+    doc_id = _doc_id(shared.root, "new.md")
+    path = f"/{SHARED}/documents/{doc_id}"
     assert shared("owner", "DELETE", path).status_code == 403
     assert shared("bob", "DELETE", path).status_code == 200
 

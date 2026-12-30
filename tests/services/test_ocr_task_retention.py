@@ -28,9 +28,9 @@ from deeptutor.services.rag.attachment_retention import (
     remove_unneeded_ocr_tasks,
     take_finished_ocr_results,
 )
+from deeptutor.services.rag.attachment_store import LocalDiskAttachmentStore
 from deeptutor.services.rag.attachments import _scope
 from deeptutor.services.session.events import SessionDeleted, SessionScope
-from deeptutor.services.storage.attachment_store import LocalDiskAttachmentStore
 from deeptutor.utils import pdf_backend
 from tests._support.timing import eventually
 from tests.services.test_ocr_attachment_provider import (
@@ -68,7 +68,9 @@ def student(tmp_path, monkeypatch):
     for module in ("rag.attachments", "ocr.factory"):
         monkeypatch.setattr(f"deeptutor.services.{module}.get_path_service", lambda: paths)
     store = LocalDiskAttachmentStore(tmp_path / "attachments")
-    monkeypatch.setattr("deeptutor.services.storage.get_attachment_store", lambda: store)
+    monkeypatch.setattr(
+        "deeptutor.services.rag.attachment_store.get_attachment_store", lambda: store
+    )
     transport = FakeGradusOcr()
     service = provider(paths.get_user_root() / "ocr", transport)
     service._test_work_finished = {}
@@ -382,9 +384,7 @@ async def test_a_running_task_survives_the_sweep(student):
     assert await asyncio.to_thread(started.wait, 10)
     change(student, _scope("old", "doc"), age_days=40)
     try:
-        assert remove_unneeded_ocr_tasks(
-            now=NOW, activity_lookup=lambda _sid: 0.0
-        ) == 0
+        assert remove_unneeded_ocr_tasks(now=NOW, activity_lookup=lambda _sid: 0.0) == 0
     finally:
         student.transport.gate.set()
     request_id = attachment_parse_status("old", "doc")["request_id"]
@@ -421,9 +421,7 @@ retention.discard_tasks(root, keys)
     done = subprocess.run([sys.executable, "-c", script, str(student.root)], timeout=60)
     assert done.returncode == 9
     assert len(tasks(student)) == 2
-    assert remove_unneeded_ocr_tasks(
-        now=NOW, activity_lookup=lambda _sid: NOW
-    ) == 2
+    assert remove_unneeded_ocr_tasks(now=NOW, activity_lookup=lambda _sid: NOW) == 2
     with sqlite3.connect(student.root / "tasks.sqlite") as db:
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert db.execute("SELECT count(*) FROM assets").fetchone()[0] == 0
@@ -438,9 +436,7 @@ def earlier_release(root, *, finished: int = 6) -> None:
             prepared BLOB, snapshot TEXT NOT NULL)""")
         db.execute("CREATE TABLE assets (key TEXT, ref TEXT, content BLOB, PRIMARY KEY(key, ref))")
         for index in range(finished):
-            at = datetime.fromtimestamp(NOW, timezone.utc) + timedelta(
-                days=-1 if index else 3
-            )
+            at = datetime.fromtimestamp(NOW, timezone.utc) + timedelta(days=-1 if index else 3)
             db.execute(
                 "INSERT INTO tasks VALUES (?, ?, 'f', '{}', ?, NULL, ?)",
                 (
