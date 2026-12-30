@@ -1945,24 +1945,12 @@ class LearningService:
 
             from deeptutor.learning.lesson_evidence import LessonUnavailable
 
-            # A book-exercise answer was graded by the route its own profile
-            # selected. Its authority is the exercise's stored key and
-            # scoring points, not a lesson-evidence packet — but only when the
-            # assessment actually carries that grader's receipt. A book-exercise
-            # question graded through the ordinary semantic path still has to
-            # pass the same lesson check as every other question.
-            assessment_verdicts = (_assessment or {}).get("verdicts") or {}
-            grader_receipt = assessment_verdicts.get(interaction.question.question_id)
-            graded_by_book_exercise_grader = isinstance(grader_receipt, dict) and bool(
-                grader_receipt.get("grade_result")
-            )
-            if not graded_by_book_exercise_grader:
-                try:
-                    from deeptutor.learning.semantic_assessment import validate_question
+            try:
+                from deeptutor.learning.semantic_assessment import validate_question
 
-                    validate_question(self._store, tx.progress, interaction.question)
-                except LessonUnavailable as exc:
-                    raise MasteryInteractionError(str(exc)) from exc
+                validate_question(self._store, tx.progress, interaction.question)
+            except LessonUnavailable as exc:
+                raise MasteryInteractionError(str(exc)) from exc
 
             raw_answer, is_correct, result, diagnosis = self._evaluate_question(
                 tx,
@@ -2036,74 +2024,6 @@ class LearningService:
         progress, result = self._store.mutate(book_id, grade)
         interaction, replayed = result
         return progress, interaction, replayed
-
-    def grade_book_exercise_interaction(
-        self,
-        book_id: str,
-        *,
-        question_id: str,
-        answer: str,
-        outcome: dict[str, Any],
-        scheduler: SpacedRepetitionScheduler | None = None,
-        assessment_state: str = "",
-        objective_state: str = "",
-        session_id: str = "",
-        turn_id: str = "",
-    ) -> tuple[LearningProgress, MasteryInteraction, bool]:
-        """Commit a :class:`deeptutor.learning.grader.GradeOutcome`.
-
-        Book exercises are routed by their own ``grading_profile`` and graded
-        outside the transaction. This method fences the answer that was graded
-        and then reuses the normal interaction commit, so mastery, spaced
-        repetition (the caller's ``scheduler`` is forwarded) and the attempt
-        log stay on one path.
-
-        ``QuizAttempt`` does not carry ``s`` / ``ai_graded`` / ``rationale``
-        yet; they travel in ``interaction.result`` under the same receipt that
-        the card reads. When the attempt model grows those fields this is the
-        single place to copy them over.
-
-        ``assessment_state`` / ``objective_state`` are sampled by the caller
-        *before* the AI grader runs. Re-reading the fingerprint here would
-        miss a repair that happened while grading, because the fresh
-        fingerprint would match the freshly repaired contract.
-        """
-        from deeptutor.learning.lesson_evidence import objective_fingerprint
-        from deeptutor.learning.semantic_assessment import fingerprint
-
-        interaction = self._store.get_interaction(book_id, question_id)
-        progress = self._store.load(book_id)
-        if interaction is None or progress is None:
-            raise NoPendingInteractionError("No question is awaiting an answer")
-        if interaction.question.questions:
-            raise MasteryInteractionError(
-                "Book-exercise grading supports one question at a time; grade group leaves individually."
-            )
-        # The adapter samples these before the AI call and carries them on the
-        # outcome. Explicit parameters win so an internal caller can pass them
-        # without mutating the outcome shape.
-        assessment_state = assessment_state or str(outcome.get("_assessment_state") or "")
-        objective_state = objective_state or str(outcome.get("_assessment_objective") or "")
-        receipt = self._book_exercise_receipt(outcome)
-        knowledge_point_id = interaction.question.knowledge_point_id
-        assessment = {
-            "state": assessment_state or fingerprint(interaction.model_dump()),
-            "objectives": {
-                knowledge_point_id: objective_state
-                or objective_fingerprint(progress, knowledge_point_id)
-            },
-            "verdicts": {interaction.question.question_id: receipt},
-            "sources": {},
-        }
-        return self.grade_interaction(
-            book_id,
-            answer=answer,
-            question_id=question_id,
-            _assessment=assessment,
-            scheduler=scheduler,
-            session_id=session_id,
-            turn_id=turn_id,
-        )
 
     @staticmethod
     def _book_exercise_receipt(outcome: dict[str, Any]) -> dict[str, Any]:
@@ -3994,18 +3914,6 @@ class LearningService:
             InteractionStatus.ABANDONED,
         }:
             return self.grade_interaction(book_id, **kwargs)
-        from deeptutor.learning.grader import Grader
-
-        if any(
-            Grader.is_routed_book_exercise(leaf)
-            for leaf in (interaction.question.questions or [interaction.question])
-        ):
-            # Defence in depth: a routed book exercise is scored by its own
-            # grader through ``grade_book_exercise_interaction``. The semantic
-            # judge must never count it.
-            raise MasteryInteractionError(
-                "This book exercise is graded by its own route, not the semantic judge"
-            )
         progress = self._store.load(book_id)
         state = semantic.fingerprint(interaction.model_dump())
         pending = interaction.question
