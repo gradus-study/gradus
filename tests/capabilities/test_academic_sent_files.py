@@ -129,6 +129,7 @@ def test_files_of_earlier_turns_can_be_read_and_those_of_another_branch_cannot(w
     assert MARKER not in _tool(client) and "No file" in _tool(client)
 
 
+@pytest.mark.usefixtures("library_search")
 def test_a_long_file_starts_within_the_budget_and_the_tool_reads_on_to_its_end(world, monkeypatch):
     monkeypatch.setattr(sent_files, "MAX_TEXT_TOKENS", 600)
     world.turn("s", "t", [("a", "book.pdf", PDF, pdf(60)), ("b", "late.pdf", PDF, pdf(1))])

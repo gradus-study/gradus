@@ -1191,27 +1191,34 @@ def attachment_search_state(
     return AttachmentSearchState(passages, sum(states.values()), unreadable, unread_pages)
 
 
+def _passage_documents(session_id: str, attachment_ids: Collection[str] | None) -> dict[str, str]:
+    """Resolve conversation files to their current labels, including saved materials."""
+    with _database() as db:
+        rows = db.execute(
+            "SELECT attachment_id, json_extract(snapshot, '$.state')='parsed' "
+            "AND json_extract(snapshot, '$.passage_count') > 0 FROM attachment_jobs "
+            "WHERE session_id=?1 "
+            f"AND {_AMONG.format(column='attachment_id')} ORDER BY rowid DESC",
+            (session_id, _json_ids(attachment_ids)),
+        ).fetchall()
+    return {
+        aid: document["library_id"]
+        for aid, parsed in rows
+        if (document := owned_document(session_id, aid)) and (parsed or document["saved_reference"])
+    }
+
+
 def _parsed_passages(session_id: str, attachment_ids: Collection[str] | None) -> list[dict]:
     """Read authorized service passages, newest file first and in page order."""
     from deeptutor.services.rag.library_search_client import read_documents_passages_batch
 
-    label = conversation_library(session_id)
-    if label is None:
+    if conversation_library(session_id) is None:
         return []
-    with _database() as db:
-        rows = db.execute(
-            "SELECT attachment_id FROM attachment_jobs "
-            "WHERE session_id=?1 AND json_extract(snapshot, '$.state')='parsed' "
-            "AND json_extract(snapshot, '$.passage_count') > 0 "
-            f"AND {_AMONG.format(column='attachment_id')} ORDER BY rowid DESC",
-            (session_id, _json_ids(attachment_ids)),
-        ).fetchall()
-    documents = [
-        aid
-        for (aid,) in rows
-        if (document := owned_document(session_id, aid)) and document["library_id"] == label
-    ]
-    passages = _run_async(lambda: read_documents_passages_batch(label, documents))
+    documents = _passage_documents(session_id, attachment_ids)
+    passages = []
+    for label in dict.fromkeys(documents.values()):
+        keys = [aid for aid, library in documents.items() if library == label]
+        passages.extend(_run_async(lambda: read_documents_passages_batch(label, keys)))
     order = {aid: index for index, aid in enumerate(documents)}
     passages.sort(key=lambda row: (order[row["document_key"]], row["ordinal"]))
     return [
@@ -1281,22 +1288,17 @@ def search_attachment_chunks(
     )
 
     label = conversation_library(session_id, library_id)
+    documents = _passage_documents(session_id, attachment_ids) if label else {}
     questions = [query] if isinstance(query, str) else list(query)
     queries = [_search_text(text) for text in questions]
-    if (
-        not label
-        or not any(queries)
-        or not attachment_search_state(session_id, attachment_ids).passages
-    ):
+    if not label or not any(queries) or not documents:
         return []
     response = _run_async(
         lambda: from_env().search(
             {
                 "schema_version": "lib.search.v2",
-                "library_ids": [label],
-                "required_document_keys": (
-                    None if attachment_ids is None else sorted(attachment_ids)
-                ),
+                "library_ids": list(dict.fromkeys([label, *documents.values()])),
+                "required_document_keys": sorted(documents),
                 "exclude_chunk_ids": list(exclude_chunk_ids),
                 "exclude_content_hashes": list(exclude_hashes),
                 "plan": {
