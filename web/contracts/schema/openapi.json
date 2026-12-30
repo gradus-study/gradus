@@ -6611,7 +6611,7 @@
       },
       "TurnRequest": {
         "additionalProperties": false,
-        "description": "Validated turn input; ``config`` contains capability options only.\n\nThe model keeps the historical keyword construction style. Runtime-only\nkeys nested in ``config`` are translated for one major version so older\nclients continue to work while receiving a deprecation warning.",
+        "description": "Validated turn input; ``config`` contains capability options only.",
         "properties": {
           "answer_by": {
             "anyOf": [
