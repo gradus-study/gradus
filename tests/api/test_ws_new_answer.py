@@ -15,8 +15,8 @@ from deeptutor.services.settings import interface_settings
 from deeptutor.services.workspace import get_content_workspace_service
 from tests._support.chat import DEFAULT_MODEL, OTHER_MODEL, RecordingTutor, Turn
 from tests.casdoor_fake import load_grant, save_grant
-from tests.uploads import upload
 from tests.services.session.runtime_test_helpers import turn_application_service
+from tests.uploads import upload
 
 pytestmark = pytest.mark.asyncio
 
@@ -269,7 +269,7 @@ async def test_the_old_answer_stays_when_the_conversation_is_in_another_workspac
     refusal = await chat.regenerate_refusal(turn, **overrides)
 
     assert refusal["error_code"] == "regenerate_rejected"
-    assert refusal["message"] == "The conversation belongs to another workspace."
+    assert refusal["message"] == "Conversations in explicit content workspaces are unsupported."
     assert await _rows(chat, turn.session_id) == before
     assert before[-1] == (turn.answer_id, "assistant", "4")
     assert await chat.store.get_active_turn(turn.session_id) is None

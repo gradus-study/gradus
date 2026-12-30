@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { useTranslation } from 'react-i18next'
 
 /** The sole account scope after the selectable workspace feature was retired. */

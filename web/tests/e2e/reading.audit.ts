@@ -31,7 +31,7 @@ async function openBook(page: Page, title: string): Promise<void> {
   await page.reload();
   await page.getByRole("button", { name: `${title}, ${title}` }).click();
   // On a freshly loaded page the address is rewritten twice, and a click on Read before the second time is lost.
-  await expect(page).toHaveURL(/[?&]book=.*[?&]dt_workspace=/);
+  await expect(page).toHaveURL(/[?&]book=/);
   await page.getByRole("link", { name: "Read", exact: true }).click();
   await expect(pageNumber(page)).toHaveValue("1");
 }

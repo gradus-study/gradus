@@ -136,7 +136,7 @@ it("keeps Home pinned even when a previous layout folded it into More", async ()
   expect(screen.queryByRole("button", { name: "Arrange Home" })).toBeNull();
   fireEvent.click(screen.getByRole("link", { name: "New conversation" }));
   // The new chat stays in the tab's workspace (General here).
-  expect(fixture.push).toHaveBeenCalledWith("/chat?dt_workspace=");
+  expect(fixture.push).toHaveBeenCalledWith("/chat");
 });
 
 it("resizes with the keyboard, persists across mounts, and resets on double click", async () => {
