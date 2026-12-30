@@ -78,7 +78,6 @@ interface SessionSnapshot {
   createTarget?: string | null;
   workspaceId?: string | null;
   personaSelection?: string;
-  answerBy?: string | null;
   resourceSelection?: ResourceSelection;
   language?: string;
   selectedBranches?: Record<string, number>;
@@ -1036,8 +1035,6 @@ function reduce(
               action.personaSelection !== undefined
                 ? action.personaSelection
                 : existing.personaSelection,
-            answerBy:
-              action.answerBy !== undefined ? action.answerBy : existing.answerBy,
             resourceSelection:
               action.resourceSelection !== undefined
                 ? action.resourceSelection

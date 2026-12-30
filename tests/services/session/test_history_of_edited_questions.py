@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from deeptutor.capabilities.mastery.memory import MasteryContextBuilder
 from deeptutor.core.stream import StreamEvent, StreamEventType
+from deeptutor.learning.explanation_memory import MasteryContextBuilder
 from deeptutor.services.session.context_builder import ContextBuilder
 from deeptutor.services.session.source_inventory import _load_history_session
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore

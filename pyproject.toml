@@ -555,7 +555,7 @@ forbidden_modules = [
 public_modules = [
     "deeptutor.evidence.catalog", "deeptutor.services.rag",
     "deeptutor.services.kb_catalog.books",
-    "deeptutor.learning.qbank.service", "deeptutor.adapters.tm_service.retrieval_endpoint",
+    "deeptutor.adapters.tm_service.retrieval_endpoint",
 ]
 broken_contract_guidance = "上述文件越过证据边界；请改用证据包 §3 公开接口，缺少接口时上报。不要扩大基线；一次只改一块，接口先商量好，见 docs/rules/working-together.md。"
 ignore_imports = [
@@ -582,6 +582,8 @@ source_modules = [
     "deeptutor.adapters.tm_service.retrieval_endpoint", "deeptutor.adapters.tm_service.retrieval_grant",
     "deeptutor.adapters.tm_service.retrieval_scope", "deeptutor.adapters.tm_service.retrieval_settings",
     "deeptutor.adapters.tm_service.retrieval_purpose", "deeptutor.adapters.tm_service.citation_sources",
+    "deeptutor.adapters.tm_service.source_text", "deeptutor.adapters.tm_service.source_documents",
+    "deeptutor.adapters.tm_service.source_text_v3_contract",
     "deeptutor.api.routers.uploads", "deeptutor.api.routers.attachments",
     "deeptutor.api.routers.file_preview",
 ]
@@ -610,7 +612,6 @@ ignore_imports = [
     "deeptutor.learning.exercise_index -> deeptutor.learning.fill_blank_jev",
     "deeptutor.learning.exercise_index -> deeptutor.learning.prompts",
     "deeptutor.learning.lesson_evidence -> deeptutor.learning.policy",
-    "deeptutor.learning.qbank.service -> deeptutor.learning.models",
     "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_draft",
     "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_models",
     "deeptutor.services.ocr_incremental.discipline_label -> deeptutor.learning.course_draft",
@@ -632,6 +633,8 @@ source_modules = [
     "deeptutor.adapters.tm_service.retrieval_grant", "deeptutor.adapters.tm_service.retrieval_scope",
     "deeptutor.adapters.tm_service.retrieval_settings", "deeptutor.adapters.tm_service.retrieval_purpose",
     "deeptutor.adapters.tm_service.citation_sources", "deeptutor.api.routers.uploads",
+    "deeptutor.adapters.tm_service.source_text", "deeptutor.adapters.tm_service.source_documents",
+    "deeptutor.adapters.tm_service.source_text_v3_contract",
     "deeptutor.api.routers.attachments", "deeptutor.api.routers.file_preview",
 ]
 forbidden_modules = ["deeptutor.services.session"]
@@ -713,7 +716,7 @@ academic_public_modules = [
 ]
 broken_contract_guidance = "Use the exact public ports/events or academic interfaces. Do not widen the baseline; report the missing operation. Notebook access is guarded separately at call sites."
 ignore_imports = [
-    "deeptutor.services.session.turns.request_preparer -> deeptutor.capabilities.mastery.mode", # missing academic mode normalization operation
+    "deeptutor.services.session.turns.request_preparer -> deeptutor.learning.session_mode", # missing academic mode normalization operation
     "deeptutor.learning.assessment -> deeptutor.services.session", # missing academic assessment-attempt persistence/reconciliation
     "deeptutor.learning.topic_materials -> deeptutor.services.session", # missing academic question-entry reader; guarded call sites
     "deeptutor.learning.topic_materials -> deeptutor.services.session.source_inventory", # missing academic question-entry rendering operation; guarded call sites

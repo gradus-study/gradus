@@ -83,7 +83,10 @@ def violations(root: Path) -> list[str]:
         for path in sorted((root / directory).rglob("*.py")):
             relative = path.relative_to(root).as_posix()
             for line, imported in imported_packages(path.read_text(encoding="utf-8")):
-                if relative.startswith("deeptutor/services/rag/") and (
+                if (
+                    relative.startswith("deeptutor/services/rag/")
+                    or relative.startswith("deeptutor/adapters/tm_service/source_")
+                ) and (
                     imported == "deeptutor.services.session"
                     or imported.startswith("deeptutor.services.session.")
                 ):

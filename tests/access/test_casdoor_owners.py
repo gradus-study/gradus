@@ -794,7 +794,8 @@ def test_owner_candidate_catalogs_read_each_callers_store(owner_files):
                         "profiles": [
                             {
                                 "id": "personal",
-                                "binding": "codebuddy",
+                                "binding": "custom",
+                                "owner_bound": True,
                                 "models": [{"id": "m", "model": "llm"}],
                             }
                         ],

@@ -1,9 +1,8 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// Direct tests for IDs, legacy files, request scope, cached reads, and answer metadata.
+// Direct tests for IDs, legacy files, request scope, cached reads, and usage.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { answererOf, parseAnswerBy } from "../../core/turn/answerer";
 import { readClientCache, withClientCache, invalidateClientCache } from "../../core/client-cache";
 import { inlineFile, inlineText } from "../../core/turn/inline-files";
 import { formulaCopyText } from "../../core/answer/formula-text";
@@ -58,27 +57,6 @@ test("tool metadata uses the nested tool payload when available", () => {
   assert.equal(toolResultMetadata({ answer: "outer" }), null);
   assert.equal(toolResultPayload({ answer: "outer" }, "answer"), "outer");
   assert.equal(toolResultScope([]), null);
-});
-
-test("handed-off answer cards are found in live tags or a settled result", () => {
-  assert.deepEqual(parseAnswerBy("subagent: geometry "), { kind: "subagent", id: "geometry" });
-  assert.equal(parseAnswerBy("academic: geometry"), null);
-  assert.equal(parseAnswerBy(null), null);
-  assert.deepEqual(answererOf([{
-    type: "content",
-    metadata: { delegate_kind: "subagent", delegate_name: "Geometry" },
-  } as never]), {
-    kind: "subagent", id: "Geometry", name: "Geometry",
-    emoji: undefined, color: undefined, agent: undefined,
-  });
-  assert.deepEqual(answererOf([{
-    type: "result",
-    metadata: { metadata: { answered_by: { kind: "subagent", id: "g", name: "Geometry" } } },
-  } as never]), {
-    kind: "subagent", id: "g", name: "Geometry",
-    emoji: undefined, color: undefined, agent: undefined,
-  });
-  assert.equal(answererOf(undefined), undefined);
 });
 
 test("usage combines completed turns and ignores a result without a completion", () => {

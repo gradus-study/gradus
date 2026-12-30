@@ -281,8 +281,8 @@ class MasteryLoopCapability:
         context.extension("mastery").pop("status_snapshot", None)
         if not self.is_active(context) or not context.metadata.get("mastery_path_id"):
             return None
-        from deeptutor.capabilities.mastery.mode import normalize_mode
         from deeptutor.capabilities.mastery.tools import MasteryStatusTool
+        from deeptutor.learning.session_mode import SessionMode
 
         binding = (
             context.metadata.get("mastery_path_id"),
@@ -290,7 +290,7 @@ class MasteryLoopCapability:
         )
         result = await MasteryStatusTool().execute(
             **self.augment_kwargs("mastery_status", {}, context),
-            _working_brief=normalize_mode(context.metadata.get("mastery_session_mode"))
+            _working_brief=SessionMode.normalize_mode(context.metadata.get("mastery_session_mode"))
             != "outline",
         )
         if not result.success:

@@ -274,7 +274,6 @@
 "Connection test failed."
 "Connections"
 "Constraints"
-"Consult Subagent"
 "Content"
 "Context"
 "Context Window"

@@ -36,7 +36,7 @@ NOT_FOUND = {"error": {"code": "session_source_not_found", "message": "Session s
 
 def ticket(user="student-a", turn="turn-a", workspace="", lifetime=300):
     return RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(
-        user, workspace, [], turn, lifetime
+        user, workspace, [], turn, lifetime, session_id="s"
     )
 
 

@@ -680,12 +680,12 @@ class BookTocTool(_PromptHintsMixin, BaseTool):
         ``outline`` mode: any other mode (including ``None`` from non-mastery
         callers) is refused before touching any knowledge base.
         """
-        from deeptutor.capabilities.mastery.mode import OUTLINE, enforced_mode, wrong_mode_message
+        from deeptutor.learning.session_mode import OUTLINE, SessionMode
 
         raw = kwargs.get("_mastery_session_mode")
-        if enforced_mode(raw) == OUTLINE:
+        if SessionMode.enforced_mode(raw) == OUTLINE:
             return None
-        return ToolResult(content=wrong_mode_message(tool_name, raw), success=False)
+        return ToolResult(content=SessionMode.wrong_mode_message(tool_name, raw), success=False)
 
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(

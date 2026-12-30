@@ -79,17 +79,6 @@
       "order": 596
     },
     {
-      "reference": "deeptutor.api.routers.file_library:router",
-      "options": {
-        "prefix": "/files/library",
-        "tags": [
-          "library"
-        ]
-      },
-      "auth": "learning",
-      "order": 608
-    },
-    {
       "reference": "deeptutor.api.routers.capabilities_settings:router",
       "options": {
         "prefix": "/api/capabilities",

@@ -124,7 +124,7 @@ def test_tool_surface_matches_chat_plus_the_mastery_tools(
     # carries and the chat turn does not. Every mastery tool is mounted in every
     # mode on purpose — a mode can change inside a turn and a turn's schemas
     # cannot, so the mode is enforced when a tool runs (see
-    # ``deeptutor.capabilities.mastery.mode``), not by withholding it here.
+    # ``deeptutor.learning.session_mode``), not by withholding it here.
     assert set(mastery_call["capability_owned"]) >= {*MASTERY_TOOL_NAMES, "read_source"}
     assert not chat_call["capability_owned"]
 

@@ -1367,7 +1367,7 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
     with the sentence the tutor would have said, rather than silently putting
     the conversation somewhere its tools will then refuse to work.
     """
-    from deeptutor.capabilities.mastery.mode import MODES, admission_error, normalize_mode
+    from deeptutor.learning.session_mode import MODES, SessionMode
 
     _validate_book_id(path_id)
     requested = str(body.mode or "").strip().lower()
@@ -1382,7 +1382,7 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
     has_outline = progress is not None and any(
         module.knowledge_points for module in progress.modules
     )
-    refusal = admission_error(requested, has_outline=has_outline)
+    refusal = SessionMode.admission_error(requested, has_outline=has_outline)
     if refusal:
         raise HTTPException(status_code=409, detail=refusal)
 
@@ -1398,7 +1398,7 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
     await session_commands().update_preferences(
         session_id, SessionPreferences({"mastery_session_mode": requested})
     )
-    return {"session_id": session_id, "mode": normalize_mode(requested)}
+    return {"session_id": session_id, "mode": SessionMode.normalize_mode(requested)}
 
 
 @ws_router.websocket("/mastery-paths")

@@ -467,6 +467,43 @@ async def test_foreign_original_preview_and_save_are_indistinguishable_from_miss
         assert response.json() == absent.json()
 
 
+@pytest.mark.parametrize("access_list", [[], ["stranger"], ["owner", "stranger"]])
+async def test_attachment_library_access_list_denies_original_preview_and_save(
+    api, open_chat, students, library_search, access_list
+):
+    with account_context("owner"):
+        _, _, row, original, url, data = await send(api, open_chat)
+        assert (await api.get(url)).content == data
+        with catalog() as db:
+            db.execute(
+                "UPDATE libraries SET access_list=? WHERE library_id=?",
+                (json.dumps(access_list), row["library_id"]),
+            )
+        assert original.read_bytes() == data
+        missing = url.replace(row["document_id"], "0" * 32)
+        for suffix, method, kwargs in (
+            ("", "get", {}),
+            ("/pages/1", "get", {"params": {"filename": "notes.pdf"}}),
+            ("/save", "post", {}),
+        ):
+            actual_url = url if not suffix else url.rsplit("/", 1)[0] + suffix
+            missing_url = missing if not suffix else missing.rsplit("/", 1)[0] + suffix
+            actual = await getattr(api, method)(actual_url, **kwargs)
+            absent = await getattr(api, method)(missing_url, **kwargs)
+            assert actual.status_code == absent.status_code == 404
+            assert actual.json() == absent.json()
+        actual = await api.get("/api/file-preview/pdf", params={"source": url})
+        absent = await api.get("/api/file-preview/pdf", params={"source": missing})
+        assert actual.status_code == absent.status_code == 404
+        assert actual.json() == absent.json()
+        with catalog() as db:
+            db.execute(
+                "UPDATE libraries SET access_list=? WHERE library_id=?",
+                (json.dumps(["owner"]), row["library_id"]),
+            )
+        assert (await api.get(url)).content == data
+
+
 @pytest.mark.parametrize("offset,deleted", [(-0.001, False), (0, True), (0.001, True)])
 async def test_unsent_expiry_boundary_uses_the_upload_clock(
     api, students, monkeypatch, offset, deleted

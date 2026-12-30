@@ -33,7 +33,6 @@ vi.mock("next/dynamic", async () => {
       clearSideChatSource: (threadSessionId, sourceMessageId) =>
         fixture.calls.push(`clear-source:${threadSessionId}:${String(sourceMessageId)}`),
       openGeogebraTab: () => fixture.calls.push("geogebra"),
-      openSubagentTab: () => fixture.calls.push("subagent"),
       openReaderTab: () => fixture.calls.push("reader"),
       focusActivityHome: () => fixture.calls.push("activity"),
     }));

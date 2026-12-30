@@ -38,3 +38,28 @@ def test_legacy_memory_references_payload_still_validates():
     )
 
     assert request.memory_references == ["profile", "summary"]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("_regenerate", True),
+        ("_persist_user_message", False),
+        ("_regenerated_from_message_id", 12),
+        ("_superseded_turn_id", "turn-1"),
+        ("auto_route", False),
+        ("followup_question_context", {"question": "Q"}),
+        ("selection_tutor_context", {"selected_text": "hello"}),
+    ],
+)
+def test_runtime_options_in_config_are_rejected(key, value):
+    with pytest.raises(ValidationError, match=key):
+        TurnRequest.model_validate({"content": "Hello", "config": {key: value}})
+
+
+def test_composer_hints_in_config_are_kept_for_the_preparer():
+    hints = {"_resource_reuse": "keep", "_persistent_knowledge_bases": ["notes"]}
+
+    request = TurnRequest.model_validate({"content": "Hello", "config": hints})
+
+    assert request.config == hints

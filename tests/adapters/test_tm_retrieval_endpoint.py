@@ -140,6 +140,7 @@ def _ticket(
         kb_names if kb_names is not None else ["kb-a"],
         turn_id,
         lifetime,
+        session_id="s",
     )
 
 
@@ -293,7 +294,8 @@ def test_bad_bearer_wins_before_invalid_json(authorization: str | None) -> None:
 def test_invalid_ticket_is_forbidden(variant: str, expected_code: str) -> None:
     valid = _ticket()
     payload = {
-        "v": 1,
+        "v": 2,
+        "session_id": "s",
         "user_id": "test-admin",
         "workspace": "",
         "kb_names": ["kb-a"],
@@ -313,7 +315,7 @@ def test_invalid_ticket_is_forbidden(variant: str, expected_code: str) -> None:
     elif variant == "segments":
         grant = valid.split(".", 1)[0]
     elif variant == "version":
-        grant = _signed({**payload, "v": 2}, SECRET)
+        grant = _signed({**payload, "v": 1}, SECRET)
     else:
         grant = _signed({**payload, "exp": NOW}, SECRET)
 

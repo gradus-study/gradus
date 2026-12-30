@@ -28,11 +28,23 @@ from typing import Any
 
 from deeptutor.agents.loop.pipeline import AgenticLoopPipeline
 from deeptutor.agents.loop.prompt_blocks import LoopPromptAssembler, PromptBlock
-from deeptutor.capabilities.mastery.history import STATE_REFERENCE_NOTICE, share_mastery_history
 from deeptutor.capabilities.mastery.loop import NATIVE_LOOP_FLAG
-from deeptutor.capabilities.mastery.memory import MEMORY_NOTICE
-from deeptutor.capabilities.mastery.mode import normalize_mode
 from deeptutor.core.context import UnifiedContext
+from deeptutor.learning.explanation_replay import STATE_REFERENCE_NOTICE, ExplanationReplay
+from deeptutor.learning.session_mode import SessionMode
+
+MEMORY_NOTICE = (
+    "\n\n[Tutoring memory and exact-history recall]\n"
+    "A conversation summary is learner memory, NOT authoritative progress or source evidence. "
+    "Read current mastery state for progress and current original sources for factual claims. "
+    "Memory entries can cite hs-tutor-* archive IDs. If an earlier misunderstanding, "
+    "answer, explanation or preference is unclear, use read_source with its archive ID "
+    "to recover that original exchange. Do not invent remembered details or assume "
+    "understanding just because a topic was explained. Recall only relevant exchanges, "
+    "not the entire archive on every turn. Previously recalled archive bodies are "
+    "represented by archive_id references, not copied into later exchanges. "
+    "Large archive reads are paginated; use the returned next_offset when needed."
+)
 
 
 def _course_discipline(path_id: str) -> str:
@@ -77,7 +89,7 @@ class MasteryPromptAssembler(LoopPromptAssembler):
         return super().blocks(**kwargs)
 
     def foundation_blocks(self, context: UnifiedContext) -> list[PromptBlock]:
-        kind = normalize_mode(context.metadata.get("mastery_session_mode"))
+        kind = SessionMode.normalize_mode(context.metadata.get("mastery_session_mode"))
         session = [PromptBlock("mastery_session_mode", self._t(f"session.{kind}"))]
         if kind == "outline":
             # The course's discipline section frames how its outline is organised.
@@ -113,7 +125,7 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
     async def _prepare_deferred_tools(self, context):
         await super()._prepare_deferred_tools(context)
         self._deferred_outline_names = set()
-        if normalize_mode(context.metadata.get("mastery_session_mode")) == "outline":
+        if SessionMode.normalize_mode(context.metadata.get("mastery_session_mode")) == "outline":
             return
         if (
             context.allowed_builtin_tools is not None
@@ -187,12 +199,12 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
         from copy import deepcopy
 
         projected = deepcopy(messages)
-        share_mastery_history(projected, len(projected))
+        ExplanationReplay.share_mastery_history(projected, len(projected))
         return projected
 
     def _build_loop_messages(self, **kwargs):
         messages = super()._build_loop_messages(**kwargs)
-        share_mastery_history(messages, self._model_turn_start)
+        ExplanationReplay.share_mastery_history(messages, self._model_turn_start)
         return messages
 
     async def run(self, context: UnifiedContext, stream: Any) -> dict[str, Any]:
@@ -212,7 +224,11 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
                 refs.append(source.source_id)
             elif source.kind.value == "file" and source.metadata.get("kb_name"):
                 refs.append(source.metadata["kb_name"])
-        if path_id and normalize_mode(context.metadata.get("mastery_session_mode")) == "outline":
+        if (
+            path_id
+            and SessionMode.normalize_mode(context.metadata.get("mastery_session_mode"))
+            == "outline"
+        ):
             # While designing, the tutor may read the libraries of the
             # candidates still checked on the draft card — all inside the learner's own access.
             refs.extend(await asyncio.to_thread(_checked_candidate_refs, path_id))

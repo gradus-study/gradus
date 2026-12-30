@@ -72,7 +72,7 @@ def _search(monkeypatch, response):
 
 async def _facts(**kwargs):
     result = await FindPracticeMaterialTool().execute(
-        query=QUERY, _turn_id="turn-synthetic", **kwargs
+        query=QUERY, _turn_id="turn-synthetic", _session_id="session-synthetic", **kwargs
     )
     assert result.success
     return json.loads(result.content)
@@ -106,6 +106,7 @@ async def test_request_is_signed_for_this_student_turn_and_workspace_without_lib
         )
         assert grant.user_id == request.user_id
         assert grant.turn_id == "turn-synthetic"
+        assert grant.session_id == "session-synthetic"
         assert grant.workspace == request.workspace
         assert "synthetic-practice-book" in grant.kb_names
         return _response()
@@ -182,7 +183,9 @@ async def test_unconfigured_lookup_returns_facts_and_the_practice_guide(monkeypa
         monkeypatch.delenv("TM_SERVICE_URL")
     registry = AcademicToolRegistry()
     registry.register(FindPracticeMaterialTool())
-    result = await registry.execute("find_practice_material", query=QUERY, _turn_id="t")
+    result = await registry.execute(
+        "find_practice_material", query=QUERY, _turn_id="t", _session_id="s"
+    )
     assert result.success
     facts = json.loads(result.public_result["content"])
     assert (facts["outcome"], facts["reason_code"]) == ("unavailable", "configuration_unavailable")
@@ -207,7 +210,7 @@ async def test_long_result_is_bounded_valid_json_and_reports_truncation(monkeypa
     else:
         setattr(response.sources[0], oversized, "材料" * MAX_RESULT_CHARS)
     _search(monkeypatch, response)
-    result = await FindPracticeMaterialTool().execute(query=QUERY, _turn_id="t")
+    result = await FindPracticeMaterialTool().execute(query=QUERY, _turn_id="t", _session_id="s")
     assert len(result.content) <= MAX_RESULT_CHARS
     facts = json.loads(result.content)
     assert facts["truncated"] is True
@@ -233,9 +236,10 @@ async def test_titles_use_available_source_names_without_inventing_a_title(
     assert facts["sources"][0]["title"] == ("Synthetic source name" if title_field else None)
 
 
+@pytest.mark.parametrize("identity", [{}, {"_turn_id": "t"}, {"_session_id": "s"}])
 @pytest.mark.asyncio
-async def test_missing_turn_is_reported_as_unavailable():
-    result = await FindPracticeMaterialTool().execute(query=QUERY)
+async def test_missing_turn_or_conversation_is_reported_as_unavailable(identity):
+    result = await FindPracticeMaterialTool().execute(query=QUERY, **identity)
     facts = json.loads(result.content)
     assert facts["outcome"] == "unavailable"
     assert facts["notes"][1] == "Retrieval error: 400 bad_request."
@@ -390,7 +394,9 @@ def test_real_evidence_service_returns_a_synthetic_textbook_exercise(bridge, lib
     with account_context(bridge.student.id):
         result = asyncio.run(
             FindPracticeMaterialTool().execute(
-                query="mean value theorem exercise", _turn_id=bridge.request.turn_id
+                query="mean value theorem exercise",
+                _turn_id=bridge.request.turn_id,
+                _session_id="s",
             )
         )
     facts = json.loads(result.content)

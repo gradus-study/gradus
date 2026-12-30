@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from deeptutor.capabilities.mastery.tools import MasteryBuildTool, MasteryReviseTool, _parse_modules
+from deeptutor.capabilities.academic.outline_parsing import _parse_modules
+from deeptutor.capabilities.mastery.tools import MasteryBuildTool, MasteryReviseTool
 from deeptutor.learning.models import KnowledgeKind, KnowledgeWeight
 from deeptutor.learning.storage import LearningStore
 from deeptutor.learning.topic_generation import TopicGenerationError, materialize_modules

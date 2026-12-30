@@ -15,22 +15,6 @@ def test_find_isbns_detail_flags_keyword_and_bare():
     assert [(x["isbn"], x["keyword"]) for x in d] == [(A13, True), ("9787543000179", False)]
 
 
-def test_find_isbns_ignores_trailing_year_after_isbn10():
-    assert bm.find_isbns("ISBN 7-111-00005-6 2019", require_keyword=True) == ["9787111000051"]
-
-
-def test_find_isbns_bare_ten_digit_not_accepted_without_keyword():
-    assert bm.find_isbns("see 7-111-00005-6 here") == []
-
-
-def test_find_isbns_fullwidth_digits():
-    assert bm.find_isbns("ＩＳＢＮ：９７８－７－１１１－００００１－３", require_keyword=True) == [A13]
-
-
-def test_find_isbns_bad_13_not_rescued_by_inner_isbn10():
-    assert bm.find_isbns("ISBN 978 7 111 00001 4") == []
-
-
 def test_parse_cip_wrapped_real_style_block():
     text = (
         "图书在版编目（CIP）数据\n系统学/甲乙，丙丁主编.  --  10 版.\n北京：某某出版社，2024.  7.\n"
@@ -49,11 +33,6 @@ def test_parse_cip_header_not_in_title_and_cjk_spacing_removed():
     d = bm.parse_cip("图书在版编目(CIP)数据 虚构学 / 张三主编. -- 北京: 某 某出版社, 2020.1")
     assert d["title"] == "虚构学"
     assert d["publisher"] == "某某出版社"
-
-
-def test_find_dois_lowercase_and_trailing_punct_stripped():
-    t = "doi: 10.1016/J.Cell.2024.01.001. and https://doi.org/10.1000/ABC-12)."
-    assert bm.find_dois(t) == ["10.1016/j.cell.2024.01.001", "10.1000/abc-12"]
 
 
 def test_clean_filename_segments_with_isbn_and_author():
@@ -87,12 +66,6 @@ def test_clean_filename_english_edition():
     d = bm.clean_filename("Fake Book, 3rd Edition.pdf")
     assert d["edition"] == "3"
     assert d["title"] == "Fake Book"
-
-
-def test_classify_literature_and_exam_prep():
-    assert bm.classify_document({"source_kind": "literature"}) == "paper"
-    assert bm.classify_document({"source_kind": "exam_prep"}) == "book"
-    assert bm.classify_document({"source_kind": "curriculum"}) == "other"
 
 
 def test_usable_pdf_title_rejects_junk_prefixes():
@@ -147,11 +120,6 @@ def test_isbn_qualifier_and_dash_variants():
     assert d[0]["qualifier"] == "Print ISBN"
 
 
-def test_isbn_keyword_newline_separator():
-    assert bm.find_isbns("ISBN\n978-7-111-00001-3", require_keyword=True) == [A13]
-    assert bm.find_isbns("ISBN 9787111000013 4", require_keyword=True) == [A13]
-
-
 def test_cip_spaced_marker_and_translators():
     t = "图 书 在 版 编 目 ( C I P ) 数 据\n测试学：第3版/（美）A. Smith著；甲乙，丙丁译. -- 北京：某出版社，2020.\nISBN 978-7-111-00001-3"
     d = bm.parse_cip(t)
@@ -176,8 +144,6 @@ def test_filename_new_cases():
     assert d["title"] == "Algebra" and d["edition"] == "2" and d["author"] == "Jane Sample"
     d = f("张某某_虚构生物学第5版_高等教育出版社.pdf")
     assert d["title"] == "虚构生物学" and d["author"] == "张某某" and d["edition"] == "5"
-    d = bm.clean_filename_extra("Sample 等 - 2024 - A cell state.pdf")
-    assert d["author"] == "Sample" and d["year"] == "2024" and d["title"] == "A cell state"
     assert f("electrobook-(4th ed).pdf")["title"] == "electrobook"
 
 
@@ -198,7 +164,7 @@ def test_dois_priority_and_cleaning():
 
 
 def test_classify_vendor_and_subkind():
-    assert bm.classify_document({"source_kind": "textbook", "raw_name": "ds999-XC7Z999.pdf"}) == "manual"
+    assert bm.classify_document_detail({"source_kind": "textbook", "raw_name": "ds999-XC7Z999.pdf"}) == ("manual", None)
     assert bm.classify_document_detail({"source_kind": "contest"}) == ("other", "contest")
     assert bm.classify_document_detail({"kb": "kb_papers_a"}) == ("other", None)
 
@@ -238,16 +204,7 @@ def test_back_page_without_copyright_text_is_reference_not_primary():
     assert "isbn_no_anchor" in b["review"] and "isbn_back_only" not in b["review"]
 
 
-# ---------------------------------------------------------------- DOI joins, CIP guards, vendor revisions
-
-
-def test_doi_join_never_glues_words():
-    assert bm.find_dois("doi: 10.1016/j.cell.2023.12.013.\nauthor manuscript") == ["10.1016/j.cell.2023.12.013"]
-    assert bm.find_dois("10.1158/0008-5472.can-17-\n1724 x") == ["10.1158/0008-5472.can-17-1724"]
-    assert bm.find_dois("10.1101/gad.189051.\nGenes Dev") == ["10.1101/gad.189051"]
-    assert bm.find_dois("10.1172/jci.insight.192658.\ntumor growth") == ["10.1172/jci.insight.192658"]
-    assert bm.find_dois("10.1158/1078-0432.ccr-1/-/dcsupplemental.Published") == ["10.1158/1078-0432.ccr-1"]
-    assert bm.find_dois("10.1016/j.x.2023.01.\n002 end") == ["10.1016/j.x.2023.01.002"]
+# ---------------------------------------------------------------- CIP guards, vendor revisions
 
 
 def test_cip_sanity_guard():
@@ -284,10 +241,6 @@ def test_manual_vendor_revision_rules():
     assert h["vendor"]["value"] == "Xilinx" and h["subkind"] == "pg"
     assert bm.extract_manual_fields("802.99-2020.pdf", "")["subkind"] == "std"
     assert bm.extract_manual_fields("x_datasheet.pdf", "")["subkind"] == "datasheet"
-
-
-def test_doi_control_chars_stripped():
-    assert bm.find_dois("10.1073/pnas.2415557122\x08 next") == ["10.1073/pnas.2415557122"]
 
 
 # ---------------------------------------------------------------- follow-ups

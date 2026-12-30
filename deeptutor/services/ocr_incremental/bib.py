@@ -540,7 +540,7 @@ def _extract(job: IngestJob, kind: str, sub: str | None) -> dict:
 
 
 def _candidates(job: IngestJob) -> dict:
-    """Offline candidates of one document (as ``scripts/book_meta_extract.process_doc``).
+    """Offline metadata candidates of one document.
 
     The runner's generic ``upload`` source_kind is classified by the KB's ``purpose``; without a
     known purpose it counts as a book, and a book with a DOI but no ISBN is re-read as a paper.

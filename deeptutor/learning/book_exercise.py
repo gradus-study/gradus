@@ -128,11 +128,6 @@ class ExerciseSource:
     def has_solution_book(self) -> bool:
         return bool(self.solution_kb_name and self.solution_document_key)
 
-    @property
-    def can_hold_answers(self) -> bool:
-        """Is there any registered place to look for this source's answers?"""
-        return self.has_solution_book or self.include_answers
-
 
 @runtime_checkable
 class ExerciseSourceReader(Protocol):

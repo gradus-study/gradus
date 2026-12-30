@@ -1408,7 +1408,7 @@ def test_a_search_that_missed_some_files_can_be_asked_again(service_files) -> No
 
 
 _NONE_LONG = "Student files: none in this conversation is long enough to be searched."
-_LONG_NOTE = "《SYNTH-LONG.pdf》太长，没有通读，可以把要问的那几页截图发来。"
+_LONG_NOTE = "《SYNTH-LONG.pdf》太长，没有整份读取，可以按页范围或按章节读取。"
 
 
 def _own_rows() -> list[dict[str, Any]]:
@@ -1435,7 +1435,7 @@ def test_the_student_is_told_of_a_long_file_only_when_it_was_not_searched(
                  refs=(_ref("f", "SYNTH-LONG.pdf", "file"),), chunks=lambda body: copy.deepcopy(answer))
     assert len(turn.searches) == max(1, len(queries))
     assert turn.text.endswith(_LONG_NOTE) is noted
-    assert ("没有通读" in turn.text) is noted and "只查了" not in turn.text
+    assert ("没有整份读取" in turn.text) is noted and "只查了" not in turn.text
 
 
 @pytest.mark.parametrize("found", [True, False])
@@ -1692,7 +1692,7 @@ def test_cited_material_that_did_not_fit_the_writer_is_counted(service_files) ->
 
 # ── long conversations ────────────────────────────────────────────────────
 
-#: A summary as the app stores it: one compact JSON object (deeptutor/capabilities/mastery/memory.py).
+#: A summary as the app stores it: one compact JSON object (deeptutor/learning/explanation_memory.py).
 SUMMARY = json.dumps({
     "version": 1, "covered_archive_ids": ["hs-tutor-12", "hs-tutor-14", "hs-tutor-16"],
     "learner_state": [{"note": "学生把 $k$ 当成顶点的横坐标，纠正后改对了一次（见 hs-tutor-14）",
@@ -1867,11 +1867,11 @@ PIXELS = "UElYRUxT"
 
 
 def _photo_answer(body: dict[str, Any]) -> dict[str, Any]:
-    ident = body["material"]["attachment_id"]
+    ident = body["material"]["document_id"]
     if ident == "gone":
         return source_text_example("dependency_unavailable")
     answer = source_text_example("ok_photo")
-    answer["material"].update(attachment_id=ident, title="SYNTH-NAME.jpg")
+    answer["material"].update(document_id=ident, title="SYNTH-NAME.jpg")
     answer["pages"][0]["image"]["data_base64"] = PIXELS
     return answer
 
@@ -1928,7 +1928,7 @@ def test_pictures_are_numbered_as_the_student_sent_them(service_files) -> None: 
     def answer(body: dict[str, Any]) -> dict[str, Any]:
         out = _photo_answer(body)
         out["pages"][0]["image"]["data_base64"] = {"z": "WlpaWg==", "a": "QUFBQQ==", "m": "TU1NTQ=="}[
-            body["material"]["attachment_id"]]
+            body["material"]["document_id"]]
         return out
 
     _turn(service_files, script, valves=_dialogue(), attachments=answer, patches=_vision(),
@@ -1995,7 +1995,7 @@ def _scan(pages: list[Any], notes: tuple[str, ...], omitted: int = 0) -> Any:
     def answer(body: dict[str, Any]) -> dict[str, Any]:
         out = source_text_example("ok_photo")
         shown = out["pages"][0]["image"]
-        out["material"].update(attachment_id=body["material"]["attachment_id"], page_count=len(pages))
+        out["material"].update(document_id=body["material"]["document_id"], page_count=len(pages))
         out["pages"] = [{"page_index": i, "page": str(i + 1), "text": text, **({"image": shown} if pic else {})}
                         for i, (text, pic) in enumerate(pages)]
         return {**out, "notes": list(notes), "images_omitted": omitted}
@@ -2061,7 +2061,7 @@ def test_a_note_never_lands_in_an_open_formula_or_code_block(service_files, tail
 
 def test_a_file_still_being_recognized_is_mentioned_again(service_files) -> None:  # noqa: F811
     turn = _turn(service_files, Script([plan()], search=False), valves=_dialogue(), patches=_vision(),
-                 attachments=lambda body: (source_text_example("parsing") if body["material"]["attachment_id"] == "p"
+                 attachments=lambda body: (source_text_example("parsing") if body["material"]["document_id"] == "p"
                                            else _photo_answer(body)),
                  messages=[{"role": "user", "content": "讲讲"}, {"role": "assistant", "content": "好"},
                            {"role": "user", "content": "现在能看了吗"}],

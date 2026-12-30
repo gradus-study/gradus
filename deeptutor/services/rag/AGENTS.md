@@ -25,15 +25,14 @@
 
 | 入口 | 用途 |
 |---|---|
-| `/internal/tm/retrieval/search`、`/internal/tm/retrieval/figures`、`/internal/tm/source/text` | 讲解找材料、取图、取原文 |
+| `/internal/tm/retrieval/search`、`/internal/tm/retrieval/figures`、`/internal/tm/source/text` | 讲解找材料、取图、按资料编号取原文；原文请求为 `dt.source_text.v3`，对话由后端签发的授权指定 |
 | `deeptutor/adapters/tm_service/retrieval_endpoint.py` 的 `search_in_process` | 给学务用，参数是完整的 `dt.retrieval_search.v5` 请求（含 grant），和 HTTP 路由走同一个 `handle`，包括验 grant 和授权；错误抛 `RetrievalSearchError`，带相同的 `status`、`code`、`message`，未配置时为 `404 retrieval_not_configured` |
 | `deeptutor/services/rag/__init__.py` 导出的名字 | 后端其他代码。`read_source_text`、`source_text_image` 不查权限，调用方要先查 |
 | `UnsentUploads`、`claim_uploads`、`return_uploads` | 后端上传暂存、发送认领和拒绝后的归还，不调用检索服务 |
 | `resolve_attachment_original(session_id, attachment_id, filename)`、`owned_document(session_id, attachment_id)` | 按证据登记核对当前账号与工作区，读取同编号原文件或归属；不存在与无权都返回 `None` |
 | `install_attachment_activity_lookup(lookup)` | 程序组装时传入对话的活动查询；证据不导入会话代码 |
 | `deeptutor/evidence/catalog.py`、`deeptutor/services/kb_catalog/books.py` 的 `BookCatalog` | 书目 |
-| `deeptutor/learning/qbank/service.py` 的 `QuestionBankService` | 题库选题，结果不带答案。答案只由 `QuestionBankStore.get_solution` 取 |
-| `deeptutor/api/routers/` 的 `kb_catalog.py`、`knowledge.py`、`question_bank.py` | 管理页面；`kb_catalog.py` 还有书架用的阅读位置和最近在读 |
+| `deeptutor/api/routers/` 的 `kb_catalog.py`、`knowledge.py` | 管理页面；`kb_catalog.py` 还有书架用的阅读位置和最近在读 |
 
 接口文件是 [contracts/](../../../contracts/CONTRACTS.md) 里的 `dt.retrieval_search`、`dt.retrieval_figures`、`dt.source_text` 和 `dt.error`。`contracts/vendor/gradus-ocr/` 由识别服务提供，只同步，不手改。
 

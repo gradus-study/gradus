@@ -58,14 +58,6 @@
 {"router": "deeptutor.api.routers.dashboard:router", "path": "/source-library/{kind}", "name": "get_source_library", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.dashboard:router", "path": "/learning-library/{kind}", "name": "get_learning_library", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.dashboard:router", "path": "/{entry_id}", "name": "get_activity_entry", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.file_library:router", "path": "/", "name": "list_library_files", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.file_library:router", "path": "/", "name": "add_library_file", "kind": "http", "methods": ["POST"]}
-{"router": "deeptutor.api.routers.file_library:router", "path": "/search", "name": "search_library_files", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.file_library:router", "path": "/{file_id}", "name": "get_library_file", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.file_library:router", "path": "/{file_id}/download", "name": "download_library_file", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.file_library:router", "path": "/{file_id}/download", "name": "download_library_file_head", "kind": "http", "methods": ["HEAD"]}
-{"router": "deeptutor.api.routers.file_library:router", "path": "/{file_id}", "name": "delete_library_file", "kind": "http", "methods": ["DELETE"]}
-{"router": "deeptutor.api.routers.file_library:router", "path": "/{file_id}/restore", "name": "restore_library_file", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.file_preview:router", "path": "/pdf", "name": "preview_office_source", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.file_preview:router", "path": "/pdf", "name": "preview_office_upload", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.imports:router", "path": "/chat-history", "name": "import_chat_history", "kind": "http", "methods": ["POST"]}

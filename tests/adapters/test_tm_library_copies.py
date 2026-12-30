@@ -120,11 +120,13 @@ class Chat:
         env = {"TM_RETRIEVAL_SECRET": SECRET, "TM_RETRIEVAL_TOKEN": TOKEN}
         assert mount_tm_retrieval(app, env)
         body = {
-            "schema_version": "dt.source_text.v2",
+            "schema_version": "dt.source_text.v3",
             "turn_id": turn,
             "user_id": self.id(user),
-            "grant": RetrievalGrantSigner(SECRET).issue(self.id(user), "", [], turn, 300),
-            "material": {"kind": "attachment", "session_id": session, "attachment_id": attachment},
+            "grant": RetrievalGrantSigner(SECRET).issue(
+                self.id(user), "", [], turn, 300, session_id=session
+            ),
+            "material": {"document_id": attachment},
             "range": {"kind": "all"},
             "include_page_images": False,
         }

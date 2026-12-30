@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from deeptutor.capabilities.mastery.memory import archive_id, archive_text
+from deeptutor.learning.explanation_memory import ExplanationArchive
 from deeptutor.services.session.ports import session_history, session_reader
 from deeptutor.tools.builtin import ReadSourceTool
 
@@ -49,8 +49,12 @@ class TmSessionSourceService:
                     session_id, leaf_message_id=self._leaf_id(request.archive_id)
                 )
                 for group in session_history().groups(rows):
-                    if group and "id" in group[-1] and archive_id(group) == request.archive_id:
-                        content = archive_text(group)
+                    if (
+                        group
+                        and "id" in group[-1]
+                        and ExplanationArchive.archive_id(group) == request.archive_id
+                    ):
+                        content = ExplanationArchive.archive_text(group)
                         if request.offset >= len(content):
                             raise RetrievalHttpError(
                                 400, "bad_request", "Offset is outside the archive"

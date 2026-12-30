@@ -117,7 +117,7 @@ MAX_TURN_ATTACHMENTS = 20
 
 
 class TmChatAttachment(BaseModel):
-    """One ``attachments[]`` row: a reference only, read back through ``dt.source_text.v2``."""
+    """One ``attachments[]`` row: a reference only, read back through ``dt.source_text.v3``."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -259,7 +259,7 @@ class RetrievalSourceItem(_Open):
     is_short: bool | None = Field(
         default=None,
         strict=True,
-        description="Whole material has at most 20 physical pages, as in dt.source_text.v2; null if unknown or web.",
+        description="Whole material has at most 20 physical pages, as in dt.source_text.v3; null if unknown or web.",
     )
     page_count: int | None = Field(
         default=None,
@@ -519,7 +519,7 @@ def build_schema_documents() -> dict[str, dict[str, Any]]:
         RetrievalV3Request,
         RetrievalV3Response,
     )
-    from .source_text_v2_contract import (
+    from .source_text_v3_contract import (
         SOURCE_TEXT_SCHEMA_VERSION,
         SourceTextRequest,
         SourceTextResponse,
@@ -531,7 +531,7 @@ def build_schema_documents() -> dict[str, dict[str, Any]]:
             "About-me text, read-only query",
             {"request": AboutMeRequest, "response": AboutMeResponse},
         ),
-        "dt.source_text.v2.json": _schema_document(
+        "dt.source_text.v3.json": _schema_document(
             SOURCE_TEXT_SCHEMA_VERSION,
             "Source text",
             {"request": SourceTextRequest, "response": SourceTextResponse},
