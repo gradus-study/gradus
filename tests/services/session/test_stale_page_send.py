@@ -94,8 +94,8 @@ class Conversation:
 
     def states(self) -> list[str]:
         ids = [f"kp-{i}" for i in range(4)]
-        found = LearningService(self.store).read_point_learning_states(self.course_id, ids)
-        return [found[kp].state for kp in ids]
+        progress, _ = LearningService(self.store).read_course_record(self.course_id)
+        return [progress.point_learning_states[kp] for kp in ids]
 
 
 async def _provider_down() -> None:
