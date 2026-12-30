@@ -53,7 +53,14 @@ def env(monkeypatch, tmp_path):
     }
     manager._save_config()
     (kb_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": "library_search", "needs_reindex": False}), encoding="utf-8"
+        json.dumps(
+            {
+                "rag_provider": "library_search",
+                "needs_reindex": False,
+                "library_search_label": "synthetic-upload-route",
+            }
+        ),
+        encoding="utf-8",
     )
     clock = SimClock(0)
     runner = Runner()
@@ -114,7 +121,14 @@ def _register_library(manager, name: str) -> Path:
     }
     manager._save_config()
     (kb_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": "library_search", "needs_reindex": False}), encoding="utf-8"
+        json.dumps(
+            {
+                "rag_provider": "library_search",
+                "needs_reindex": False,
+                "library_search_label": "synthetic-upload-route",
+            }
+        ),
+        encoding="utf-8",
     )
     return kb_dir
 

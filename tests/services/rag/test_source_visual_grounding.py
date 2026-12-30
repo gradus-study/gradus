@@ -440,21 +440,21 @@ def test_coverage_and_page_http_routes_retain_source_guard_and_hash(textbook, mo
     from fastapi.testclient import TestClient
 
     from deeptutor.api.routers import knowledge
+    from tests._support.document_registry import register_documents
 
     kb, source, _, candidates = textbook
+    doc_id = register_documents(source.parent.parent / "metadata.json", [source.name])[source.name]
     monkeypatch.setattr(knowledge, "_resolve_kb_raw_dir", lambda _: source.parent)
     app = FastAPI()
     app.include_router(knowledge.router, prefix="/api")
     client = TestClient(app)
-    overview = client.get(
-        "/api/knowledge-bases/kb/visual-coverage", params={"source_path": source.name}
-    )
+    overview = client.get("/api/knowledge-bases/kb/visual-coverage", params={"document_id": doc_id})
     assert overview.status_code == 200
     assert overview.json()["total_assets"] == 101
     page = client.get(
         "/api/knowledge-bases/kb/source-page",
         params={
-            "source_path": source.name,
+            "document_id": doc_id,
             "page": 101,
             "source_hash": candidates[0].record["source_document_id"],
         },
@@ -463,9 +463,9 @@ def test_coverage_and_page_http_routes_retain_source_guard_and_hash(textbook, mo
     assert page.headers["content-type"] == "image/webp"
     assert page.headers["x-source-document-id"] == candidates[0].record["source_document_id"]
     invalid = client.get(
-        "/api/knowledge-bases/kb/source-page", params={"source_path": "../secret.pdf", "page": 1}
+        "/api/knowledge-bases/kb/source-page", params={"document_id": "missing-id", "page": 1}
     )
-    assert invalid.status_code == 422
+    assert invalid.status_code == 404
 
     def deny(_):
         raise HTTPException(status_code=403, detail="Access denied")
@@ -474,7 +474,7 @@ def test_coverage_and_page_http_routes_retain_source_guard_and_hash(textbook, mo
     assert client.get("/api/knowledge-bases/kb/visual-coverage").status_code == 403
     assert (
         client.get(
-            "/api/knowledge-bases/kb/source-page", params={"source_path": source.name, "page": 1}
+            "/api/knowledge-bases/kb/source-page", params={"document_id": doc_id, "page": 1}
         ).status_code
         == 403
     )

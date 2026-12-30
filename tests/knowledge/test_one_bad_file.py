@@ -80,6 +80,9 @@ def stored(library, name: str, data: bytes) -> None:
     """A file that was stored some time ago and has not been read yet."""
     path = library.folder / "raw" / name
     path.write_bytes(data)
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(library.folder / "metadata.json", name)
     os.utime(path, (1, 1))
 
 

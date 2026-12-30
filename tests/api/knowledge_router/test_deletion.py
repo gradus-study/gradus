@@ -318,7 +318,9 @@ def test_delete_reports_a_missing_knowledge_base_as_404(monkeypatch, tmp_path: P
     assert response.status_code == 404
 
 
-def test_delete_kb_file_success_and_traversal(monkeypatch, tmp_path: Path) -> None:
+def test_delete_kb_file_success_and_missing(monkeypatch, tmp_path: Path) -> None:
+    from tests._support.document_registry import register_documents
+
     manager = knowledge_router_module.current_kb_manager()
     kb_dir = manager.base_dir / "chem"
     kb_dir.mkdir(parents=True, exist_ok=True)
@@ -326,21 +328,35 @@ def test_delete_kb_file_success_and_traversal(monkeypatch, tmp_path: Path) -> No
     raw_dir.mkdir(parents=True, exist_ok=True)
     test_file = raw_dir / "notes.txt"
     test_file.write_text("chemical reaction formulas")
+    doc_id = register_documents(kb_dir / "metadata.json", ["notes.txt"])["notes.txt"]
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
         "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
 
+    removed: list[tuple[str, str]] = []
+
+    class Pipeline:
+        async def remove_document(self, kb_name: str, document_key: str) -> bool:
+            removed.append((kb_name, document_key))
+            return True
+
+    import deeptutor.services.rag.factory as rag_factory
+
+    monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: Pipeline())
+
     with TestClient(_build_app(), headers=auth_headers()) as client:
-        # Non-existent file
-        res_404 = client.delete("/api/knowledge-bases/chem/files/nonexistent.txt")
+        # Non-existent document id
+        res_404 = client.delete("/api/knowledge-bases/chem/documents/nonexistent-id")
         assert res_404.status_code == 404
 
-        # Successful deletion
-        res_ok = client.delete("/api/knowledge-bases/chem/files/notes.txt")
+        # Successful deletion by document id
+        res_ok = client.delete(f"/api/knowledge-bases/chem/documents/{doc_id}")
         assert res_ok.status_code == 200
         assert res_ok.json()["status"] == "ok"
+        assert res_ok.json()["document_id"] == doc_id
+        assert removed == [("chem", "notes.txt")]
         assert not test_file.exists()
 
 
@@ -365,7 +381,7 @@ def test_delete_library_search_file_drops_retrieval_results(tmp_path: Path, libr
         before = asyncio.run(rag_search(query="section text", kb_name="chem"))
         assert {source["document_key"] for source in before["sources"]} == {"notes.md"}
 
-        removed = client.delete("/api/knowledge-bases/chem/files/notes.md")
+        removed = client.delete(f"/api/knowledge-bases/chem/documents/{ids['notes.md']}")
         assert removed.status_code == 200
         after = asyncio.run(rag_search(query="section text", kb_name="chem"))
 
@@ -374,34 +390,35 @@ def test_delete_library_search_file_drops_retrieval_results(tmp_path: Path, libr
     assert "notes.md" not in {source["document_key"] for source in after["sources"]}
 
 
-def test_delete_kb_file_checks_metadata_before_removing_index(monkeypatch, tmp_path: Path) -> None:
+def test_delete_kb_file_checks_metadata_before_removing_index(library_search) -> None:
+    from deeptutor.services.i18n import t
+    from deeptutor.services.rag.library_search_client import from_env
+
     manager = knowledge_router_module.current_kb_manager()
     kb_dir = Path(manager.base_dir) / "chem"
-    raw = kb_dir / "raw"
-    raw.mkdir(parents=True)
-    target = raw / "notes.md"
-    target.write_text("# Notes\n\nsynthetic", encoding="utf-8")
-    (kb_dir / "metadata.json").write_bytes(b"{")
+    label = library_search.fresh_label()
+    ids = seed_library(kb_dir, label, {"notes.md": "# Notes\n\nsynthetic"})
+    target = kb_dir / "raw" / "notes.md"
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
         "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
-    removed = []
-
-    class Pipeline:
-        async def remove_document(self, kb_name: str, document_key: str) -> bool:
-            removed.append((kb_name, document_key))
-            return True
-
-    import deeptutor.services.rag.factory as rag_factory
-
-    monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: Pipeline())
-
-    with pytest.raises(knowledge_router_module.MetadataReadError):
-        asyncio.run(knowledge_router_module.delete_kb_file("chem", "notes.md"))
-
-    assert removed == []
+    query = {
+        "schema_version": "lib.read.v1",
+        "kind": "document_passages",
+        "library_id": label,
+        "document_key": ids["notes.md"],
+        "limit": 500,
+    }
+    before = asyncio.run(from_env().read(query))
+    assert [row["passage"]["text"] for row in before["passages"]] == ["# Notes\n\nsynthetic"]
+    (kb_dir / "metadata.json").write_bytes(b"{")
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.delete(f"/api/knowledge-bases/chem/documents/{ids['notes.md']}")
+    assert response.status_code == 403
+    assert response.json()["detail"] == t("library.metadata_read_failed")
+    assert asyncio.run(from_env().read(query)) == before
     assert target.read_text(encoding="utf-8") == "# Notes\n\nsynthetic"
     assert (kb_dir / "metadata.json").read_bytes() == b"{"
 
@@ -412,7 +429,7 @@ def test_delete_library_search_file_keeps_other_files_searchable(
     """Deleting an indexed file removes it from the service and keeps other files."""
     manager = knowledge_router_module.current_kb_manager()
     kb_dir = Path(manager.base_dir) / "chem"
-    seed_library(
+    ids = seed_library(
         kb_dir,
         library_search.fresh_label(),
         {"notes.md": "Synthetic reaction evidence.", "other.md": "Synthetic other material."},
@@ -425,7 +442,7 @@ def test_delete_library_search_file_keeps_other_files_searchable(
     manager._save_config()
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
-        response = client.delete("/api/knowledge-bases/chem/files/notes.md")
+        response = client.delete(f"/api/knowledge-bases/chem/documents/{ids['notes.md']}")
     assert response.status_code == 200
     assert not target.exists()
     from deeptutor.tools.rag_tool import rag_search
@@ -441,7 +458,7 @@ def test_delete_library_search_file_uses_relative_key_and_search_drops_it(
     kb_base = Path(manager.base_dir)
     kb_dir = kb_base / "chem"
     raw_dir = kb_dir / "raw"
-    seed_library(
+    ids = seed_library(
         kb_dir,
         library_search.fresh_label(),
         {
@@ -458,7 +475,7 @@ def test_delete_library_search_file_uses_relative_key_and_search_drops_it(
     manager._save_config()
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
-        response = client.delete("/api/knowledge-bases/chem/files/a/book.md")
+        response = client.delete(f"/api/knowledge-bases/chem/documents/{ids['a/book.md']}")
     assert response.status_code == 200
     assert not first.exists()
     assert second.exists()

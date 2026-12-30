@@ -43,6 +43,7 @@ from deeptutor.core.errors import AccessError
 from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.knowledge.kb_types import SUBAGENT_KB_TYPE, is_connected_kb
 from deeptutor.knowledge.manifest import iter_kb_documents
+from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.services.rag.book_meta import clean_filename, normalize_isbn
 from deeptutor.services.rag.book_meta_merge import SubtitleEdition
 from deeptutor.services.rag.book_meta_publish import NO_AUTHOR_KINDS, WIRE_MAX_AUTHORS
@@ -155,6 +156,7 @@ class BookItem:
     norm_people: str = ""
     norm_file: str = ""
     isbn_key: str = ""
+    document_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,6 +520,7 @@ class BookCatalog:
         self._library_order: dict[str, int] = {}
         self._discipline_cache: dict[str, str] = {}
         self._require_complete_inventory = False
+        self._unavailable_library_ids: set[str] = set()
 
     # ------------------------------------------------------------------ assembly
 
@@ -535,7 +538,13 @@ class BookCatalog:
             for library in libraries
         }
         libraries = tuple(
-            self._with_counts(library, items_by_library[library.kb_id]) for library in libraries
+            self._with_counts(
+                replace(library, available=False)
+                if library.kb_id in self._unavailable_library_ids
+                else library,
+                items_by_library[library.kb_id],
+            )
+            for library in libraries
         )
 
         all_items = [item for library in libraries for item in items_by_library[library.kb_id]]
@@ -1013,9 +1022,21 @@ class BookCatalog:
             return []
         entries = DocMetaStore.entries(kb_dir)
         hashes = RecordedHashes.of(kb_dir)
-        items, used = self._raw_items(library, kb_dir, entries, hashes, rows)
+        try:
+            items, used = self._raw_items(library, kb_dir, entries, hashes, rows)
+        except MetadataReadError:
+            logger.warning(
+                "kb_catalog: library %s has unregistered raw documents; run the document id migration",
+                library.kb_id,
+            )
+            self._mark_unavailable(library.kb_id)
+            return []
         items.extend(self._upload_items(library, rows, used))
         return items
+
+    def _mark_unavailable(self, kb_id: str) -> None:
+        """Keep a broken library visible as unavailable in this catalogue response."""
+        self._unavailable_library_ids.add(kb_id)
 
     def _raw_items(
         self,
@@ -1035,14 +1056,23 @@ class BookCatalog:
         by_name = self._rows_by_name(rows)
         excluded_sha, excluded_name = self._excluded_rows(rows)
         known = set(hashes.values())
+        from deeptutor.knowledge.document_registry import registered_document_ids
+        from deeptutor.services.file_io import shared_path_lock
+
+        metadata_file = kb_dir / "metadata.json"
+        candidates: list[tuple[Path, Any, str]] = []
+        with shared_path_lock(metadata_file):
+            for path in iter_kb_documents(raw) if documents is None else documents:
+                try:
+                    info = path.stat()
+                except OSError:
+                    continue
+                candidates.append((path, info, path.relative_to(raw).as_posix()))
+            ids_by_path = registered_document_ids(metadata_file, [key for _, _, key in candidates])
         items: list[BookItem] = []
         used: set[str] = set()
-        for path in iter_kb_documents(raw) if documents is None else documents:
-            try:
-                info = path.stat()
-            except OSError:
-                continue
-            key = path.relative_to(raw).as_posix()
+        for path, info, key in candidates:
+            document_id = ids_by_path[key]
             entry = entries.get(key) or {}
             sha = hashes.get(key) or ""
             excluded = excluded_sha.get(sha) if sha else None
@@ -1078,6 +1108,7 @@ class BookCatalog:
                     sha=recorded,
                     row=row,
                     known=known,
+                    document_id=document_id,
                 )
             )
         return items, used
@@ -1188,6 +1219,7 @@ class BookCatalog:
         sha: str,
         row: Any,
         known: set[str],
+        document_id: str | None = None,
     ) -> BookItem:
         bib = entry.get("bib") if isinstance(entry.get("bib"), dict) else {}
         title, display_label, subtitle, edition = self._title(bib, file_name)
@@ -1246,6 +1278,7 @@ class BookCatalog:
             norm_people=CatalogText.normalize(" ".join((*authors, *translators))),
             norm_file=CatalogText.normalize(file_name),
             isbn_key=CatalogText.isbn_key(isbn),
+            document_id=document_id,
         )
 
     def _title(

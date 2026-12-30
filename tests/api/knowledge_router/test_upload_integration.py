@@ -105,6 +105,49 @@ def test_text_upload_finishes_indexing_and_appears_in_book_catalog(library_searc
     ]
 
 
+def test_failed_parse_upload_has_an_id_and_can_be_deleted(library_search, monkeypatch):
+    from deeptutor.knowledge.document_registry import document_registry
+
+    manager = current_kb_manager()
+    from tests.api.knowledge_router.support import knowledge_router_module
+
+    monkeypatch.setattr(knowledge_router_module, "_record_material_adders", lambda *_args: None)
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        created = client.post(
+            "/api/knowledge-bases", data={"name": "broken", "rag_provider": "library_search"}
+        )
+        assert created.status_code == 200, created.text
+        uploaded = client.post(
+            "/api/knowledge-bases/broken/upload",
+            files=[
+                (
+                    "files",
+                    ("broken.docx", b"synthetic invalid office file", "application/octet-stream"),
+                )
+            ],
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        kb = manager.base_dir / "broken"
+        entry = manager.get_kb_entry("broken")
+        assert entry["status"] == "error", entry
+        registry = document_registry(kb / "metadata.json")
+        assert len(registry) == 1
+        document_id, record = next(iter(registry.items()))
+        assert record["path"] == "broken.docx"
+        listed = client.get("/api/knowledge-bases/broken/files")
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["files"][0]["document_id"] == document_id
+        removed = client.delete(f"/api/knowledge-bases/broken/documents/{document_id}")
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["path"] == "broken.docx"
+        assert removed.json()["document_id"] == document_id
+        assert not (kb / "raw" / "broken.docx").exists()
+        assert document_registry(kb / "metadata.json") == {}
+        assert (
+            client.delete(f"/api/knowledge-bases/broken/documents/{document_id}").status_code == 404
+        )
+
+
 def test_bare_default_upload_is_rejected_when_shared_library_has_the_same_name(
     make_user,
 ):

@@ -62,6 +62,7 @@ describe("synth availability gate", () => {
       async (ref: { kbName: string; documentKey: string }) => ({
         kbName: ref.kbName,
         documentKey: ref.documentKey,
+        documentId: "doc-zh-1",
         title: "错题精讲",
         authors: ["王老师"],
         language: "zh",
@@ -78,9 +79,7 @@ describe("synth availability gate", () => {
     expect(page.imageUrl).toContain(
       `/api/knowledge-bases/${encodeURIComponent("我的资料")}/source-page`,
     );
-    expect(page.imageUrl).toContain(
-      `source_path=${encodeURIComponent("题库/错题.pdf")}`,
-    );
+    expect(page.imageUrl).toContain("document_id=doc-zh-1");
 
     const route = readerPageRoute(bookId, "2");
     expect(route).toContain("/learning/reader/");
