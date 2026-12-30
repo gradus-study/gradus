@@ -15,7 +15,6 @@ def endpoint_settings(monkeypatch):
     monkeypatch.setenv("DEEPTUTOR_KB_API_KEY_ENV", "SILICONFLOW_API_KEY")
     monkeypatch.delenv("DEEPTUTOR_KB_EMBED_MODEL", raising=False)
     monkeypatch.delenv("DEEPTUTOR_KB_RERANK_MODEL", raising=False)
-    monkeypatch.delenv("HYBRID_DENSE_BACKEND", raising=False)
 
 
 class FakeEmbed:
