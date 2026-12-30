@@ -21,7 +21,8 @@ def focus_candidates(view: Any) -> dict[str, dict[str, Any]]:
             return {}
         seen.add(pid)
         rows.append({"id": pid, "name": point.get("name") or pid,
-                     "objective": point.get("learning_objective"), "current": point.get("role") == "current"})
+                     "objective": point.get("learning_objective"), "current": point.get("role") == "current",
+                     "conditions": point.get("conditions", []) if point.get("role") == "current" else []})
     return {f"kp_{i}": row for i, row in enumerate(rows)}
 
 

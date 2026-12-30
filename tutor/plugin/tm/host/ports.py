@@ -121,6 +121,17 @@ class BridgeRetrievalPort(Protocol):
         """Read saved learner information with this turn's grant, or raise BridgeError."""
         ...
 
+    async def learner_record_detail(
+        self, *, ref: str, page: int | None = None
+    ) -> Mapping[str, Any]:
+        """Read a summary ref with this turn's grant via POST /internal/tm/learning/record.
+
+        Only conversation refs accept a page (starting at 1). Return a validated
+        dt.learner_record_detail.v1 ok/not_found envelope, or raise BridgeError.
+        The backend enforces which refs this turn may read and rechecks deletion.
+        """
+        ...
+
 
 class HostPorts(Protocol):
     """Aggregate used by pipeline objects.

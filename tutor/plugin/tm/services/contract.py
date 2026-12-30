@@ -21,6 +21,8 @@ class ContractBuilder:
             if key in meta:
                 contract[key] = meta[key]
         deeptutor = meta.get("deeptutor")
+        if isinstance(deeptutor, dict) and isinstance(deeptutor.get("learner_record"), dict):
+            contract["_learner_record"] = deeptutor["learner_record"]
         contract["workspace_mode"] = (
             deeptutor.get("workspace_mode") if isinstance(deeptutor, dict) else None
         )

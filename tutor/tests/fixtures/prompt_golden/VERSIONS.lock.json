@@ -1,7 +1,7 @@
 {
   "dialogue/planner/core": {
-    "sha256": "983b534b85b228455cf58761620b9346d580f4cec5c8ded81f9f7de6e1e03a72",
-    "version": 64
+    "sha256": "73fbe2d056ba16d591df74c9190ba9d40562d6239d8228997217478308c6ac31",
+    "version": 65
   },
   "dialogue/planner/handoff": {
     "sha256": "68615e83c1fcda4b3e3eef14604f34e4202e3d56299a58939658f29da36ccc32",
@@ -16,12 +16,12 @@
     "version": 1
   },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "2f9dbb210c6f6e098983eeeec367ec0ccd9c4d7199fee9797d660d0ac912b277",
-    "version": 17
+    "sha256": "15e1c9c9d64d7cf656f92c08c65939347bdf56b6620704cdf50eba52944a5830",
+    "version": 18
   },
   "dialogue/planner/runtime/turn_user": {
-    "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",
-    "version": 5
+    "sha256": "71c86bb0d9b9563619910cb6c43657c0cc9d41f023251763d68886ff2c7d1f20",
+    "version": 6
   },
   "dialogue/planner/wiki/A1-first-contact": {
     "sha256": "2e741aa1428444919e2fce1c30e395facb19f300f6772a8f86d131c6ec4f9597",

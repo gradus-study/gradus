@@ -701,6 +701,51 @@ def test_responses_stream_incomplete_content_filter_returns_content_filtered(cap
     assert "hi" not in logged
 
 
+@pytest.mark.parametrize("terminal", ["json", "response.incomplete", "response.completed"])
+@pytest.mark.parametrize(
+    ("reason", "classification", "error"),
+    [
+        ("content_filter", "content_filter", "content_filtered"),
+        ("max_output_tokens", "max_output_tokens", "output_too_long"),
+        ("length", "length", "output_too_long"),
+        ("incomplete", "incomplete", "response.incomplete (incomplete)"),
+        ("PRIVATE_LEARNER_SUMMARY", "unknown", "response.incomplete (unknown)"),
+        ("PRIVATE_LEARNER_SUMMARY-学生摘要", "unknown", "response.incomplete (unknown)"),
+        ({"echo": "PRIVATE_LEARNER_SUMMARY"}, "unknown", "response.incomplete (unknown)"),
+    ],
+    ids=["filtered", "tokens", "length", "incomplete", "echo-id", "echo-text", "echo-object"],
+)
+def test_responses_incomplete_reason_is_a_local_classification_not_provider_text(
+    terminal, reason, classification, error, caplog
+):
+    caplog.set_level(logging.WARNING, logger="teaching_manifold")
+    payload = {
+        "status": "incomplete", "incomplete_details": {"reason": reason},
+        "output": [], "usage": {"input_tokens": 3, "output_tokens": 1},
+    }
+    response = _json_response(payload) if terminal == "json" else _sse(
+        "data: " + json.dumps({"type": terminal, "response": payload}, ensure_ascii=False) + "\n\n"
+    )
+    rec = Recorder([response])
+    gateway = _gateway(rec)
+
+    async def request():
+        result = await gateway.responses(
+            "http://gateway/v1", KEY, "m",
+            [{"role": "user", "content": "<learner_record>PRIVATE_LEARNER_SUMMARY</learner_record>"}],
+            16, 0.3, 5.0, stream=terminal != "json",
+        )
+        return result, gateway.usage_log_fields()
+
+    result, fields = _run(request())
+    assert "PRIVATE_LEARNER_SUMMARY" not in caplog.text
+    assert "PRIVATE_LEARNER_SUMMARY" not in json.dumps(fields)
+    assert result == ("", error)
+    assert fields["incomplete_reason"] == classification
+    assert "丢弃截断" in caplog.text
+    assert len(rec.requests) == 1
+
+
 def test_chat_stream_missing_finish_reason_returns_text_with_warning(caplog):
     caplog.set_level(logging.WARNING, logger="teaching_manifold")
     rec = Recorder([_sse(
