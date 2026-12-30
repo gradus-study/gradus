@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from deeptutor.learning import policy
 from deeptutor.learning.course_books import CourseBooks
 from deeptutor.learning.course_models import CourseNameKey
+from deeptutor.learning.objective_conditions import ObjectiveConditions
 
 if TYPE_CHECKING:
     from deeptutor.learning.course_models import Course
@@ -162,13 +163,23 @@ class CourseRecords:
         entry["outline"] = (
             "none" if not points else "confirmed" if course.path_status == "final" else "draft"
         )
+        conditions_enabled = ObjectiveConditions.enabled()
         entry["outline_groups"] = [
             {
                 "id": module.id,
                 "name": module.name,
                 "order": module.order,
                 "knowledge_points": [
-                    {"id": point.id, "name": point.name} for point in module.knowledge_points
+                    {
+                        "id": point.id,
+                        "name": point.name,
+                        **(
+                            {"objective_conditions": point.objective_conditions}
+                            if conditions_enabled and point.objective_conditions
+                            else {}
+                        ),
+                    }
+                    for point in module.knowledge_points
                 ],
             }
             for module in sorted(progress.modules, key=lambda item: item.order)

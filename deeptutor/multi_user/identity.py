@@ -6,6 +6,7 @@ from __future__ import annotations
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
+from enum import Enum
 import json
 import logging
 from pathlib import Path
@@ -26,6 +27,15 @@ from .models import VALID_ROLES, Role, normalize_role
 from .paths import SYSTEM_ROOT
 
 logger = logging.getLogger(__name__)
+
+
+class AboutMeReplaceResult(str, Enum):
+    """Outcome of a compare-and-replace of one account's saved 关于我."""
+
+    SAVED = "saved"
+    ACCOUNT_MISSING = "account_missing"
+    CHANGED = "changed"
+
 
 # Serialises writes to USERS_FILE between threads so a concurrent burst of
 # account creations cannot all see ``not users`` and each promote themselves to
@@ -453,6 +463,27 @@ def set_about_me(username: str, about_me: dict[str, str]) -> dict[str, str] | No
 
     emit_account_event(AccountEvent.about_me_changed, str(record["id"]), utc_now())
     return value
+
+
+def replace_about_me_if_unchanged(
+    username: str, expected: dict[str, str], new: dict[str, str]
+) -> AboutMeReplaceResult:
+    """Replace 关于我 only while its normalized saved value still matches ``expected``."""
+    expected_value = saved_about_me(expected)
+    new_value = saved_about_me(new)
+    with _users_write():
+        users = load_users()
+        record = users.get(username)
+        if record is None:
+            return AboutMeReplaceResult.ACCOUNT_MISSING
+        if saved_about_me(record.get("about_me")) != expected_value:
+            return AboutMeReplaceResult.CHANGED
+        record["about_me"] = new_value
+        _write_users(users)
+    from deeptutor.access.account import AccountEvent, emit_account_event
+
+    emit_account_event(AccountEvent.about_me_changed, str(record["id"]), utc_now())
+    return AboutMeReplaceResult.SAVED
 
 
 def set_display_name(username: str, display_name: str | None) -> dict[str, Any] | None:
