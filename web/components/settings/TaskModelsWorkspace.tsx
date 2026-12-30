@@ -76,6 +76,10 @@ export const TASK_TEXT: Record<string, { label: string; detail: string }> = {
     label: "Mastery judgement",
     detail: "Reads what you said in a learning turn and records which conditions of each point you met.",
   },
+  off_course_point_extract: {
+    label: "Off-course knowledge points",
+    detail: "Identifies the knowledge point learned outside the course outline.",
+  },
   exercise_rules: {
     label: "Exercise extraction rules",
     detail: "Works out how a registered question book prints its exercises, once per book.",

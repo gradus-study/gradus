@@ -232,7 +232,18 @@ class TurnFocusProjection:
             change_event_id=change_event_id,
             now=now,
         )
+        from deeptutor.learning.condition_store import ConditionRecordStore
+
+        removed = PathRepository(conn).prune_off_course(
+            user_id=user, workspace_id=workspace, now=now
+        )
+        ConditionRecordStore.delete_points_in(
+            conn, user_id=user, workspace_id=workspace, point_ids=removed
+        )
         for path_id in paths:
+            stored = PathRepository(conn).load(path_id, project=False)
+            if stored is None or stored.off_course:
+                continue
             progress = PathRepository(conn).load(path_id, user_id=user, workspace_id=workspace)
             cls._save(
                 conn,

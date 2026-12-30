@@ -749,6 +749,16 @@ class LearningProgress(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     book_id: str
+    off_course: bool = False
+
+    @model_serializer(mode="wrap")
+    def serialize_visibility(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Keep ordinary paths' persisted and public fields unchanged."""
+        data = handler(self)
+        if not self.off_course:
+            data.pop("off_course", None)
+        return data
+
     # Who is learning this goal. Absent on every path created before intake
     # existed, and on any goal whose learner has not been asked yet — readers
     # treat both the same way, so no migration is needed.
