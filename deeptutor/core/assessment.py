@@ -3,9 +3,7 @@
 
 from typing import Literal, get_args
 
-AssessmentSource = Literal[
-    "deep_question", "mastery_path",  "book", "partner_chat", "import"
-]
+AssessmentSource = Literal["deep_question", "mastery_path", "import"]
 QuestionOriginType = Literal["conversation", "external_import", "document_analysis"]
 AssessmentType = Literal["quiz", "focus_check", "qualitative", "review"]
 AssessmentResult = Literal["correct", "incorrect", "partial", "ungraded", "voided"]

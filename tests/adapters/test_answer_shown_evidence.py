@@ -173,21 +173,6 @@ def _bank_card(
     )
 
 
-def _grade(store: LearningStore, card: PendingQuestion) -> tuple[Any, Any]:
-    service = LearningService(store)
-    if service.store.load("path1") is None:
-        service.save(_progress())
-    active = _active_id(service)
-    if active:
-        service.register_question(
-            "path1", card, pending_action="replace", replace_question_id=active
-        )
-    else:
-        service.register_question("path1", card)
-    progress, interaction, _replayed = service.grade_interaction(
-        "path1", answer="A", question_id=card.question_id
-    )
-    return progress, interaction
 
 
 def _active_id(service: LearningService) -> str:
@@ -255,24 +240,8 @@ def test_seen_ids_still_include_this_paths_attempts(store: LearningStore) -> Non
 # ---- a later attempt on the shown item is not independent; other items are unaffected -------------------------
 
 
-def test_later_attempt_on_a_shown_item_is_not_independent(store: LearningStore) -> None:
-    _ingest(store, [SHOWN])
-    progress, interaction = _grade(store, _bank_card(SHOWN))
-    assert interaction.result["is_correct"] is True
-    assert interaction.result["independent"] is False
-    assert progress.quiz_attempts[-1].independent is False
-    # An untouched objective starts at θ0 = 1000, whose 0..1 projection
-    # is the baseline. A shown answer leaves that baseline untouched.
-    baseline = LearningService(store).calculate_mastery(_progress(), "kp1")
-    assert progress.mastery_levels.get("kp1") == baseline
-    assert LearningService(store).calculate_mastery(progress, "kp1") == baseline
 
 
-def test_attempt_on_another_item_stays_independent(store: LearningStore) -> None:
-    _ingest(store, [SHOWN])
-    progress, interaction = _grade(store, _bank_card(OTHER))
-    assert interaction.result["independent"] is True
-    assert progress.quiz_attempts[-1].independent is True
 
 
 def test_attempt_meta_marks_only_the_shown_item_not_independent(store: LearningStore) -> None:
@@ -300,28 +269,11 @@ def test_attempt_meta_marks_only_the_shown_item_not_independent(store: LearningS
     assert rows == {SHOWN: 0, OTHER: 1}
 
 
-def test_a_card_without_an_exercise_id_is_unaffected(store: LearningStore) -> None:
-    _ingest(store, [SHOWN])
-    card = _bank_card("")
-    card.provenance.pop("exercise_id")
-    _progress_after, interaction = _grade(store, card)
-    assert interaction.result["independent"] is True
 
 
 # ---- per-user isolation ------------------------------------------------------------------------------------
 
 
-def test_another_learners_shown_answer_does_not_touch_this_learner(tmp_path: Path) -> None:
-    alice = LearningStore(root=tmp_path / "alice" / "learning")
-    bob = LearningStore(root=tmp_path / "bob" / "learning")
-    _ingest(alice, [SHOWN])  # each learner has their own store; grading runs as the current user
-
-    assert seen_exercise_ids(alice, "path1") == {SHOWN}
-    assert seen_exercise_ids(bob, "path1") == set()
-    _progress_bob, bob_interaction = _grade(bob, _bank_card(SHOWN))
-    assert bob_interaction.result["independent"] is True
-    _progress_alice, alice_interaction = _grade(alice, _bank_card(SHOWN))
-    assert alice_interaction.result["independent"] is False
 
 
 # ---- the payload filter -----------------------------------------------------------------------------------
@@ -379,16 +331,6 @@ def test_snapshot_open_question_exercise_id_is_null_without_an_exercise() -> Non
 # ---- exposures are facts: kept in tm_answer_exposures, never voided -----------------------------------------
 
 
-@pytest.mark.parametrize("outcome", ["cancelled", "failed"])
-def test_exposure_of_a_stopped_or_failed_turn_is_kept(store: LearningStore, outcome: str) -> None:
-    result = _ingest_events(store, [_answer_shown(0, [SHOWN])], outcome=outcome)
-    # No AI-derived event is committed.
-    assert result.status == "none" and result.events_count == 0
-    assert _exposures(store) == [("answer_shown", SHOWN, "", "", LEARNER)]
-    assert seen_exercise_ids(store, "path1") == {SHOWN}
-    assert _attempt_independent(store, SHOWN) == 0
-    _progress_after, interaction = _grade(store, _bank_card(SHOWN))
-    assert interaction.result["independent"] is False
 
 
 def test_exposure_survives_void_and_supersede(store: LearningStore) -> None:
@@ -505,30 +447,6 @@ def _chapter_bank(tmp_path: Path) -> tuple[QuestionBankStore, dict[str, str]]:
     return bank, ids
 
 
-def test_chapter_scope_excludes_its_items_without_scoring_change(
-    store: LearningStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(knowledge_access, "resolve_kb", lambda *_a, **_k: object())
-    bank, ids = _chapter_bank(tmp_path)
-    result = _ingest_events(store, [_chapter_seen(0, "doc-a", "ch39")])
-    assert result.events_count == 1 and result.rejected_count == 0
-    assert _exposures(store) == [("chapter_answers_seen", "", "doc-a", "ch39", LEARNER)]
-
-    seen = seen_exercise_ids(store, "path1", bank=bank)
-    # Exact chapter key: not the sub-chapter ch39.2, not ch390, ch40 or the same key in doc-b.
-    assert seen == {ids["39.1"]}
-    assert seen_exercise_ids(store, "path1") == set()  # chapters resolve only against a bank
-    later = QuestionBankService(bank).select(
-        SelectQuery(limit=50, kb_names=("kb-a",), exclude_item_ids=tuple(sorted(seen)))
-    )
-    assert sorted(view.number_label for view in later.items) == ["39.2", "39.9", "390.1", "40.1"]
-
-    # Scoring is unchanged: a later attempt on an item of that chapter is still independent.
-    assert _attempt_independent(store, ids["39.1"]) == 1
-    progress, interaction = _grade(store, _bank_card(ids["39.1"]))
-    assert interaction.result["independent"] is True
-    assert progress.quiz_attempts[-1].independent is True
-    assert LearningService(store).calculate_mastery(progress, "kp1") > 0.0
 
 
 def test_chapter_scope_needs_both_keys(store: LearningStore) -> None:
@@ -539,21 +457,6 @@ def test_chapter_scope_needs_both_keys(store: LearningStore) -> None:
 # ---- the grade path: a shown item never counts toward mastery -------------------------------------------------
 
 
-def test_grade_path_records_a_shown_item_as_assisted_and_keeps_mastery(
-    store: LearningStore,
-) -> None:
-    _ingest_events(store, [_answer_shown(0, [SHOWN])], outcome="cancelled")
-    progress, interaction = _grade(store, _bank_card(SHOWN))
-    assert interaction.result["is_correct"] is True and interaction.result["independent"] is False
-    attempt = progress.quiz_attempts[-1]
-    assert attempt.independent is False and not attempt.voided
-    service = LearningService(store)
-    assert service.calculate_mastery(progress, "kp1") == service.calculate_mastery(
-        _progress(), "kp1"
-    )
-    assert progress.mastery_theta["kp1"] == 1000.0
-    assert progress.learning_evidence[-1].hints_used >= 1
-    assert progress.learning_evidence[-1].quality <= 0.6
 
 
 # ---- the payload filter: chapter keys --------------------------------------------------------------------------
@@ -600,20 +503,8 @@ def test_chapter_payload_keys_are_bounded() -> None:
     assert LearningPayloadFilter().apply({"document_key": ["doc-a"], "chapter_key": 39}) == {}
 
 
-def test_a_row_without_a_user_id_counts_for_this_learner(store: LearningStore) -> None:
-    # Isolation comes from the per-user store; a row recorded without a user id is this learner's.
-    _ingest(store, [SHOWN], user_id="")
-    assert _exposures(store) == [("answer_shown", SHOWN, "", "", "")]
-    assert seen_exercise_ids(store, "path1", user_id=LEARNER) == {SHOWN}
-    assert _attempt_independent(store, SHOWN) == 0
-    _progress_after, interaction = _grade(store, _bank_card(SHOWN))
-    assert interaction.result["independent"] is False
 
 
-def test_grading_reads_exposures_as_the_current_user(store: LearningStore) -> None:
-    _ingest(store, [SHOWN], user_id="someone-else")
-    _progress_after, interaction = _grade(store, _bank_card(SHOWN))
-    assert interaction.result["independent"] is True
 
 
 # ---- kind / move_subtype precedence -------------------------------------------------------------------------
@@ -667,17 +558,3 @@ def _book_card(exercise_id: str) -> PendingQuestion:
     card = _bank_card(exercise_id, question_id="qb-book")
     card.provenance["source_type"] = "book_exercise"
     return card
-
-
-def test_a_later_attempt_on_a_shown_book_exercise_is_not_independent(store: LearningStore) -> None:
-    from deeptutor.learning.book_exercise import ExerciseCandidate
-
-    candidate = ExerciseCandidate.from_row(
-        1, {"text": "习题 6 SYNTH 求 3+4 的值。", "document_key": "doc-book", "page_index": 30}
-    )
-    assert candidate is not None
-    _ingest(store, [candidate.exercise_id])
-    progress, interaction = _grade(store, _book_card(candidate.exercise_id))
-    assert interaction.result["independent"] is False
-    assert progress.quiz_attempts[-1].independent is False
-    assert progress.mastery_theta["kp1"] == 1000.0

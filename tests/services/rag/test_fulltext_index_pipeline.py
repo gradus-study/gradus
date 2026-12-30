@@ -106,9 +106,8 @@ def _service_build(tmp_path: Path):
 def test_the_fulltext_index_is_not_an_engine_of_its_own(tmp_path: Path) -> None:
     assert "fulltext_index" not in {item["id"] for item in list_pipelines()}
     assert normalize_provider_name("fulltext_index") == "library_search"
-    assert get_pipeline("fulltext_index", kb_base_dir=str(tmp_path)).__class__.__name__ == (
-        "LibrarySearchPipeline"
-    )
+    with pytest.raises(ValueError, match="Unknown RAG provider"):
+        get_pipeline("fulltext_index", kb_base_dir=str(tmp_path))
 
 
 def test_tokenizer_uses_chinese_bigrams_and_lowercase_words() -> None:
