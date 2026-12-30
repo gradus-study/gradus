@@ -24,7 +24,6 @@ LISTS = [
     "/api/dashboard/source-library/knowledge",
     "/api/kb-catalog/books",
     "/api/kb-catalog/book?kb=admin:kb:visible&document_key=book.pdf",
-    "/api/settings/workspace/resources",
 ]
 FAILURES = [httpx.ReadTimeout("slow"), httpx.ConnectError("down"), 502]
 

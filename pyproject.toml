@@ -481,7 +481,6 @@ ignore_imports = [
     "tests.multi_user.test_shared_library_access -> deeptutor.multi_user.knowledge_access",
     "tests.multi_user.test_shared_library_ocr_views -> deeptutor.multi_user.context",
     "tests.multi_user.test_shared_library_ocr_views -> deeptutor.multi_user.knowledge_access",
-    "tests.multi_user.test_skill_resolution_scoped -> deeptutor.multi_user.context",
     "tests.multi_user.test_skill_resolution_scoped -> deeptutor.multi_user.grants",
     "tests.multi_user.test_skill_resolution_scoped -> deeptutor.multi_user.skill_access",
     "tests.multi_user.test_student_visibility -> deeptutor.multi_user.context",
