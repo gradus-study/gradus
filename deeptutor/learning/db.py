@@ -111,6 +111,7 @@ class LearningDatabase:
                 return
             Path(self._root).mkdir(parents=True, exist_ok=True)
             with self.connect(initialize=False) as conn:
+                LearningDataSchema.require_document_ids(conn)
                 conn.executescript(
                     """
                     PRAGMA journal_mode = WAL;
@@ -1354,7 +1355,7 @@ class LearningDataSchema:
           event_id TEXT NOT NULL,
           kind TEXT NOT NULL CHECK (kind IN ({exposure_kinds})),
           exercise_id TEXT NOT NULL DEFAULT '',
-          document_key TEXT NOT NULL DEFAULT '',
+          document_id TEXT NOT NULL DEFAULT '',
           chapter_key TEXT NOT NULL DEFAULT '',
           user_id TEXT NOT NULL DEFAULT '',
           workspace_id TEXT NOT NULL DEFAULT '',
@@ -1363,7 +1364,7 @@ class LearningDataSchema:
           session_id TEXT NOT NULL DEFAULT '',
           turn_id TEXT NOT NULL DEFAULT '',
           created_at REAL,
-          UNIQUE (event_id, kind, exercise_id, document_key, chapter_key)
+          UNIQUE (event_id, kind, exercise_id, document_id, chapter_key)
         );
         CREATE INDEX IF NOT EXISTS idx_tm_answer_exposures_user ON tm_answer_exposures(user_id, kind);
 
@@ -1378,9 +1379,20 @@ class LearningDataSchema:
             AND NOT (COALESCE(t.status, '') = 'superseded' AND e.supersede_keep = 0);
         """
 
+    @staticmethod
+    def require_document_ids(conn: sqlite3.Connection) -> None:
+        """Refuse legacy references before schema initialization can write anything."""
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tm_answer_exposures)")}
+        if "document_key" in columns:
+            raise RuntimeError(
+                "Learning material references require the coordinated document id migration; "
+                "back up and migrate the learning store before opening it."
+            )
+
     @classmethod
     def ensure(cls, conn: sqlite3.Connection) -> None:
         """Create the tables, the view and the turn-record columns; seed the dictionary once."""
+        cls.require_document_ids(conn)
         cls._extend_turn_records(conn)
         conn.executescript(cls.ddl())
         cls._migrate_event_types_v2(conn)
@@ -1626,6 +1638,20 @@ class _WorkspaceMigration:
         v2_db = v2_root / _V1_DB_NAME
 
         with _migration_lock:
+            # Refuse path-based learning records before the workspace migration
+            # can checkpoint, archive, or remove any existing database.
+            for candidate in (
+                root / _V1_DB_NAME,
+                v2_db,
+                root / _ARCHIVE_DIR_NAME / _STAGING_NAME / _V1_DB_NAME,
+            ):
+                if candidate.is_file():
+                    uri = f"file:{quote(candidate.resolve().as_posix(), safe='/')}?mode=ro"
+                    connection = sqlite3.connect(uri, uri=True)
+                    try:
+                        LearningDataSchema.require_document_ids(connection)
+                    finally:
+                        connection.close()
             with cls._process_lock(root):
                 legacy_db = root / _V1_DB_NAME
                 legacy_json_dir = root / ".legacy"

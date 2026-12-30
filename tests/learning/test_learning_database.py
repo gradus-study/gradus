@@ -10,6 +10,38 @@ from deeptutor.learning.path_repository import PathRepository
 from deeptutor.learning.storage import LearningStore
 
 
+@pytest.mark.parametrize("location", ["", "v2", "staged"])
+def test_workspace_migration_refuses_path_references_before_archiving(tmp_path, location):
+    from deeptutor.learning import db
+
+    root = tmp_path / "learning"
+    directories = {
+        "": root,
+        "v2": db.mastery_v2_root(root),
+        "staged": root / db._ARCHIVE_DIR_NAME / db._STAGING_NAME,
+    }
+    directory = directories[location]
+    directory.mkdir(parents=True)
+    database = directory / "mastery.sqlite3"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE tm_answer_exposures (document_key TEXT)")
+        connection.execute("INSERT INTO tm_answer_exposures VALUES ('synthetic/old.pdf')")
+    paths_before = {path.relative_to(root) for path in root.rglob("*")}
+    before = {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    with pytest.raises(RuntimeError, match="coordinated document id migration"):
+        LearningDatabase.prepare_mastery_v2_root(root)
+
+    assert {
+        path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()
+    } == before
+    assert {path.relative_to(root) for path in root.rglob("*")} == paths_before
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT * FROM tm_answer_exposures").fetchall() == [
+            ("synthetic/old.pdf",)
+        ]
+
+
 @pytest.mark.no_account
 def test_explicit_root_and_v1_migration_need_no_account(tmp_path):
     from deeptutor.access.account import Unauthenticated, get_current_user

@@ -281,7 +281,7 @@ relations:
     up: PL（事件）
     down: 订阅
     what: 讲解告诉学务：这一轮讲了哪些知识点、讲完没有、学生想继续还是换地方。学生讲通一个要点时讲解写的那一句，还没有交到学务。怎么记由学务决定，旧题的判分和学习记录仍由学务保留。请求不归讲解时，讲解只说“转给学务”，由后端在同一轮里叫学务来答；这个开关默认关，选题请求还没有接到学务
-    contracts: [tm.learning_event.v5, tm.stream_event.v9]
+    contracts: [tm.learning_event.v6, tm.stream_event.v9]
     rules: product.md、academic.md
   - from: evidence
     to: explanation

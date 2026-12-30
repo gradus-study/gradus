@@ -1,6 +1,6 @@
-"""Buffer and validate v4 ``learning_event`` facts before atomic academic ingest.
+"""Buffer and validate ``learning_event`` facts before atomic academic ingest.
 
-The tm-service capability declares ``tm.learning_event.v5`` and buffers events
+The tm-service capability declares ``tm.learning_event.v6`` and buffers events
 until stream completion. The receiver compares wire identities with the admitted
 turn and derives account, workspace, course and path from host-owned context.
 """
@@ -43,8 +43,6 @@ class LearningIngestLimits:
     CODE_PATTERN = re.compile(r"^[A-Za-z0-9_:.\-/]{1,128}$")
     MAX_CODE_CHARS = 64
     MAX_ID_CHARS = 128
-    #: ``payload.document_key``: looser than an id, as document keys are file-like names.
-    MAX_DOCUMENT_KEY_CHARS = 256
 
 
 @dataclass(slots=True)
@@ -96,7 +94,7 @@ class ValidatedBatch:
 
 
 class LearningPayloadFilter:
-    """The payload whitelist copied from the published ``tm.learning_event.v5`` schema."""
+    """The payload whitelist copied from the published ``tm.learning_event.v6`` schema."""
 
     #: The payload schema. Every key has a fixed value kind; anything else is dropped and counted.
     #:   ``id``    code-like string, at most 128 characters (question/interaction/attempt ids)
@@ -106,7 +104,6 @@ class LearningPayloadFilter:
     #:                   :class:`deeptutor.learning.notation.NotationPayload` (200 / 210 code points, kind enum)
     #:   ``int`` / ``number`` / ``bool``
     #:   ``codes``       list of at most 16 codes
-    #:   ``document`` a document key: at most 256 characters, no whitespace or control characters
     #:   ``ids``         list of at most 32 ids (``exercise_ids``: the question-bank item ids of a
     #:                   ``hint_given`` / ``answer_shown`` event)
     #:   ``relation`` / ``navigation``  the ``turn_focus`` closed sets; the event-level rule strips
@@ -134,7 +131,7 @@ class LearningPayloadFilter:
         "final_move": "code",
         "exercise_ids": "ids",
         # The chapter of a ``hint_given`` / ``chapter_answers_seen`` event (``kind``).
-        "document_key": "document",
+        "document_id": "id",
         "chapter_key": "id",
         # This turn's focus, accepted only on ``turn_focus``.
         "points": "points",
@@ -187,14 +184,6 @@ class LearningPayloadFilter:
             return self.code(value, limits.MAX_ID_CHARS)
         if kind == "points":
             return value
-        if kind == "document":
-            if (
-                isinstance(value, str)
-                and 0 < len(value) <= limits.MAX_DOCUMENT_KEY_CHARS
-                and not any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
-            ):
-                return value
-            return None
         if kind == "code":
             return self.code(value, limits.MAX_CODE_CHARS)
         if kind == "notation_text":

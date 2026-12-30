@@ -14,7 +14,7 @@ from plugin.tm.services.turn_focus import TurnFocus
 from plugin.tm.services.turn_focus_reporting import focus_event
 from service.tm_service.learning import LearningEventRelay
 
-LEARNING = CONTRACTS / "tm.learning_event.v5.json"
+LEARNING = CONTRACTS / "tm.learning_event.v6.json"
 STREAM = CONTRACTS / "tm.stream_event.v9.json"
 POINTS = [
     {"id": "kp-a", "name": "甲", "taught": True},
@@ -104,7 +104,7 @@ def _wire(data: dict[str, Any], seq: int = 0) -> dict[str, Any]:
         metadata={
             "deeptutor": {
                 "course_id": "course-1",
-                "learning_ingest": {"schema": "tm.learning_event.v5"},
+                "learning_ingest": {"schema": "tm.learning_event.v6"},
             }
         },
     )

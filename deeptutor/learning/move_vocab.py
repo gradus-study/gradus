@@ -1,4 +1,4 @@
-"""The teaching-move vocabulary, read from the published ``tm.learning_event.v5`` schema.
+"""The teaching-move vocabulary, read from the published ``tm.learning_event.v6`` schema.
 
 The tutor service owns the vocabulary (``x-move-vocab`` on the ``LearningEvent`` definition). DeepTutor never keeps a copy
 of the list: it reads the schema in ``contracts/``. When that file cannot be read the
@@ -22,7 +22,7 @@ class MoveVocabulary:
 
     #: ``/app/contracts/...`` in the image (the Dockerfile copies the schemas).
     SCHEMA_PATH: ClassVar[Path] = (
-        Path(__file__).resolve().parents[2] / "contracts/tm.learning_event.v5.json"
+        Path(__file__).resolve().parents[2] / "contracts/tm.learning_event.v6.json"
     )
     _lock: ClassVar[threading.Lock] = threading.Lock()
     _loaded: ClassVar[bool] = False

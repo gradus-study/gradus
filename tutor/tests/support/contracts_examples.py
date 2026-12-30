@@ -316,53 +316,53 @@ def build_examples() -> dict[str, Any]:
             failed = _lines(client.post("/v1/turns", json=bad, headers=headers))
         out["tm.stream_event.v9/event.error.json"] = next(e for e in failed if e["type"] == "error")
         declared = harness._bound_course_block()
-        declared["learning_ingest"] = {"schema": "tm.learning_event.v5"}
+        declared["learning_ingest"] = {"schema": "tm.learning_event.v6"}
         declared_request = harness._request(deeptutor=declared)
         lines = _move_examples(declared_request)
         for kind in ("validator_result", "move_executed"):
             wire = dict(next(d for d in lines if d["event_type"] == kind))
             wire["created_at"] = 1800000000.5  # the only non-deterministic field
-            out[f"tm.learning_event.v5/event.{kind}.json"] = wire
+            out[f"tm.learning_event.v6/event.{kind}.json"] = wire
             if kind == "move_executed":
                 out["tm.stream_event.v9/event.learning_event.json"] = {
                     "type": "learning_event",
                     "data": wire,
                 }
-        out["tm.learning_event.v5/event.hint_given_answer_shown.json"] = _exposure_example(
+        out["tm.learning_event.v6/event.hint_given_answer_shown.json"] = _exposure_example(
             declared_request,
             kind="answer_shown",
             exercise_ids=["item-synthetic-39-1", "item-synthetic-39-4"],
         )
-        out["tm.learning_event.v5/event.hint_given_chapter_answers_seen.json"] = _exposure_example(
+        out["tm.learning_event.v6/event.hint_given_chapter_answers_seen.json"] = _exposure_example(
             declared_request,
             kind="chapter_answers_seen",
-            document_key="doc-synthetic-a",
+            document_id="doc-synthetic-a",
             chapter_key="ch39",
         )
-        out["tm.learning_event.v5/event.hint_given_d167.json"] = _d167_hint_example(
+        out["tm.learning_event.v6/event.hint_given_d167.json"] = _d167_hint_example(
             declared_request
         )
         # The turn_focus facts of a delivered turn, built from accepted reports and buffered
         # by the real relay as the last event of the turn (synthetic candidates).
-        out["tm.learning_event.v5/event.turn_focus_teach_complete.json"] = _turn_focus_example(
+        out["tm.learning_event.v6/event.turn_focus_teach_complete.json"] = _turn_focus_example(
             declared_request, relation="teach", action="continue", current="kp-synthetic"
         )
-        out["tm.learning_event.v5/event.turn_focus_teach_partial_qa.json"] = _turn_focus_example(
+        out["tm.learning_event.v6/event.turn_focus_teach_partial_qa.json"] = _turn_focus_example(
             declared_request,
             relation="teach",
             action="continue",
             current="kp-synthetic",
             mixed=True,
         )
-        out["tm.learning_event.v5/event.turn_focus_qa.json"] = _turn_focus_example(
+        out["tm.learning_event.v6/event.turn_focus_qa.json"] = _turn_focus_example(
             declared_request, relation="qa", action="return", current="kp-synthetic-next"
         )
-        out["tm.learning_event.v5/event.turn_focus_off_syllabus.json"] = _turn_focus_example(
+        out["tm.learning_event.v6/event.turn_focus_off_syllabus.json"] = _turn_focus_example(
             declared_request, relation="teach", action="off_syllabus", current="kp-synthetic"
         )
         no_course_request = {
             **minimal_request,
-            "metadata": {"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v5"}}},
+            "metadata": {"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v6"}}},
         }
         from service.tm_service.learning import LearningEventRelay
         from service.tm_service.schemas import TurnRequest
@@ -380,7 +380,7 @@ def build_examples() -> dict[str, Any]:
         )
         no_course_wire = dict(no_course_relay.flush()[0].data)
         no_course_wire["created_at"] = 1800000000.5
-        out["tm.learning_event.v5/event.turn_focus_no_course.json"] = no_course_wire
+        out["tm.learning_event.v6/event.turn_focus_no_course.json"] = no_course_wire
         # The citation rows of an answer, built by the real row builder from a synthetic bundle.
         out["tm.turn_request.v10/request.citation_sources.json"] = {
             **request,

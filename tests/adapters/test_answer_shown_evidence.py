@@ -2,7 +2,7 @@
 
 The tutor sends one ``hint_given`` event per exposure. ``kind = "answer_shown"`` names bank items
 (``payload.exercise_ids``, the question-bank item ids): they leave later cards (``seen_exercise_ids``) and a later
-attempt on one is not independent. ``kind = "chapter_answers_seen"`` names one chapter (``document_key`` and
+attempt on one is not independent. ``kind = "chapter_answers_seen"`` names one chapter (``document_id`` and
 ``chapter_key``): its items leave later cards, scoring is unchanged. Exposures are kept in ``tm_answer_exposures``
 and survive failed, cancelled and superseded turns. All data is synthetic.
 """
@@ -63,7 +63,7 @@ def _answer_shown(
 ) -> dict[str, Any]:
     """The envelope the tutor builds (``learning_moves.answer_shown_data``): no move, no knowledge point."""
     return {
-        "schema": "tm.learning_event.v5",
+        "schema": "tm.learning_event.v6",
         "session_id": "session-1",
         "turn_id": turn_id,
         "course_id": "",
@@ -84,12 +84,12 @@ def _answer_shown(
 
 
 def _chapter_seen(
-    seq: int, document_key: Any, chapter_key: Any, *, turn_id: str = "turn-ans"
+    seq: int, document_id: Any, chapter_key: Any, *, turn_id: str = "turn-ans"
 ) -> dict[str, Any]:
     envelope = _answer_shown(seq, [], turn_id=turn_id)
     envelope["move_subtype"] = "chapter_answers_seen"
     envelope["payload"] = {
-        "document_key": document_key,
+        "document_id": document_id,
         "chapter_key": chapter_key,
         "kind": "chapter_answers_seen",
         "source": "answer_request",
@@ -138,7 +138,7 @@ def _ingest(store: LearningStore, exercise_ids: list[Any], *, user_id: str = LEA
 def _exposures(store: LearningStore) -> list[tuple[str, str, str, str, str]]:
     with sqlite3.connect(store.db_path) as conn:
         return conn.execute(
-            "SELECT kind, exercise_id, document_key, chapter_key, user_id FROM tm_answer_exposures ORDER BY id"
+            "SELECT kind, exercise_id, document_id, chapter_key, user_id FROM tm_answer_exposures ORDER BY id"
         ).fetchall()
 
 
@@ -455,24 +455,132 @@ def test_chapter_one_does_not_exclude_chapter_one_point_two(
 def test_chapter_payload_keys_are_bounded() -> None:
     payload_filter = LearningPayloadFilter()
     payload = {
-        "document_key": "教材/第三版 (2024).pdf".replace(" ", "_"),
+        "document_id": "doc-synthetic-a",
         "chapter_key": "ch39.2",
         "kind": "chapter_answers_seen",
     }
     assert payload_filter.apply(payload) == payload
     assert payload_filter.dropped == 0
-    # document_key: looser than an id (non-ASCII, parentheses), at most 256 characters.
-    assert LearningPayloadFilter().apply({"document_key": "d" * 256}) == {"document_key": "d" * 256}
+    assert LearningPayloadFilter().apply({"document_id": "d" * 128}) == {"document_id": "d" * 128}
 
     payload_filter = LearningPayloadFilter()
     kept = payload_filter.apply(
-        {"document_key": "d" * 257, "chapter_key": "第三章", "kind": "x" * 65, "exercise_ids": None}
+        {"document_id": "d" * 129, "chapter_key": "第三章", "kind": "x" * 65, "exercise_ids": None}
     )
     assert kept == {}
     assert payload_filter.dropped == 4
     for bad in ("has space", "tab\tkey", "line\nkey", "nbsp\u00a0key", "del\x7fkey", ""):
-        assert LearningPayloadFilter().apply({"document_key": bad}) == {}, bad
-    assert LearningPayloadFilter().apply({"document_key": ["doc-a"], "chapter_key": 39}) == {}
+        assert LearningPayloadFilter().apply({"document_id": bad}) == {}, bad
+    assert LearningPayloadFilter().apply({"document_id": ["doc-a"], "chapter_key": 39}) == {}
+
+
+@pytest.mark.parametrize("outcome", ["done", "failed", "cancelled"])
+def test_stable_chapter_reference_survives_reopen_and_duplicate_delivery(tmp_path, outcome):
+    store = LearningStore(tmp_path / "learning")
+    event = _chapter_seen(0, "synthetic-document-1", "chapter-2")
+    _ingest_events(store, [event], outcome=outcome)
+    _ingest_events(store, [event], outcome=outcome)
+    reopened = LearningStore(tmp_path / "learning")
+    assert _exposures(reopened) == [
+        ("chapter_answers_seen", "", "synthetic-document-1", "chapter-2", LEARNER)
+    ]
+    with reopened._connect() as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tm_answer_exposures)")}
+    assert "document_id" in columns
+    assert "document_key" not in columns
+    assert LearningService(reopened).seen_exercises(path_id="any-path") == (
+        set(), {("synthetic-document-1", "chapter-2")}
+    )
+
+
+@pytest.mark.parametrize("new_path", ["renamed.txt", "archive/old.txt", "archive/renamed.txt"])
+def test_chapter_learning_record_still_opens_the_same_document_after_move(tmp_path, new_path):
+    from deeptutor.knowledge.document_registry import (
+        document_path_for_id,
+        move_library_document,
+        register_library_document,
+    )
+
+    library = tmp_path / "synthetic-library"
+    raw = library / "raw"
+    raw.mkdir(parents=True)
+    original = raw / "old.txt"
+    original.write_text("Synthetic source body.", encoding="utf-8")
+    metadata = library / "metadata.json"
+    metadata.write_text(json.dumps({"library_search_label": "synthetic-library"}), encoding="utf-8")
+    _label, document_id = register_library_document(metadata, "old.txt")
+    store = LearningStore(tmp_path / "learning")
+    result = _ingest_events(store, [_chapter_seen(0, document_id, "chapter-2")])
+    assert result.events_count == 1
+
+    destination = raw / new_path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    original.rename(destination)
+    move_library_document(metadata, document_id, new_path)
+
+    reopened = LearningStore(tmp_path / "learning")
+    _seen, chapters = LearningService(reopened).seen_exercises(path_id="any-path")
+    assert chapters == {(document_id, "chapter-2")}
+    recorded_id, chapter = next(iter(chapters))
+    assert chapter == "chapter-2"
+    assert document_path_for_id(metadata, recorded_id) == new_path
+    assert (raw / document_path_for_id(metadata, recorded_id)).read_text() == "Synthetic source body."
+    assert not original.exists()
+    assert _exposures(reopened) == [
+        ("chapter_answers_seen", "", document_id, "chapter-2", LEARNER)
+    ]
+
+
+def test_legacy_path_payload_cannot_create_a_chapter_reference(tmp_path):
+    store = LearningStore(tmp_path / "learning")
+    event = _chapter_seen(0, "synthetic-document-1", "chapter-2")
+    event["payload"]["document_key"] = "old-name.pdf"
+    del event["payload"]["document_id"]
+    _ingest_events(store, [event])
+    assert _exposures(store) == []
+    with store._connect() as conn:
+        payload = json.loads(conn.execute("SELECT payload_json FROM tm_events").fetchone()[0])
+    assert payload == {
+        "chapter_key": "chapter-2",
+        "kind": "chapter_answers_seen",
+        "source": "answer_request",
+    }
+
+
+def test_previous_event_version_is_rejected_without_recording_exposures(tmp_path):
+    store = LearningStore(tmp_path / "learning")
+    event = _chapter_seen(0, "synthetic-document-1", "chapter-2")
+    event["schema"] = "tm.learning_event.v5"
+    result = _ingest_events(store, [event])
+    assert (result.status, result.error) == ("failed", "unknown_schema")
+    assert _exposures(store) == []
+
+
+def test_old_exposure_schema_requires_explicit_migration_without_changing_rows():
+    from deeptutor.learning.db import LearningDataSchema
+
+    with sqlite3.connect(":memory:") as conn:
+        conn.execute("CREATE TABLE tm_answer_exposures (document_key TEXT, chapter_key TEXT)")
+        conn.execute("INSERT INTO tm_answer_exposures VALUES ('old-name.pdf', 'chapter-2')")
+        with pytest.raises(RuntimeError, match="coordinated document id migration"):
+            LearningDataSchema.ensure(conn)
+        assert conn.execute("SELECT * FROM tm_answer_exposures").fetchall() == [
+            ("old-name.pdf", "chapter-2")
+        ]
+
+
+def test_opening_legacy_learning_store_leaves_database_bytes_unchanged(tmp_path):
+    learning_root = tmp_path / "legacy-learning"
+    learning_root.mkdir()
+    db_path = learning_root / "mastery.sqlite3"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE tm_answer_exposures (document_key TEXT, chapter_key TEXT)")
+        conn.execute("INSERT INTO tm_answer_exposures VALUES ('old-name.pdf', 'chapter-2')")
+    before = db_path.read_bytes()
+    with pytest.raises(RuntimeError, match="coordinated document id migration"):
+        LearningStore(learning_root)
+    assert db_path.read_bytes() == before
+    assert sorted(p.name for p in learning_root.iterdir()) == ["mastery.sqlite3"]
 
 
 # ---- kind / move_subtype precedence -------------------------------------------------------------------------
@@ -495,7 +603,7 @@ def test_payload_kind_takes_precedence_over_move_subtype(
 ) -> None:
     event = _answer_shown(0, [SHOWN])
     event["move_subtype"] = subtype
-    event["payload"] = {"exercise_ids": [SHOWN], "document_key": "doc-a", "chapter_key": "ch39"}
+    event["payload"] = {"exercise_ids": [SHOWN], "document_id": "doc-a", "chapter_key": "ch39"}
     if kind is not None:
         event["payload"]["kind"] = kind
     _ingest_events(store, [event])

@@ -1557,7 +1557,7 @@ class _TeachingOperations:
                     payload = json.loads(row["payload_json"] or "{}")
                     if (
                         ObjectiveConditions.enabled()
-                        and row["schema"] == "tm.learning_event.v5"
+                        and row["schema"] == "tm.learning_event.v6"
                         and row["kp_id"] is None
                         and payload["points"] == []
                         and payload["navigation"] == "none"

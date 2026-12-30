@@ -45,6 +45,10 @@ python scripts/export_contracts.py --check
 for gate in gates/*/; do python -m pytest -q -p no:cacheprovider "$gate" || exit 1; done
 ```
 
+需要独立生成一份契约时，可加 `--contract tm.learning_event.v6`；同样支持
+`--check`。这只处理指定契约及其样例，不代表全量契约检查通过。学习事件的嵌套版本
+改变时，导出器拒绝覆盖同版本的 stream 契约，必须先升级外层版本。
+
 | 目录 | 内容 |
 |---|---|
 | `tests/unit/` | 单个模块 |

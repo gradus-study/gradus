@@ -149,7 +149,7 @@ def summary_turns(explicit_account, tmp_path, monkeypatch):
             jev=None,
         )
         event = {
-            "schema": "tm.learning_event.v5",
+            "schema": "tm.learning_event.v6",
             "session_id": session_id,
             "turn_id": turn_id,
             "course_id": course.course_id,
