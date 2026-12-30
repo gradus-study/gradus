@@ -285,15 +285,25 @@ async def test_worker_cleanup_error_releases_lease_before_retry(tmp_path, monkey
 
 
 @pytest.mark.asyncio
-async def test_scheduling_unknown_turn_preserves_pending_work_and_real_turn_can_finish(unbound):
+async def test_scheduling_unknown_turn_preserves_pending_work_and_real_turn_can_finish(
+    unbound, monkeypatch
+):
     env = unbound
+    scheduled = []
+    monkeypatch.setattr(
+        ConditionJobs.shared(), "submit", lambda _root, _key, work, **_kw: scheduled.append(work)
+    )
     first = await env.send()
     pending = rows(env.store, "student_off_course_turns")
     assert [(row["turn_id"], row["status"]) for row in pending] == [(first["id"], "pending")]
+    scheduled_before = list(scheduled)
+    assert scheduled_before
     env.store._application.schedule_turn_learning_jobs("synthetic-missing-turn")
+    assert scheduled == scheduled_before
     assert rows(env.store, "student_off_course_turns") == pending
     assert (await env.chat.get_turn(first["id"]))["status"] == "completed"
-    await env.drain()
+    while scheduled:
+        await scheduled.pop(0)()
     assert [
         (row["turn_id"], row["status"]) for row in rows(env.store, "student_off_course_turns")
     ] == [(first["id"], "done")]
