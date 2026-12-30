@@ -50,8 +50,6 @@ class MasterySnapshotBuilder:
     """Build the bounded, answer-free slim view of one mastery path."""
 
     SCHEMA = MASTERY_SNAPSHOT_V3
-    #: Book exercises carry a stable identity for mastery dedupe, but they are not question-bank items.
-    BOOK_EXERCISE_SOURCE = "book_exercise"
     MAX_PREREQUISITES = 8
     MAX_RECENT_TURNS = 5
     MAX_REVIEWS = 16
@@ -359,10 +357,8 @@ class MasterySnapshotBuilder:
 
     @staticmethod
     def _bank_item_id(pending: Any) -> str | None:
-        """The question-bank item id, never a book exercise's internal identity."""
+        """The stored question-bank item id, if present."""
         provenance = pending.provenance or {}
-        if provenance.get("source_type") == MasterySnapshotBuilder.BOOK_EXERCISE_SOURCE:
-            return None
         return str(provenance.get("exercise_id") or "") or None
 
     @staticmethod

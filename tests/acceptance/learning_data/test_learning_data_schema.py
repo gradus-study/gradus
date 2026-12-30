@@ -120,8 +120,6 @@ async def test_new_learning_modules_define_no_module_level_functions():
     offenders = {}
     for name in new_modules:
         funcs = _module_level_functions(DT_ROOT / "deeptutor" / "learning" / name)
-        if name == "turn_adapter.py":
-            funcs = [fn for fn in funcs if fn != "_book_exercise_outcome"]
         if funcs:
             offenders[name] = funcs
     assert not offenders, f"new learning modules define module-level functions: {offenders}"
