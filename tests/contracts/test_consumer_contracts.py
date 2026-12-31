@@ -30,7 +30,7 @@ from tests.adapters.test_tm_retrieval_grant import SYNTHETIC_RETRIEVAL_SECRET, _
 from tests.contracts.helpers import CONTRACTS, errors, example, load_schema
 
 TURN = CONTRACTS / "tm.turn_request.v10.json"
-STREAM = CONTRACTS / "tm.stream_event.v9.json"
+STREAM = CONTRACTS / "tm.stream_event.v10.json"
 LEARNING = CONTRACTS / "tm.learning_event.v5.json"
 
 
@@ -402,7 +402,7 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
         SimpleNamespace(), extra_event_types=frozenset({"learning_event"})
     )
     seen = set()
-    for path in sorted((CONTRACTS / "examples" / "tm.stream_event.v9").glob("event.*.json")):
+    for path in sorted((CONTRACTS / "examples" / "tm.stream_event.v10").glob("event.*.json")):
         raw = path.read_bytes()
         event = client._parse_line(raw, event_count=0, max_events=10, partial_response=False)
         assert event == _json.loads(raw)
@@ -420,15 +420,28 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
     undeclared = tm_client.TmServiceClient(SimpleNamespace())
     with pytest.raises(TmServiceError, match="unknown tm-service event type"):
         undeclared._parse_line(
-            (CONTRACTS / "examples/tm.stream_event.v9/event.learning_event.json").read_bytes(),
+            (CONTRACTS / "examples/tm.stream_event.v10/event.learning_event.json").read_bytes(),
             event_count=0,
             max_events=10,
             partial_response=False,
         )
 
 
+def test_stream_citation_rows_use_document_id_without_a_compatibility_field() -> None:
+    event = example("tm.stream_event.v10", "event.sources.json")
+    source_row = event["data"]["sources"][0]
+    assert source_row["document_id"] == "doc-synthetic-a"
+    assert "document_key" not in source_row
+    assert errors(STREAM, "event", event) == []
+
+    legacy_row = {key: value for key, value in source_row.items() if key != "document_id"}
+    legacy_row["document_key"] = source_row["document_id"]
+    legacy_event = {"type": "sources", "data": {"sources": [legacy_row]}}
+    assert errors(STREAM, "event", legacy_event)
+
+
 def test_turn_points_example_is_kept_unchanged() -> None:
-    data = example("tm.stream_event.v9", "event.turn_points.json")["data"]
+    data = example("tm.stream_event.v10", "event.turn_points.json")["data"]
     points = TurnPoints()
     points.accept(data)
     assert points.record == data
@@ -437,7 +450,7 @@ def test_turn_points_example_is_kept_unchanged() -> None:
 def test_learning_event_example_is_ingested_without_any_drop() -> None:
     event = example("tm.learning_event.v5", "event.move_executed.json")
     assert event["schema"] == "tm.learning_event.v5"
-    assert example("tm.stream_event.v9", "event.learning_event.json")["data"] == event
+    assert example("tm.stream_event.v10", "event.learning_event.json")["data"] == event
     request = IngestRequest(
         session_id=event["session_id"],
         turn_id=event["turn_id"],
@@ -523,7 +536,7 @@ def test_move_executed_example_uses_the_vocabulary_declared_by_the_schema() -> N
     if event.get("move_subtype"):
         assert event["move_subtype"] in declared["move_subtypes"][event["move"]]
     assert errors(LEARNING, "event", event) == []
-    assert errors(STREAM, "event", example("tm.stream_event.v9", "event.learning_event.json")) == []
+    assert errors(STREAM, "event", example("tm.stream_event.v10", "event.learning_event.json")) == []
 
 
 def test_move_vocabulary_v2_adds_production_moves_and_keeps_v1_valid() -> None:
@@ -762,33 +775,6 @@ def _ingest_example(tmp_path: Any, name: str) -> tuple[Any, Any]:
     return store, event
 
 
-def test_published_answer_shown_example_is_stored_as_an_exposure(tmp_path: Any) -> None:
-    from deeptutor.access.account import get_current_user
-    from deeptutor.learning.learning_data import AttemptRecord, LearningDataStore
-    from deeptutor.learning.service import LearningService
-
-    store, event = _ingest_example(tmp_path, "event.hint_given_answer_shown.json")
-    ids = set(event["payload"]["exercise_ids"])
-    seen, _chapters = LearningService(store).seen_exercises(path_id="any-path")
-    assert ids and seen == ids
-    LearningDataStore(store).record_attempts(
-        session_id="session-2",
-        turn_id="turn-2",
-        path_id="path-1",
-        attempts=[
-            AttemptRecord(
-                question_id="q",
-                interaction_id="i",
-                kp_id="kp1",
-                result="correct",
-                exercise_id=sorted(ids)[0],
-            )
-        ],
-        user_id=get_current_user().id,
-        workspace_id="",
-    )
-    with store._connect() as conn:
-        assert conn.execute("SELECT independent FROM tm_attempt_meta").fetchone()[0] == 0
 
 
 def test_published_chapter_answers_seen_example_excludes_that_chapter_only(tmp_path: Any) -> None:

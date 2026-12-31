@@ -171,7 +171,7 @@ describe("course draft reference textbooks", () => {
     expect(kinds).toEqual(expect.arrayContaining(["book", "manual", "note", "paper", "other", "unknown"]));
   });
 
-  it("keeps catalog rows without a document_key yet and maps their ocr state to status", async () => {
+  it("keeps catalog rows without a path yet and maps their ocr state to status", async () => {
     const actual = await vi.importActual<typeof import("@/lib/course-api")>("@/lib/course-api");
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
@@ -181,7 +181,7 @@ describe("course draft reference textbooks", () => {
               book_id: "b1",
               kb_id: "admin:kb:synth-kb",
               kb_name: "synth-kb",
-              document_key: null,
+              path: null,
               file_name: "queued.pdf",
               title: "SYNTH Queued Book",
               edition: "",
@@ -191,7 +191,7 @@ describe("course draft reference textbooks", () => {
               book_id: "b2",
               kb_id: "admin:kb:synth-kb",
               kb_name: "synth-kb",
-              document_key: "",
+              path: "",
               file_name: "pending.pdf",
               title: "SYNTH Pending Book",
               edition: "",
@@ -232,7 +232,7 @@ describe("course draft reference textbooks", () => {
       Array.from({ length: count }, (_, idx) => ({
         kb_id: "admin:kb:synth-kb",
         kb_name: "synth-kb",
-        document_key: `doc_${start + idx}.pdf`,
+        path: `doc_${start + idx}.pdf`,
         title: `Book ${start + idx}`,
         edition: "",
       }));

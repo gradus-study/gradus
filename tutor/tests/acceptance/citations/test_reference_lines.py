@@ -38,10 +38,10 @@ def test_bundle_meta_carries_chunk_document_page_and_window_members() -> None:
     ]
     citation_sources.number_bundle(owner, sources, items=items)
     assert owner._bundle_meta[1]["chunk_id"] == "c-1"
-    assert owner._bundle_meta[1]["document_key"] == "doc-A"
+    assert owner._bundle_meta[1]["document_id"] == "doc-A"
     assert owner._bundle_meta[1]["page"] == 3
     assert owner._bundle_meta[2]["chunk_id"] == "win-7"
-    assert owner._bundle_meta[2]["document_key"] == "doc-B"
+    assert owner._bundle_meta[2]["document_id"] == "doc-B"
     assert list(owner._bundle_meta[2]["window_of"]) == ["m1", "m2"]
 
 
@@ -69,7 +69,7 @@ def _ref_line(rendered: str, n: int = 1) -> str:
 def test_chunk_type_with_slash_keeps_book_and_page() -> None:
     line = _ref_line(_render({
         "src": "教材甲, p.12; 图表/插图; 1.90; a758f0c1e2",
-        "title": "教材甲", "page": 12, "chunk_id": "a758f0c1e2", "document_key": "doc-A",
+        "title": "教材甲", "page": 12, "chunk_id": "a758f0c1e2", "document_id": "doc-A",
     }))
     assert "教材甲" in line and "p.12" in line, line
     assert "图表/插图" not in line, "chunk type must not appear in the reference line (R4)"
@@ -80,7 +80,7 @@ def test_chunk_type_with_slash_keeps_book_and_page() -> None:
 def test_filename_title_loses_extension() -> None:
     line = _ref_line(_render({
         "src": "textbook-7.pdf, p.3; 定义; 0.80; cid-9",
-        "title": "textbook-7.pdf", "page": 3, "chunk_id": "cid-9", "document_key": "textbook-7.pdf",
+        "title": "textbook-7.pdf", "page": 3, "chunk_id": "cid-9", "document_id": "textbook-7.pdf",
     }))
     assert "textbook-7, p.3" in line, line
     assert ".pdf" not in line, "a filename title must lose its extension (R4)"

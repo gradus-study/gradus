@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 
+from deeptutor.knowledge.document_registry import document_id_for_path, register_library_document
 from deeptutor.services.ocr_incremental import ingest
 from deeptutor.services.ocr_incremental import steps as steps_module
 from deeptutor.services.rag.doc_meta_page_count import DocMetaPageCount
@@ -25,17 +26,19 @@ def test_own_replacement_does_not_copy_the_replaced_bib(tmp_path) -> None:
     src = base / "kb1" / "raw" / "B.docx"
     src.write_bytes(b"synthetic B bytes")
     digest = sha(src)
+    _, old_id = register_library_document(base / "kb1" / "metadata.json", "A.docx")
+    _, new_id = register_library_document(base / "kb1" / "metadata.json", "B.docx")
     (base / "kb1" / "doc_meta.json").write_text(
         json.dumps(
             {
-                "A.docx": {
+                old_id: {
                     "bib": {
                         "status": "final",
                         "title": "Synthetic Old Title",
                         "page_count": 7,
                     }
                 },
-                "B.docx": {"sha256": digest},
+                new_id: {"sha256": digest},
             }
         ),
         encoding="utf-8",
@@ -43,7 +46,7 @@ def test_own_replacement_does_not_copy_the_replaced_bib(tmp_path) -> None:
 
     ingest.write_doc_meta(job_for(base, src, "B.docx", replaces="A.docx"))
 
-    entry = _doc_meta(base)["B.docx"]
+    entry = _doc_meta(base)[new_id]
     assert entry["sha256"] == digest
     for key in ("title", "status", "page_count"):
         assert key not in entry.get("bib", {})
@@ -143,7 +146,9 @@ def test_same_name_replacement_leaves_no_doc_meta_entry_for_its_temp_path(
     meta = _doc_meta(base)
     hidden = [key for key in meta if any(part.startswith(".") for part in Path(key).parts)]
     assert hidden == []
-    assert meta["a.pdf"]["bib"]["page_count"] == 5
+    document_id = document_id_for_path(base / "kb1" / "metadata.json", "a.pdf")
+    assert set(meta) == {document_id}
+    assert meta[document_id]["bib"]["page_count"] == 5
 
 
 def test_pdf_facts_are_measured_before_the_doc_meta_lock(tmp_path, monkeypatch) -> None:
@@ -155,4 +160,5 @@ def test_pdf_facts_are_measured_before_the_doc_meta_lock(tmp_path, monkeypatch) 
         ingest.write_doc_meta(job_for(base, pdf, "a.pdf"))
 
     assert events == ["facts", "lock:enter", "lock:exit"]
-    assert _doc_meta(base)["a.pdf"]["bib"]["page_count"] == 3
+    document_id = document_id_for_path(base / "kb1" / "metadata.json", "a.pdf")
+    assert _doc_meta(base)[document_id]["bib"]["page_count"] == 3

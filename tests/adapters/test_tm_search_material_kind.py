@@ -17,7 +17,7 @@ import pytest
 from deeptutor.access import knowledge as access
 from deeptutor.access.account import account_context
 from deeptutor.adapters.tm_service import retrieval_service, student_content_search
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import attachments
@@ -28,7 +28,7 @@ from deeptutor.services.session import get_session_store
 from tests._support.library_seed import seed_library
 from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_retrieval_endpoint import _ticket
-from tests.adapters.test_tm_retrieval_search_v5_runtime import harness as harness
+from tests.adapters.test_tm_retrieval_search_v6_runtime import harness as harness
 from tests.contracts.helpers import CONTRACTS, errors
 from tests.services.rag.long_attachment import CROSS_QUESTIONS, store_attachment
 
@@ -144,9 +144,9 @@ def ask(harness, kind="from_student", **overrides):
         **overrides,
     }
     response = asyncio.run(
-        harness.service.handle(RetrievalSearchV5Request.model_validate(body))
+        harness.service.handle(RetrievalSearchV6Request.model_validate(body))
     ).model_dump(exclude_none=True)
-    assert errors(CONTRACTS / "dt.retrieval_search.v5.json", "response", response) == []
+    assert errors(CONTRACTS / "dt.retrieval_search.v6.json", "response", response) == []
     return response
 
 

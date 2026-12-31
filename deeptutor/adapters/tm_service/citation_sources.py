@@ -2,10 +2,10 @@
 """Tm-service's ``sources`` event mapped to the host ``sources`` rows the citation reader resolves.
 
 tm numbers the answer's ``[n]`` and its 参考与引用 list itself; each row of its ``sources`` event carries that
-``n`` plus the knowledge base, book (``document_key``) and 1-based page. The web resolver
-(``web/lib/reader/citation-targets.ts``) opens the reader for a row ``{type: "rag", kb_name, document_key, page}``
+``n`` plus the knowledge base, book (``document_id``) and 1-based page. The web resolver
+(``web/core/answer/citation-targets.ts``) opens the reader for a row ``{type: "rag", kb_name, document_id, page}``
 and a browser tab for ``{type: "web", url}``, keyed by ``n``. Contract:
-``contracts/CONTRACTS.md`` "引用出处的事件", schema ``tm.stream_event.v9``.
+``contracts/CONTRACTS.md`` "引用出处的事件", schema ``tm.stream_event.v10``.
 
 The event is optional: a turn without it keeps its markers as reference-list links. A malformed event or row
 is dropped with a warning and never fails the turn; the answer is already out when it arrives.
@@ -54,7 +54,7 @@ def _row(raw: Any) -> dict[str, Any] | None:
             row["url"] = url
         return row
     row = {"n": n, "type": "rag", "title": title}
-    for key, limit in (("kb_name", 200), ("document_key", 512), ("chunk_id", 200)):
+    for key, limit in (("kb_name", 200), ("document_id", 512), ("chunk_id", 200)):
         value = _text(raw.get(key), limit)
         if value:
             row[key] = value
@@ -66,9 +66,7 @@ def _row(raw: Any) -> dict[str, Any] | None:
         ids = [v for v in (_text(c, 200) for c in chunk_ids) if v]
         if ids:
             row["chunk_ids"] = list(dict.fromkeys(ids))[:MAX_CHUNK_IDS]
-    # No ``file_name``: the web resolver and the trace preview read it as a document key when
-    # ``document_key`` is missing, so a row without a book would open a book that does not exist. The
-    # reader tab's label falls back to ``title``.
+    # The reader tab's label falls back to ``title``; file names never identify a stored document.
     return row
 
 

@@ -113,7 +113,7 @@ describe("KnowledgeBookList incremental OCR state", () => {
     ];
     const secondBook = rawBook({
       book_id: "book-2",
-      document_key: "books/second.pdf",
+      path: "books/second.pdf",
       file_name: "second.pdf",
       title: "Second Book",
     });
@@ -244,7 +244,7 @@ describe("KnowledgeBookList incremental OCR state", () => {
   it("matches a book by sha256 before the file name", () => {
     const book = rawBook({
       file_name: "renamed.pdf",
-      document_key: "books/renamed.pdf",
+      path: "books/renamed.pdf",
       sha256: "b".repeat(64),
     });
     const catalog = KnowledgeCatalog.fromResponse(
@@ -317,7 +317,7 @@ describe("KnowledgeBookList incremental OCR state", () => {
   it("matches file names case-insensitively after NFC normalisation", () => {
     const book = rawBook({
       file_name: "Café.PDF".normalize("NFC"),
-      document_key: "books/Café.PDF".normalize("NFC"),
+      path: "books/Café.PDF".normalize("NFC"),
     });
     const catalog = KnowledgeCatalog.fromResponse(
       rawCatalog({

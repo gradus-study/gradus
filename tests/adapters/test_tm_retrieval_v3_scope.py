@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,7 @@ from tests.contracts.helpers import CONTRACTS, errors
 
 SEARCH = "/internal/tm/retrieval/search"
 FIGURES = "/internal/tm/retrieval/figures"
-SEARCH_SCHEMA = CONTRACTS / "dt.retrieval_search.v5.json"
+SEARCH_SCHEMA = CONTRACTS / "dt.retrieval_search.v6.json"
 BOOK = "doc-book"
 OTHER = "doc-other"
 
@@ -41,6 +42,11 @@ def _row(
     return {
         "chunk_id": chunk_id,
         "text": text,
+        "document_id": {
+            "doc-book": "id-book",
+            "doc-other": "id-other",
+            "doc-outside": "id-outside",
+        }.get(document_key, document_key),
         "document_key": document_key,
         "page_index": page_index,
         "page": None if page_index is None else page_index + 1,
@@ -102,9 +108,28 @@ def _client(searcher: KbSearchPort) -> TestClient:
     return TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def document_registry(tmp_path: Path) -> None:
+    library = tmp_path / "kb-a"
+    library.mkdir(exist_ok=True)
+    (library / "metadata.json").write_text(
+        json.dumps(
+            {
+                "library_search_documents": {
+                    "doc-book": {"document_id": "id-book", "path": BOOK},
+                    "doc-other": {"document_id": "id-other", "path": OTHER},
+                    "doc-outside": {"document_id": "id-outside", "path": "doc-outside"},
+                    "doc-x": {"document_id": "id-x", "path": "doc-x"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 def _search(**overrides: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "material_kind": "reference",
         "grant": _ticket(),
         "user_id": "test-admin",
@@ -126,7 +151,9 @@ def test_scope_page_window_is_a_hard_filter(no_fallbacks: None) -> None:
     response = _client(searcher).post(
         SEARCH,
         headers=_headers(),
-        json=_search(scope={"document_keys": [BOOK], "page_index_start": 5, "page_index_end": 20}),
+        json=_search(
+            scope={"document_ids": ["id-book"], "page_index_start": 5, "page_index_end": 20}
+        ),
     )
     payload = response.json()
     assert response.status_code == 200, response.text
@@ -139,29 +166,39 @@ def test_scope_page_window_is_a_hard_filter(no_fallbacks: None) -> None:
 
 def test_scope_with_no_match_is_empty_without_fallback(no_fallbacks: None) -> None:
     searcher = RecordingSearcher(honour=True)
-    payload = _client(searcher).post(
-        SEARCH,
-        headers=_headers(),
-        json=_search(scope={"document_keys": [BOOK], "page_index_start": 500, "page_index_end": 510}),
-    ).json()
+    payload = (
+        _client(searcher)
+        .post(
+            SEARCH,
+            headers=_headers(),
+            json=_search(
+                scope={"document_ids": ["id-book"], "page_index_start": 500, "page_index_end": 510}
+            ),
+        )
+        .json()
+    )
     assert payload["sources"] == []
     assert payload["reason_code"] == "no_sources"
     assert "Web supplement skipped: scope." in payload["notes"]
     assert len(searcher.calls) == 1
 
 
-def test_scope_exclude_document_keys(no_fallbacks: None) -> None:
-    payload = _client(RecordingSearcher()).post(
-        SEARCH, headers=_headers(), json=_search(scope={"exclude_document_keys": [BOOK]})
-    ).json()
+def test_scope_exclude_document_ids(no_fallbacks: None) -> None:
+    payload = (
+        _client(RecordingSearcher())
+        .post(SEARCH, headers=_headers(), json=_search(scope={"exclude_document_ids": ["id-book"]}))
+        .json()
+    )
     assert payload["sources"] == []
     assert payload["scope_applied"] is True
 
 
 def test_empty_scope_still_disables_fallbacks(no_fallbacks: None) -> None:
-    payload = _client(RecordingSearcher(rows=[])).post(
-        SEARCH, headers=_headers(), json=_search(scope={})
-    ).json()
+    payload = (
+        _client(RecordingSearcher(rows=[]))
+        .post(SEARCH, headers=_headers(), json=_search(scope={}))
+        .json()
+    )
     assert payload["reason_code"] == "no_sources"
 
 
@@ -169,13 +206,13 @@ def test_empty_scope_still_disables_fallbacks(no_fallbacks: None) -> None:
     "scope",
     [
         {"page_index_start": 1, "page_index_end": 2},
-        {"document_keys": [BOOK, "doc-2"], "page_index_start": 1},
-        {"document_keys": [BOOK], "page_index_start": 5, "page_index_end": 4},
-        {"document_keys": [BOOK], "page_index_start": -1},
-        {"document_keys": [BOOK], "page_index_end": "3"},
-        {"document_keys": ["d"] * 51},
-        {"exclude_document_keys": ["d"] * 51},
-        {"document_keys": [""]},
+        {"document_ids": ["id-book", "id-other"], "page_index_start": 1},
+        {"document_ids": ["id-book"], "page_index_start": 5, "page_index_end": 4},
+        {"document_ids": ["id-book"], "page_index_start": -1},
+        {"document_ids": ["id-book"], "page_index_end": "3"},
+        {"document_ids": ["d"] * 51},
+        {"exclude_document_ids": ["d"] * 51},
+        {"document_ids": [""]},
         {"documents": [BOOK]},
         "doc-book",
     ],
@@ -190,7 +227,9 @@ def test_invalid_scope_is_400(scope: Any) -> None:
 
 def test_scope_with_prefer_orders_inside_the_scope(no_fallbacks: None) -> None:
     searcher = RecordingSearcher(SCOPED_ROWS, honour=True)
-    body = _search(scope={"document_keys": [BOOK, OTHER]}, prefer_document_keys=[OTHER])
+    body = _search(
+        scope={"document_ids": ["id-book", "id-other"]}, prefer_document_ids=["id-other"]
+    )
     payload = _client(searcher).post(SEARCH, headers=_headers(), json=body).json()
     assert payload["scope_applied"] is True
     assert searcher.calls[0]["document_keys"] == [OTHER]
@@ -199,7 +238,9 @@ def test_scope_with_prefer_orders_inside_the_scope(no_fallbacks: None) -> None:
 
 def test_prefer_outside_the_scope_is_ignored(no_fallbacks: None) -> None:
     searcher = RecordingSearcher(SCOPED_ROWS, honour=True)
-    body = _search(scope={"document_keys": [BOOK]}, prefer_document_keys=["doc-outside", OTHER])
+    body = _search(
+        scope={"document_ids": ["id-book"]}, prefer_document_ids=["id-outside", "id-other"]
+    )
     payload = _client(searcher).post(SEARCH, headers=_headers(), json=body).json()
     assert payload["scope_applied"] is True
     assert searcher.calls[0]["document_keys"] == [BOOK]
@@ -215,7 +256,9 @@ def test_empty_preference_retries_inside_the_scope_only(no_fallbacks: None) -> N
             return result
 
     searcher = EmptyPreferred(SCOPED_ROWS, honour=True)
-    body = _search(scope={"document_keys": [BOOK, OTHER]}, prefer_document_keys=[OTHER])
+    body = _search(
+        scope={"document_ids": ["id-book", "id-other"]}, prefer_document_ids=["id-other"]
+    )
     payload = _client(searcher).post(SEARCH, headers=_headers(), json=body).json()
     assert [call["document_keys"] for call in searcher.calls] == [[OTHER], [BOOK, OTHER]]
     assert _ids(payload) == ["c-body", "c-body-2", "c-other"]
@@ -223,7 +266,9 @@ def test_empty_preference_retries_inside_the_scope_only(no_fallbacks: None) -> N
 
 def test_prefer_with_an_open_scope_keeps_the_exclusions(no_fallbacks: None) -> None:
     searcher = RecordingSearcher(SCOPED_ROWS, honour=True)
-    body = _search(scope={"exclude_document_keys": [OTHER]}, prefer_document_keys=[OTHER, "doc-outside"])
+    body = _search(
+        scope={"exclude_document_ids": ["id-other"]}, prefer_document_ids=["id-other", "id-outside"]
+    )
     payload = _client(searcher).post(SEARCH, headers=_headers(), json=body).json()
     assert searcher.calls[0]["document_keys"] == ["doc-outside"]
     assert _ids(payload) == ["c-outside"]
@@ -234,7 +279,9 @@ def test_learner_hint_reaches_the_searcher_and_an_old_request_has_none(no_fallba
     response = _client(searcher).post(
         SEARCH,
         headers=_headers(),
-        json=_search(learner_hint={"course_discipline": "math", "learned_disciplines": ["math", "physics"]}),
+        json=_search(
+            learner_hint={"course_discipline": "math", "learned_disciplines": ["math", "physics"]}
+        ),
     )
     assert response.status_code == 200, response.text
     assert searcher.calls[0]["learner_hint"] == {"learned_disciplines": ["math", "physics"]}
@@ -257,11 +304,15 @@ def test_learner_hint_is_validated_and_never_emits_discipline_match(no_fallbacks
 
 
 def test_one_sided_page_bound_is_allowed(no_fallbacks: None) -> None:
-    payload = _client(RecordingSearcher()).post(
-        SEARCH,
-        headers=_headers(),
-        json=_search(scope={"document_keys": [BOOK], "page_index_start": 30}),
-    ).json()
+    payload = (
+        _client(RecordingSearcher())
+        .post(
+            SEARCH,
+            headers=_headers(),
+            json=_search(scope={"document_ids": ["id-book"], "page_index_start": 30}),
+        )
+        .json()
+    )
     assert _ids(payload) == ["c-body-2"]
 
 
@@ -274,7 +325,7 @@ def test_old_request_without_registered_material_is_unchanged() -> None:
     assert payload["outcome"] == "results"
 
 
-def test_prefer_document_keys_keeps_its_unscoped_retry() -> None:
+def test_prefer_document_ids_keeps_its_unscoped_retry() -> None:
     class Preferring(RecordingSearcher):
         async def search(self, **kwargs: Any) -> dict[str, Any]:
             result = await super().search(**kwargs)
@@ -283,9 +334,11 @@ def test_prefer_document_keys_keeps_its_unscoped_retry() -> None:
             return result
 
     searcher = Preferring()
-    payload = _client(searcher).post(
-        SEARCH, headers=_headers(), json=_search(prefer_document_keys=["doc-x"])
-    ).json()
+    payload = (
+        _client(searcher)
+        .post(SEARCH, headers=_headers(), json=_search(prefer_document_ids=["id-x"]))
+        .json()
+    )
     assert len(searcher.calls) == 2
     assert _ids(payload) == ["c-body", "c-body-2"]
 
@@ -317,11 +370,15 @@ def test_degraded_window_source_respects_scope(
             result["retrieval"]["qgate"] = {"status": "failed"}
             return result
 
-    payload = _client(MultiPageSearcher()).post(
-        SEARCH,
-        headers=_headers(),
-        json=_search(
-            scope={"document_keys": [BOOK], "page_index_start": 0, "page_index_end": 100}
-        ),
-    ).json()
+    payload = (
+        _client(MultiPageSearcher())
+        .post(
+            SEARCH,
+            headers=_headers(),
+            json=_search(
+                scope={"document_ids": ["id-book"], "page_index_start": 0, "page_index_end": 100}
+            ),
+        )
+        .json()
+    )
     assert _ids(payload) == ["c-body"]

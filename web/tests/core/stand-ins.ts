@@ -33,7 +33,7 @@ export class Socket extends EventTarget {
   }
   receive(seq: number, type: string, metadata: Json = {}, content = "", over: Json = {}) {
     const data = JSON.stringify({
-      protocol_version: "8.0", type, source: "chat", stage: "", content, metadata,
+      protocol_version: "9.0", type, source: "chat", stage: "", content, metadata,
       session_id: "s1", turn_id: "t1", seq, timestamp: seq, ...over,
     });
     this.dispatchEvent(new MessageEvent("message", { data }));

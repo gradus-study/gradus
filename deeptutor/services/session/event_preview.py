@@ -64,10 +64,7 @@ class _PreviewSourceRows:
             "kind",
             "url",
             "kb_name",
-            "document_key",
-            "documentKey",
-            "source",
-            "source_path",
+            "document_id",
             "file_name",
             "page",
             "page_number",
@@ -78,7 +75,7 @@ class _PreviewSourceRows:
             "attachment",
         }
     )
-    _DOCUMENT_KEY_FIELDS = ("document_key", "documentKey", "source", "source_path")
+    _DOCUMENT_ID_FIELDS = ("document_id",)
     _TITLE_FIELDS = ("title",)
     #: Projected into a string when a row carries no chunk, page or URL to
     #: name it. Retrieval re-runs change score, rank and timestamps, so those
@@ -88,10 +85,7 @@ class _PreviewSourceRows:
         "kind",
         "source_type",
         "kb_name",
-        "document_key",
-        "documentKey",
-        "source",
-        "source_path",
+        "document_id",
         "file_name",
         "title",
         "label",
@@ -217,8 +211,8 @@ class _PreviewSourceRows:
         if not isinstance(row, dict):
             return None
         kb_name = _PreviewSourceRows._text(row.get("kb_name"))
-        document_key = _PreviewSourceRows._document_key(row)
-        scope = f"{kb_name}:{document_key}"
+        document_id = _PreviewSourceRows._document_id(row)
+        scope = f"{kb_name}:{document_id}"
         chunk_id = _PreviewSourceRows._text(
             row.get("chunk_id")
         ) or _PreviewSourceRows._text(row.get("chunkId"))
@@ -230,7 +224,7 @@ class _PreviewSourceRows:
             page = _PreviewSourceRows._page_number(row.get("page_number"))
         if page is None:
             page = _PreviewSourceRows._index_page_number(row.get("page_index"))
-        if kb_name and document_key and page is not None:
+        if kb_name and document_id and page is not None:
             raw_blocks = row.get("block_ids")
             block_ids = (
                 sorted(
@@ -279,15 +273,8 @@ class _PreviewSourceRows:
         return value.strip() if isinstance(value, str) else ""
 
     @staticmethod
-    def _document_key(row: dict[str, Any]) -> str:
-        return (
-            _PreviewSourceRows._text(row.get("document_key"))
-            or _PreviewSourceRows._text(row.get("documentKey"))
-            or _PreviewSourceRows._text(row.get("source"))
-            or _PreviewSourceRows._text(row.get("source_path"))
-            # Visual-evidence rows name the same path as ``file_name``.
-            or _PreviewSourceRows._text(row.get("file_name"))
-        )
+    def _document_id(row: dict[str, Any]) -> str:
+        return _PreviewSourceRows._text(row.get("document_id"))
 
     @staticmethod
     def _page_number(value: Any) -> int | None:
@@ -325,16 +312,16 @@ class _PreviewSourceRows:
         return int(number) if number.is_integer() and number >= 1 else None
 
     def _bounded_row(self, row: dict[str, Any]) -> dict[str, Any] | None:
-        has_document_key = any(
+        has_document_id = any(
             isinstance(row.get(field), str) and row.get(field).strip()
-            for field in self._DOCUMENT_KEY_FIELDS
+            for field in self._DOCUMENT_ID_FIELDS
         )
         bounded: dict[str, Any] = {}
         for field in self._FIELDS:
             if field not in row:
                 continue
             value = row[field]
-            if field in self._TITLE_FIELDS or (field == "file_name" and has_document_key):
+            if field in self._TITLE_FIELDS or (field == "file_name" and has_document_id):
                 if isinstance(value, str):
                     value = value[:_MAX_PREVIEW_SOURCE_TITLE_CHARS]
                 bounded[field] = value
@@ -365,7 +352,7 @@ class TracePreviewContract:
             "max_source_locator_chars": _MAX_PREVIEW_SOURCE_LOCATOR_CHARS,
             "max_source_title_chars": _MAX_PREVIEW_SOURCE_TITLE_CHARS,
             "source_fields": sorted(_PreviewSourceRows._FIELDS),
-            "source_document_key_fields": list(_PreviewSourceRows._DOCUMENT_KEY_FIELDS),
+            "source_document_id_fields": list(_PreviewSourceRows._DOCUMENT_ID_FIELDS),
             "source_title_fields": list(_PreviewSourceRows._TITLE_FIELDS),
         }
 

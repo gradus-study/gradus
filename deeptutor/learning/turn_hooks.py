@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Required, TypedDict
-
-from deeptutor.core.stream import StreamEvent
-from deeptutor.services.session.ports import JsonValue
+from typing import TypedDict
 
 
 class CourseBlock(TypedDict):
@@ -33,8 +30,8 @@ class CourseBlock(TypedDict):
 class CourseContextRequest:
     """Read-only course inputs for one learning-mode turn after the first.
 
-    ``content`` is the learner's message, empty for a card answer or skip; it
-    only feeds the post-turn course-shift check started with the opening events.
+    ``content`` is the learner's message; it only feeds the post-turn
+    course-shift check started with the opening events.
     """
 
     session_id: str
@@ -65,63 +62,6 @@ class CourseContext:
     path_id: str
     mode: str
     first_turn: bool
-
-
-@dataclass(frozen=True, slots=True)
-class CardAnswer:
-    """Existing single/group card submission; None answers selects single text."""
-
-    question_id: str
-    text: str = ""
-    answers: Mapping[str, str] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class CardSkip:
-    """The explicit question the learner declined."""
-
-    question_id: str
-
-
-class CardGrade(TypedDict, total=False):
-    """Existing mastery_grade metadata, including single and group variants."""
-
-    question_id: Required[str]
-    is_correct: bool
-    final: bool
-    replayed: bool
-    question_type: str
-    complete: bool
-    remaining_question_ids: list[str]
-    path_revision: int
-    knowledge_point_id: str
-    mastery: float
-    threshold: float
-    gate: str
-    mastered: bool
-    result: Mapping[str, JsonValue]
-    next: Mapping[str, JsonValue]
-    instruction: str
-
-
-class CardSkipResult(TypedDict):
-    """Existing mastery_skip_question metadata passed unchanged to the tutor seed."""
-
-    status: str
-    skipped: bool
-    path_revision: int
-    question_id: str
-    next: Mapping[str, JsonValue]
-    instruction: str
-
-
-@dataclass(frozen=True, slots=True)
-class CardTurnOutcome:
-    """Ordered trace events plus structured seeds; never reconstruct seeds from events."""
-
-    events: tuple[StreamEvent, ...]
-    grade: CardGrade | None
-    skip: CardSkipResult | None
 
 
 @dataclass(frozen=True, slots=True)

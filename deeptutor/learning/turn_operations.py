@@ -19,7 +19,6 @@ from deeptutor.learning.course_binding import CourseTurnCoordinator, CourseTurnS
 from deeptutor.learning.course_repository import CourseRepository
 from deeptutor.learning.teaching_repository import TeachingRepository
 from deeptutor.learning.turn_hooks import (
-    CardAnswer,
     CourseContext,
     CourseContextRequest,
     CourseMatchRequest,
@@ -177,16 +176,6 @@ class AcademicTurnService:
         context = CourseContext(state.block(), path_id, mode, first_turn)
         self._states[id(context)] = state
         return context
-
-    async def record_answer(
-        self, *, path_id: str, session_id: str, turn_id: str, answer: CardAnswer
-    ) -> None:
-        await self.execution.record_answer(
-            path_id=path_id, session_id=session_id, turn_id=turn_id, answer=answer
-        )
-
-    async def grade_or_skip(self, **kwargs):
-        return await self.execution.grade_or_skip(**kwargs)
 
     async def opening_events(self, context: CourseContext) -> tuple[StreamEvent, ...]:
         """Start the context's name and shift tasks once and return its opening events."""

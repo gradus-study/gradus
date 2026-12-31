@@ -2528,56 +2528,6 @@ export default function ChatWorkspace() {
     [researchConfig, sendMessage, shouldAutoScrollRef],
   );
 
-  // Answering a mastery card starts the next turn rather than resuming a
-  // paused one: posing the question ended its turn. The learner's pick is the
-  // message (a bare "C" reads fine directly under the card that offered it),
-  // and ``masteryAnswer`` tells the backend which question it settles so the
-  // engine has the answer committed before the tutor reads anything.
-  const answerMasteryQuestion = useCallback(
-    (answer: { questionId: string; text: string; answers?: Array<{ questionId: string; text: string }> }) => {
-      const text = answer.text.trim();
-      // One live turn per path: submitting into a running one is refused, and
-      // ``false`` reopens the card rather than surfacing that refusal.
-      if (!text || isAnswering) return false;
-      const sent = sendMessage(
-        text,
-        undefined,
-        undefined,
-        undefined,
-        {
-          masteryAnswer: {
-            question_id: answer.questionId,
-            text,
-            ...(answer.answers ? { answers: Object.fromEntries(answer.answers.map((item) => [item.questionId, item.text])) } : {}),
-          },
-        },
-      );
-      shouldAutoScrollRef.current = true;
-      return state.isOtherVersionRunning ? sent : true;
-    },
-    [isAnswering, sendMessage, shouldAutoScrollRef, state.isOtherVersionRunning],
-  );
-
-  // Declining one is the same kind of move, and has to be a turn for the same
-  // reason: the engine holds one open question per path, so a question left
-  // open is the one the tutor's next ``mastery_quiz`` re-presents. The message
-  // says out loud what the learner did, so the transcript still reads.
-  const skipMasteryQuestion = useCallback(
-    (questionId: string) => {
-      if (!questionId || isAnswering) return false;
-      const sent = sendMessage(
-        t("Let's skip this question."),
-        undefined,
-        undefined,
-        undefined,
-        { masterySkip: { question_id: questionId } },
-      );
-      shouldAutoScrollRef.current = true;
-      return state.isOtherVersionRunning ? sent : true;
-    },
-    [isAnswering, sendMessage, shouldAutoScrollRef, state.isOtherVersionRunning, t],
-  );
-
   const handleRegenerateMessage = useCallback(() => {
     regenerateLastMessage();
   }, [regenerateLastMessage]);
@@ -3028,9 +2978,6 @@ export default function ChatWorkspace() {
                         onForgetUnsentEdit={forgetUnsentEdit}
                         onSwitchBranch={switchBranch}
                         onSubmitUserReply={submitUserReply}
-                        onAnswerMasteryQuestion={answerMasteryQuestion}
-                        onSkipMasteryQuestion={skipMasteryQuestion}
-                        onChallengeMasteryQuestion={(questionId) => handleSend(t('Please review assessment {{questionId}} against its original source evidence. If it is unsupported, invalidate it and recompute learning state. Do not grant mastery merely because I challenged it.', { questionId }))}
                         onLoadMessageTrace={(messageId) =>
                           state.sessionId
                             ? loadMessageTrace(state.sessionId, messageId)
@@ -3126,7 +3073,7 @@ export default function ChatWorkspace() {
                       {state.submissionNotSaved
                         ? t("This unsent message could not be saved in your browser. Copy it before leaving this page.")
                         : state.submissionNeedsReview
-                        ? t("Message text was saved, but its attachments or settings could not be restored. Copy it and send again.")
+                        ? t("This message cannot be retried automatically. Copy it, check the conversation for a saved copy, and ask for help before sending it again.")
                         : t("This message was not sent. Please send it again.")}
                     </span>
                     {!state.submissionNeedsReview ? (

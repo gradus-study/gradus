@@ -1,7 +1,7 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 """Per-document score multipliers from tag weights.
 
-A knowledge base may carry ``<kb>/doc_meta.json`` (``{document_key: {tags: [...], ...}}``)
+A knowledge base may carry ``<kb>/doc_meta.json`` (``{document_id: {tags: [...], ...}}``)
 and a ``tag_weights`` map (``{tag: multiplier}``) in its ``kb_config.json`` entry. A
 document's multiplier is the product of the weights of all its tags (unknown tags count
 as 1.0). Without ``doc_meta.json`` or without ``tag_weights`` the result is empty, so
@@ -59,7 +59,7 @@ def tag_weights_of(
 def doc_multipliers(
     kb_dir: Path, *, kb_base_dir: Path | None = None, kb_name: str | None = None
 ) -> dict[str, float]:
-    """``{document_key: multiplier}`` for documents whose tags carry a weight.
+    """``{document_id: multiplier}`` for documents whose tags carry a weight.
 
     Documents whose multiplier is exactly 1.0 are omitted. Returns ``{}`` when the KB
     has no ``doc_meta.json`` or no ``tag_weights``. ``doc_meta.json`` is read from

@@ -1,5 +1,47 @@
 # One-off migrations
 
+## Read-only registered-reference preflight
+
+Run the independent read-only registration preflight with an explicitly supplied JSON
+inventory:
+
+```bash
+python -m scripts.migrate.library_reference_preflight \
+  --inventory /absolute/path/to/reference-inventory.json
+```
+
+The inventory is a JSON object with a `sources` list. Each source must supply
+unique `source_id`, `kind`, `library_label`, a unique canonical absolute
+`metadata_file`, and unique `document_keys` containing registered relative paths
+or opaque document ids. Duplicate JSON object keys are rejected at every nesting
+level. Each metadata registry must have unique paths and document ids, and ids
+must not collide across the listed libraries. For example:
+
+```json
+{
+  "sources": [
+    {
+      "source_id": "synthetic-reading-positions",
+      "kind": "synthetic-reference-inventory",
+      "library_label": "synthetic-library",
+      "metadata_file": "/absolute/synthetic/library/metadata.json",
+      "document_keys": ["folder/book.pdf"]
+    }
+  ]
+}
+```
+
+This only checks supplied references against existing backend metadata via its
+read-only registry readers. It rejects absent or ambiguous ids, malformed
+registrations, symbolic links, and changes observed during the preflight. It does
+not discover data, allocate or infer ids, read service stores, inspect passage ids,
+verify permissions or file availability, rewrite data, or provide backup, apply,
+rollback, or adapters. Output always includes `full_migration_ready=false`: this
+limited inventory check is not evidence that a complete migration is ready.
+
+Delete the preflight script and its dedicated tests when the approved attachment
+and reference migration is complete and its rollback period has ended.
+
 ## Remove the obsolete point-learning migration registry
 
 Back up first, rehearse on a staging copy of the data, and obtain the project

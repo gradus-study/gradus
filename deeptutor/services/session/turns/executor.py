@@ -52,7 +52,6 @@ from ..quote_attachments import is_quote, quote_block, read_quotes, with_quotes
 from .inbox import TurnInbox
 
 if TYPE_CHECKING:
-    from deeptutor.learning.turn_hooks import CardTurnOutcome
     from deeptutor.runtime.coordination import RuntimeCoordinator
     from deeptutor.services.llm.config import LLMConfig
     from deeptutor.services.session.protocol import SessionStoreProtocol
@@ -68,23 +67,6 @@ TEACHING_PARSE_WAIT_S = 5.0
 _FINISH_GRACE_SECONDS = 5.0
 #: After that it is cancelled this often, for a step that lets a cancellation pass.
 _FINISH_CANCEL_INTERVAL_SECONDS = 0.5
-
-
-def _card_inputs(answer: Any, skip: Any):
-    """Project untrusted card payloads onto the academic card value contract."""
-    from deeptutor.learning.turn_hooks import CardAnswer, CardSkip
-
-    answer_value = None
-    skip_value = None
-    if isinstance(answer, dict) and answer.get("question_id"):
-        answer_value = CardAnswer(
-            question_id=str(answer["question_id"]),
-            text=str(answer.get("text") or ""),
-            answers=answer.get("answers") if isinstance(answer.get("answers"), dict) else None,
-        )
-    if isinstance(skip, dict) and skip.get("question_id"):
-        skip_value = CardSkip(question_id=str(skip["question_id"]))
-    return answer_value, skip_value
 
 
 def _mastery_mode_after_turn(context: Any) -> str:
@@ -147,15 +129,6 @@ class TurnExecutor:
             execution: _TurnExecution,
             event: StreamEvent,
         ) -> dict[str, Any]: ...
-
-        async def _grade_or_skip(
-            self,
-            execution: _TurnExecution,
-            *,
-            path_id: str,
-            answer: dict[str, Any],
-            skip: dict[str, Any],
-        ) -> CardTurnOutcome: ...
 
         async def _publish_mastery_path_change(
             self,
@@ -902,32 +875,6 @@ class TurnExecutor:
                     source_manifest_text = materials.manifest
                     mastery_topic_source_index = dict(materials.source_index)
 
-            # A card answer rides in on this turn's message, because posing a
-            # question ends its turn. Rule on it before the tutor starts: the
-            # card is on screen showing only what the learner picked, and the
-            # verdict it is waiting for is already server-side.
-            mastery_card_grade: dict[str, Any] | None = None
-            mastery_card_skip: dict[str, Any] | None = None
-            if workspace_mode == WORKSPACE_MODE_MASTERY:
-                from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
-
-                answer_value, skip_value = _card_inputs(
-                    payload.get("mastery_answer"), payload.get("mastery_skip")
-                )
-                outcome = await compose_turn_changes(self.store).hooks.grade_or_skip(
-                    session_id=session_id,
-                    turn_id=turn_id,
-                    path_id=_mastery_path_id(payload.get("mastery_path_id")),
-                    answer=answer_value,
-                    skip=skip_value,
-                    course_block=course_block,
-                    superseded_turn_id=execution.superseded_turn_id,
-                    abandoned_refs=execution.abandoned_refs,
-                )
-                for event in outcome.events:
-                    await self._publish_live_event(execution, event)
-                mastery_card_grade, mastery_card_skip = outcome.grade, outcome.skip
-
             # Agentic actions receive workspace behavior through loop
             # capabilities and tools. Standalone pipelines (Quiz, Research)
             # cannot call those hooks, so give them a bounded,
@@ -1045,15 +992,6 @@ class TurnExecutor:
                     # to reach the turn context, not just the payload. Raw:
                     # "never recorded" is a distinct state from any mode.
                     "mastery_session_mode": payload.get("mastery_session_mode"),
-                    # The ruling this turn opened with, when it opened with one.
-                    # The tutor reads it as a seed rather than grading again.
-                    "mastery_card_grade": mastery_card_grade or {},
-                    # The question this turn opened by dropping, if it did.
-                    "mastery_card_skip": mastery_card_skip or {},
-                    # Whether the message is a pick on the open card at all,
-                    # graded or not: "A" is an answer, not something to search.
-                    "mastery_card_answered": workspace_mode == WORKSPACE_MODE_MASTERY
-                    and bool(payload.get("mastery_answer")),
                     # Course identity v1 and the regenerated turn.
                     **({"course": dict(course_block)} if isinstance(course_block, dict) else {}),
                     # The learner's own words, against which a learner_quote must be verbatim
@@ -1154,7 +1092,7 @@ class TurnExecutor:
                 context.runtime.provider_response_state
             )
             assistant_provider_metadata = {
-                # Which turn produced this answer, so a regenerate or delete finds its cards.
+                # Which turn produced this answer, so a regenerate or delete finds its records.
                 "turn_id": turn_id,
                 # The row still names tm_mastery, so a retry starts with teaching again.
                 **({"answered_by": "academic"} if context.runtime.academic_request else {}),

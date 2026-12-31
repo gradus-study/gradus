@@ -119,8 +119,6 @@ def test_path_retention_setting_requires_existing_path(client):
 # -- GET /progress (list_all) --------------------------------------------
 
 
-
-
 class TestListProgress:
     def test_list_runs_blocking_store_work_in_worker_thread(self, client):
         with patch(
@@ -620,7 +618,6 @@ class TestTopicProductApi:
         session_store.get_session_summaries.assert_awaited_once_with(["session-1"])
         session_store.get_session_with_messages.assert_not_awaited()
 
-
     def test_topic_sessions_missing_database_returns_empty_then_recovers(self, client, monkeypatch):
         from deeptutor.learning.models import TopicMetadata
         from deeptutor.services.session.sqlite_store import SQLiteSessionStore
@@ -1100,7 +1097,6 @@ class TestDeleteProgress:
 
 
 class TestObjectiveReport:
-
     def test_report_for_unknown_objective_returns_404(self, client):
         client.post(
             "/api/mastery-paths/progress/report2/init-modules",
@@ -1114,70 +1110,6 @@ class TestObjectiveReport:
 
     def test_report_invalid_book_id_returns_400(self, client):
         assert client.get("/api/mastery-paths/progress/a\\b/objectives/kp1").status_code == 400
-
-
-# -- POST /progress/{book_id}/skip-question -------------------------------
-
-
-class TestSkipPendingQuestion:
-    def _path_with_pending_question(self, client, app, book_id: str) -> LearningStore:
-        client.post(
-            f"/api/mastery-paths/progress/{book_id}/init-modules",
-            json={"modules": [_module_payload()]},
-        )
-        store = LearningStore(root=app.state.learning_root)
-        progress = store.load(book_id)
-        assert progress is not None
-        progress.pending_question = PendingQuestion(
-            question_id="question-1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            prompt="Unanswerable?",
-            expected_answer="lost",
-        )
-        store.save(progress)
-        return store
-
-    def test_skip_unblocks_the_next_objective(self, client, app):
-        store = self._path_with_pending_question(client, app, "stuck")
-        blocked = client.get("/api/mastery-paths/progress/stuck/map").json()
-        assert blocked["next"]["action"] == "answer_pending"
-
-        resp = client.post("/api/mastery-paths/progress/stuck/skip-question")
-
-        assert resp.status_code == 200
-        assert resp.json()["skipped"] is True
-        assert store.load("stuck").pending_question is None
-        assert client.get("/api/mastery-paths/progress/stuck/map").json()["next"]["action"] != (
-            "answer_pending"
-        )
-
-    def test_skip_keeps_earned_mastery(self, client, app):
-        store = self._path_with_pending_question(client, app, "keepmastery")
-        progress = store.load("keepmastery")
-        progress.mastery_levels["kp1"] = 1.0
-        store.save(progress)
-
-        client.post("/api/mastery-paths/progress/keepmastery/skip-question")
-
-        assert store.load("keepmastery").mastery_levels["kp1"] == 1.0
-
-    def test_skip_with_nothing_pending_is_a_no_op(self, client):
-        client.post(
-            "/api/mastery-paths/progress/nothingpending/init-modules",
-            json={"modules": [_module_payload()]},
-        )
-        resp = client.post("/api/mastery-paths/progress/nothingpending/skip-question")
-        assert resp.status_code == 200
-        assert resp.json()["skipped"] is False
-
-    def test_skip_unknown_path_returns_404(self, client):
-        assert (
-            client.post("/api/mastery-paths/progress/nosuchpath/skip-question").status_code == 404
-        )
-
-    def test_skip_invalid_book_id_returns_400(self, client):
-        assert client.post("/api/mastery-paths/progress/a\\b/skip-question").status_code == 400
 
 
 # -- POST /progress/{book_id}/redo ----------------------------------------

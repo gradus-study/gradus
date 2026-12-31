@@ -76,8 +76,6 @@ TOOL_MODES: dict[str, frozenset[str]] = {
     "mastery_sources": frozenset({OUTLINE}),
     # Reading a book's persisted TOC is outline evidence, never part of a lesson.
     "book_toc": frozenset({OUTLINE}),
-    "mastery_grade": frozenset({STUDY, REVIEW}),
-    "mastery_skip_question": frozenset({STUDY, REVIEW}),
 }
 
 

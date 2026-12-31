@@ -31,7 +31,6 @@ test("stops the other version, waits for its end, and asks below the one on scre
   assert.deepEqual(at.problems, []);
   at.stop();
 });
-
 test("stops another version that waits for an answer, and gives it none", async () => {
   const at = await backInOldVersion();
   askUser(3);
@@ -229,40 +228,3 @@ test("keeps a waiting message for the version it was written in", async () => {
   assert.deepEqual(waiting(), []);
   at.stop();
 });
-
-for (const [kind, answer] of [
-  ["answer to a practice question", { masteryAnswer: { question_id: "q", text: "Four" } }],
-  ["skipped practice question", { masterySkip: { question_id: "q" } }],
-] as const) {
-  // Neither has a submission id to be recognised by.
-  for (const reports of [true, false]) {
-    test(`keeps what waits behind the ${kind} in its version, ${
-      reports ? "saved" : "read again"}`, async () => {
-      const at = await page([
-        ...whyAndSo(), saved(3, "user", "Why really?", null), saved(4, "assistant", "Hm.", 3),
-      ]);
-      void at.flow.send("Four", undefined, undefined, undefined, answer);
-      await pass(1_000);
-      last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
-      last().receive(2, "content", {}, "Right.");
-      at.flow.add({ content: "Then?", send: ["Then?"], steerable: false });
-      at.flow.showVersion(null, 1);
-      at.session.preferences = { selected_branches: { null: 1 } };
-      at.session.messages = [
-        ...at.session.messages, saved(5, "user", "Four", 4), saved(6, "assistant", "Right.", 5),
-      ];
-      last().receive(3, "done", { status: "completed", ...(reports ? {
-        user_message_id: 5, assistant_message_id: 6, parent_message_id: 4,
-      } : {}) });
-      await pass(1_000);
-      const waiting = () => describeOpenConversation(at.flow.conversations.get(), () => "en")
-        .queuedMessages.map(({ isForOtherVersion }) => Boolean(isForOtherVersion));
-      assert.deepEqual([asked(), waiting()], [["Four"], [true]]);
-
-      at.flow.showVersion(null, 3);
-      await pass(1_000);
-      assert.deepEqual([asked(), waiting()], [["Four", "Then?"], []]);
-      at.stop();
-    });
-  }
-}

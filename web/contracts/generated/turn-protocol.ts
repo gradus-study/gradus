@@ -43,15 +43,9 @@ export type KnowledgeBases = string[];
 export type Language = string | null;
 export type ModelId = string;
 export type ProfileId = string;
-export type Answers = {
-  [k: string]: string;
-} | null;
-export type QuestionId = string;
-export type Text1 = string;
 export type MasteryPathId = string | null;
 export type MasteryPathLeaseManaged = boolean;
 export type MasterySessionMode = string | null;
-export type QuestionId1 = string;
 export type Mcp = string[];
 export type MemoryReferences = (
   "recent" | "profile" | "scope" | "preferences" | "summary"
@@ -61,7 +55,7 @@ export type ParentMessageId = number | null;
 export type PersistUserMessage = boolean;
 export type Persona = string | null;
 export type PreserveSessionPreferences = boolean;
-export type ProtocolVersion = "8.0";
+export type ProtocolVersion = "9.0";
 export type QuestionNotebookReferences = number[];
 export type Regenerate = boolean;
 export type RegeneratedFromMessageId = number | string | null;
@@ -76,62 +70,62 @@ export type Type3 = "message" | "start_turn";
 export type WorkspaceId = string | null;
 export type WorkspaceMode = string | null;
 export type AfterSeq = number;
-export type ProtocolVersion1 = "8.0";
+export type ProtocolVersion1 = "9.0";
 export type TurnId = string;
 export type Type4 = "subscribe_turn";
 export type AfterSeq1 = number;
-export type ProtocolVersion2 = "8.0";
+export type ProtocolVersion2 = "9.0";
 export type SessionId1 = string;
 export type Type5 = "subscribe_session";
-export type ProtocolVersion3 = "8.0";
+export type ProtocolVersion3 = "9.0";
 export type Seq = number;
 export type TurnId1 = string;
 export type Type6 = "resume_from";
-export type ProtocolVersion4 = "8.0";
+export type ProtocolVersion4 = "9.0";
 export type SessionId2 = string | null;
 export type TurnId2 = string | null;
 export type Type7 = "unsubscribe";
 export type CommandId = string;
-export type ProtocolVersion5 = "8.0";
+export type ProtocolVersion5 = "9.0";
 export type TurnId3 = string;
 export type Type8 = "cancel_turn";
 export type MessageId = number;
 export type NewestSeenMessageId1 = number;
-export type ProtocolVersion6 = "8.0";
+export type ProtocolVersion6 = "9.0";
 export type SessionId3 = string;
 export type Type9 = "regenerate";
-export type Answers1 = UserAnswer[] | null;
+export type Answers = UserAnswer[] | null;
 export type Questionid = string;
-export type Text2 = string;
+export type Text1 = string;
 export type CommandId1 = string;
-export type ProtocolVersion7 = "8.0";
-export type Text3 = string | null;
+export type ProtocolVersion7 = "9.0";
+export type Text2 = string | null;
 export type TurnId4 = string;
 export type Type10 = "submit_user_reply";
 export type CommandId2 = string;
 export type Content1 = string;
-export type ProtocolVersion8 = "8.0";
+export type ProtocolVersion8 = "9.0";
 export type TurnId5 = string;
 export type Type11 = "user_input";
 export type Withdraw = string | null;
-export type ProtocolVersion9 = "8.0";
+export type ProtocolVersion9 = "9.0";
 export type SessionId4 = string;
 export type Type12 = "check_active_turn";
-export type ProtocolVersion10 = "8.0";
+export type ProtocolVersion10 = "9.0";
 export type Type13 = "ping";
 export type CorrelationId = string | null;
 export type ErrorCode = string;
 export type Message = string;
 export type Retryable = boolean;
-export type MinimumWebProtocolVersion = "8.0";
-export type ProtocolVersion11 = "8.0";
+export type MinimumWebProtocolVersion = "9.0";
+export type ProtocolVersion11 = "9.0";
 export type CoordinationMode = "memory" | "redis";
 export type LeaderHealthy = boolean | null;
 export type LeaderId = string | null;
 export type LeaseTtlSeconds = number;
-export type MinimumWebProtocolVersion1 = "8.0";
+export type MinimumWebProtocolVersion1 = "9.0";
 export type OwnerTurnCount = number;
-export type ProtocolVersion12 = "8.0";
+export type ProtocolVersion12 = "9.0";
 export type RecoveryBacklog = number;
 export type RecoveryIntervalSeconds = number;
 export type RedisConfigured = boolean;
@@ -146,7 +140,7 @@ export type ServerEvent =
   | CommandAckEvent
   | ProtocolErrorEvent;
 export type Content2 = string;
-export type ProtocolVersion13 = "8.0";
+export type ProtocolVersion13 = "9.0";
 export type Seq1 = number;
 export type SessionId5 = string;
 export type Source = string;
@@ -174,7 +168,7 @@ export type StreamEventType =
   | "wait_for_input"
   | "done";
 export type OwnerId = string;
-export type ProtocolVersion14 = "8.0";
+export type ProtocolVersion14 = "9.0";
 export type Status = TurnQueryState | "none";
 /**
  * Client observation state, including server-side recovery windows.
@@ -192,19 +186,19 @@ export type TurnQueryState =
   | "cancelled";
 export type TurnId7 = string;
 export type Type14 = "active_turn_info";
-export type ProtocolVersion15 = "8.0";
+export type ProtocolVersion15 = "9.0";
 export type Type15 = "pong";
 export type Accepted = boolean;
 export type CommandId3 = string;
 export type CommandType = "cancel_turn" | "submit_user_reply" | "user_input";
 export type ErrorCode1 = string;
 export type Message1 = string;
-export type ProtocolVersion16 = "8.0";
+export type ProtocolVersion16 = "9.0";
 export type TurnId8 = string;
 export type Type16 = "command_ack";
 export type ErrorCode2 = string;
 export type Message2 = string;
-export type ProtocolVersion17 = "8.0";
+export type ProtocolVersion17 = "9.0";
 export type Retryable1 = boolean;
 export type SessionId6 = string;
 export type TurnId9 = string;
@@ -282,11 +276,9 @@ export interface StartTurnCommand {
   knowledge_bases?: KnowledgeBases;
   language?: Language;
   llm_selection?: LLMSelection | null;
-  mastery_answer?: MasteryCardAnswer | null;
   mastery_path_id?: MasteryPathId;
   mastery_path_lease_managed?: MasteryPathLeaseManaged;
   mastery_session_mode?: MasterySessionMode;
-  mastery_skip?: MasteryCardSkip | null;
   mcp?: Mcp;
   memory_references?: MemoryReferences;
   newest_seen_message_id?: NewestSeenMessageId;
@@ -347,37 +339,6 @@ export interface Config {
 export interface LLMSelection {
   model_id: ModelId;
   profile_id: ProfileId;
-}
-/**
- * An answer submitted from a mastery question card.
- *
- * The card outlives the turn that posed it — posing a question ends that
- * turn — so the answer arrives as the next turn's message. This says which
- * question the message is answering, letting the runtime commit it to the
- * engine before the tutor's first token instead of asking the model to
- * recover the pairing from prose.
- *
- * This interface was referenced by `TurnProtocolDocument`'s JSON-Schema
- * via the `definition` "MasteryCardAnswer".
- */
-export interface MasteryCardAnswer {
-  answers?: Answers;
-  question_id: QuestionId;
-  text: Text1;
-}
-/**
- * A question the learner dropped instead of answering.
- *
- * The same shape of problem as :class:`MasteryCardAnswer`: the card outlives
- * the turn that posed it, so "not this one" also arrives as the next turn's
- * message. Naming the question is what keeps the runtime from abandoning
- * whatever happens to be open by the time the turn starts.
- *
- * This interface was referenced by `TurnProtocolDocument`'s JSON-Schema
- * via the `definition` "MasteryCardSkip".
- */
-export interface MasteryCardSkip {
-  question_id: QuestionId1;
 }
 /**
  * This interface was referenced by `TurnProtocolDocument`'s JSON-Schema
@@ -449,10 +410,10 @@ export interface Overrides {
  * via the `definition` "SubmitUserReplyCommand".
  */
 export interface SubmitUserReplyCommand {
-  answers?: Answers1;
+  answers?: Answers;
   command_id: CommandId1;
   protocol_version: ProtocolVersion7;
-  text?: Text3;
+  text?: Text2;
   turn_id: TurnId4;
   type?: Type10;
 }
@@ -462,7 +423,7 @@ export interface SubmitUserReplyCommand {
  */
 export interface UserAnswer {
   questionId: Questionid;
-  text?: Text2;
+  text?: Text1;
 }
 /**
  * A message for a turn that is still running, read at its next step.

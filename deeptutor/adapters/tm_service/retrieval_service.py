@@ -76,7 +76,7 @@ from .retrieval_scope import InternalUserScope, ScopeError
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from .retrieval_search_v5_contract import RetrievalSearchV5Request, RetrievalSearchV5Response
+    from .retrieval_search_v6_contract import RetrievalSearchV6Request, RetrievalSearchV6Response
 
 
 def _number_or_none(value: Any) -> float | None:
@@ -499,28 +499,28 @@ class RetrievalErrorMapper:
 class RetrievalScope(BaseModel):
     """Optional hard filter of one search (closed).
 
-    ``document_keys``: only these documents (empty: all). ``page_index_start`` / ``page_index_end``: inclusive
-    0-based physical page indexes (the ``page_index`` of ``sources[]``); either bound needs exactly one document key,
-    and both together need start <= end. ``exclude_document_keys``: never these documents. With a scope present the
+    ``document_ids``: only these documents (empty: all). ``page_index_start`` / ``page_index_end``: inclusive
+    0-based physical page indexes (the ``page_index`` of ``sources[]``); either bound needs exactly one document id,
+    and both together need start <= end. ``exclude_document_ids``: never these documents. With a scope present the
     search never falls back to the tree or the web and never widens itself: no match is an empty result.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    document_keys: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
+    document_ids: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
         default_factory=list, max_length=50
     )
     page_index_start: StrictInt | None = Field(default=None, ge=0)
     page_index_end: StrictInt | None = Field(default=None, ge=0)
-    exclude_document_keys: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
+    exclude_document_ids: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
         default_factory=list, max_length=50
     )
 
     @model_validator(mode="after")
     def _page_bounds(self) -> RetrievalScope:
         if self.page_index_start is not None or self.page_index_end is not None:
-            if len(set(self.document_keys)) != 1:
-                raise ValueError("page bounds need exactly one document key")
+            if len(set(self.document_ids)) != 1:
+                raise ValueError("page bounds need exactly one document id")
             if (
                 self.page_index_start is not None
                 and self.page_index_end is not None
@@ -531,13 +531,13 @@ class RetrievalScope(BaseModel):
 
     def row_scope(self) -> RowScope:
         bounds = (
-            PageBounds(self.document_keys[0], self.page_index_start, self.page_index_end)
+            PageBounds(self.document_ids[0], self.page_index_start, self.page_index_end)
             if self.page_index_start is not None or self.page_index_end is not None
             else None
         )
         return RowScope(
-            exclude_documents=frozenset(self.exclude_document_keys),
-            documents=frozenset(self.document_keys) if self.document_keys else None,
+            exclude_documents=frozenset(self.exclude_document_ids),
+            documents=frozenset(self.document_ids) if self.document_ids else None,
             page_bounds=bounds,
         )
 
@@ -617,8 +617,8 @@ class SearchRequestFields(BaseModel):
     intent: RetrievalIntentWire | None = None
     top_k: StrictInt | None = None
     # Optional, for a need_more round: chunk ids the caller already holds, and the
-    # books of its first retrieval (passed to the provider as ``document_keys``).
-    # ``prefer_document_keys`` is a preference: an empty scoped result falls back to the unscoped search.
+    # books of its first retrieval (passed to the provider as ``document_ids``).
+    # ``prefer_document_ids`` is a preference: an empty scoped result falls back to the unscoped search.
     exclude_chunk_ids: list[Annotated[str, Field(max_length=256)]] | None = Field(
         default=None,
         max_length=200,
@@ -633,10 +633,10 @@ class SearchRequestFields(BaseModel):
         max_length=200,
         description="Asset ids of the figures this turn already gave; copies of them stay out too.",
     )
-    prefer_document_keys: list[Annotated[str, Field(max_length=256)]] | None = Field(
+    prefer_document_ids: list[Annotated[str, Field(max_length=256)]] | None = Field(
         default=None, max_length=50
     )
-    # Optional hard filter (``RetrievalScope``). With a scope, ``prefer_document_keys`` only orders the search inside
+    # Optional hard filter (``RetrievalScope``). With a scope, ``prefer_document_ids`` only orders the search inside
     # it: preferred keys outside the scope are ignored, and the retry without the preference stays in the scope.
     scope: RetrievalScope | None = None
     # Optional: the learner's discipline profile; only a preference for the discipline scope
@@ -1433,21 +1433,16 @@ class TmRetrievalService:
             )
         return payload
 
-    async def handle(self, request_body: RetrievalSearchV5Request) -> RetrievalSearchV5Response:
-        from .retrieval_search_v5_runtime import handle_search_v5
+    async def handle(self, request_body: RetrievalSearchV6Request) -> RetrievalSearchV6Response:
+        from .retrieval_search_v6_runtime import handle_search_v6
 
-        response = await handle_search_v5(self, request_body)
+        response = await handle_search_v6(self, request_body)
         grant = self._verify_and_authorize(request_body)
         from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
 
         with self._held_passages_lock:
             for source in response.sources:
-                key = (
-                    grant.user_id,
-                    grant.workspace,
-                    grant.session_id,
-                    source.chunk_id,
-                )
+                key = (grant.user_id, grant.workspace, grant.session_id, source.chunk_id)
                 self._held_passages[key] = content_hash(source.text)
                 self._held_passages.move_to_end(key)
             while len(self._held_passages) > 10_000:
@@ -1461,7 +1456,7 @@ class TmRetrievalService:
         session_id: str,
         chunk_ids: Collection[str],
     ) -> frozenset[str]:
-        """Return held hashes only from this authorized user's conversation and workspace."""
+        """Return hashes retained for this authorized conversation."""
         with self._held_passages_lock:
             return frozenset(
                 self._held_passages[(user_id, workspace, session_id, chunk_id)]
@@ -1532,7 +1527,7 @@ class TmRetrievalService:
         request_body: SearchRequestFields,
         grant: RetrievalGrant,
     ) -> tuple[KbPurposeResolution, Any | None]:
-        from .retrieval_search_v5_runtime import read_search_purpose
+        from .retrieval_search_v6_runtime import read_search_purpose
 
         resources: dict[str, Any] = {}
         unresolved: list[str] = []
@@ -1591,6 +1586,7 @@ class TmRetrievalService:
         requested_top_k: int,
         intent: RetrievalIntent | None,
         row_scope: RowScope | None = None,
+        resource: Any | None = None,
         own_libraries: Mapping[str, Path] | None = None,
         held_hashes: Collection[str] = (),
     ) -> dict[str, Any]:
@@ -1605,19 +1601,22 @@ class TmRetrievalService:
         if request_body.exclude_asset_ids:
             options["exclude_asset_ids"] = list(request_body.exclude_asset_ids)
         # ``allowed``: the scope's document allow-list (None: every document). The search never leaves it.
-        allowed = (
-            list(dict.fromkeys(scope.document_keys))
-            if scope is not None and scope.document_keys
+        allowed_ids = (
+            list(dict.fromkeys(scope.document_ids))
+            if scope is not None and scope.document_ids
             else None
         )
-        preferred = list(request_body.prefer_document_keys or [])
+        preferred_ids = list(request_body.prefer_document_ids or [])
         if scope is not None:
-            # Inside a scope a preference can only narrow: keys outside the scope are ignored.
-            preferred = [
-                key
-                for key in dict.fromkeys(preferred)
-                if (allowed is None or key in allowed) and key not in scope.exclude_document_keys
+            # Inside a scope a preference can only narrow: ids outside it are ignored.
+            preferred_ids = [
+                document_id
+                for document_id in dict.fromkeys(preferred_ids)
+                if (allowed_ids is None or document_id in allowed_ids)
+                and document_id not in scope.exclude_document_ids
             ]
+        allowed = self._paths_for_document_ids(resource, allowed_ids)
+        preferred = self._paths_for_document_ids(resource, preferred_ids)
         if preferred:
             options["document_keys"] = preferred
         elif allowed is not None:
@@ -1682,6 +1681,25 @@ class TmRetrievalService:
                 "kb_provider_unsupported",
                 "Knowledge base provider is not library_search",
             ) from None
+
+    @staticmethod
+    def _paths_for_document_ids(
+        resource: Any | None, document_ids: list[str] | None
+    ) -> list[str] | None:
+        """Translate wire ids at the boundary to the local full-text adapter."""
+        if document_ids is None:
+            return None
+        if resource is None:
+            return []
+        from deeptutor.knowledge.document_registry import document_registry
+
+        kb_dir = resolve_kb_dir(str(resource.base_dir), str(resource.name))
+        entries = document_registry(kb_dir / "metadata.json")
+        return [
+            str(entries[document_id]["path"])
+            for document_id in document_ids
+            if document_id in entries
+        ]
 
     @staticmethod
     def _filtered_result(result: Any, row_scope: RowScope | None) -> Any:

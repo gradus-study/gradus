@@ -33,47 +33,6 @@ it("tracks attachment-only submissions with a stable identity for resend", async
   expect(snapshot.attachments[0].filename).toBe("figure.png");
 });
 
-it("restores a persisted worker loss and retries the same mastery answer snapshot", async () => {
-  fixture.session = {
-    ...completedServerSession(),
-    status: "failed",
-    messages: [{
-      id: 3,
-      session_id: "s1",
-      role: "user",
-      content: "B",
-      events: [],
-      attachments: [],
-      created_at: 3,
-      parent_message_id: null,
-      metadata: {
-        request_snapshot: {
-          content: "B", capability: "mastery_path", masteryPathId: "path-1",
-          masteryAnswer: { question_id: "q-1", text: "B" },
-        },
-        orphaned_failed_turn: {
-          turn_id: "lost-turn", error: "Worker lost", failure_code: "worker_lost",
-          retryable: true, finished_at: 4,
-        },
-      },
-    }],
-  };
-  fixture.connected = true;
-  render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
-  await act(async () => {
-    fireEvent.click(screen.getByText("Load"));
-  });
-  expect(screen.getByTestId("lastTurnFailed").textContent).toBe("true");
-  expect(readMessages()).toEqual([{ role: "user", content: "B", failed: false }]);
-
-  await act(async () => {
-    fireEvent.click(screen.getByText("Resend"));
-  });
-  expect(fixture.sent.at(-1)).toMatchObject({
-    type: "regenerate", session_id: "s1", overrides: { replay_snapshot: true },
-  });
-});
-
 it("marks a submission the server never received as unsent, not a failed reply", async () => {
   vi.useFakeTimers();
   try {
@@ -129,17 +88,16 @@ it("restores the unsent submission after a reload and resends it on retry", asyn
   ]);
   expect(screen.getByTestId("submissionFailed").textContent).toBe("true");
 
-  // Retry: the server transcript lacks the row, so it is resent as a new
-  // turn from the stored snapshot (no duplicate user bubble).
+  // This old copy has no exact wire request. Fence it through HTTP before
+  // sending its successor; a matching text from another tab proves nothing.
   await act(async () => {
     fireEvent.click(screen.getByText("Resend"));
   });
   await vi.waitFor(() => {
-    const start = fixture.sent.find(
-      (message) => message.type === "start_turn",
-    );
-    expect(start).toMatchObject({ content: "Hello offline" });
+    expect(fixture.replacementCalls).toHaveLength(1);
+    expect(fixture.replacementCalls[0].request).toMatchObject({ content: "Hello offline" });
   });
+  expect(fixture.sent.filter((message) => message.type === "start_turn")).toEqual([]);
   // The turn completes: the server owns the transcript again and the
   // stored record is dropped.
   await act(async () => {

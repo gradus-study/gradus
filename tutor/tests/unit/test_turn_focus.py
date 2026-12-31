@@ -15,7 +15,7 @@ from plugin.tm.services.turn_focus_reporting import focus_event
 from service.tm_service.learning import LearningEventRelay
 
 LEARNING = CONTRACTS / "tm.learning_event.v5.json"
-STREAM = CONTRACTS / "tm.stream_event.v9.json"
+STREAM = CONTRACTS / "tm.stream_event.v10.json"
 POINTS = [
     {"id": "kp-a", "name": "甲", "taught": True},
     {"id": "kp-b", "name": "乙"},

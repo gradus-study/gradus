@@ -14,6 +14,7 @@ import { keepSame } from "./keep-same";
 import { isMasteryCapability } from "./mastery-capability";
 import {
   collectMasteryAnswerRejections,
+  collectMasteryAnswers,
   collectMasteryGrades,
   collectMasterySkips,
   type MasteryGradeResult,
@@ -85,7 +86,7 @@ export type Part = { key: string; isWork: boolean } & (
   /** The server refused an answer, and the question is open again. `refusal` only tells one such
    *  refusal from the next; it is an identifier and not for the student to read. */
   | { kind: "practice"; question: MasteryQuestion; grade: MasteryGradeResult | null;
-      skipped: boolean; refusal: string | null }
+      skipped: boolean; refusal: string | null; submittedAnswer: string }
   | { kind: "steps"; events: StreamEvent[] }
   | { kind: "pages"; pages: PresentedPage[] }
   /** What the student said while the answer was being written, where the tutor read it. */
@@ -321,6 +322,7 @@ export function createMessageList():
     const { messages: path, siblingsByMessageId } = buildVisiblePath(messages, selectedBranches);
     const last = messages.at(-1);
     const grades = collectMasteryGrades(path);
+    const answers = collectMasteryAnswers(path);
     const skips = collectMasterySkips(path);
     const refusals = collectMasteryAnswerRejections(path);
     const reports = researchReports(path);
@@ -373,6 +375,7 @@ export function createMessageList():
             const { questionId } = question;
             return {
               ...base, kind: "practice", question, grade: grades.get(questionId) ?? null,
+              submittedAnswer: grades.get(questionId)?.learnerAnswer || answers.get(questionId) || "",
               skipped: skips.has(questionId), refusal: refusals.get(questionId)?.retryKey ?? null,
             };
           }

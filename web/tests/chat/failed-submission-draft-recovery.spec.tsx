@@ -304,13 +304,17 @@ it("does not mistake another tab's identical text for this submission", async ()
   expect(readFailedSubmissions("s1")).toHaveLength(1);
   fixture.connected = true;
   await act(async () => { fireEvent.click(screen.getByText("Resend")); });
-  expect(fixture.sent.at(-1)).toMatchObject({
-    type: "start_turn", content: "Hello offline", client_submission_id: ownId,
+  expect(fixture.replacementCalls).toHaveLength(1);
+  expect(fixture.replacementCalls[0]).toMatchObject({
+    original: ownId, request: { content: "Hello offline" },
   });
+  const successor = fixture.replacementCalls[0].request.client_submission_id;
+  expect(successor).not.toBe(ownId);
+  expect(fixture.sent.filter((command) => command.type === "start_turn")).toEqual([]);
   expect(fixture.sent.some((command) => command.type === "regenerate")).toBe(false);
   firstView.unmount();
   (fixture.session.messages as Array<Record<string, unknown>>)[2].metadata = {
-    client_submission_id: ownId,
+    client_submission_id: successor,
   };
   render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
   await act(async () => { fireEvent.click(screen.getByText("Load")); });

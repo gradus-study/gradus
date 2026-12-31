@@ -24,7 +24,7 @@ interface Screen {
   ): void;
   answerText(text: string, isWriting: boolean): void;
   tutorAsks(prompts: string[], reply: (answers: AskUserAnswer[]) => Promise<string>): void;
-  practice(prompt: string, answer: (text: string) => Promise<boolean>): void;
+  practice(prompt: string): void;
   waiting(text: string, takeBack: () => void): void;
   /** Beside the composer: these have to be added again. None are named when all are too large. */
   filesRefused(names: string[]): void;
@@ -56,8 +56,7 @@ export function showConversation(chat: Chat, screen: Screen, id?: string) {
               (answers) => talk.replyToTutor(part.card, answers));
           }
           if (part.kind === "practice") {
-            screen.practice(part.question.prompt,
-              (text) => talk.answerPractice(part.question.questionId, text));
+            screen.practice(part.question.prompt);
           }
         }
       }

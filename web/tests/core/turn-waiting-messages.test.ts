@@ -9,34 +9,6 @@ import {
   page, asked, pending, newConversation, whyAndSo, confirmStop, stopped, backInOldVersion, never,
 } from "../helpers/turn-flow-support";
 
-
-test("tells its own answer from the same one given on another page in the first version", async () => {
-  const at = await page([
-    ...whyAndSo(), saved(3, "user", "Why really?", null), saved(4, "assistant", "Hm.", 3),
-  ]);
-  void at.flow.send("Four", undefined, undefined, undefined, {
-    masteryAnswer: { question_id: "q", text: "Four" },
-  });
-  await pass(1_000);
-  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
-  last().receive(2, "content", {}, "Right.");
-  at.flow.add({ content: "Then?", send: ["Then?"], steerable: false });
-  at.flow.showVersion(null, 1);
-  at.session.preferences = { selected_branches: { null: 1 } };
-  at.session.messages = [
-    ...at.session.messages, saved(5, "user", "Four", 4), saved(6, "assistant", "Right.", 5),
-    saved(7, "user", "Four", 2), saved(8, "assistant", "Yes.", 7),
-  ];
-  last().receive(3, "done", { status: "completed" });
-  await pass(1_000);
-  assert.deepEqual(asked(), ["Four"]);
-
-  at.flow.showVersion(null, 3);
-  await pass(1_000);
-  assert.deepEqual(asked(), ["Four", "Then?"]);
-  at.stop();
-});
-
 test("says when the question a waiting message was written under is gone", async () => {
   const at = await page([
     ...whyAndSo(), saved(3, "user", "Why really?", null), saved(4, "assistant", "Hm.", 3),
@@ -87,9 +59,6 @@ test("speaks of what was written only when something was", async () => {
     [(flow) => flow.edit(1, "Why then?"), true],
     [(flow) => flow.regenerate(), false],
     [(flow) => flow.answerAgain(), false],
-    [(flow) => flow.send("Skip", undefined, undefined, undefined, {
-      masterySkip: { question_id: "q" },
-    }), false],
   ] as [(flow: Awaited<ReturnType<typeof page>>["flow"]) => Promise<unknown>, boolean][]) {
     const at = await backInOldVersion();
     void act(at.flow);

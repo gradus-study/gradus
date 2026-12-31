@@ -11,32 +11,15 @@ import {
   waiting,
 } from "../helpers/chat-operations-support";
 
-
-test("answers and skips practice, one turn at a time", async () => {
-  const group = { question_id: "g", prompt: "Two of them", question_type: "group", questions: [
-    { question_id: "a", prompt: "1 + 1?" }, { question_id: "b", prompt: "2 + 2?" },
-  ] };
-  const { at, leave, problems } = await open("s1", {}, { s1: detail("s1", [
-    talk[0], withEvent(talk[1], "tool_result", { tool_metadata: { mastery_question: group } }),
-  ], learning()) });
-  assert.equal(await at.answerPractice("q", " "), false);
-  assert.equal(await at.answerPractice("g", [{ questionId: "b", text: "4" }]), true);
-  assert.equal(await at.skipPractice("g", "Skip it"), false);
-  await pass(200);
-  const [command] = commands("start_turn");
-  assert.deepEqual([command.content, command.mastery_answer, command.tools, command.capability],
-    ["2. 4", { question_id: "g", text: "2. 4", answers: { b: "4" } }, null, "tm_mastery"]);
-  refuse();
-  assert.deepEqual([problems, phase(at)], [[refusal], "idle"]);
-  leave();
-});
-
-test("skips a practice question in the student's words", async () => {
+test("sends an ordinary learning message without retired card fields", async () => {
   const { at, leave } = await open("s1", {}, { s1: detail("s1", talk, learning()) });
-  assert.equal(await at.skipPractice("q", "Skip it"), true);
+  await at.ask({ text: "Explain the next step" });
   await pass(200);
   const [command] = commands("start_turn");
-  assert.deepEqual([command.content, command.mastery_skip], ["Skip it", { question_id: "q" }]);
+  assert.equal(command.content, "Explain the next step");
+  assert.equal(command.capability, "tm_mastery");
+  assert.equal(Object.hasOwn(command, "mastery_answer"), false);
+  assert.equal(Object.hasOwn(command, "mastery_skip"), false);
   leave();
 });
 

@@ -218,7 +218,7 @@ def cite_figures(text: str, sources: Mapping[str, int]) -> str:
 def figure_source(figure: BridgeFigure) -> dict[str, object]:
     """The figure as a row of the turn's numbered sources, so that its book joins the reference list."""
     return {"src": _book(figure) or "原书", "title": _book(figure), "book_title": figure.book_title,
-            "bib": figure.bib, "document_key": figure.document_key, "library_ref": figure.library_ref,
+            "bib": figure.bib, "document_id": figure.document_key, "library_ref": figure.library_ref,
             "page": figure.page, "source_identity": figure.source_identity}
 
 

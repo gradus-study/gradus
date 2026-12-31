@@ -102,7 +102,7 @@ const receive = (message: Json) =>
   });
 const streamed = (type: string, metadata: Json, content = "") =>
   receive({
-    protocol_version: "8.0", type, source: "chat", stage: "", content, metadata,
+    protocol_version: "9.0", type, source: "chat", stage: "", content, metadata,
     session_id: "s1", turn_id: "t1", seq: ++seq, timestamp: seq,
   });
 const uploaded = (id: string) =>
@@ -235,7 +235,7 @@ async function answerWithFile() {
   await write("the second");
   await waitFor(() => expect(commands("submit_user_reply")).toHaveLength(1));
   const refuse = () => receive({
-    protocol_version: "8.0", type: "command_ack", command_type: "submit_user_reply",
+    protocol_version: "9.0", type: "command_ack", command_type: "submit_user_reply",
     command_id: commands("submit_user_reply")[0].command_id, accepted: false,
     error_code: "not_waiting", session_id: "s1", turn_id: "t1", metadata: {},
   });
@@ -326,7 +326,7 @@ it.each([
   await waitFor(() => expect(commands("start_turn")).toHaveLength(1));
   // The server refuses the start as its protocol says, naming the files it could not take.
   await receive({
-    protocol_version: "8.0", type: "protocol_error", error_code: reason,
+    protocol_version: "9.0", type: "protocol_error", error_code: reason,
     message: said, retryable: true, session_id: "", turn_id: "",
     metadata: { attachments: refused },
   });

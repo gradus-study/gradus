@@ -420,7 +420,7 @@ def parse_search_request(raw: str) -> Tuple[RetrievalRequest, Tuple[str, ...]]:
         content = content[:MAX_SEARCH_CHARS]
         repairs.append("content:cut")
     # No book preference: the planner sees no book ids. The app already ranks the bound course's
-    # books up, and prefer_document_keys on the wire would search those books alone.
+    # books up, and prefer_document_ids on the wire would search those books alone.
     request = RetrievalRequest(content, _usable_criteria(args, repairs), material_kind=material)
     return request, tuple(dict.fromkeys(repairs))
 

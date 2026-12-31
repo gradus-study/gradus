@@ -15,7 +15,7 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
     RetrievalGrantVerifier,
 )
 from deeptutor.adapters.tm_service.retrieval_purpose import KbPurposeResolution
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.adapters.tm_service.retrieval_service import TmRetrievalService
 from deeptutor.knowledge.document_registry import register_library_document
 from deeptutor.services.path_service import PathService
@@ -32,7 +32,10 @@ QUESTION = "spectral leakage"
 
 def passage(key, text, score, **extra):
     return {
+        # The search adapter still uses the internal path key while projecting;
+        # the public v6 result carries the opaque id.
         "document_key": key,
+        "document_id": key,
         "chunk_id": f"attachment:{key}:0:0",
         "file_name": f"{key}.pdf",
         "title": f"{key}.pdf",
@@ -147,9 +150,9 @@ def search_world(tmp_path, monkeypatch):
         token = RetrievalGrantSigner(SECRET, clock=lambda: 100).issue(
             "student", "", ["books"], "turn", 300, session_id="conversation"
         )
-        request = RetrievalSearchV5Request.model_validate(
+        request = RetrievalSearchV6Request.model_validate(
             {
-                "schema_version": "dt.retrieval_search.v5",
+                "schema_version": "dt.retrieval_search.v6",
                 "user_id": "student",
                 "workspace": "",
                 "turn_id": "turn",
@@ -193,7 +196,9 @@ def search_world(tmp_path, monkeypatch):
                         '{"state":"parsed","passage_count":1}',
                     ),
                 )
-        world.sent[key] = passage(key, f"Spectral leakage in the sent {key}.", 0.8)
+        world.sent[key] = passage(
+            key, f"Spectral leakage in the sent {key}.", 0.8, attachment_id=key
+        )
 
     world.ask, world.send = ask, sent
     world.own_rows = [
@@ -211,7 +216,7 @@ def test_conversation_library_matches_stop_before_own_and_textbook_libraries(sea
     search_world.send("sheet")
     response = search_world.ask()
     assert response.outcome == "results"
-    assert [(row.document_key, row.source_identity) for row in response.sources] == [
+    assert [(row.document_id, row.source_identity) for row in response.sources] == [
         ("sheet", "from_student")
     ]
     assert search_world.web_calls == 0
@@ -221,7 +226,7 @@ def test_conversation_library_matches_stop_before_own_and_textbook_libraries(sea
 def test_without_conversation_matches_own_libraries_answer_instead_of_textbooks(search_world):
     response = search_world.ask()
     assert response.outcome == "results"
-    assert [(row.document_key, row.source_identity) for row in response.sources] == [
+    assert [(row.document_id, row.source_identity) for row in response.sources] == [
         ("notes.md", "own_material")
     ]
     assert search_world.web_calls == 0
@@ -241,7 +246,7 @@ def test_missing_student_material_is_not_replaced_by_a_textbook_or_the_web(searc
 def test_reference_material_ranks_own_and_textbook_libraries_together(search_world):
     search_world.send("sheet")
     response = search_world.ask("reference")
-    assert [(row.document_key, row.source_identity) for row in response.sources] == [
+    assert [(row.document_id, row.source_identity) for row in response.sources] == [
         ("notes.md", "own_material"),
         ("book", "public_reference"),
     ]
@@ -262,7 +267,7 @@ def test_strong_own_references_prevent_web_search_even_when_textbooks_are_weak(s
     search_world.book_score = 0.2
     response = search_world.ask("reference")
     assert response.outcome == "results"
-    assert [(row.document_key, row.score) for row in response.sources] == [
+    assert [(row.document_id, row.score) for row in response.sources] == [
         ("notes.md", 0.9),
         ("book", 0.2),
     ]

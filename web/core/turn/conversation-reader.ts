@@ -7,7 +7,7 @@ import type { AnswerSteps } from "./answer-steps";
 import type { Conversations } from "./conversation-reducer";
 import type { MessageItem, SessionEntry, SessionRuntimeStatus } from "./conversation-state";
 import {
-  clearFailedSubmission,
+  clearFailedSubmissionChain,
   readFailedSubmissions,
   serverContainsFailedSubmission,
 } from "./failed-submissions";
@@ -147,7 +147,7 @@ export function createConversationReader({
     let restoredStatus = loadedStatus;
     const pendingRecords = readFailedSubmissions(key).filter(record => {
       if (!serverContainsFailedSubmission(session.messages ?? [], record)) return true;
-      clearFailedSubmission(key, record.submissionId);
+      if (record.submissionId) clearFailedSubmissionChain(key, record.submissionId);
       return false;
     });
     // A background refresh must reconcile pending records exactly like a

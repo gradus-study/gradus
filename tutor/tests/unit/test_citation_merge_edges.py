@@ -22,7 +22,7 @@ def _run(metas, text, discipline="math"):
 
 
 def _kb(cid, dk, page=3):
-    return {"src": "书, p.%s" % page, "chunk_id": cid, "document_key": dk, "page": page,
+    return {"src": "书, p.%s" % page, "chunk_id": cid, "document_id": dk, "page": page,
             "title": "书", "book_title": "书", "bib": None}
 
 

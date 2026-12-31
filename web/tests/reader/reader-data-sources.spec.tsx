@@ -40,7 +40,7 @@ describe("reader adapters", () => {
       pageCount: 24,
     }));
     const source = new ExistingApiReaderDataSource(load);
-    const bookId = encodeReaderBookId("math kb", "unit/source.pdf");
+    const bookId = encodeReaderBookId("math kb", "unit/source.pdf", "doc-linear-1");
 
     const book = await source.getBook(bookId);
     const toc = await source.getToc(bookId);
@@ -49,6 +49,7 @@ describe("reader adapters", () => {
     expect(decodeReaderBookId(bookId)).toEqual({
       kbName: "math kb",
       documentKey: "unit/source.pdf",
+      documentId: "doc-linear-1",
     });
     expect(book.title).toBe("线性代数");
     expect(book.authors).toEqual(["作者"]);
@@ -80,7 +81,8 @@ describe("reader adapters", () => {
             kb_id: "kb-1",
             kb_name: "math kb",
             kb_source: "admin",
-            document_key: "unit/source.pdf",
+            document_id: "doc-linear-1",
+            path: "unit/source.pdf",
             file_name: "source.pdf",
             title: "线性代数",
             display_label: null,
@@ -99,7 +101,7 @@ describe("reader adapters", () => {
     vi.stubGlobal("fetch", fetchMock);
     try {
       const source = new ExistingApiReaderDataSource();
-      const bookId = encodeReaderBookId("math kb", "unit/source.pdf");
+      const bookId = encodeReaderBookId("math kb", "unit/source.pdf", "doc-linear-1");
       const book = await source.getBook(bookId);
       expect(book.title).toBe("线性代数");
       const lists = fetchMock.mock.calls
@@ -128,7 +130,8 @@ describe("reader adapters", () => {
             kb_id: "kb-1",
             kb_name: "math kb",
             kb_source: "admin",
-            document_key: "unit/main.pdf",
+            document_id: "doc-main-1",
+            path: "unit/main.pdf",
             file_name: "main.pdf",
             title: "Main",
             display_label: "Main: Subtitle",
@@ -149,7 +152,7 @@ describe("reader adapters", () => {
     try {
       const source = new ExistingApiReaderDataSource();
       const book = await source.getBook(
-        encodeReaderBookId("math kb", "unit/main.pdf"),
+        encodeReaderBookId("math kb", "unit/main.pdf", "doc-main-1"),
       );
       expect(book.title).toBe("Main: Subtitle");
     } finally {
