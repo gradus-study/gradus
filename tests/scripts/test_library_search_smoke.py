@@ -22,23 +22,6 @@ def _client(service: SearchService) -> LibrarySearchClient:
     return LibrarySearchClient(service.url, service.token)
 
 
-def _clear_libraries(service: SearchService) -> None:
-    """Remove libraries left by other tests so the default all-library check is exact."""
-    client = _client(service)
-
-    async def clear() -> None:
-        status = await client.verify_service_compatibility()
-        for row in status["libraries"]:
-            await client.delete_library(
-                {
-                    "schema_version": "lib.delete_library.v1",
-                    "library_id": row["library_id"],
-                }
-            )
-
-    asyncio.run(clear())
-
-
 def _passage(
     chunk_id: str,
     text: str,
@@ -199,10 +182,13 @@ def _rows(captured: pytest.CaptureFixture[str]) -> tuple[dict[str, str], str]:
     return rows, lines[-1]
 
 
-def test_all_libraries_pass_and_output_hides_content(library_search: SearchService, capsys) -> None:
-    _clear_libraries(library_search)
+def test_selected_libraries_pass_and_output_hides_content(
+    library_search: SearchService, capsys
+) -> None:
     alpha = library_search.fresh_label()
     beta = library_search.fresh_label()
+    unrelated = library_search.fresh_label()
+    _add_document(library_search, unrelated, "doc-unrelated", [])
     _add_document(
         library_search,
         alpha,
@@ -228,7 +214,7 @@ def test_all_libraries_pass_and_output_hides_content(library_search: SearchServi
         ],
     )
 
-    code = smoke.main([])
+    code = smoke.main(["--libraries", alpha, beta])
     captured = capsys.readouterr()
 
     assert code == 0
