@@ -14,6 +14,43 @@ WORKSPACE_MODE_MASTERY = "mastery_path"
 WORKSPACE_MODES = frozenset({WORKSPACE_MODE_MASTERY})
 
 
+def validate_session_preferences(preferences: dict[str, Any]) -> None:
+    """Check saved turn choices and session-owned organization fields before replay."""
+    from deeptutor.runtime.unsupported_options import validate_supported_options
+
+    validate_supported_options(
+        preferences,
+        allowed={
+            "capability",
+            "tools",
+            "knowledge_bases",
+            "language",
+            "persona",
+            "skills",
+            "mcp",
+            "llm_selection",
+            "history_references",
+            "question_notebook_references",
+            "memory_references",
+            "create_target",
+            "mastery_path_id",
+            "mastery_session_mode",
+            "workspace_mode",
+            "workspace_id",
+            "workspace_dependencies",
+            "import",
+            "parent_session_id",
+            "session_kind",
+            "pinned",
+            "archived",
+            "tutor_scope",
+            "tutor_selected_text",
+            "tutor_source_message_id",
+            "tutor_source_backfill_attempted",
+        },
+    )
+
+
 def upgrade_workspace_preferences(value: Any) -> dict[str, Any]:
     """Return preferences with an unambiguous legacy workspace made explicit.
 
@@ -39,4 +76,5 @@ __all__ = [
     "WORKSPACE_MODE_MASTERY",
     "WORKSPACE_MODES",
     "upgrade_workspace_preferences",
+    "validate_session_preferences",
 ]

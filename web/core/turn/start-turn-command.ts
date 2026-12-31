@@ -39,6 +39,8 @@ export function capabilityConfig(
       ? new Set<string>(["_resource_reuse", "_persistent_knowledge_bases"])
       : input.capability === "deep_research"
         ? new Set<string>([
+            "_resource_reuse",
+            "_persistent_knowledge_bases",
             "mode",
             "depth",
             "manual_subtopics",

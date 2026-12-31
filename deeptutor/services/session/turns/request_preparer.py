@@ -1124,7 +1124,10 @@ class TurnRequestPreparer:
                     previous_turn_id = turn_id
                     break
 
+        from deeptutor.services.session.workspace_preferences import validate_session_preferences
+
         preferences = session.get("preferences") or {}
+        validate_session_preferences(preferences)
         overrides = dict(overrides or {})
         replay_snapshot = overrides.pop("replay_snapshot", False) is True
         snapshot = {}
@@ -1150,8 +1153,6 @@ class TurnRequestPreparer:
                         "capabilityOnce",
                         "capabilityRoute",
                         "bookReferences",
-                        "masteryAnswer",
-                        "masterySkip",
                     },
                 )
                 validate_config_options(

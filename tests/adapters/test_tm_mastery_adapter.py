@@ -693,6 +693,7 @@ def _orchestrator(capability: TmMasteryCapability) -> ChatOrchestrator:
 async def test_orchestrator_owns_single_done_on_success(monkeypatch, stub):
     _configure_env(monkeypatch, stub)
     context = _context()
+    context.config_overrides = {}
     context.knowledge_bases = []
     events = [event async for event in _orchestrator(TmMasteryCapability()).handle(context)]
     done = [event for event in events if event.type == StreamEventType.DONE]
@@ -707,7 +708,9 @@ async def test_orchestrator_owns_single_done_on_success(monkeypatch, stub):
 @pytest.mark.asyncio
 async def test_orchestrator_owns_single_error_and_failed_done(monkeypatch, stub):
     _configure_env(monkeypatch, stub)
-    context = _context(mode="upstream_error")
+    stub.respond("upstream_error")
+    context = _context()
+    context.config_overrides = {}
     context.knowledge_bases = []
     events = [event async for event in _orchestrator(TmMasteryCapability()).handle(context)]
     errors = [event for event in events if event.type == StreamEventType.ERROR]

@@ -40,6 +40,7 @@ async def test_retired_request_rejected_before_store_resolution(option, operatio
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("location", ["metadata", "config_overrides"])
 @pytest.mark.parametrize(
     "field",
     [
@@ -50,12 +51,12 @@ async def test_retired_request_rejected_before_store_resolution(option, operatio
         "subagent_consult_budget",
     ],
 )
-async def test_direct_engine_request_uses_terminal_error_frames(field):
+async def test_direct_engine_request_uses_terminal_error_frames(field, location):
     value = 2 if field == "subagent_consult_budget" else "retired-id"
     context = UnifiedContext(
         user_message="Hello",
         runtime=TurnRuntimeContext(),
-        config_overrides={field: value},
+        **{location: {field: value}},
     )
     orchestrator = object.__new__(ChatOrchestrator)
     events = [event async for event in orchestrator.handle(context)]
@@ -74,15 +75,17 @@ def test_ordinary_history_references_remain_supported():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("location", ["metadata", "config_overrides"])
 @pytest.mark.parametrize(
     "option",
     [
         {"partner_group_references": [{"group_id": "g1", "session_key": "s1"}]},
+        {"partner_group_references": []},
         {"history_references": ["partner:p1:web:s1"]},
     ],
 )
-async def test_saved_retired_references_use_terminal_error_frames(option):
-    context = UnifiedContext(user_message="Hello", config_overrides=option)
+async def test_saved_retired_references_use_terminal_error_frames(option, location):
+    context = UnifiedContext(user_message="Hello", **{location: option})
     orchestrator = object.__new__(ChatOrchestrator)
     events = [event async for event in orchestrator.handle(context)]
     assert [event.type for event in events] == [StreamEventType.ERROR, StreamEventType.DONE]
@@ -91,14 +94,16 @@ async def test_saved_retired_references_use_terminal_error_frames(option):
 
 
 @pytest.mark.asyncio
-async def test_unknown_runtime_config_is_rejected_before_execution():
+@pytest.mark.parametrize("location", ["metadata", "config_overrides"])
+@pytest.mark.parametrize("option", [{"unknown_option": None}, {"stub_mode": "ok"}])
+async def test_unknown_runtime_config_is_rejected_before_execution(location, option):
     orchestrator = object.__new__(ChatOrchestrator)
-    context = UnifiedContext(user_message="Hello", config_overrides={"unknown_option": None})
+    context = UnifiedContext(user_message="Hello", **{location: option})
 
     events = [event async for event in orchestrator.handle(context)]
 
     assert events[0].type == StreamEventType.ERROR
-    assert "unknown_option" in events[0].content
+    assert next(iter(option)) in events[0].content
     assert events[-1].metadata["status"] == "failed"
 
 

@@ -62,9 +62,7 @@ def tutor_row(attachment_id: str, n: int = 1, title: str = "指导书.pdf") -> d
 
 
 def test_cited_attachment_id_uses_document_id_only() -> None:
-    assert cited_attachments.cited_attachment_id(
-        {"document_key": "attachment:old-shape"}
-    ) is None
+    assert cited_attachments.cited_attachment_id({"document_key": "attachment:old-shape"}) is None
 
 
 def pdf(attachment_id: str, filename: str = "指导书.pdf") -> dict[str, Any]:
@@ -100,11 +98,11 @@ def rows_of(events: Any) -> list[dict[str, Any]]:
 
 
 async def cite(lesson: Lesson, *rows: dict[str, Any], files: Any = (), **extra: Any) -> Any:  # noqa: F811
+    lesson.stub.respond("sources", stub_sources=list(rows))
     result = await lesson.turns.send(
         lesson.sid,
         "这段在讲什么？",
         attachments=list(files),
-        config={"stub_mode": "sources", "stub_sources": list(rows)},
         **extra,
     )
     assert not [e.content for e in result.events if e.type.value == "error"]

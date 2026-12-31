@@ -235,6 +235,62 @@ async def test_a_question_saved_with_retired_options_is_refused_without_discardi
     assert question["metadata"]["request_snapshot"] == snapshot
 
 
+@pytest.mark.parametrize("replay", [False, True])
+@pytest.mark.parametrize(
+    ("location", "saved_options", "error"),
+    [
+        ("preferences", {"partner_group_references": []}, "partner_group_references"),
+        ("preferences", {"history_references": ["partner:p1:web:s1"]}, "partner history"),
+        ("snapshot", {"historyReferences": ["partner:p1:web:s1"]}, "partner history"),
+        ("preferences", {"unknown_option": []}, "unknown_option"),
+        ("snapshot", {"unknownOption": []}, "unknownOption"),
+    ],
+)
+async def test_retired_saved_references_are_refused_before_replacing_the_answer(
+    open_chat, replay, location, saved_options, error
+):
+    tutor = RecordingTutor()
+    chat = open_chat(tutor=tutor)
+    snapshot = {"capability": "chat", **(saved_options if location == "snapshot" else {})}
+    turn = await _saved_turn(chat, snapshot)
+    if location == "preferences":
+        await chat.store.update_session_preferences(turn.session_id, saved_options)
+    original = (await chat.saved(turn.session_id))["messages"]
+
+    refusal = await chat.regenerate_refusal(turn, replay_snapshot=replay)
+
+    assert refusal["error_code"] == "regenerate_rejected"
+    assert error in refusal["message"]
+    assert tutor.contexts == []
+    assert (await chat.saved(turn.session_id))["messages"] == original
+
+
+@pytest.mark.parametrize("replay", [False, True])
+async def test_session_organization_and_provenance_do_not_become_turn_options(open_chat, replay):
+    tutor = RecordingTutor()
+    chat = open_chat(tutor=tutor)
+    turn = await _saved_turn(chat, {"capability": "chat", "historyReferences": []})
+    preferences = {
+        "pinned": True,
+        "archived": False,
+        "session_kind": "chat",
+        "import": {"source": "synthetic"},
+        "workspace_dependencies": {"knowledge_bases": ["old-kb"]},
+    }
+    await chat.store.update_session_preferences(turn.session_id, preferences)
+
+    await chat.regenerate(turn, replay_snapshot=replay)
+
+    [context] = tutor.contexts
+    assert context.config_overrides == {}
+    assert context.metadata["history_references"] == []
+    assert context.knowledge_bases == []
+    saved = await chat.saved(turn.session_id)
+    assert saved["messages"][-1]["content"] == "ok"
+    for key, value in preferences.items():
+        assert saved["preferences"][key] == value
+
+
 async def test_a_new_answer_stays_in_the_course_of_its_question(open_chat) -> None:
     """The conversation itself does not remember the course."""
     tutor = RecordingTutor()

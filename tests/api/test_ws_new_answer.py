@@ -101,9 +101,7 @@ async def test_a_caller_that_names_no_message_gets_an_answer_to_the_newest_quest
         turn = await chat.ask("what is 2+2?", session_id=earlier.session_id)
         question_id = turn.question_id
     else:
-        question_id = await chat.store.add_message(
-            earlier.session_id, "user", "what is 2+2?"
-        )
+        question_id = await chat.store.add_message(earlier.session_id, "user", "what is 2+2?")
     chat.model.answer = "new answer"
 
     _session, again = await chat.runtime.regenerate_last_turn(earlier.session_id)
@@ -174,8 +172,13 @@ async def test_a_new_answer_reads_the_files_of_the_question_again(open_chat, ove
 
 
 async def test_what_is_chosen_for_the_new_answer_wins_over_the_conversation(
-    open_chat, add_library
+    open_chat, add_library, monkeypatch
 ) -> None:
+    from deeptutor.runtime import request_contracts
+
+    schemas = dict(request_contracts.CAPABILITY_REQUEST_SCHEMAS)
+    schemas["lesson"] = {"properties": {"temperature": {"type": "number"}}}
+    monkeypatch.setattr(request_contracts, "CAPABILITY_REQUEST_SCHEMAS", schemas)
     add_library("kb1")
     interface_settings.update_ui_settings({"response_language": "zh"})
     tutor = RecordingTutor()
