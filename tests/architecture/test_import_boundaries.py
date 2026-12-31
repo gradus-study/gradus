@@ -50,8 +50,12 @@ def test_metadata_boundary_preserves_owner_and_legacy_apis(module, source):
 
 def test_metadata_boundary_owner_exception_is_specific_to_its_api():
     assert metadata_boundary_violations(
+        "manager.metadata_candidates(root)",
+        "deeptutor.knowledge.manager",
+    ) == []
+    assert metadata_boundary_violations(
         "catalog.read_metadata()",
-        "deeptutor.access.knowledge_resources",
+        "deeptutor.knowledge.manager",
     )
 
 

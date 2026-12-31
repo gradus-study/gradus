@@ -13,7 +13,7 @@ from deeptutor.services.session.workspace_runtime import ContentWorkspaceService
 
 @pytest.fixture
 def service(tmp_path, monkeypatch):
-    from deeptutor.services.session.workspace_runtime import service as module
+    import deeptutor.services.session.workspace_runtime as module
 
     paths = PathService(workspace_root=tmp_path / "runtime")
     paths.ensure_all_directories()

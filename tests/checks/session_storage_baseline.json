@@ -4,8 +4,6 @@
     "deeptutor/learning/assessment.py:reconcile_linked_assessments:f3aefd6f9568a090",
     "deeptutor/learning/assessment.py:record_assessment:3f86a12776936846",
     "deeptutor/learning/topic_materials.py:_load_question_bank_material:19be3f01940e7acb",
-    "deeptutor/learning/topic_materials.py:_session_store:9663cfb8dc36cd49",
-    "deeptutor/services/workspace/dependencies.py:_question_sessions:cea686ef457b7a4a",
-    "deeptutor/services/workspace/dependencies.py:_with_historical_references:331cef646360a966"
+    "deeptutor/learning/topic_materials.py:_session_store:9663cfb8dc36cd49"
   ]
 }

@@ -105,7 +105,7 @@ class DeckWorkspace:
 def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DeckWorkspace:
     import deeptutor.services.sandbox as sandbox_package
     import deeptutor.services.session.workspace_runtime as workspace_package
-    from deeptutor.services.session.workspace_runtime import service as workspace_service_module
+    import deeptutor.services.session.workspace_runtime as workspace_service_module
     import deeptutor.tools.workspace as workspace_tools
 
     runtime_paths = PathService(workspace_root=tmp_path / "runtime")

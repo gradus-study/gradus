@@ -29,7 +29,7 @@ from tests.account_fixtures import stored_user
 
 @pytest.fixture
 def workspace_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from deeptutor.services.session.workspace_runtime import service as service_module
+    import deeptutor.services.session.workspace_runtime as service_module
 
     paths = PathService(workspace_root=tmp_path / "runtime")
     paths.ensure_all_directories()
@@ -246,7 +246,7 @@ def test_workspace_traversal_is_bounded_and_skips_symlinks(
     assert listed["truncated"] is True
     assert all(row["name"] != link.name for row in listed["entries"])
 
-    from deeptutor.services.session.workspace_runtime import service as service_module
+    import deeptutor.services.session.workspace_runtime as service_module
 
     monkeypatch.setattr(service_module, "_MAX_SEARCH_SCAN_ENTRIES", 2)
     searched = service.search_page(binding, "private needle")
