@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -337,6 +338,27 @@ def test_preflight_refuses_non_absolute_or_symlink_input_paths(tmp_path):
 
 
 @pytest.mark.parametrize("input_kind", ["inventory", "metadata"])
+def test_embedded_nul_path_is_reported_without_paths_or_traceback(tmp_path, capsys, input_kind):
+    inventory, metadata, payload = _inventory(tmp_path)
+    invalid_path = str(tmp_path / "private\0metadata.json")
+    if input_kind == "inventory":
+        inventory = Path(invalid_path)
+    else:
+        payload["sources"][0]["metadata_file"] = invalid_path
+        inventory.write_text(json.dumps(payload))
+    before = metadata.read_bytes()
+
+    assert preflight.main(["--inventory", str(inventory)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"preflight refused: {input_kind} must contain readable, unique-key JSON\n"
+    )
+    assert metadata.read_bytes() == before
+
+
+@pytest.mark.parametrize("input_kind", ["inventory", "metadata"])
 @pytest.mark.parametrize("check_parent", [False, True])
 def test_symlink_check_oserror_is_reported_without_paths_or_traceback(
     tmp_path, monkeypatch, capsys, input_kind, check_parent
@@ -390,3 +412,67 @@ def test_cli_does_not_accept_write_or_adapter_options(tmp_path, option):
     with pytest.raises(SystemExit) as error:
         preflight.main(["--inventory", str(inventory), option])
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("target", ["inventory", "metadata"])
+@pytest.mark.parametrize("number", ["1e999", "-1e999"])
+def test_exponent_overflow_is_rejected_before_registry_access(
+    tmp_path, monkeypatch, target, number
+):
+    inventory, metadata, _ = _inventory(tmp_path)
+    path = inventory if target == "inventory" else metadata
+    path.write_text('{"nested":[' + number + "]}")
+    before = path.read_bytes()
+
+    def unexpected_read(_path):
+        pytest.fail("non-finite JSON reached the backend registration reader")
+
+    monkeypatch.setattr(preflight, "document_registry", unexpected_read)
+    with pytest.raises(preflight.PreflightError, match="non-finite"):
+        preflight.preflight(inventory)
+    assert path.read_bytes() == before
+
+
+def test_finite_metadata_numbers_remain_valid_and_unchanged(tmp_path):
+    inventory, metadata, _ = _inventory(tmp_path)
+    payload = json.loads(metadata.read_text())
+    payload["extra"] = {"large": 1.2e100, "small": -1.2e-100}
+    metadata.write_text(json.dumps(payload))
+    before = metadata.read_bytes()
+    assert preflight.preflight(inventory) == preflight.PreflightResult(sources=1, references=2)
+    assert metadata.read_bytes() == before
+
+
+@pytest.mark.parametrize("invalid", ["hard-link", "directory", "fifo"])
+def test_all_metadata_file_types_and_link_counts_are_checked_before_any_are_read(
+    tmp_path, monkeypatch, invalid
+):
+    inventory, metadata, payload = _inventory(tmp_path)
+    other = tmp_path / "other-library" / "metadata.json"
+    other.parent.mkdir()
+    if invalid == "hard-link":
+        other.write_bytes(metadata.read_bytes())
+        os.link(other, tmp_path / "metadata-alias")
+    elif invalid == "directory":
+        other.mkdir()
+    else:
+        os.mkfifo(other, mode=0o600)
+    payload["sources"].append(
+        {
+            **payload["sources"][0],
+            "source_id": "other-source",
+            "library_label": "other-label",
+            "metadata_file": str(other),
+        }
+    )
+    inventory.write_text(json.dumps(payload))
+    read_bytes = Path.read_bytes
+
+    def guarded(path):
+        if path.name == "metadata.json":
+            pytest.fail("metadata was read before validating all file types and link counts")
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded)
+    with pytest.raises(preflight.PreflightError, match="unaliased regular file"):
+        preflight.preflight(inventory)

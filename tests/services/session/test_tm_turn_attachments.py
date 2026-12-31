@@ -199,11 +199,11 @@ async def test_a_picture_only_question_stays_in_the_history(
 
 
 async def test_a_refused_picture_only_question_shows_the_tutors_sentence(lesson: Lesson) -> None:
+    lesson.stub.respond("error_code=empty_message|请写下你想问的问题，再发一次。")
     result = await lesson.turns.send(
         None,
         "",
         attachments=[sent("photo.png")],
-        config={"stub_mode": "error_code=empty_message|请写下你想问的问题，再发一次。"},
     )
     [error] = [e for e in result.events if e.type.value == "error"]
     assert error.content == "请写下你想问的问题，再发一次。"

@@ -42,8 +42,8 @@ def points(name: str) -> dict[str, Any]:
 
 async def taught(lesson: Lesson, text: str, **extra: Any) -> dict[str, Any]:  # noqa: F811
     """A question whose answer has points named after it."""
-    config = {"stub_mode": "points", "stub_points": [points(text)]}
-    return await lesson.ask(text, config=config, **extra)
+    lesson.stub.respond("points", stub_points=[points(text)])
+    return await lesson.ask(text, **extra)
 
 
 def listed(body: dict[str, Any]) -> list[tuple[int, str]]:
@@ -133,8 +133,8 @@ async def test_each_branch_sends_its_own_points(lesson: Lesson) -> None:  # noqa
 
 
 async def test_a_failed_turn_keeps_no_points(lesson: Lesson) -> None:  # noqa: F811
-    config = {"stub_mode": "points", "stub_points": [points("Q1")], "stub_fails": True}
-    result = await lesson.turns.send(None, "Q1", config=config)
+    lesson.stub.respond("points", stub_points=[points("Q1")], stub_fails=True)
+    result = await lesson.turns.send(None, "Q1")
     assert [e for e in result.events if e.type.value == "error"]
     messages = await lesson.turns.store.get_messages(result.session_id)
     assert messages[-1]["role"] == "assistant"
@@ -154,15 +154,16 @@ async def test_unusable_points_are_dropped_and_the_answer_stays(
     lesson: Lesson,  # noqa: F811
     data: dict[str, Any],
 ) -> None:
-    await lesson.ask("Q1", config={"stub_mode": "points", "stub_points": [data, points("Q1")]})
+    lesson.stub.respond("points", stub_points=[data, points("Q1")])
+    await lesson.ask("Q1")
     [answer] = await answers(lesson)
     assert answer["content"] == "explained"
     assert TURN_POINTS_METADATA_KEY not in answer["metadata"]
 
 
 async def test_the_live_events_of_a_turn_carry_no_points(lesson: Lesson) -> None:  # noqa: F811
-    config = {"stub_mode": "points", "stub_points": [points("Q1")]}
-    result = await lesson.turns.send(None, "Q1", config=config)
+    lesson.stub.respond("points", stub_points=[points("Q1")])
+    result = await lesson.turns.send(None, "Q1")
     stored = await lesson.turns.store.get_turn_events(result.turn_id)
     assert "points of" not in json.dumps([e.to_dict() for e in result.events] + list(stored))
 
@@ -268,8 +269,8 @@ async def test_long_questions_are_cut() -> None:
 
 
 async def test_an_exchange_too_long_to_send_still_gives_its_points(lesson: Lesson) -> None:  # noqa: F811
-    config = {"stub_mode": "points", "stub_points": [points("Q1")]}
-    await lesson.ask("word " * 9000, config=config)
+    lesson.stub.respond("points", stub_points=[points("Q1")])
+    await lesson.ask("word " * 9000)
     builder = MasteryContextBuilder(lesson.turns.store)
     result = await builder.build(
         session_id=lesson.sid,
@@ -292,7 +293,8 @@ async def test_turns_whose_summary_is_not_sent_are_listed(
         await taught(lesson, f"Q{turn}")
     first = (await answers(lesson))[0]
     assert await lesson.turns.store.update_summary(lesson.sid, "memo " * 6000, first["id"])
-    await lesson.ask("word " * 9000, config={"stub_mode": "points", "stub_points": [points("Q6")]})
+    lesson.stub.respond("points", stub_points=[points("Q6")])
+    await lesson.ask("word " * 9000)
     result = await MasteryContextBuilder(lesson.turns.store).build(
         session_id=lesson.sid,
         llm_config=SimpleNamespace(model="m", context_window=16000, max_tokens=1000),

@@ -641,7 +641,10 @@ async def test_tool_registry_exposes_no_legacy_execution_aliases() -> None:
     registry.register(rag)
     registry.register(code)
 
-    rag_result = await registry.execute("rag_hybrid", query="find this")
+    with pytest.raises(KeyError, match="Unknown tool"):
+        await registry.execute("rag_hybrid", query="find this")
+    assert rag.calls == []
+    rag_result = await registry.execute("rag", query="find this", mode="hybrid")
     code_result = await registry.execute("exec", language="python", code="print(1)")
 
     assert rag_result.content == "rag"

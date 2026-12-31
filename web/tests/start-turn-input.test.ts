@@ -117,10 +117,25 @@ test("the positional compatibility adapter produces object-shaped input", () => 
   assert.equal(buildStartTurnInput(input).session_id, "session-1");
 });
 
-test("retired consultation fields cannot enter capability config", () => {
-  for (const key of ["consult_partner_id", "partner_discussion_group_id", "partner_group_references"]) {
-    assert.throws(() => buildStartTurnInput({ content: "hi", capabilityConfig: { [key]: "id" } }), /must use its typed turn property/);
+test("unknown and retired configuration fields fail without a retirement list", () => {
+  for (const key of ["partner_group_references", "consult_partner_id", "future_unknown"]) {
+    assert.throws(
+      () => buildStartTurnInput({ content: "hi", capabilityConfig: { [key]: [] } }),
+      new RegExp(`Unsupported chat configuration field: ${key}`),
+    );
   }
+});
+
+test("configuration for an unknown capability requires an explicit allowed-key list", () => {
+  assert.throws(
+    () =>
+      buildStartTurnInput({
+        content: "hi",
+        capability: "future_capability",
+        capabilityConfig: { future_unknown: true },
+      }),
+    /Unsupported future_capability configuration field: future_unknown/,
+  );
 });
 
 test("chat turns have no note companion fields", () => {
