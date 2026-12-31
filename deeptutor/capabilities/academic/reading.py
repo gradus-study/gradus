@@ -36,6 +36,8 @@ READ_FIRST: Mapping[str, str] = {
     "revise_outline": "academic_status",
     "revise_learning_objective": "academic_status",
     "undo_outline": "academic_status",
+    "delete_learning_trait": "read_student_records",
+    "delete_record_evidence": "read_student_records",
 }
 #: Stands for the list of courses in a reading, for the tool that writes to no course yet.
 ANY_COURSE = ""
@@ -107,6 +109,9 @@ class AcademicToolRegistry(ToolRegistry):
     async def _write(self, name: str, tool: str, reading: str, kwargs: dict[str, Any]) -> Any:
         # Creating takes no course; one that the model adds must not hide that it read the list.
         course = ANY_COURSE if reading == "list_courses" else str(kwargs.get("course_id") or "")
+        if reading == "read_student_records":
+            field = "trait_id" if tool == "delete_learning_trait" else "evidence_id"
+            course = str(kwargs.get(field) or "")
         read = (reading, course.strip())
         # A reading in the same round does not count: the arguments were written without it.
         version = self._seen.get(read)

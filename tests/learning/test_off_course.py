@@ -227,8 +227,8 @@ def seed_temporary_point(store, course, sources):
                     conditions_version="count-version",
                     condition_number="1",
                     condition_text="能逐个计数",
-                    result="met",
-                    independent="independent",
+                    result="not_met",
+                    independent=None,
                     learner_quote="一个接一个",
                     evidence_description="编的计数表现",
                     session_id=session_id,
@@ -237,6 +237,7 @@ def seed_temporary_point(store, course, sources):
                     turn_at=10,
                     assessed_at=11,
                     next_check="换一组",
+                    misconception="重复计算首项",
                 )
             ],
             conditions=["能逐个计数"],
@@ -251,13 +252,6 @@ def seed_temporary_point(store, course, sources):
                 turn_id,
                 10,
             )
-        )
-        conditions.record_misconception(
-            knowledge_point_id="temporary-count",
-            conditions_version="count-version",
-            text="重复计算首项",
-            session_id=session_id,
-            turn_id=turn_id,
         )
     for item in conditions.pending_judgements(hidden_id):
         conditions.finish_judgement(item, error="编的失败", measurements={"elapsed_seconds": 0})

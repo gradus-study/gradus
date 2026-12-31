@@ -311,18 +311,6 @@ class MasteryJudge:
                             now,
                         )
                     )
-            for entry in raw_point["criteria"]:
-                idea = entry.get("misconception")
-                if entry["verdict"] == "not_met" and isinstance(idea, str) and idea.strip():
-                    quote = entry["quote"]
-                    if isinstance(quote, str) and quote in current.student_message:
-                        store.record_misconception(
-                            knowledge_point_id=kp_id,
-                            conditions_version=version,
-                            text=idea.strip(),
-                            session_id=session_id,
-                            turn_id=turn_id,
-                        )
             open_texts = {item["text"] for item in store.open_misconceptions(kp_id, version)}
             for idea in raw_point["open_misconceptions"]:
                 if idea["status"] == "corrected" and idea["text"] in open_texts:
@@ -676,6 +664,8 @@ class MasteryJudge:
                     raise JudgementFormatError("Criterion output is malformed")
                 if not 1 <= entry["index"] <= kp_counts[point["kp_id"]]:
                     raise JudgementFormatError("Criterion index is out of range")
+                if entry["index"] in seen:
+                    raise JudgementFormatError("Criterion output contains a duplicate index")
                 seen.add(entry["index"])
                 if entry.get("verdict") not in {"met", "not_met", "no_evidence"}:
                     raise JudgementFormatError("Unknown criterion verdict")

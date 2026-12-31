@@ -4255,6 +4255,39 @@ class LearningApplication(
                 if row["kp_id"] == kp_id and row["entry_type"] != "navigation"
             ]
 
+    def student_record_temporary_points(self) -> list[dict[str, str]]:
+        """Discover only this student's registered temporary points, not arbitrary paths."""
+        with self._point_read() as conn:
+            paths = conn.execute(
+                """SELECT path_id FROM mastery_off_course_paths
+                   WHERE user_id=? AND workspace_id=?""",
+                (self.scope.user_id, self.scope.workspace_id),
+            ).fetchall()
+            result = []
+            for row in paths:
+                progress = PathRepository(conn).owned_record_path(
+                    row["path_id"], user_id=self.scope.user_id,
+                    workspace_id=self.scope.workspace_id,
+                )
+                if progress is not None:
+                    result.extend(
+                        {"path_id": progress.book_id, "kp_id": point.id, "name": point.name}
+                        for module in progress.modules for point in module.knowledge_points
+                    )
+            return result
+
+    def student_record_temporary_progress(self, path_id: str):
+        """Recheck ownership and temporary status when opening an index entry."""
+        from deeptutor.learning.point_learning import PointLearningUnavailable
+
+        with self._point_read() as conn:
+            progress = PathRepository(conn).owned_record_path(
+                path_id, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id,
+            )
+            if progress is None or not progress.off_course:
+                raise PointLearningUnavailable("Knowledge point unavailable")
+            return progress
+
     @contextmanager
     def point_record_pages(
         self,

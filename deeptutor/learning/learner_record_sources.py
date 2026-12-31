@@ -39,6 +39,7 @@ class LearnerRecordSources:
             else {session: frozenset(turns) for session, turns in target_turn_ids.items()}
         )
         self._sources: dict[str, tuple[dict, list[dict]] | None] = {}
+        self._turn_rows: dict[tuple[str, str], dict] = {}
 
     async def live_session(self, session_id: str) -> dict[str, Any] | None:
         """Read explicit deletion state, never the single-session fallback."""
@@ -129,6 +130,9 @@ class LearnerRecordSources:
             ],
         )
         self._sources[session_id] = result
+        self._turn_rows.update(
+            ((session_id, turn_id), row) for row in result[1] for turn_id in row["turn_ids"]
+        )
         return result
 
     async def turn(self, session_id: str, turn_id: str) -> EarlierTurn | None:
@@ -138,7 +142,7 @@ class LearnerRecordSources:
         source = await self.session(session_id)
         if source is None:
             return None
-        row = next((row for row in source[1] if turn_id in row["turn_ids"]), None)
+        row = self._turn_rows.get((session_id, turn_id))
         if row is None:
             return None
         messages = tuple(

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+import hashlib
 import json
 import sqlite3
 from typing import Any, Iterable, Mapping
@@ -13,6 +14,10 @@ from deeptutor.learning.db import LearningDatabase
 from deeptutor.services.session.events import SessionScope
 
 MASTERY_LEVELS = ("unassessed", "not_mastered", "partially_mastered", "mastered")
+_EVIDENCE_WHITESPACE = (
+    "\t\n\v\f\r \x1c\x1d\x1e\x1f\x85\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
+    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
 
 
 @dataclass(frozen=True)
@@ -230,7 +235,7 @@ class ConditionRecordStore:
         evidence is intentionally omitted.  ``evidence_transaction`` lets the
         caller register first-evidence work in this same write transaction.
         """
-        rows = list(records)
+        rows = [self._normalized_record(row) for row in records]
         if rows:
             self._validate_records(rows)
             first = rows[0]
@@ -247,6 +252,24 @@ class ConditionRecordStore:
         current_time = rows[0].assessed_at if rows and now is None else float(now or 0.0)
         with (evidence_transaction or self._database.transaction)() as conn:
             self._ensure_sources_live_in(conn, target_session, target_turn)
+            allowed = [
+                row
+                for row in rows
+                if self._evidence_allowed_in(
+                    conn,
+                    point,
+                    version,
+                    row.condition_number,
+                    target_session,
+                    target_turn,
+                    row.learner_quote,
+                )
+            ]
+            blocked = bool(rows) and not allowed
+            partial_replay = len(allowed) != len(rows)
+            if blocked:
+                return self._preserved_state_in(conn, point, version)
+            rows = allowed
             source_identity = (*self._identity(), point, version, target_session, target_turn)
             removed = conn.execute(
                 """
@@ -261,8 +284,16 @@ class ConditionRecordStore:
                 DELETE FROM condition_records
                 WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
                   AND conditions_version=? AND session_id=? AND turn_id=?
+                  AND (?=0 OR EXISTS (
+                    SELECT 1 FROM json_each(?) accepted
+                    WHERE json_extract(accepted.value,'$[0]')=condition_records.condition_number
+                      AND json_extract(accepted.value,'$[1]')=condition_records.learner_quote))
                 """,
-                source_identity,
+                (
+                    *source_identity,
+                    int(partial_replay),
+                    json.dumps([[row.condition_number, row.learner_quote] for row in rows]),
+                ),
             )
             conn.executemany(
                 """
@@ -295,6 +326,7 @@ class ConditionRecordStore:
                     for row in rows
                 ],
             )
+            self._sync_misconceptions_in(conn, point, version, target_session, target_turn)
             state = self._synthesize(
                 conn,
                 point,
@@ -325,6 +357,7 @@ class ConditionRecordStore:
     ) -> MasteryState:
         """Replace an earlier condition, sharing its transaction with first-evidence work."""
         if record is not None:
+            record = self._normalized_record(record)
             self._validate_records([record])
             if (
                 record.knowledge_point_id != knowledge_point_id
@@ -336,12 +369,23 @@ class ConditionRecordStore:
                 raise ValueError("Condition replacement identity does not match its record")
         with (evidence_transaction or self._database.transaction)() as conn:
             self._ensure_sources_live_in(conn, session_id, turn_id, judgement_source)
+            blocked = record is not None and not self._evidence_allowed_in(
+                conn,
+                knowledge_point_id,
+                conditions_version,
+                condition_number,
+                session_id,
+                turn_id,
+                record.learner_quote,
+            )
+            if blocked:
+                return self._preserved_state_in(conn, knowledge_point_id, conditions_version)
             removed = conn.execute(
                 """
                 DELETE FROM condition_records
                 WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
                   AND conditions_version=? AND condition_number=?
-                  AND session_id=? AND turn_id=?
+                  AND session_id=? AND turn_id=? AND (? IS NULL OR learner_quote=?)
                 """,
                 (
                     *self._identity(),
@@ -350,6 +394,8 @@ class ConditionRecordStore:
                     condition_number,
                     session_id,
                     turn_id,
+                    record.learner_quote if record else None,
+                    record.learner_quote if record else None,
                 ),
             ).rowcount
             if record is not None:
@@ -381,6 +427,9 @@ class ConditionRecordStore:
                         record.misconception,
                     ),
                 )
+            self._sync_misconceptions_in(
+                conn, knowledge_point_id, conditions_version, session_id, turn_id
+            )
             state = self._synthesize(
                 conn,
                 knowledge_point_id,
@@ -393,6 +442,226 @@ class ConditionRecordStore:
             if record is None and removed:
                 self._prune_replaced_sources(conn, knowledge_point_id, session_id, turn_id)
             return state
+
+    def _evidence_allowed_in(
+        self,
+        connection: sqlite3.Connection,
+        point: str,
+        version: str,
+        number: str,
+        session_id: str,
+        turn_id: str,
+        quote: str,
+    ) -> bool:
+        return (
+            connection.execute(
+                """SELECT 1 FROM condition_evidence_exclusions
+               WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                 AND conditions_version=? AND condition_number=? AND session_id=? AND turn_id=?
+                 AND evidence_key=?""",
+                (
+                    *self._identity(),
+                    point,
+                    version,
+                    number,
+                    session_id,
+                    turn_id,
+                    self._evidence_key(quote),
+                ),
+            ).fetchone()
+            is None
+        )
+
+    @staticmethod
+    def _evidence_key(quote: str) -> str:
+        return hashlib.sha256(quote.strip(_EVIDENCE_WHITESPACE).encode()).hexdigest()
+
+    @staticmethod
+    def _normalized_record(record: ConditionRecord) -> ConditionRecord:
+        return replace(record, misconception=(record.misconception or "").strip() or None)
+
+    def _sync_misconceptions_in(
+        self, conn: sqlite3.Connection, point: str, version: str, session: str, turn: str
+    ) -> None:
+        """Only accepted evidence can create an idea, under that evidence's source."""
+        identity = (*self._identity(), point, version, session, turn)
+        conn.execute(
+            """DELETE FROM condition_misconceptions
+               WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                 AND conditions_version=? AND session_id=? AND turn_id=?
+                 AND NOT EXISTS (
+                   SELECT 1 FROM condition_records r
+                   WHERE r.user_id=condition_misconceptions.user_id
+                     AND r.workspace_id=condition_misconceptions.workspace_id
+                     AND r.knowledge_point_id=condition_misconceptions.knowledge_point_id
+                     AND r.conditions_version=condition_misconceptions.conditions_version
+                     AND r.session_id=condition_misconceptions.session_id
+                     AND r.turn_id=condition_misconceptions.turn_id
+                     AND r.misconception=condition_misconceptions.text)""",
+            identity,
+        )
+        conn.execute(
+            """INSERT INTO condition_misconceptions
+               (user_id,workspace_id,knowledge_point_id,conditions_version,text,session_id,turn_id)
+               SELECT DISTINCT user_id,workspace_id,knowledge_point_id,conditions_version,
+                      misconception,session_id,turn_id FROM condition_records r
+               WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                 AND conditions_version=? AND session_id=? AND turn_id=?
+                 AND result='not_met' AND misconception IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM condition_misconceptions m
+                   WHERE m.user_id=r.user_id AND m.workspace_id=r.workspace_id
+                     AND m.knowledge_point_id=r.knowledge_point_id
+                     AND m.conditions_version=r.conditions_version
+                     AND m.session_id=r.session_id AND m.turn_id=r.turn_id
+                     AND m.text=r.misconception)""",
+            identity,
+        )
+
+    def _preserved_state_in(
+        self, connection: sqlite3.Connection, point: str, version: str
+    ) -> MasteryState:
+        row = connection.execute(
+            """SELECT mastery,updated_at FROM condition_mastery_states
+               WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                 AND conditions_version=?""",
+            (*self._identity(), point, version),
+        ).fetchone()
+        return MasteryState(
+            point,
+            version,
+            row["mastery"] if row else "unassessed",
+            row["updated_at"] if row else 0.0,
+        )
+
+    def student_evidence(self, point: str, version: str) -> list[dict[str, Any]]:
+        """Stable row identifiers for student removal, with scoped current-version facts."""
+        with self._database.connect() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    """SELECT * FROM condition_records
+                       WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                         AND conditions_version=? ORDER BY turn_at,id""",
+                    (*self._identity(), point, version),
+                )
+            ]
+
+    def student_versions(self, point: str) -> list[str]:
+        """Retained versions are facts, never candidates for the current level."""
+        with self._database.connect() as conn:
+            return [
+                row[0]
+                for row in conn.execute(
+                    """SELECT DISTINCT conditions_version FROM condition_records
+                       WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                       ORDER BY conditions_version""",
+                    (*self._identity(), point),
+                )
+            ]
+
+    def delete_evidence_by_student(self, evidence_id: int) -> bool:
+        """Remove one piece of evidence without changing the transcript or the stored level."""
+        with self._database.transaction() as conn:
+            row = conn.execute(
+                """SELECT * FROM condition_records
+                   WHERE id=? AND user_id=? AND workspace_id=?""",
+                (evidence_id, *self._identity()),
+            ).fetchone()
+            if row is None:
+                return False
+            conn.execute(
+                """INSERT OR IGNORE INTO condition_evidence_exclusions
+                   (user_id,workspace_id,knowledge_point_id,conditions_version,
+                    condition_number,session_id,turn_id,evidence_key) VALUES (?,?,?,?,?,?,?,?)""",
+                (
+                    *self._identity(),
+                    row["knowledge_point_id"],
+                    row["conditions_version"],
+                    row["condition_number"],
+                    row["session_id"],
+                    row["turn_id"],
+                    self._evidence_key(row["learner_quote"]),
+                ),
+            )
+            conn.execute(
+                """DELETE FROM condition_records
+                   WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                     AND conditions_version=? AND condition_number=?
+                     AND session_id=? AND turn_id=?
+                     AND COALESCE(trim(learner_quote, ?),'')
+                         =COALESCE(trim(?, ?),'')""",
+                (
+                    *self._identity(),
+                    row["knowledge_point_id"],
+                    row["conditions_version"],
+                    row["condition_number"],
+                    row["session_id"],
+                    row["turn_id"],
+                    _EVIDENCE_WHITESPACE,
+                    row["learner_quote"],
+                    _EVIDENCE_WHITESPACE,
+                ),
+            )
+            conn.execute(
+                """DELETE FROM condition_misconceptions
+                   WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                     AND conditions_version=? AND text=? AND session_id=? AND turn_id=?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM condition_records AS surviving
+                         WHERE surviving.user_id=condition_misconceptions.user_id
+                           AND surviving.workspace_id=condition_misconceptions.workspace_id
+                           AND surviving.knowledge_point_id=condition_misconceptions.knowledge_point_id
+                           AND surviving.conditions_version=condition_misconceptions.conditions_version
+                           AND surviving.session_id=condition_misconceptions.session_id
+                           AND surviving.turn_id=condition_misconceptions.turn_id
+                           AND trim(surviving.misconception,
+                                    ' ' || char(9) || char(10) || char(13))
+                               =condition_misconceptions.text
+                     )""",
+                (
+                    *self._identity(),
+                    row["knowledge_point_id"],
+                    row["conditions_version"],
+                    (row["misconception"] or "").strip(),
+                    row["session_id"],
+                    row["turn_id"],
+                ),
+            )
+            self._prune_replaced_sources(
+                conn, row["knowledge_point_id"], row["session_id"], row["turn_id"]
+            )
+            state = conn.execute(
+                """SELECT synthesis_json FROM condition_mastery_states
+                   WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                     AND conditions_version=?""",
+                (*self._identity(), row["knowledge_point_id"], row["conditions_version"]),
+            ).fetchone()
+            if state:
+                synthesis = json.loads(state["synthesis_json"])
+                surviving = {
+                    r[0]
+                    for r in conn.execute(
+                        """SELECT DISTINCT session_id FROM condition_records
+                           WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                             AND conditions_version=? AND result='not_met'""",
+                        (*self._identity(), row["knowledge_point_id"], row["conditions_version"]),
+                    )
+                }
+                synthesis["contradiction_sessions"] = [
+                    s for s in synthesis.get("contradiction_sessions", []) if s in surviving
+                ]
+                conn.execute(
+                    """UPDATE condition_mastery_states SET synthesis_json=?
+                       WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
+                         AND conditions_version=?""",
+                    (
+                        json.dumps(synthesis),
+                        *self._identity(),
+                        row["knowledge_point_id"],
+                        row["conditions_version"],
+                    ),
+                )
+            return True
 
     def _prune_replaced_sources(
         self,
@@ -587,34 +856,6 @@ class ConditionRecordStore:
                 (*self._identity(), knowledge_point_id, conditions_version),
             ).fetchall()
         return [dict(row) for row in rows]
-
-    def record_misconception(
-        self,
-        *,
-        knowledge_point_id: str,
-        conditions_version: str,
-        text: str,
-        session_id: str,
-        turn_id: str,
-    ) -> None:
-        with self._database.transaction() as conn:
-            self._ensure_sources_live_in(conn, session_id, turn_id)
-            conn.execute(
-                """
-                INSERT INTO condition_misconceptions(
-                    user_id,workspace_id,knowledge_point_id,conditions_version,
-                    text,session_id,turn_id
-                ) VALUES(?,?,?,?,?,?,?)
-                """,
-                (
-                    *self._identity(),
-                    knowledge_point_id,
-                    conditions_version,
-                    text,
-                    session_id,
-                    turn_id,
-                ),
-            )
 
     def correct_misconception(
         self,

@@ -180,6 +180,7 @@ class TraitSummarizer:
                                 TraitInput.model_validate(item),
                                 now=now,
                                 summary_sources=summary_sources,
+                                verified_evidence_ids=verified_evidence_ids,
                             )
                         elif action == "supporting_evidence":
                             if not item["evidence"]:

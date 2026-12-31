@@ -26,9 +26,11 @@ REPOSITORIES = {
             "learning_trait_evidence_turns",
             "learning_trait_removals",
             "learning_trait_removal_sessions",
+            "learning_trait_evidence_exclusions",
         ),
         "trait",
     ),
+    "condition_evidence_exclusions": "condition",
     "mastery_schema_migrations": "db",
     "mastery_paths": "path",
     "mastery_off_course_paths": "path",
@@ -599,7 +601,9 @@ def scan(source: str, path: str) -> list[Violation]:
                 re.I,
             ):
                 owner = REPOSITORIES.get(table)
-                owner_file = "trait_store" if owner == "trait" else f"{owner}_repository"
+                owner_file = (
+                    f"{owner}_store" if owner in {"trait", "condition"} else f"{owner}_repository"
+                )
                 purge_writer = (
                     path == "deeptutor/learning/teaching_repository.py"
                     and scope_name(node) == "TeachingRepository.purge_session"

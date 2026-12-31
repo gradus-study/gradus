@@ -55,6 +55,7 @@ def test_record_tables_have_one_writer_and_cannot_open_or_commit_database(table,
         "learning_trait_evidence_turns",
         "learning_trait_removals",
         "learning_trait_removal_sessions",
+        "learning_trait_evidence_exclusions",
     ],
 )
 def test_trait_tables_are_written_only_by_trait_store(table):
@@ -63,6 +64,15 @@ def test_trait_tables_are_written_only_by_trait_store(table):
     assert not scan(source, "deeptutor/learning/db.py")
     assert f"writer:{table}" in {
         violation.rule for violation in scan(source, "deeptutor/learning/condition_store.py")
+    }
+
+
+def test_condition_exclusions_are_written_only_by_condition_store():
+    source = 'conn.execute("DELETE FROM condition_evidence_exclusions")'
+    assert not scan(source, "deeptutor/learning/condition_store.py")
+    assert not scan(source, "deeptutor/learning/db.py")
+    assert "writer:condition_evidence_exclusions" in {
+        violation.rule for violation in scan(source, "deeptutor/learning/trait_store.py")
     }
 
 
