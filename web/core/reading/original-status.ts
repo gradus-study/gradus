@@ -1,6 +1,31 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
-import { apiFetch } from '../http/client'
+import { apiFetch, apiUrl } from '../http/client'
+import type { ReaderBookRef } from './book-id'
+
+/**
+ * The original file, addressed only by its persistent document id.
+ * `openingIndex` is for PDF.js only: `latest` requests the server's page index.
+ * Downloads and external viewers must leave it out.
+ */
+export function rawFileUrl(kbName: string, documentId: string, openingIndex?: string): string {
+  const query = openingIndex ? `?opening_index=${encodeURIComponent(openingIndex)}` : "";
+  return apiUrl(
+    `/api/knowledge-bases/${encodeURIComponent(kbName)}/documents/${encodeURIComponent(documentId)}/file${query}`,
+  );
+}
+
+/** A hidden library and a deleted document are intentionally indistinguishable. */
+export async function libraryFileMissing(
+  ref: ReaderBookRef,
+  signal?: AbortSignal,
+): Promise<"deleted" | "deletedOrHidden"> {
+  const library = await apiFetch(
+    apiUrl(`/api/knowledge-bases/${encodeURIComponent(ref.kbName)}`),
+    { cache: "no-store", signal },
+  );
+  return library.ok ? "deleted" : "deletedOrHidden";
+}
 
 export interface OriginalState {
   status: number

@@ -45,9 +45,9 @@ describe("KnowledgeBookDetail", () => {
       );
     }
 
-    it("links to the full-screen reader with the kb1 id", () => {
+    it("links to the full-screen reader with the stable id", () => {
       const href = readerPageRoute(
-        encodeReaderBookId("Textbooks", "books/control.pdf"),
+        encodeReaderBookId("Textbooks", "doc-control-1"),
       );
       render(detailFor({}, href));
 
@@ -56,7 +56,7 @@ describe("KnowledgeBookDetail", () => {
       expect(link).toHaveAttribute("href", href);
       expect(href).toContain(
         encodeURIComponent(
-          encodeReaderBookId("Textbooks", "books/control.pdf"),
+          encodeReaderBookId("Textbooks", "doc-control-1"),
         ),
       );
     });
@@ -96,11 +96,10 @@ describe("KnowledgeBookDetail", () => {
       const permissions = new LibraryPermissions(library, false);
       const bookId = permissions.readerBookId(book);
       expect(bookId).toBe(
-        encodeReaderBookId("我的资料", "题库/错题.pdf", "doc-wrong-answers"),
+        encodeReaderBookId("我的资料", "doc-wrong-answers"),
       );
       expect(decodeReaderBookId(bookId!)).toEqual({
         kbName: "我的资料",
-        documentKey: "题库/错题.pdf",
         documentId: "doc-wrong-answers",
       });
       const href = readerPageRoute(bookId!);
@@ -139,7 +138,7 @@ describe("KnowledgeBookDetail", () => {
     it("hides the entry when the book is not in the library yet", () => {
       render(
         detailFor(
-          { path: null },
+          { document_id: null, path: null },
           "/learning/reader/kb1.book.page",
         ),
       );

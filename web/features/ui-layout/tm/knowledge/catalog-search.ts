@@ -54,7 +54,7 @@ export class KnowledgeCatalogSearch {
         .join(" · ");
       return [
         {
-          id: `catalog:${book.kbId}:${book.documentKey ?? book.bookId}`,
+          id: `catalog:${book.kbId}:${book.documentId}`,
           bookId,
           title,
           detail: detail || null,

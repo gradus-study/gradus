@@ -177,14 +177,14 @@ class CatalogRoute:
         )
 
     @staticmethod
-    async def ask(client: httpx.AsyncClient, kb: str, key: str) -> httpx.Response:
+    async def ask(client: httpx.AsyncClient, kb: str, document_id: str) -> httpx.Response:
         return await client.get(
-            f"/api/knowledge-bases/{kb}/book-catalog", params={"document_key": key}
+            f"/api/knowledge-bases/{kb}/book-catalog", params={"document_id": document_id}
         )
 
-    def get(self, user: Any, kb: str, key: str) -> httpx.Response:
+    def get(self, user: Any, kb: str, document_id: str) -> httpx.Response:
         async def run() -> httpx.Response:
             async with self.client(user) as client:
-                return await self.ask(client, kb, key)
+                return await self.ask(client, kb, document_id)
 
         return asyncio.run(run())

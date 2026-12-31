@@ -23,7 +23,7 @@ import { readerTest as it, settleReaderPages } from "./helpers/reader";
 
 initI18n("en");
 
-const BOOK_ID = encodeReaderBookId("books", "unit/source.pdf");
+const BOOK_ID = encodeReaderBookId("books", "doc-source-1");
 
 const RECORD = {
   kbName: "books",

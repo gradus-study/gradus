@@ -84,7 +84,7 @@ describe("LibraryPermissions", () => {
     const permissions = new LibraryPermissions(library("own"), false);
     const book = KnowledgeCatalog.fromResponse(
       rawCatalog({
-        items: [rawBook({ kb_id: "user:kb:mine", path: null })],
+        items: [rawBook({ kb_id: "user:kb:mine", document_id: null, path: null })],
       }),
       { isAdmin: false },
     ).items[0];
@@ -128,6 +128,7 @@ describe("LibraryPermissions", () => {
           }),
           rawBook({
             book_id: "unstored",
+            document_id: null,
             path: null,
           }),
           rawBook({
@@ -162,14 +163,14 @@ describe("LibraryPermissions", () => {
     const byId = new Map(readable.map((book) => [book.bookId, book]));
 
     expect(permissions.canReadBook(byId.get("ok")!)).toBe(true);
-    expect(permissions.readerBookId(byId.get("ok")!)).toMatch(/^kb1\./);
+    expect(permissions.readerBookId(byId.get("ok")!)).toMatch(/^kb2\./);
     expect(permissions.canReadBook(byId.get("failed")!)).toBe(false);
     // "Excluded" only keeps the book out of retrieval; its pages still read.
     expect(permissions.canReadBook(byId.get("excluded")!)).toBe(true);
     expect(permissions.canReadBook(byId.get("unstored")!)).toBe(false);
     expect(permissions.canReadBook(byId.get("empty")!)).toBe(false);
     expect(permissions.canReadBook(byId.get("stock")!)).toBe(true);
-    expect(permissions.readerBookId(byId.get("stock")!)).toMatch(/^kb1\./);
+    expect(permissions.readerBookId(byId.get("stock")!)).toMatch(/^kb2\./);
     expect(permissions.canReadBook(byId.get("queued")!)).toBe(false);
     expect(permissions.canReadBook(byId.get("running")!)).toBe(false);
     expect(permissions.canReadBook(byId.get("failed-unknown-pages")!)).toBe(false);

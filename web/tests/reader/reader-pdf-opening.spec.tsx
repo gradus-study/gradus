@@ -83,27 +83,20 @@ describe("reader original view for PDF books", () => {
   readerTest(
     "reads a PDF that has an opening index in larger parts",
     async () => {
-      vi.stubGlobal(
-        "fetch",
-        async () =>
-          new Response("%", {
-            status: 206,
-            headers: { "x-opening-index": "v1" },
-          }),
+      renderReader({
+        source: sourceFor(PDF_RECORD, CATALOG, {
+          isPdf: true,
+          openingIndex: "v1",
+        }),
+      });
+      const options = await waitForPdfDocument();
+      expect(options.url).toBe(
+        apiUrl(
+          "/api/knowledge-bases/books/documents/doc-source-1/file?opening_index=v1",
+        ),
       );
-      try {
-        renderReader();
-        const options = await waitForPdfDocument();
-        expect(options.url).toBe(
-          apiUrl(
-            "/api/knowledge-bases/books/documents/doc-source-1/file?opening_index=v1",
-          ),
-        );
-        expect(options.rangeChunkSize).toBe(65536);
-        await settleReaderPages();
-      } finally {
-        vi.unstubAllGlobals();
-      }
+      expect(options.rangeChunkSize).toBe(65536);
+      await settleReaderPages();
     },
   );
 
@@ -117,7 +110,7 @@ describe("reader original view for PDF books", () => {
           { ...PDF_RECORD, documentKey, documentId },
           { ...CATALOG, document_key: documentKey },
         ),
-        bookId: encodeReaderBookId("books", documentKey),
+        bookId: encodeReaderBookId("books", documentId),
       });
 
       const options = await waitForPdfDocument();

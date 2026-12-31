@@ -9,7 +9,7 @@ import { ControllerProbe, clickAndKeepDefault } from "../helpers/citations";
 
 describe("reference list reader action", () => {
   it("opens the side reader instead of navigating the conversation away", async () => {
-    const bookId = encodeReaderBookId("我的资料", "题库/错题.pdf");
+    const bookId = encodeReaderBookId("我的资料", "doc-zh-1");
     const open = vi.fn(() => true);
     render(
       <ReaderTabProvider>
@@ -47,12 +47,12 @@ describe("reference list reader action", () => {
       bookId,
       pageId: "2",
       citedPageId: "2",
-      label: "题库/错题.pdf",
+      label: "Book",
     });
   });
 
   it("keeps the browser default for a modified click", async () => {
-    const bookId = encodeReaderBookId("我的资料", "题库/错题.pdf");
+    const bookId = encodeReaderBookId("我的资料", "doc-zh-1");
     const open = vi.fn(() => true);
     render(
       <ReaderTabProvider>

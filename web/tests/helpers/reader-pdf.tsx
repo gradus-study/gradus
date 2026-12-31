@@ -17,6 +17,7 @@ import {
   ExistingApiReaderDataSource,
   type CatalogBookRecord,
   type ReaderDataSource,
+  type ReaderAvailability,
 } from "@/lib/reader";
 import type { PdfTestState } from "./reader-pdf-mock";
 
@@ -24,7 +25,7 @@ initI18n("en");
 configure({ asyncUtilTimeout: 5000 });
 vi.setConfig({ testTimeout: 15000 });
 
-export const BOOK_ID = encodeReaderBookId("books", "unit/source.pdf");
+export const BOOK_ID = encodeReaderBookId("books", "doc-source-1");
 export const PAGE_COUNT = 20;
 
 export const PDF_RECORD: CatalogBookRecord = {
@@ -65,10 +66,17 @@ export function createPdfReaderHelpers(pdf: PdfTestState) {
   function sourceFor(
     record: CatalogBookRecord,
     catalog: unknown = CATALOG,
+    availability?: ReaderAvailability,
   ): ExistingApiReaderDataSource {
     return new ExistingApiReaderDataSource(
       async () => record,
       async () => catalog,
+      undefined,
+      async () =>
+        availability ??
+        (record.documentKey.toLowerCase().endsWith(".pdf")
+          ? { isPdf: true }
+          : {}),
     );
   }
 

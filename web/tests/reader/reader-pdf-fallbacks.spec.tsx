@@ -32,7 +32,7 @@ describe('reader original view fallbacks', () => {
     }
     renderReader({
       source: sourceFor(record),
-      bookId: encodeReaderBookId('books', 'unit/source.epub'),
+      bookId: encodeReaderBookId('books', 'doc-source-1'),
       layout: 'paged',
     })
 

@@ -1,44 +1,32 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
-import { decodeIdParts, encodeIdParts } from "./id-parts";
+import { decodeIdParts, encodeIdParts } from './id-parts'
 
 /**
  * The stable identity the reader route carries for one catalogue book.
  *
- * A catalogue row's `book_id` is derived by the backend from `(kb_id,
- * document_key)` and is only meaningful inside one catalogue response. The
- * reader needs an id that survives a refresh and can be pasted into a link, so
- * it encodes the two fields the source-page route actually addresses: the KB
- * name and the document key. The shape is deliberately short and URL-safe:
- *
- *     kb1.<base64url(kb_name)>.<base64url(document_key)>
- *
- * `document_key` may be a path; base64url avoids escaping differences between
- * Next's route segment encoding and the API's query encoding.
+ * Only the library reference and persistent document id name a book.
+ * Display paths are deliberately absent, so renaming a file keeps its route,
+ * open tab, page cache and reading position unchanged.
  *
  * A library another account granted is addressed by its full id instead of its
  * name: a bare name reaches only the caller's own and the public libraries.
  */
 export interface ReaderBookRef {
-  kbName: string;
-  documentKey: string;
-  documentId?: string;
+  kbName: string
+  documentId: string
 }
 
-const BOOK_ID_PREFIX = "kb1";
-const ACCOUNT_LIBRARY = /^account:[^:]+:kb:/;
+const BOOK_ID_PREFIX = 'kb2'
+const ACCOUNT_LIBRARY = /^account:[^:]+:kb:/
 /** How a search answer names a library of the caller's account. */
-const OWN_LIBRARY = /^account:kb:/;
+const OWN_LIBRARY = /^account:kb:/
 
 /** How the reader names the library of one catalogue row. */
-export function readerLibraryName(row: {
-  kbId: string;
-  kbName: string;
-  kbSource: string;
-}): string {
+export function readerLibraryName(row: { kbId: string; kbName: string; kbSource: string }): string {
   // The catalogue marks the caller's own libraries "user" and all others "admin".
-  const granted = row.kbSource === "admin" && ACCOUNT_LIBRARY.test(row.kbId);
-  return granted ? row.kbId : row.kbName;
+  const granted = row.kbSource === 'admin' && ACCOUNT_LIBRARY.test(row.kbId)
+  return granted ? row.kbId : row.kbName
 }
 
 /**
@@ -49,34 +37,26 @@ export function readerLibraryName(row: {
  * answer writes a public library's full id when both have the name; it stays.
  */
 export function citedLibraryName(reference: string): string {
-  return reference.replace(OWN_LIBRARY, "");
+  return reference.replace(OWN_LIBRARY, '')
 }
 
 /** The library that has a saved file, by its catalogue id, as `readerLibraryName` names it: the same
  *  book must not get a second id. It is the caller's own, or a public one that had the file already. */
 export function savedLibraryName(kbId: string): string {
-  return kbId.replace(/^.*?:kb:/, "");
+  return kbId.replace(/^.*?:kb:/, '')
 }
 
-export function encodeReaderBookId(
-  kbName: string,
-  documentKey: string,
-  documentId?: string,
-): string {
-  const kb = kbName.trim();
-  const document = documentKey.trim();
+export function encodeReaderBookId(kbName: string, documentId: string): string {
+  const kb = kbName.trim()
+  const document = documentId.trim()
   if (!kb || !document) {
-    throw new Error("A reader book needs a knowledge base and a document key");
+    throw new Error('A reader book needs a knowledge base and a document id')
   }
-  const id = documentId?.trim();
-  return encodeIdParts(BOOK_ID_PREFIX, id ? [kb, document, id] : [kb, document]);
+  return encodeIdParts(BOOK_ID_PREFIX, [kb, document])
 }
 
 export function decodeReaderBookId(bookId: string): ReaderBookRef | null {
-  const parts =
-    decodeIdParts(bookId, BOOK_ID_PREFIX, 3) ?? decodeIdParts(bookId, BOOK_ID_PREFIX, 2);
-  if (!parts) return null;
-  return parts.length === 3
-    ? { kbName: parts[0], documentKey: parts[1], documentId: parts[2] }
-    : { kbName: parts[0], documentKey: parts[1] };
+  const parts = decodeIdParts(bookId, BOOK_ID_PREFIX, 2)
+  if (!parts) return null
+  return { kbName: parts[0], documentId: parts[1] }
 }

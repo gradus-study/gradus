@@ -2,7 +2,6 @@
 
 import {
   AttachmentReaderDataSource,
-  decodeLibrarySlidesId,
   decodeReaderAttachmentId,
 } from "@/core/reading/attachment-file";
 import { ExistingApiReaderDataSource } from "@/core/reading/library-book";
@@ -57,10 +56,6 @@ export function createReaderDataSource(
   if (isSynthReader(search)) {
     synthSource ??= new SynthReaderDataSource();
     return synthSource;
-  }
-  if (decodeLibrarySlidesId(bookId)) {
-    attachmentSource ??= new AttachmentReaderDataSource();
-    return attachmentSource;
   }
   existingApiSource ??= new ExistingApiReaderDataSource();
   return existingApiSource;

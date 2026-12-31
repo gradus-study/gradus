@@ -180,7 +180,7 @@ describe("the knowledge page route", () => {
 
   it("keeps a deep-linked book's library queue when the page shows all libraries", async () => {
     const user = userEvent.setup();
-    nav.search = "book=books%2Fcontrol.pdf";
+    nav.search = "book=doc-control-1";
     queue.list.mockResolvedValue({
       files: [
         rawQueueFile({

@@ -7,9 +7,9 @@ import type { StreamEvent } from "../turn/protocol";
 /** Something that a mark in an answer refers to and that can be opened. */
 export type Source =
   | { kind: "web"; url: string }
-  /** `library` and `document` are for opening it and not for the student to read; show the `title`.
+  /** `library` and `documentId` address it; `document` and `title` are display text.
    *  Pages count from one. */
-  | { kind: "book"; library: string; document: string; documentId?: string; page: number; title: string }
+  | { kind: "book"; library: string; document: string; documentId: string; page: number; title: string }
   /** A file that was sent in the conversation. */
   | { kind: "file"; attachment: ReaderAttachmentRef; page: number; title: string };
 
@@ -338,19 +338,18 @@ function fileSource(row: Record<string, unknown>): Source | null {
 function bookSource(row: Record<string, unknown>): Source | null {
   const library = citedLibraryName(text(row.kb_name)).trim();
   const documentId = text(row.document_id);
-  // Keep the readable filename/path for reader format detection and labels;
-  // the opaque document id is the exact identity used by the API.
+  // Keep the readable filename/path for labels only.
   const document = text(row.file_name) || documentId;
   const page =
     pageNumber(row.page ?? row.page_number) ?? indexPageNumber(row.page_index);
-  if (row.attachment || !library || (!documentId && !text(row.file_name)) || !document || !page) {
+  if (row.attachment || !library || !documentId || !page) {
     return null;
   }
   return {
     kind: "book",
     library,
     document,
-    ...(documentId ? { documentId } : {}),
+    documentId,
     page,
     title: text(row.file_name) || text(row.title) || document,
   };

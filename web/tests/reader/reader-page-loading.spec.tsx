@@ -59,10 +59,10 @@ describe("reader surface", () => {
 
   it("opens the reader for a book in a Chinese-named knowledge base", async () => {
     vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
-    const bookId = encodeReaderBookId("我的资料", "题库/错题.pdf");
+    const bookId = encodeReaderBookId("我的资料", "doc-zh-1");
     const source = new ExistingApiReaderDataSource(async (ref) => ({
       kbName: ref.kbName,
-      documentKey: ref.documentKey,
+      documentKey: "题库/错题.pdf",
       documentId: "doc-zh-1",
       title: "错题精讲",
       authors: ["王老师"],
