@@ -1,5 +1,55 @@
 # One-off migrations
 
+## Private conversation-reference inventory
+
+This standalone read-only tool builds a versioned, private input inventory for a
+later one-account attachment and reference migration. It does not change session
+registrations or perform the document-key mapping performed by the separate
+registered-reference migration. Use only synthetic fixtures during development.
+The manifest must explicitly name the account root, session database, evidence
+attachment catalog, attachment parse database, each legacy attachment root and
+each legacy JSON archive:
+
+```bash
+python -m scripts.migrate.library_reference_inventory \
+  --manifest /absolute/synthetic/account/reference-inventory-input.json
+```
+
+The input format is `gradus-reference-inventory-input`, version 1. Paths must
+be canonical absolute paths confined to the explicitly selected `account_root`;
+each attachment root and archive also names its workspace scope (empty for the
+default scope). All listed files are checked for type, symlinks and hard links
+before any database or archive metadata is read. SQLite inputs use read-only,
+immutable connections. The report includes stored document, passage and
+attachment references with their locations, catalog ownership rows,
+`attachment_copies(session_id, attachment_id, library_ref)` decisions,
+`attachment_parses(session_id, attachment_id, state)` parse state, legacy
+attachment passage identities (`attachment:<id>:<page_index>:<ordinal>`),
+archive coverage and explicitly scoped original-file candidates. Archive
+message `attachments` are inventoried by session, attachment ID, filename and
+URL; a recognized URL session is reported separately with whether it matches
+the archive session. Message bodies and attachment contents are never emitted.
+`attachment_parses` records whether an attachment parse is pending or complete;
+this inventory reports the recorded state but does not migrate it, so the
+report includes `attachment_parse_state_is_inventoried_not_migrated` as an
+explicit blocker. Repeated
+stored references remain separate rows. The report is sensitive and may contain
+identifiers, paths and content digests; keep it private and out of source control.
+The command prints no message text or passage text and always sets
+`full_migration_ready=false`.
+
+This inventory is a migration input, not proof that every historical store has
+been supplied. The operator must explicitly include retired workspace roots and
+all legacy archives; current workspace discovery is not used. Missing original
+files, an incomplete legacy-to-service passage map, service-side snapshot
+validity, authorization, shared-library history, notebooks, learning/course
+stores, reading positions, figure references and other unlisted persistence
+remain outside its claims. It never calls the attachment catalog service
+entrypoints, OCR, the library search service, a model, or any write/apply/
+rollback path. It does not replace or alter registered-document migration
+logic. Keep its output private and delete the tool and tests after the approved
+reference migration and rollback period have ended.
+
 ## Private learning-trait prefill
 
 Use only a separately supplied private JSON file. Keep that file outside the
