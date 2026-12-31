@@ -143,6 +143,63 @@ describe("reader adapters", () => {
     expect(load).toHaveBeenCalledTimes(3);
   });
 
+  it("does not let a late metadata response evict a newer in-flight refresh", async () => {
+    type Record = {
+      kbName: string;
+      documentKey: string;
+      documentId: string;
+      title: string;
+      authors: string[];
+      language: string | null;
+      pageCount: number | null;
+    };
+    const deferred = () => {
+      let resolve!: (record: Record) => void;
+      const promise = new Promise<Record>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    const oldRequest = deferred();
+    const newRequest = deferred();
+    const load = vi
+      .fn()
+      .mockReturnValueOnce(oldRequest.promise)
+      .mockReturnValueOnce(newRequest.promise);
+    const source = new ExistingApiReaderDataSource(
+      load,
+      undefined,
+      undefined,
+      vi.fn().mockResolvedValue({ isPdf: true, openingIndex: "latest" }),
+    );
+    const bookId = encodeReaderBookId("math kb", "doc-race-1");
+    const record = (title: string): Record => ({
+      kbName: "math kb",
+      documentKey: `unit/${title}.pdf`,
+      documentId: "doc-race-1",
+      title,
+      authors: [],
+      language: null,
+      pageCount: 1,
+    });
+
+    const oldRead = source.getBook(bookId);
+    const refresh = source.isStillRecognizing(bookId);
+    oldRequest.resolve(record("Old"));
+    expect((await oldRead).title).toBe("Old");
+
+    const [newRead, concurrentNewRead] = [
+      source.getBook(bookId),
+      source.getBook(bookId),
+    ];
+    expect(load).toHaveBeenCalledTimes(2);
+    newRequest.resolve(record("New"));
+    expect(await refresh).toBe(false);
+    expect((await newRead).title).toBe("New");
+    expect((await concurrentNewRead).title).toBe("New");
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("finds a catalogue row in the backend's response shape", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL) => ({
       ok: true,

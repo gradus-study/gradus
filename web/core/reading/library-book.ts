@@ -373,7 +373,14 @@ async function defaultAvailabilityLoader(
     const index = documentKey && isPdfDocumentKey(documentKey) ? "latest" : undefined;
     const original = rawFileUrl(ref.kbName, documentId, index);
     const { status, openingIndex, isPdf } = await originalState(original, limit);
-    if (status !== 404) return { openingIndex, ...(isPdf ? { isPdf: true } : {}) };
+    if (status !== 404) {
+      return {
+        openingIndex,
+        ...(isPdf || (documentKey && isPdfDocumentKey(documentKey))
+          ? { isPdf: true }
+          : {}),
+      };
+    }
     return { unavailable: await libraryFileMissing(ref, limit) };
   } catch {
     return {};
@@ -442,14 +449,19 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
   ): Promise<CatalogBookRecord | null> {
     let pending = this.catalog.get(bookId);
     if (!pending) {
-      pending = this.loadCatalog(ref, signal)
+      const request = this.loadCatalog(ref, signal);
+      pending = request
         .then((record) => {
-          this.settledCatalog.add(bookId);
+          if (this.catalog.get(bookId) === pending) {
+            this.settledCatalog.add(bookId);
+          }
           return record;
         })
         .catch((error: unknown) => {
-          this.catalog.delete(bookId);
-          this.settledCatalog.delete(bookId);
+          if (this.catalog.get(bookId) === pending) {
+            this.catalog.delete(bookId);
+            this.settledCatalog.delete(bookId);
+          }
           throw error;
         });
       this.catalog.set(bookId, pending);
