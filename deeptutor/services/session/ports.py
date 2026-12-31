@@ -7,11 +7,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, Required, TypeAlias, TypedDict
 
+from deeptutor.services.session.workspace_models import WorkspaceError as WorkspaceError
+
 if TYPE_CHECKING:
     from .deletion_outbox import SQLiteSessionDeletionOutbox
     from .port_adapters import SessionPorts
     from .protocol import SessionStoreProtocol
     from .summary_client import SessionSummaryClient
+    from .workspace_runtime import ContentWorkspaceService
+
+
+def get_content_workspace_service() -> ContentWorkspaceService:
+    """Return the session-owned content workspace service for collaborating contexts.
+
+    This stable port keeps callers such as academic workflows from depending on the
+    session runtime implementation module; importing it lazily also avoids coupling
+    the session declarations to runtime initialization.
+    """
+    from .workspace_runtime import get_content_workspace_service as get_service
+
+    return get_service()
 
 #: Session ids under this prefix are reserved for records that belong to no conversation
 #: (cursor facts an earlier one-off migration wrote). The session store refuses to create them, so

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Session-workspace environment for model-authored programs."""
 
 from __future__ import annotations
