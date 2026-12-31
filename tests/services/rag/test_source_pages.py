@@ -166,3 +166,25 @@ def test_reference_list_without_page_index_is_still_indexed(tmp_path: Path) -> N
     assert unlocated == ["[9] Devlin et al. BERT. 2019."]
     assert all("4" != doc.text.strip() for doc in documents)
     assert not any(doc.text.strip().isdigit() for doc in documents)
+
+
+def test_pages_past_64_keep_their_physical_index_and_unlocated_text_is_kept(tmp_path: Path) -> None:
+    raw = tmp_path / "kb" / "raw"
+    path = raw / "lesson.pdf"
+    _pdf(path, [f"Section {number}." for number in range(72)])
+    documents = build_pdf_documents(
+        path,
+        SimpleNamespace(
+            blocks=[],
+            markdown="Unlocated parser summary",
+            engine="example_parser",
+            parser_signature="test-v1",
+        ),
+        raw.parent,
+    )
+    pages = [doc for doc in documents if "page_index" in doc.metadata]
+    assert len(pages) == 72
+    assert (pages[70].metadata["page_index"], pages[70].metadata["page"]) == (70, 71)
+    assert "Section 70." in pages[70].text
+    assert documents[-1].metadata["page_status"] == "unlocated"
+    assert "Unlocated parser summary" in documents[-1].text

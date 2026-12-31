@@ -16,8 +16,6 @@ class EloConfig:
         (1600.0, 1.0),
     )
 
-    DIFFICULTY_LEVELS: dict[str, int] = {"easy": 2, "medium": 3, "hard": 4}
-
 
 class EloMastery:
     """Stateless Elo calculations over :class:`EloConfig`."""

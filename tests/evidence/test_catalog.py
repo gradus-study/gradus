@@ -735,7 +735,7 @@ def test_document_text_reports_empty_reference_as_document_absence(libraries, st
     assert str(refused.value) == DOCUMENT_GONE
 
 
-def test_source_page_render_reports_a_temporary_access_outage(libraries, student, monkeypatch):
+def test_source_page_reports_a_temporary_access_outage(libraries, student, monkeypatch):
     content = _pdf("Synthetic page")
     visible = libraries.site("visible", {"book.pdf": content})
     libraries.grant(student, visible.ref)
@@ -749,7 +749,7 @@ def test_source_page_render_reports_a_temporary_access_outage(libraries, student
     lose_connection(monkeypatch)
 
     with pytest.raises(source_pages.SourcePageError) as refused:
-        source_pages.render_source_page(ref)
+        source_pages.resolve_source(ref)
 
     assert str(refused.value) == PDF_BUSY
 
@@ -774,55 +774,6 @@ def test_source_page_reports_denial_as_revoked_access(libraries, student, monkey
         source_pages.resolve_source(ref)
 
     assert str(refused.value) == PDF_GONE
-
-
-def test_source_page_render_reports_missing_resource_as_revoked_access(
-    libraries, student, monkeypatch
-):
-    content = _pdf("Synthetic page")
-    visible = libraries.site("visible", {"book.pdf": content})
-    libraries.grant(student, visible.ref)
-    ref = SourceRef(
-        kb_ref=visible.ref,
-        document_key="book.pdf",
-        source_digest=_digest(content),
-        page_index=0,
-    )
-    monkeypatch.setattr("deeptutor.access.knowledge.resolve_for_rag", lambda _kb_ref: None)
-
-    with pytest.raises(source_pages.SourcePageError) as refused:
-        source_pages.render_source_page(ref)
-
-    assert str(refused.value) == PDF_GONE
-
-
-@pytest.mark.parametrize(
-    ("status_code", "message"),
-    [(403, PDF_GONE), (503, PDF_BUSY)],
-    ids=["denied", "outage"],
-)
-def test_source_page_render_reports_access_result_during_rag_resolution(
-    libraries, student, monkeypatch, status_code, message
-):
-    content = _pdf("Synthetic page")
-    visible = libraries.site("visible", {"book.pdf": content})
-    libraries.grant(student, visible.ref)
-    ref = SourceRef(
-        kb_ref=visible.ref,
-        document_key="book.pdf",
-        source_digest=_digest(content),
-        page_index=0,
-    )
-
-    def busy(_kb_ref):
-        raise AccessError(status_code=status_code, detail=BUSY)
-
-    monkeypatch.setattr("deeptutor.access.knowledge.resolve_for_rag", busy)
-
-    with pytest.raises(source_pages.SourcePageError) as refused:
-        source_pages.render_source_page(ref)
-
-    assert str(refused.value) == message
 
 
 @pytest.mark.parametrize("listing", ["list_books", "list_libraries", "book_info"])

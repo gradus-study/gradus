@@ -334,7 +334,10 @@ class TestSerializationRoundtrip:
         assert restored.pending_question.question_id == "question-1"
         # Registered in the flat ``"A: body"`` shape older versions wrote, and
         # read back split — the migration runs on the way in, once.
-        assert restored.pending_question.choice_map == {"A": "first", "B": "second"}
+        assert [(o.label, o.body) for o in restored.pending_question.options] == [
+            ("A", "first"),
+            ("B", "second"),
+        ]
         assert restored.pending_question.expected_answer == "B"
 
     def test_legacy_progress_roundtrip(self):

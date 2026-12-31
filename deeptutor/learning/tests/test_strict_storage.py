@@ -175,7 +175,7 @@ def test_column_backed_records_round_trip_through_readers(tmp_path):
     assert topic.metadata.goal == "A synthetic goal"
     assert [(source.id, source.kind.value) for source in topic.sources] == [("source", "goal")]
     interaction = store.get_interaction("strict-path", "interaction")
-    assert interaction.question.choice_map == {"A": "An answer"}
+    assert [(o.label, o.body) for o in interaction.question.options] == [("A", "An answer")]
     assert store.list_events("strict-path")[-1].event_type == "question.registered"
     # These envelopes use explicit SQL columns; only their typed question is JSON.
     with sqlite3.connect(store.db_path) as db:

@@ -12,7 +12,6 @@ fill_blank_jev.py
 fill_blank_worker.py
 grading.py
 identity.py
-lesson_evidence.py
 migration.py
 models.py
 navigation.py
