@@ -13,17 +13,12 @@ already chose it — they keep working until they switch.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from deeptutor.learning.models import (
     KnowledgeType,
     LearningProgress,
     ReviewStrategyTemplate,
 )
 from deeptutor.learning.scheduler import INTERVAL_SEQUENCES, SpacedRepetitionScheduler
-
-if TYPE_CHECKING:  # pragma: no cover - typing only
-    from deeptutor.learning.storage import LearningStore
 
 #: The daily long-term preset is the historical fixed template. Paths without
 #: a binding and every aggregate persisted before strategies behave exactly
@@ -129,16 +124,3 @@ def scheduler_for_progress(progress: LearningProgress) -> SpacedRepetitionSchedu
     if binding is None:
         return SpacedRepetitionScheduler()
     return SpacedRepetitionScheduler(interval_sequences=binding.intervals)
-
-
-def scheduler_for_path(store: LearningStore, path_id: str) -> SpacedRepetitionScheduler:
-    """Resolve a path's scheduler from the store, defaulting when unbound.
-
-    Callers that already hold the aggregate should prefer
-    :func:`scheduler_for_progress`; this helper serves call sites that only
-    know the path id (capability tools).
-    """
-    progress = store.load(path_id)
-    if progress is None:
-        return SpacedRepetitionScheduler()
-    return scheduler_for_progress(progress)

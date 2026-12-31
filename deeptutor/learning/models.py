@@ -533,11 +533,6 @@ class PendingQuestion(BaseModel):
 
         return [{"label": label, "body": body} for label, body in parse_options(value).items()]
 
-    @property
-    def choice_map(self) -> dict[str, str]:
-        """The ``{label: body}`` form grading and the question bank compare on."""
-        return {option.label: option.body for option in self.options}
-
 
 class InteractionStatus(str, Enum):
     """Durable lifecycle for one learner-facing mastery interaction.
