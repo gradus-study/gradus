@@ -190,7 +190,7 @@ def test_unknown_source_kind_raises_before_workspace_lookup(
 ) -> None:
     from unittest.mock import Mock
 
-    from deeptutor.services.workspace.models import WorkspaceError
+    from deeptutor.services.session.workspace_models import WorkspaceError
 
     workspace_context = Mock(side_effect=WorkspaceError("This workspace no longer exists."))
     monkeypatch.setattr("deeptutor.multi_user.paths.workspace_context", workspace_context)

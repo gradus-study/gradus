@@ -16,8 +16,8 @@ from deeptutor.api.routers.auth import require_auth
 from deeptutor.multi_user.session_handoff import is_loopback_host
 from deeptutor.services.auth import TokenPayload
 from deeptutor.services.public_errors import error_text
-from deeptutor.services.workspace import WorkspaceError, get_content_workspace_service
-from deeptutor.services.workspace.render_storage import (
+from deeptutor.services.session.workspace_runtime import WorkspaceError, get_content_workspace_service
+from deeptutor.services.session.workspace_render_storage import (
     inspect_chat_exec_output,
     remove_chat_exec_output,
 )

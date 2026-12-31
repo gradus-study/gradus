@@ -38,7 +38,7 @@ from deeptutor.services.office_preview import (
 )
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.session.ports import SessionMessage, session_reader
-from deeptutor.services.workspace import get_content_workspace_service
+from deeptutor.services.session.workspace_runtime import get_content_workspace_service
 from deeptutor.utils.filenames import safe_filename
 
 logger = logging.getLogger(__name__)

@@ -13,7 +13,7 @@ from deeptutor.access.knowledge import (
     resolve_for_rag,
 )
 from deeptutor.multi_user.paths import workspace_context
-from deeptutor.services.workspace.knowledge import learning_source_access, qualified_kb_id
+from deeptutor.access.knowledge_resources import learning_source_access, qualified_kb_id
 
 
 @pytest.fixture(autouse=True)

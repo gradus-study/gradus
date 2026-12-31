@@ -22,7 +22,7 @@ from deeptutor.access.account import get_current_user
 from deeptutor.core.context import WorkspaceRuntimeContext
 from deeptutor.multi_user.paths import get_account_path_service as get_path_service
 from deeptutor.services.settings.interface_settings import atomic_update
-from deeptutor.services.workspace.models import (
+from deeptutor.services.session.workspace_models import (
     WorkspaceBinding,
     WorkspaceError,
     WorkspaceItem,

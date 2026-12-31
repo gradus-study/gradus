@@ -1,5 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Stable workspace and immutable presentation value objects."""
+"""Stable session-workspace and immutable presentation value objects."""
 
 from __future__ import annotations
 

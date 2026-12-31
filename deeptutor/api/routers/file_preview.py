@@ -23,7 +23,7 @@ from deeptutor.services.office_preview import (
     OfficePreviewUnavailable,
     render_office_pdf,
 )
-from deeptutor.services.workspace.models import WorkspaceError
+from deeptutor.services.session.workspace_models import WorkspaceError
 
 router = APIRouter()
 
@@ -94,7 +94,7 @@ def _resolve_authorized_file(path: str, query: dict[str, list[str]]) -> tuple[Pa
         return target, target.name
 
     if match := re.fullmatch(r"/files/workspace-items/([^/]+)/([^/]+)", path):
-        from deeptutor.services.workspace import get_content_workspace_service
+        from deeptutor.services.session.workspace_runtime import get_content_workspace_service
 
         try:
             target, item = get_content_workspace_service().resolve_published_item(*match.groups())
@@ -104,7 +104,7 @@ def _resolve_authorized_file(path: str, query: dict[str, list[str]]) -> tuple[Pa
 
     if match := re.fullmatch(r"/api/knowledge-bases/([^/]+)/files/(.+)", path):
         from deeptutor.api.routers.knowledge import _resolve_kb_raw_file_or_404
-        from deeptutor.services.workspace.knowledge import library_request
+        from deeptutor.access.knowledge_resources import library_request
 
         library = query.get("resource_library", ["false"])[0]
         token = library_request.set(library == "true")

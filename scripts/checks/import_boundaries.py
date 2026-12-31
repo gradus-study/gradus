@@ -109,9 +109,9 @@ class SessionAcademicContract(Contract):
 _METADATA_OWNERS = {
     "metadata_candidates": {
         "deeptutor.knowledge.manager",
-        "deeptutor.services.workspace.knowledge",
+        "deeptutor.access.knowledge_resources",
     },
-    "knowledge_metadata_candidates": {"deeptutor.services.workspace.knowledge"},
+    "knowledge_metadata_candidates": {"deeptutor.access.knowledge_resources"},
     "mcp_metadata_candidates": {"deeptutor.access.resources"},
     "tool_metadata_candidates": {"deeptutor.services.mcp.manager"},
     "read_metadata": {"deeptutor.services.config.model_catalog"},

@@ -14,7 +14,7 @@ import pytest
 from deeptutor.access.account import account_context
 from deeptutor.api.routers import workspace
 from deeptutor.services.path_service import PathService
-from deeptutor.services.workspace import ContentWorkspaceService
+from deeptutor.services.session.workspace_runtime import ContentWorkspaceService
 from tests._support.auth import signed_session_token
 
 
@@ -24,7 +24,7 @@ def workspace_api(tmp_path, monkeypatch, mu_isolated_root, make_user):
     paths.ensure_all_directories()
     service = ContentWorkspaceService()
     monkeypatch.setattr(
-        "deeptutor.services.workspace.service.get_path_service", lambda: paths
+        "deeptutor.services.session.workspace_runtime.get_path_service", lambda: paths
     )
     app = FastAPI()
     app.include_router(workspace.files_router, prefix="/files/workspace-items")

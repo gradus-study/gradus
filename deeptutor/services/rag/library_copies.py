@@ -236,7 +236,7 @@ async def save_for_student(
 def _catalogue_id(reference: str) -> str:
     """The id under which the book catalogue lists a library that the student may write to."""
     from deeptutor.multi_user.paths import workspace_context
-    from deeptutor.services.workspace.knowledge import parse_kb_id
+    from deeptutor.access.knowledge_resources import parse_kb_id
 
     resource = assert_writable(reference)
     own = parse_kb_id(resource.id)

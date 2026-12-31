@@ -18,8 +18,8 @@ from deeptutor.multi_user.knowledge_access import (
 from deeptutor.multi_user.paths import workspace_context
 from deeptutor.services.skill.runtime import runtime_skills, skill_manifest
 from deeptutor.services.skill.service import get_skill_service
-from deeptutor.services.workspace import WorkspaceError
-from deeptutor.services.workspace.knowledge import (
+from deeptutor.services.session.workspace_runtime import WorkspaceError
+from deeptutor.access.knowledge_resources import (
     knowledge_catalog,
     knowledge_catalog_names,
     library_request,
@@ -193,7 +193,7 @@ def test_visible_catalog_hides_unsupported_pointers_without_blocking_owner_remov
 
 def test_explicit_learning_sources_allow_reads_without_changing_workspace_or_write_access(as_user):
     from deeptutor.multi_user.paths import current_workspace_id
-    from deeptutor.services.workspace.knowledge import learning_source_access
+    from deeptutor.access.knowledge_resources import learning_source_access
 
     with as_user("alice"):
         create_library(current_kb_manager(), "notes")
@@ -237,7 +237,7 @@ async def test_delete_kb_file_in_workspace(as_user, monkeypatch):
     from deeptutor.api.routers.knowledge import _record_material_adders, delete_kb_file
     from deeptutor.multi_user.paths import workspace_context
     from deeptutor.services.rag import factory
-    from deeptutor.services.workspace import ContentWorkspaceService
+    from deeptutor.services.session.workspace_runtime import ContentWorkspaceService
 
     pipeline = MagicMock()
     pipeline.remove_document = AsyncMock(return_value=True)

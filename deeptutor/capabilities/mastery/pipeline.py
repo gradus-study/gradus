@@ -214,7 +214,7 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
         import asyncio
 
         from deeptutor.learning.storage import LearningStore
-        from deeptutor.services.workspace.knowledge import learning_source_access
+        from deeptutor.access.knowledge_resources import learning_source_access
 
         path_id = str(context.metadata.get("mastery_path_id") or "")
         topic = await asyncio.to_thread(LearningStore().get_topic, path_id) if path_id else None

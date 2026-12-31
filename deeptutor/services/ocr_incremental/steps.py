@@ -117,7 +117,7 @@ def job_context(job: IngestJob) -> Iterator[None]:
 
         token = set_current_user(resolve_user(str(job.owner or "")))
         stack.callback(reset_current_user, token)
-        from deeptutor.services.workspace.knowledge import library_request
+        from deeptutor.access.knowledge_resources import library_request
 
         token2 = library_request.set(False)
         stack.callback(library_request.reset, token2)

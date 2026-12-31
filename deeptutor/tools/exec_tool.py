@@ -280,7 +280,7 @@ class ExecTool(BaseTool):
             user_id=str(kwargs.get("_sandbox_user_id") or "anonymous"),
         )
 
-        from deeptutor.services.workspace.execution import logical_workspace_path
+        from deeptutor.services.session.workspace_execution import logical_workspace_path
 
         return self._render_result(
             result=result,
@@ -313,7 +313,7 @@ class ExecTool(BaseTool):
             collect_public_artifact_batch,
             render_artifacts_for_tool,
         )
-        from deeptutor.services.workspace.execution import logicalize_workspace_text
+        from deeptutor.services.session.workspace_execution import logicalize_workspace_text
 
         workspace_id = str(kwargs.get("_workspace_id") or "")
         batch = (

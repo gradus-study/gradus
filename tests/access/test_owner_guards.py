@@ -11,7 +11,7 @@ from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_translation import Permission, encode
 from deeptutor.access.entry import Action, Resource, ResourceType
 from deeptutor.multi_user.paths import WorkspaceScope, workspace_context
-from deeptutor.services.workspace import WorkspaceError
+from deeptutor.services.session.workspace_runtime import WorkspaceError
 from tests.access.casdoor_owners_support import build_owner_files, write_manifest
 from tests.access.test_casdoor import client as client
 from tests.access.test_casdoor import server as server

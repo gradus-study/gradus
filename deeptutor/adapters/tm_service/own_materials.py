@@ -155,7 +155,7 @@ def find_own_materials() -> OwnMaterials:
     from deeptutor.multi_user.paths import current_workspace_id, workspace_context
     from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
     from deeptutor.services.rag.kb_paths import resolve_kb_dir
-    from deeptutor.services.workspace.knowledge import qualified_kb_id
+    from deeptutor.access.knowledge_resources import qualified_kb_id
 
     from .retrieval_search_v6_runtime import resolve_search_provider
 

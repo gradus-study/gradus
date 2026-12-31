@@ -27,8 +27,8 @@ from deeptutor.services.i18n import t
 from deeptutor.services.rag.unsent_uploads import UnsentUploads
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
-from deeptutor.services.workspace import get_content_workspace_service
-from deeptutor.services.workspace.models import WorkspaceError
+from deeptutor.services.session.workspace_runtime import get_content_workspace_service
+from deeptutor.services.session.workspace_models import WorkspaceError
 from tests.acceptance.course_identity.harness import CourseEnv, build_env
 from tests.casdoor_fake import save_grant
 from tests.uploads import upload, upload_id

@@ -193,7 +193,7 @@ def _resolve_artifact_path(url: str) -> Path | None:
         if len(parts) != 2:
             return None
         try:
-            from deeptutor.services.workspace import get_content_workspace_service
+            from deeptutor.services.session.workspace_runtime import get_content_workspace_service
 
             path, _item = get_content_workspace_service().resolve_published_item(parts[0], parts[1])
             return path

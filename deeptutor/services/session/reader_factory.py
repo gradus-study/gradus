@@ -34,7 +34,7 @@ class AccountSessionReaderFactory:
         from deeptutor.multi_user.paths import resolve_workspace_scope
 
         if workspace_id:
-            from deeptutor.services.workspace.models import WorkspaceError
+            from deeptutor.services.session.workspace_models import WorkspaceError
 
             raise WorkspaceError("Explicit content workspaces are no longer supported.")
         if self._injected_account:

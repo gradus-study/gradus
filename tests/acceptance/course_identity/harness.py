@@ -533,7 +533,7 @@ def build_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> CourseEnv:
 
     # Workspace services used by the turn runtime (same isolation as the runtime tests in tests/api).
     paths = PathService(workspace_root=tmp_path / "data")
-    monkeypatch.setattr("deeptutor.services.workspace.service.get_path_service", lambda: paths)
+    monkeypatch.setattr("deeptutor.services.session.workspace_runtime.get_path_service", lambda: paths)
     monkeypatch.setattr(
         "deeptutor.services.skill.runtime.skill_sources",
         lambda **_kw: [

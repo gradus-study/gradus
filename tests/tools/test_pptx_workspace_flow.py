@@ -10,8 +10,8 @@ from deeptutor.core.tool_protocol import ToolResult
 from deeptutor.services.path_service import PathService
 from deeptutor.services.sandbox.backends import RestrictedSubprocessBackend
 from deeptutor.services.session.artifact_attachments import fill_preview_text
-from deeptutor.services.workspace import ContentWorkspaceService
-from deeptutor.services.workspace.execution import prepare_workspace_execution_env
+from deeptutor.services.session.workspace_runtime import ContentWorkspaceService
+from deeptutor.services.session.workspace_execution import prepare_workspace_execution_env
 from deeptutor.tools.exec_tool import ExecTool
 from deeptutor.tools.workspace import WorkspacePresentTool
 
@@ -104,8 +104,8 @@ class DeckWorkspace:
 @pytest.fixture
 def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DeckWorkspace:
     import deeptutor.services.sandbox as sandbox_package
-    import deeptutor.services.workspace as workspace_package
-    from deeptutor.services.workspace import service as workspace_service_module
+    import deeptutor.services.session.workspace_runtime as workspace_package
+    from deeptutor.services.session.workspace_runtime import service as workspace_service_module
     import deeptutor.tools.workspace as workspace_tools
 
     runtime_paths = PathService(workspace_root=tmp_path / "runtime")

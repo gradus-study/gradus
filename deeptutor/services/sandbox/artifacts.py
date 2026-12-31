@@ -136,7 +136,7 @@ def collect_public_artifact_batch(
     content_service = None
     binding = None
     if workspace_id:
-        from deeptutor.services.workspace import get_content_workspace_service
+        from deeptutor.services.session.workspace_runtime import get_content_workspace_service
 
         content_service = get_content_workspace_service()
         binding = content_service.binding_by_id(workspace_id)

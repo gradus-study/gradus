@@ -35,7 +35,7 @@ async def test_cleanup_scheduler_runs_first_sweep_and_continues_after_error(monk
     monkeypatch.setattr("deeptutor.access.account.registered_users", lambda: users)
     monkeypatch.setattr("deeptutor.access.account.account_context", account_context)
     monkeypatch.setattr(
-        "deeptutor.services.workspace.get_content_workspace_service",
+        "deeptutor.services.session.workspace_runtime.get_content_workspace_service",
         lambda: SimpleNamespace(
             registered_workspace_rows=lambda: bindings["user-a" if len(visited) < 2 else "user-b"]
         ),

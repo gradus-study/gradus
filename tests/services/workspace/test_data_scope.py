@@ -19,7 +19,7 @@ from deeptutor.multi_user.paths import (
     workspace_context,
 )
 from deeptutor.services.path_service import PathService, get_path_service
-from deeptutor.services.workspace import WorkspaceError
+from deeptutor.services.session.workspace_runtime import WorkspaceError
 
 
 @pytest.fixture
@@ -139,7 +139,7 @@ def test_workspace_path_service_rejects_symlinked_private_store_components(
 
 def test_default_scope_does_not_consult_registration(account, monkeypatch):
     from deeptutor.access.resources import current_resources, turn_resource_selection
-    from deeptutor.services.workspace import ContentWorkspaceService
+    from deeptutor.services.session.workspace_runtime import ContentWorkspaceService
 
     def unavailable(*args, **kwargs):
         raise AssertionError("Default scope must not consult workspace registration")

@@ -150,7 +150,7 @@ class ReadingPositions:
         """
         from deeptutor.multi_user.models import LOCAL_ADMIN_ID
         from deeptutor.multi_user.paths import current_workspace_id
-        from deeptutor.services.workspace.knowledge import canonical_kb_id, qualified_kb_id
+        from deeptutor.access.knowledge_resources import canonical_kb_id, qualified_kb_id
 
         owner = f"account:{LOCAL_ADMIN_ID if self.is_admin else self.user_id}:"
         if kb_id.startswith("user:kb:"):

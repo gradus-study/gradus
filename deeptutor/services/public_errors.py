@@ -222,7 +222,7 @@ def _own_sentences() -> re.Pattern[str]:
 
 
 def _own_text(exc: BaseException) -> str:
-    from deeptutor.services.workspace.models import WorkspaceError
+    from deeptutor.services.session.workspace_models import WorkspaceError
 
     if isinstance(exc, WorkspaceError):
         return str(exc)

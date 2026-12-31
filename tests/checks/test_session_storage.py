@@ -35,7 +35,7 @@ def test_session_storage_baseline():
         academic = under(module, SESSION_RULE["academic_modules"]) and not under(
             module, SESSION_RULE["academic_exclusions"]
         )
-        if academic or under(module, ["deeptutor.services.workspace"]):
+        if academic or under(module, ["deeptutor.services.session.workspace_runtime"]):
             sites.update(site.key for site in storage_sites(path.read_text(), relative))
     baseline = json.loads(BASELINE.read_text())
     approved = set(baseline["sites"])

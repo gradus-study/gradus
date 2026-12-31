@@ -9,15 +9,15 @@ from pathlib import Path
 import pytest
 
 from deeptutor.services.path_service import PathService
-from deeptutor.services.workspace.execution import prepare_workspace_execution_env
+from deeptutor.services.session.workspace_execution import prepare_workspace_execution_env
 from deeptutor.tools.exec_tool import ExecTool
 from deeptutor.tools.workspace import WorkspacePresentTool
 
 
 def _workspace_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    import deeptutor.services.workspace as workspace_package
-    import deeptutor.services.workspace.service as workspace_module
-    from deeptutor.services.workspace.service import ContentWorkspaceService
+    import deeptutor.services.session.workspace_runtime as workspace_package
+    import deeptutor.services.session.workspace_runtime as workspace_module
+    from deeptutor.services.session.workspace_runtime import ContentWorkspaceService
     import deeptutor.tools.workspace as workspace_tools
 
     path_service = PathService(workspace_root=tmp_path / "runtime-data")

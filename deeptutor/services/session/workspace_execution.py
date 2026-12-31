@@ -1,4 +1,4 @@
-"""Workspace-local environment for model-authored programs."""
+"""Session-workspace environment for model-authored programs."""
 
 from __future__ import annotations
 

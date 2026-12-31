@@ -11,8 +11,8 @@ from deeptutor.core.context import TurnRuntimeContext, UnifiedContext, Workspace
 from deeptutor.multi_user.models import CurrentUser, UserScope
 from deeptutor.runtime.agentic import DispatchOutcome
 from deeptutor.services.path_service import PathService
-from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError
-from deeptutor.services.workspace.execution import (
+from deeptutor.services.session.workspace_runtime import ContentWorkspaceService, WorkspaceError
+from deeptutor.services.session.workspace_execution import (
     logical_workspace_path,
     logicalize_workspace_text,
     prepare_workspace_execution_env,
@@ -29,7 +29,7 @@ from tests.account_fixtures import stored_user
 
 @pytest.fixture
 def workspace_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from deeptutor.services.workspace import service as service_module
+    from deeptutor.services.session.workspace_runtime import service as service_module
 
     paths = PathService(workspace_root=tmp_path / "runtime")
     paths.ensure_all_directories()
@@ -68,13 +68,13 @@ def test_default_workspace_creation_errors_are_reported_as_workspace_errors(
     def fail(_path):
         raise OSError("permission denied")
 
-    monkeypatch.setattr("deeptutor.services.workspace.service.ensure_private_directory", fail)
+    monkeypatch.setattr("deeptutor.services.session.workspace_runtime.ensure_private_directory", fail)
     with pytest.raises(WorkspaceError, match="runtime directory could not be created"):
         service.current_binding(ensure_output=True)
 
 
 def test_non_default_workspace_must_still_exist(workspace_service, tmp_path: Path) -> None:
-    from deeptutor.services.workspace.models import WorkspaceBinding
+    from deeptutor.services.session.workspace_models import WorkspaceBinding
 
     service, _paths = workspace_service
     binding = WorkspaceBinding(
@@ -212,7 +212,7 @@ def test_artifact_delta_is_applied_before_the_result_limit(
     before = snapshot_public_artifact_files(workdir)
     (workdir / "z-new.txt").write_text("new", encoding="utf-8")
     monkeypatch.setattr(
-        "deeptutor.services.workspace.get_content_workspace_service", lambda: service
+        "deeptutor.services.session.workspace_runtime.get_content_workspace_service", lambda: service
     )
     batch = collect_public_artifact_batch(
         workdir,
@@ -246,7 +246,7 @@ def test_workspace_traversal_is_bounded_and_skips_symlinks(
     assert listed["truncated"] is True
     assert all(row["name"] != link.name for row in listed["entries"])
 
-    from deeptutor.services.workspace import service as service_module
+    from deeptutor.services.session.workspace_runtime import service as service_module
 
     monkeypatch.setattr(service_module, "_MAX_SEARCH_SCAN_ENTRIES", 2)
     searched = service.search_page(binding, "private needle")
@@ -448,7 +448,7 @@ async def test_workspace_export_resume_requires_the_exact_approval(
         )
     )
     monkeypatch.setattr(
-        "deeptutor.services.workspace.get_content_workspace_service", lambda: service
+        "deeptutor.services.session.workspace_runtime.get_content_workspace_service", lambda: service
     )
 
     denied = await AgenticChatPipeline._resolve_workspace_export(

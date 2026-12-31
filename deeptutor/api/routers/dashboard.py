@@ -104,7 +104,7 @@ async def get_source_library(kind: str):
         # The workspace's own knowledge bases plus the ones assigned to it.
         from deeptutor.access.knowledge import alist_visible_knowledge_bases
         from deeptutor.multi_user.paths import current_workspace_id
-        from deeptutor.services.workspace.knowledge import parse_kb_id
+        from deeptutor.access.knowledge_resources import parse_kb_id
 
         items = []
         for row in await alist_visible_knowledge_bases():

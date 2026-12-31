@@ -50,7 +50,7 @@ def _manager_for(base_dir: str) -> KnowledgeBaseManager:
 
 
 def current_kb_base_dir() -> Path:
-    from deeptutor.services.workspace.knowledge import library_request
+    from deeptutor.access.knowledge_resources import library_request
 
     from .paths import get_account_path_service
 
@@ -88,7 +88,7 @@ def _strip_resource_prefix(value: str) -> tuple[str | None, str]:
 def resolve_kb(kb_ref: str, *, require_write: bool = False) -> KnowledgeResource:
     from deeptutor.access.resources import current_resources
     from deeptutor.multi_user.paths import current_workspace_id
-    from deeptutor.services.workspace.knowledge import (
+    from deeptutor.access.knowledge_resources import (
         canonical_kb_id,
         learning_source_kbs,
         library_request,
@@ -127,7 +127,7 @@ def list_visible_knowledge_bases(
 ) -> list[dict[str, Any]]:
     """List visible KBs; ``own_listing`` replaces the per-scope listing (Casdoor mode)."""
     from deeptutor.access.resources import current_resources
-    from deeptutor.services.workspace.knowledge import (
+    from deeptutor.access.knowledge_resources import (
         canonical_kb_id,
         knowledge_catalog,
         library_request,

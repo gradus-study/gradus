@@ -11,7 +11,7 @@ import pytest
 from deeptutor.access.account import get_current_user
 from deeptutor.multi_user.paths import get_current_path_service, user_context, workspace_context
 from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
-from deeptutor.services.workspace import WorkspaceError
+from deeptutor.services.session.workspace_runtime import WorkspaceError
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def _make_account_kb(user: Any, kb_name: str) -> Path:
 
 
 def test_library_resources_use_default_root_without_registration(admin_root, monkeypatch) -> None:
-    from deeptutor.services.workspace import ContentWorkspaceService
+    from deeptutor.services.session.workspace_runtime import ContentWorkspaceService
 
     def forbidden(*args, **kwargs):
         pytest.fail("Default library enumeration must not consult workspace registration")

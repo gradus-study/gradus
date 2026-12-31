@@ -24,7 +24,7 @@ from deeptutor.services.llm.exceptions import (
 )
 from deeptutor.services.model_selection.granted import LLMNotGranted
 from deeptutor.services.public_errors import error_text, stored_error_text
-from deeptutor.services.workspace.models import WorkspaceError
+from deeptutor.services.session.workspace_models import WorkspaceError
 
 _ADDRESS = "http://10.0.0.7:8080/v1"
 _REQUEST = httpx.Request("POST", _ADDRESS)
