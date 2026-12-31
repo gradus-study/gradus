@@ -87,6 +87,7 @@ def _academic(monkeypatch, *replies: str) -> _ScriptedChatClient:
 
 def _context():
     context = _turn_context(user_message="save that for me")
+    context.config_overrides = {}
     context.knowledge_bases = []
     context.metadata.pop("mastery_path_id")
     return context

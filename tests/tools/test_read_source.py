@@ -18,35 +18,26 @@ def _registry() -> ToolRegistry:
     return registry
 
 
-def test_pdf_alias_reads_the_only_attached_source() -> None:
-    result = asyncio.run(
-        _registry().execute(
-            "pdf",
-            source_index={"at-pdf-1": "Algebra worksheet contents"},
-        )
-    )
-
-    assert result.success is True
-    assert result.content == "Algebra worksheet contents"
-    assert result.metadata["source_id"] == "at-pdf-1"
+def test_retired_pdf_tool_name_is_rejected() -> None:
+    with pytest.raises(KeyError, match="Unknown tool"):
+        asyncio.run(_registry().execute("pdf", source_index={"at-pdf-1": "Algebra worksheet"}))
 
 
-def test_pdf_alias_does_not_guess_between_multiple_sources() -> None:
-    result = asyncio.run(
-        _registry().execute(
-            "pdf",
-            source_index={
-                "at-pdf-1": "First PDF",
-                "at-pdf-2": "Second PDF",
-            },
-        )
-    )
-
-    assert result.success is False
-    assert "source_id is required when multiple sources are available" in result.content
+def test_retired_rag_tool_names_are_rejected() -> None:
+    for name in ("rag_hybrid", "rag_naive", "rag_search"):
+        with pytest.raises(KeyError, match="Unknown tool"):
+            asyncio.run(_registry().execute(name, query="question"))
 
 
-def test_pdf_alias_is_augmented_as_read_source() -> None:
+def test_current_read_source_name_remains_available() -> None:
+    assert _registry().get("read_source") is not None
+
+
+def test_current_rag_tool_name_remains_available() -> None:
+    assert _registry().get("rag") is not None
+
+
+def test_current_read_source_is_augmented() -> None:
     source_index = {"at-pdf-1": "Algebra worksheet contents"}
 
     def augment(
@@ -60,13 +51,13 @@ def test_pdf_alias_is_augmented_as_read_source() -> None:
         return augmented
 
     prepared, _ = prepare_tool_args(
-        [{"id": "call-1", "name": "pdf", "arguments": "{}"}],
+        [{"id": "call-1", "name": "read_source", "arguments": "{}"}],
         UnifiedContext(),
         augment,
         registry=_registry(),
     )
 
-    assert prepared == [("call-1", "pdf", {"source_index": source_index})]
+    assert prepared == [("call-1", "read_source", {"source_index": source_index})]
 
 
 def test_alias_defaults_survive_canonical_argument_augmentation() -> None:
@@ -81,13 +72,13 @@ def test_alias_defaults_survive_canonical_argument_augmentation() -> None:
         return augmented
 
     prepared, _ = prepare_tool_args(
-        [{"id": "call-1", "name": "rag_naive", "arguments": "{}"}],
+        [{"id": "call-1", "name": "rag", "arguments": "{}"}],
         UnifiedContext(),
         augment,
         registry=_registry(),
     )
 
-    assert prepared == [("call-1", "rag_naive", {"mode": "naive"})]
+    assert prepared == [("call-1", "rag", {"mode": "hybrid"})]
 
 
 @pytest.mark.asyncio

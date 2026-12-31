@@ -54,13 +54,6 @@ BUILTIN_TOOL_SPEC_BY_NAME: dict[str, BuiltinToolSpec] = {
     spec.name: spec for spec in BUILTIN_TOOL_SPECS
 }
 
-TOOL_ALIASES: dict[str, tuple[str, dict[str, object]]] = {
-    "pdf": ("read_source", {}),
-    "rag_hybrid": ("rag", {"mode": "hybrid"}),
-    "rag_naive": ("rag", {"mode": "naive"}),
-    "rag_search": ("rag", {}),
-}
-
 if len(BUILTIN_TOOL_SPEC_BY_NAME) != len(BUILTIN_TOOL_SPECS):
     raise RuntimeError("Duplicate name in the built-in tool catalog")
 
@@ -89,5 +82,4 @@ __all__ = [
     "BUILTIN_TOOL_SPECS",
     "BuiltinToolSpec",
     "LazyBuiltinToolTypes",
-    "TOOL_ALIASES",
 ]

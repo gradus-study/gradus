@@ -66,6 +66,9 @@ class _Handler(BaseHTTPRequestHandler):
             )
             if not isinstance(tm_params, dict):
                 tm_params = {}
+            with stub._lock:
+                tm_params = {**tm_params, **stub.response_options}
+                stub.response_options = {}
             record.mode = str(tm_params.get("stub_mode") or "ok")
             stub._dispatch(self, record, tm_params)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -81,6 +84,7 @@ class TmServiceStub:
     """Threaded localhost server whose behavior is selected by ``tm_params``."""
 
     def __init__(self) -> None:
+        self.response_options: dict[str, Any] = {}
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self._server.daemon_threads = True
         self._server.stub = self  # type: ignore[attr-defined]
@@ -97,6 +101,11 @@ class TmServiceStub:
     def url(self) -> str:
         host, port = self._server.server_address[:2]
         return f"http://{host}:{port}"
+
+    def respond(self, mode: str = "ok", **options: Any) -> None:
+        """Choose the next fake response without adding fields to a real turn request."""
+        with self._lock:
+            self.response_options = {"stub_mode": mode, **options}
 
     @property
     def request_count(self) -> int:
@@ -152,7 +161,9 @@ class TmServiceStub:
             self._plain_status(handler, record, 400, "synthetic bad request")
             return
         if mode == "redirect":
-            self._plain_status(handler, record, 302, "redirected", headers={"Location": "/elsewhere"})
+            self._plain_status(
+                handler, record, 302, "redirected", headers={"Location": "/elsewhere"}
+            )
             return
 
         self._stream_headers(handler, record)
@@ -457,15 +468,28 @@ class TmServiceStub:
         if mode in {"sources", "sources_bad", "sources_twice"}:
             # The rows behind the answer's [n] (synthetic), sent after the content and before done.
             rows = [
-                {"n": 1, "type": "rag", "title": "Synthetic Calculus", "kb_name": "kb-a",
-                 "document_id": "doc-synthetic-a", "page": 12, "chunk_id": "chunk-0001",
-                 "chunk_ids": ["chunk-0001", "chunk-0002"]},
+                {
+                    "n": 1,
+                    "type": "rag",
+                    "title": "Synthetic Calculus",
+                    "kb_name": "kb-a",
+                    "document_id": "doc-synthetic-a",
+                    "page": 12,
+                    "chunk_id": "chunk-0001",
+                    "chunk_ids": ["chunk-0001", "chunk-0002"],
+                },
                 {"n": 2, "type": "web", "title": "", "url": "https://example.com/a"},
             ]
             if isinstance(tm_params.get("stub_sources"), list):
                 rows = tm_params["stub_sources"]
             if mode == "sources_bad":
-                rows = [{"n": True, "type": "rag"}, {"n": 3, "type": "book"}, "row", rows[0], dict(rows[0])]
+                rows = [
+                    {"n": True, "type": "rag"},
+                    {"n": 3, "type": "book"},
+                    "row",
+                    rows[0],
+                    dict(rows[0]),
+                ]
             self._emit(handler, record, "content", {"content": "cited [1] and [2]"})
             self._emit(handler, record, "sources", {"sources": rows})
             if mode == "sources_twice":
@@ -480,7 +504,9 @@ class TmServiceStub:
             for data in tm_params["stub_points"]:
                 self._emit(handler, record, "turn_points", data)
             if tm_params.get("stub_fails"):
-                self._emit(handler, record, "error", {"code": "pipeline_error", "message": "failed"})
+                self._emit(
+                    handler, record, "error", {"code": "pipeline_error", "message": "failed"}
+                )
             self._emit(handler, record, "done", {"session_id": session_id, "turn_id": turn_id})
             self._finish(handler)
             return

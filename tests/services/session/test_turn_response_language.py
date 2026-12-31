@@ -100,7 +100,9 @@ async def test_fresh_account_turn_inherits_admission_locale(
 
 @pytest.mark.parametrize("action", ["new", "continue", "regenerate", "resend"])
 @pytest.mark.asyncio
-async def test_saved_language_ignores_retired_session_preference(monkeypatch, tmp_path, action):
+async def test_retired_language_preference_is_not_used_and_unknown_snapshots_fail(
+    monkeypatch, tmp_path, action
+):
     interface_settings.update_ui_settings({"response_language": "zh"})
     store = SQLiteSessionStore(tmp_path / "retired-preference.db")
     session = await store.ensure_session(None)
@@ -140,9 +142,15 @@ async def test_saved_language_ignores_retired_session_preference(monkeypatch, tm
             }
         )
     else:
-        _, turn = await runtime.regenerate_last_turn(
-            session["id"], overrides={"language": "en", "replay_snapshot": action == "resend"}
-        )
+        before = await store.get_messages(session["id"])
+        with pytest.raises(RuntimeError, match=retired_key):
+            await runtime.regenerate_last_turn(
+                session["id"], overrides={"language": "en", "replay_snapshot": action == "resend"}
+            )
+        assert await store.get_messages(session["id"]) == before
+        assert runtime._executions == {}
+        assert (await store.get_session(session["id"]))["preferences"][retired_key] == "en"
+        return
     await runtime._executions[turn["id"]].task
     assert (await store.get_session(session["id"]))["preferences"][retired_key] == "en"
 

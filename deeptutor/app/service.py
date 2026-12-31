@@ -46,10 +46,13 @@ class TurnApplicationService:
         request = (
             payload if isinstance(payload, TurnRequest) else TurnRequest.model_validate(payload)
         )
-        from deeptutor.runtime.unsupported_options import validate_supported_options
+        from deeptutor.runtime.unsupported_options import (
+            validate_config_options,
+            validate_supported_options,
+        )
 
         validate_supported_options(request.to_payload())
-        validate_supported_options(request.config or {})
+        validate_config_options(request.capability or "chat", request.config or {})
         if (
             not request.client_submission_id
             or not request.persist_user_message
@@ -78,19 +81,24 @@ class TurnApplicationService:
                 messages = await store.get_messages(previous["session_id"])
                 user = next(
                     (
-                        row for row in messages
+                        row
+                        for row in messages
                         if row["role"] == "user"
-                        and (row.get("metadata") or {}).get("client_submission_id") == predecessor_id
+                        and (row.get("metadata") or {}).get("client_submission_id")
+                        == predecessor_id
                     ),
                     None,
                 )
                 saved = {item["id"] for item in saved_records(user)} if user else set()
                 wire["attachments"] = [
                     {"type": "sent", "id": item["upload_id"]}
-                    if item.get("type") == "upload" and item.get("upload_id") in saved else item
+                    if item.get("type") == "upload" and item.get("upload_id") in saved
+                    else item
                     for item in wire["attachments"]
                 ]
-        replace = getattr(store, "retry_submission" if intent == "retry" else "replace_submission", None)
+        replace = getattr(
+            store, "retry_submission" if intent == "retry" else "replace_submission", None
+        )
         if not callable(replace):
             raise NotImplementedError("This session store does not support submission replacement.")
         extra = {"predecessor_id": predecessor_id} if intent == "retry" else {}
@@ -184,10 +192,13 @@ class TurnApplicationService:
             payload if isinstance(payload, TurnRequest) else TurnRequest.model_validate(payload)
         )
         payload = request.to_payload()
-        from deeptutor.runtime.unsupported_options import validate_supported_options
+        from deeptutor.runtime.unsupported_options import (
+            validate_config_options,
+            validate_supported_options,
+        )
 
         validate_supported_options(payload)
-        validate_supported_options(payload.get("config") or {})
+        validate_config_options(request.capability or "chat", payload.get("config") or {})
         store, runtime = self._resolve()
         reserve = getattr(store, "reserve_submission", None)
         submission_turn = getattr(store, "submission_turn", None)
@@ -262,12 +273,16 @@ class TurnApplicationService:
         message_id: int | None = None,
         newest_seen_message_id: int | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        from deeptutor.runtime.unsupported_options import validate_supported_options
+        from deeptutor.core.turn_request import TurnRequest
+        from deeptutor.runtime.unsupported_options import (
+            validate_config_options,
+            validate_supported_options,
+        )
 
         options = overrides if overrides is not None else {}
-        validate_supported_options(options)
+        validate_supported_options(options, allowed={*TurnRequest.model_fields, "replay_snapshot"})
         config = options.get("config")
-        validate_supported_options(config if config is not None else {})
+        validate_config_options(options.get("capability"), config if config is not None else {})
         _store, runtime = self._resolve()
         try:
             return await runtime.regenerate_last_turn(

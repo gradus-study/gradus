@@ -24,7 +24,6 @@ from deeptutor.services.settings.interface_settings import aget_enabled_optional
 from deeptutor.tools.builtin import (
     BUILTIN_TOOL_TYPES,
     COMING_SOON_TOOL_TYPES,
-    TOOL_ALIASES,
     USER_TOGGLEABLE_TOOL_NAMES,
 )
 
@@ -154,10 +153,6 @@ def _serialise_hints(hints: ToolPromptHints) -> ToolHintsPayload:
     )
 
 
-def _collect_aliases_for(tool_name: str) -> list[str]:
-    return sorted(alias for alias, (target, _) in TOOL_ALIASES.items() if target == tool_name)
-
-
 def _build_tool_payload(
     tool: BaseTool,
     *,
@@ -184,7 +179,6 @@ def _build_tool_payload(
             "en": _serialise_hints(tool.get_prompt_hints(language="en")),
             "zh": _serialise_hints(tool.get_prompt_hints(language="zh")),
         },
-        aliases=_collect_aliases_for(name),
         toggleable=toggleable,
         enabled=enabled,
         coming_soon=coming_soon,

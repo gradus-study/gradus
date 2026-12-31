@@ -40,6 +40,37 @@ test("in learning mode the tutor follows the mode, and there is no model and no 
   }
 });
 
+test("a normal research message sends resource reuse choices with its research config", () => {
+  const config = {
+    mode: "report",
+    depth: "quick",
+    _resource_reuse: {
+      attachments: false, chat_history: false, my_agents: false,
+      knowledge: true, persona: true, skills: true, mcp: true,
+    },
+    _persistent_knowledge_bases: ["Books"],
+  };
+  const session = {
+    ...createSessionEntry("draft", "en"),
+    activeCapability: "deep_research",
+    llmSelection: model,
+    knowledgeBases: ["Books"],
+  };
+  const { command, snapshot } = composeTurnRequest({
+    message: outgoingMessage("Research synthetic signals", undefined, config),
+    session,
+    language: "en",
+    files: undefined,
+    submissionId: "research-sub",
+    newestSeenMessageId: undefined,
+  });
+
+  assert.equal(command.capability, "deep_research");
+  assert.deepEqual(command.config, config);
+  assert.deepEqual(command.knowledge_bases, ["Books"]);
+  assert.deepEqual(snapshot.config, config);
+});
+
 test("a message sent again keeps the tutor and the tools it had", () => {
   const { snapshot } = compose(learning({ masterySessionMode: "outline" }), {}, ["reason"]);
   const { command } = compose(
