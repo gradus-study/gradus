@@ -90,6 +90,24 @@ def test_vector_migration_may_import_only_service_storage(tmp_path: Path) -> Non
     assert len(import_violations(tmp_path)) == 1
 
 
+def test_attachment_migration_may_import_service_storage_and_contracts_only(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "scripts/migrate/conversation_attachment_migration.py",
+        "from library_search_service.storage.read import read\n"
+        "from library_search_service.contracts import ReadRequest\n",
+    )
+    assert import_violations(tmp_path) == []
+    write(
+        tmp_path,
+        "scripts/migrate/conversation_attachment_migration.py",
+        "from library_search_service.app import app",
+    )
+    messages = import_violations(tmp_path)
+    assert len(messages) == 1
+    assert "lib.* HTTP" in messages[0]
+
+
 def test_sqlite_import_in_service_logic_fails_with_storage_guidance(tmp_path: Path) -> None:
     write(tmp_path, "library_search_service/search.py", "import sqlite3")
     messages = sqlite_violations(tmp_path)

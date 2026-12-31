@@ -1,5 +1,175 @@
 # One-off migrations
 
+## Offline conversation attachments and passage references
+
+`conversation_attachment_migration.py` migrates all explicitly named accounts
+in one run. Repeat `--account-id` for every account; any account's preflight
+failure stops the whole run before backup or migration writes.
+It uses the current evidence catalog writer to create conversation libraries,
+retains attachment document IDs, moves originals and recognized-page products,
+and imports existing `attachment_chunks` through the service storage writer with
+vectors disabled. It does not run OCR, models, embeddings, HTTP requests, account
+discovery, or a resumable migration framework. The backend parse database stays
+in place: recorded parse states and job snapshots are preserved; imported jobs
+receive their service passage count. Short documents without stored chunks keep
+their recognized-page files without being newly split.
+
+The default is a read-only preview. `--apply` requires **the backend, search
+service, and every other data writer stopped**, with SQLite WALs checkpointed
+and removed by the operator beforehand. Keep them stopped until all checks pass.
+Obtain project-owner approval before production changes and rehearse separately
+on a staging data copy. Development tests use only synthetic data.
+
+Preparation and order:
+
+1. Use `library_reference_inventory.py` below to inventory all supplied historical
+   attachment locations, parse records, archives, copies, and stored references.
+   Inspect its private report before choosing inputs. Supply additional retired
+   attachment directories with repeated `--legacy-attachment-root` and JSON
+   archives with repeated `--archive`; both must be inside a selected account
+   and are assigned to the most specific selected account root.
+   This is not automatic discovery of retired workspaces.
+2. Complete the registered-library/service import and export each required
+   private ID map with `import_library_vectors.py --export-id-map` (see its help).
+   Supply each export with `--id-map`. Keep exports private and outside the
+   backend and service trees. A missing or ambiguous identity stops the entire
+   preflight; no matching by title, filename, or similar content is performed.
+3. Run `library_reference_migration.py` as documented below, first previewing,
+   then applying with its separate backup. It handles registered `type="rag"`
+   sources without passage fields and removes retired fields. It leaves
+   attachment and passage source rows unchanged. Do not repeat that cleanup in
+   this script. This prerequisite has its own rollback baseline; the complete
+   attachment backup below represents the state **after** that prerequisite.
+   Complete this prerequisite for every selected account.
+4. Preview and apply `conversation_attachment_migration.py` using a fresh
+   backup directory. Each script also accepts the current references produced
+   by the other: the registered migration leaves migrated passage rows intact.
+
+Example, with synthetic absolute paths (use the backend Python environment):
+
+```bash
+DEEPTUTOR_HOME=/absolute/synthetic/runtime \
+python -m scripts.migrate.conversation_attachment_migration \
+  --data-root /absolute/synthetic/runtime/data \
+  --account-id synthetic-owner \
+  --account-id synthetic-second-owner \
+  --account-id synthetic-third-owner \
+  --account-id synthetic-fourth-owner \
+  --service-data-root /absolute/synthetic/search \
+  --id-map /absolute/synthetic/private-map.json \
+  --backup-dir /absolute/synthetic/attachment-backup
+```
+
+Add `--apply` to the same command after reviewing the preview. `DEEPTUTOR_HOME`
+must be set before Python starts and must agree with `--data-root`; account
+validation uses the backend's local account reader, not a network identity
+service. `local-admin` selects the data root itself; other IDs select
+`data/users/ACCOUNT`. The two built-in old locations are
+`ACCOUNT/user/workspace/chat/attachments` and
+`ACCOUNT/user/workspace/chat/chat/attachments`; explicit additional locations
+use the same `SESSION/ATTACHMENT_FILENAME` layout. Archives use the inventoried
+`{"sessions":[{"session_id":"…","messages":[…]}]}` layout. Message quote attachments
+are unchanged. Sources in message metadata, message events, turn events, archive
+sources and archive metadata are migrated; JSON encoded inside free text is not.
+Nonempty retired workspace scopes must be resolved before the registered-reference
+prerequisite; this command does not combine private workspace databases.
+
+Preview output contains only integer counts, never filenames or text:
+`conversations`, `attachments`, `message_attachments`, `source_references`,
+`passage_references` count stored occurrences (including repeated event copies);
+the corresponding `*_rewrites` count changed identities/rows. `original_files`
+and `original_bytes` describe originals to move, `parse_products` describes
+recognized-page files, `indexed_passages` counts existing chunks to import, and
+`backup_files` / `backup_bytes` estimate the actual existing files to copy,
+deduplicated across accounts; `new_paths` counts entries in the new-path
+manifest (a new directory covers its descendants). `accounts` counts selected
+accounts. `cells_changed`
+counts database JSON cells. Errors identify a table/row/JSON slot or opaque
+attachment ID with a count, not document text or filenames.
+
+Apply first copies each selected account's conversation database, existing parse
+database, explicit JSON archives, attachment catalog and affected old attachment
+directories to `BACKUP/backend`, preserving paths relative to `--data-root`.
+The small shared `system/auth/users.json` is also backed up because the current
+account reader may normalize older records during apply; preflight reads it
+without invoking that writer.
+Existing destination service libraries and the global row-ID database are copied
+to `BACKUP/service` only when they will be written. Existing attachment catalogs
+are included even when opened only by final verification, since their writer may
+repair schema. Read-only service libraries, `knowledge_bases`, library originals,
+other accounts and unrelated backend files are not copied. Saved library
+originals are not moved or backed up.
+
+`BACKUP/new-paths.json` lists paths absent before migration, grouped by
+`backend` / `service` and relative to those roots: new attachment originals,
+catalogs, locks and service attachment libraries. A listed new directory covers
+everything created below it. Keep this private manifest with the backup.
+Before creating the backup or copying anything, apply checks free space on the
+backup partition for the estimated bytes plus the manifest and 10% headroom.
+This is a backup-space check, not an estimate of space needed for new indexes
+on the data partitions.
+
+`--backup-dir` must be absent or a newly
+created empty directory, outside both non-overlapping input trees. Symlinks,
+hard links, SQLite sidecars, unfinished moves, and service libraries located
+outside the backed-up service directory are refused. Originals are moved only
+after every account's backup finishes.
+The script does not write reverse commands, receipts, hard links, checkpoints,
+or retry state. On any apply failure, **do not retry on partially migrated
+data**: restore the backup files and delete the manifest's new paths first.
+
+After writing, it rereads persisted data, checks the counts of message
+attachments, sources, and passage references, and opens every attachment through
+`resolve_attachment_original` and every passage through the same storage read
+operation used by `lib.read.v1`. Original SHA-256 values must be unchanged; every
+passage must belong to its referenced document. One unresolved reference fails
+the command and instructs the operator to restore. This is offline data
+verification, not a substitute for online authorization checks or staging
+rehearsal. Already saved library originals, metadata, and service contents are
+not reimported or moved; historical `attachment_copies` decisions stay unchanged.
+If a saved attachment still has old attachment chunk rows, its passage references
+must have an explicit export mapping to the already indexed saved document.
+The old chunk table is removed only after its rows have been accounted for.
+
+Rollback, with **all writers still stopped**, copies backed-up files to their
+original locations, then deletes new paths from the manifest. Use exactly the
+same roots as apply and the corresponding private backup:
+
+```bash
+BACKUP=/absolute/synthetic/attachment-backup
+DATA_ROOT=/absolute/synthetic/runtime/data
+SERVICE_ROOT=/absolute/synthetic/search
+cp -a "$BACKUP/backend/." "$DATA_ROOT/"
+cp -a "$BACKUP/service/." "$SERVICE_ROOT/"
+python3 - "$BACKUP" "$DATA_ROOT" "$SERVICE_ROOT" <<'PY'
+import json
+from pathlib import Path
+import shutil
+import sys
+
+backup, backend, service = map(Path, sys.argv[1:])
+manifest = json.loads((backup / "new-paths.json").read_text())
+for name, root in (("backend", backend), ("service", service)):
+    for relative in manifest[name]:
+        path = root / relative
+        if Path(relative).is_absolute() or ".." in Path(relative).parts or path == root:
+            raise ValueError("Unsafe new-path manifest")
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+PY
+```
+
+Do not omit deletion: restoring only existing files leaves new catalogs and
+indexes behind. Keep the backup until rollback is no longer needed.
+Reverting the earlier registered-reference prerequisite is a separate
+operation using its documented backup, while writers remain stopped.
+
+Delete this script, its dedicated tests, its import-boundary exemption and
+entrypoint registration when production migration is complete and the rollback
+period has ended.
+
 ## Private conversation-reference inventory
 
 This standalone read-only tool builds a versioned, private input inventory for a
@@ -214,8 +384,13 @@ It does not checkpoint or repair inputs. It counts actual target reference rows
 again after rewriting, separately from the source count. Counts are **stored
 occurrences**, including separate preview/full-trace copies, not unique documents.
 Unsupported references in the scanned JSON abort rather than being silently
-passed through, including `chunkId` and `attachment:` document identities even
-when registered. The complete inventory's account, library kind and path ownership
+passed through, except that message `attachments_json` and entire source rows
+carrying attachment identities or passage fields (`chunk_id`, `chunkId`,
+`chunk_ids`, `passage_id`, `passage_ids`) pass through unchanged. Those rows belong
+to `conversation_attachment_migration`, not this registered-document migration.
+They are excluded from this script's registered-reference counters; no passage
+or attachment validity is claimed. Other unsupported reference locations still
+refuse the run. The complete inventory's account, library kind and path ownership
 are checked before reading any metadata. Preflight also checks that every listed
 metadata path is a regular, single-link file before reading the first one, and
 rechecks these constraints at each read. Non-finite numbers, including exponent
