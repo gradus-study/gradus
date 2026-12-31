@@ -61,12 +61,11 @@
 - 删除资料或整个资料库时，也删掉排队记录、待补页和暂存的文件；没有别的资料库用这份内容时，才删识别结果。`parse_cache/` 不动。
 - 有任何一处资料库的位置读不到，就先不删识别结果，免得误删还在用的。
 
-日志出现 `OCR results of deleted materials were not cleaned` 时，会写明是哪个账号和工作区：
+日志出现 `OCR results of deleted materials were not cleaned` 时，会写明是哪个账号：
 
 | 日志里说 | 怎么办 |
 |---|---|
-| 文件夹 `is missing` | 放回去或挂上磁盘；确定不要了，就在 `workspaces.sqlite3` 记的位置建一个空文件夹 |
-| `cannot be read` 或 `cannot be used` | 恢复权限，或从备份恢复工作区登记 |
+| `cannot be read` | 恢复权限 |
 | `contains a link to a folder` | 把 `raw/` 下的链接换成文件本身 |
 
 处理好之前只是多占磁盘，不会丢数据。
