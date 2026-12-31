@@ -15,7 +15,10 @@ async def test_inventory_uses_catalog_keys_and_counts_omitted_books(monkeypatch)
         "deeptutor.access.knowledge.resolve_kb",
         lambda _kb: SimpleNamespace(id="user:kb:notes"),
     )
-    books = [catalog.BookEntry("user:kb:notes", f"nested/{i}.pdf", f"Title {i}") for i in range(63)]
+    books = [
+        catalog.BookEntry("user:kb:notes", f"nested/{i}.pdf", f"Title {i}", document_id=f"doc-{i}")
+        for i in range(63)
+    ]
     books.append(catalog.BookEntry("admin:kb:notes", "foreign.pdf", "Same library name"))
     monkeypatch.setattr(catalog, "list_books", lambda: books)
     # Exercise the projection independently of executor scheduling and filesystem I/O.
@@ -27,7 +30,7 @@ async def test_inventory_uses_catalog_keys_and_counts_omitted_books(monkeypatch)
 
     documents, omitted = await topic_generation._knowledge_base_inventory("notes")
 
-    assert documents == [f"nested/{i}.pdf" for i in range(60)]
+    assert documents == [f"doc-{i}" for i in range(60)]
     assert omitted == 3
 
 

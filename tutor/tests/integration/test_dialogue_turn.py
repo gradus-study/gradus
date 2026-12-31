@@ -424,7 +424,7 @@ def test_learning_turn_delivers_an_explanation_without_practice_cards(service_fi
                 "discipline_sub": "",
             },
             "mastery_snapshot": snapshot,
-            "learning_ingest": {"schema": "tm.learning_event.v5"},
+            "learning_ingest": {"schema": "tm.learning_event.v6"},
         },
     )
     TurnEvents.model_validate(turn.events)

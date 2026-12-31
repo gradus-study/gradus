@@ -11,9 +11,6 @@ import pytest
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
-    search_database,
-)
 from deeptutor.services.rag.tm_blocks import MinerUBlockAdapter
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.services.rag._rag_index_support import parsing_pipeline, stored_rows
@@ -38,8 +35,6 @@ def test_chunks_and_search_results_expose_block_ids(tmp_path: Path, library_sear
         ("Detail", ["p1-b0"]),
     ]
 
-    result = asyncio.run(pipeline.search("second", "books"))
-    assert result["sources"][0]["block_ids"] == ["p1-b0"]
     pipeline_result = asyncio.run(pipeline.search("second", "books"))
     assert pipeline_result["sources"][0]["block_ids"] == ["p1-b0"]
 

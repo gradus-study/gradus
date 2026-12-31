@@ -28,7 +28,7 @@ class CourseCreateBody(BaseModel):
     discipline_sub: str | None = None
     canonical_name: str
     aliases: list[str] = Field(default_factory=list)
-    books: list[CourseBook | str] = Field(default_factory=list)
+    books: list[CourseBook] = Field(default_factory=list)
     kind: str | None = None
     session_id: str | None = None
     proposal_id: str | None = None
@@ -141,9 +141,10 @@ class CourseRouter:
         courses = await asyncio.to_thread(
             store.list_courses, q=q, discipline=discipline, status=status
         )
+
         def project():
             availability = CourseBookAvailability(
-                (book.get("kb_name"), book.get("document_key"))
+                (book.get("kb_name"), book.get("document_id"))
                 for course in courses
                 for book in course.books
             )
@@ -305,7 +306,7 @@ class CourseRouter:
         return {"binding": binding.model_dump()}
 
     async def unbind(self, session_id: str) -> dict[str, Any]:
-        """"移出课程". The next turn runs unbound; recorded learning data stays.
+        """ "移出课程". The next turn runs unbound; recorded learning data stays.
 
         Idempotent: a conversation that is not bound answers ``unbound: false`` with its current binding.
         409 ``turn_running`` while a turn of the conversation runs; 404 for an unknown conversation.

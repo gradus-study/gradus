@@ -162,6 +162,10 @@ class World:
         library.index(files, vector_enabled=True)
         return library
 
+    def mount_course_document(self, kb_name: str, library: Library, document_key: str) -> None:
+        """Mount a synthetic document by its registered stable identity."""
+        self.books.append({"kb_name": kb_name, "document_id": library.document_id(document_key)})
+
     def converse(self, user: str = "bob", *files: str) -> None:
         """The student's message of the turn, which brings these files."""
 
@@ -489,12 +493,12 @@ def test_the_textbook_does_not_push_out_the_best_own_passage(world):
 @pytest.mark.parametrize("own_mounted", [False, True])
 @pytest.mark.parametrize("book_mounted", [False, True])
 def test_one_text_in_two_libraries_comes_back_once(world, own_mounted, book_mounted):
-    world.textbook({"book.md": TEXTBOOK})
-    world.own("bob", "notes", {"copy.md": TEXTBOOK})
+    textbook = world.textbook({"book.md": TEXTBOOK})
+    own = world.own("bob", "notes", {"copy.md": TEXTBOOK})
     if own_mounted:
-        world.books.append({"kb_name": "account:bob:kb:notes", "document_key": "copy.md"})
+        world.mount_course_document("account:bob:kb:notes", own, "copy.md")
     if book_mounted:
-        world.books.append({"kb_name": "admin:kb:textbooks", "document_key": "book.md"})
+        world.mount_course_document("admin:kb:textbooks", textbook, "book.md")
     expected = (
         ("course_material", "book.md")
         if book_mounted
@@ -507,10 +511,13 @@ def test_one_text_in_two_libraries_comes_back_once(world, own_mounted, book_moun
 
 @pytest.mark.parametrize("mounted", [False, True])
 def test_one_text_in_several_own_files_comes_back_once(world, mounted):
+    libraries = []
     for index in range(3):
-        world.own("bob", f"l{index}", {"same.md": LECTURE, f"other{index}.md": LECTURE})
+        libraries.append(
+            world.own("bob", f"l{index}", {"same.md": LECTURE, f"other{index}.md": LECTURE})
+        )
     if mounted:
-        world.books.append({"kb_name": "account:kb:l2", "document_key": "other2.md"})
+        world.mount_course_document("account:kb:l2", libraries[2], "other2.md")
     response = world.ask()
     if mounted:
         assert found(response) == [("course_material", "other2.md")]
@@ -533,13 +540,13 @@ def test_one_text_in_several_own_files_comes_back_once(world, mounted):
         ("account:kb:notes", "course_material"),
         ("account:bob:kb:notes", "course_material"),
         ("notes", "course_material"),
-        ("account:owner:kb:notes", "own_material"),
-        ("textbooks", "own_material"),
+        ("account:owner:kb:notes", "course_material"),
+        ("textbooks", "course_material"),
     ],
 )
 def test_an_own_file_of_the_course_is_course_material(world, kb_name, identity):
-    world.own("bob", "notes", {"lecture.md": LECTURE})
-    world.books.append({"kb_name": kb_name, "document_key": "lecture.md"})
+    own = world.own("bob", "notes", {"lecture.md": LECTURE})
+    world.mount_course_document(kb_name, own, "lecture.md")
     assert found(world.ask()) == [(identity, "lecture.md")]
 
 
@@ -586,10 +593,10 @@ def test_an_old_library_that_records_no_owner_belongs_to_its_account(world):
 @pytest.mark.parametrize("both_have", ["other.md", "book.md"])
 def test_libraries_of_the_same_name_stay_apart(world, both_have):
     """The bare name finds the student's own library first, also for the textbook of the grant."""
-    world.textbook({"book.md": TEXTBOOK})
+    textbook = world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "textbooks", {both_have: LECTURE})
     world.own("owner", "textbooks", {"secret.md": LECTURE})
-    world.books.append({"kb_name": "admin:kb:textbooks", "document_key": "book.md"})
+    world.mount_course_document("admin:kb:textbooks", textbook, "book.md")
     response = world.ask()
     assert {
         (row["library_ref"], row["file_name"], row["source_identity"], row["text"])
@@ -625,7 +632,7 @@ def test_a_figure_names_the_library_that_opens_its_image(world, monkeypatch, own
     select = AsyncMock(return_value={**chosen, "labels": [], "route": "math"})
     # Which figure is chosen is the model's decision; this is about the name of its library.
     monkeypatch.setattr(world.service, "_figure_searcher", SimpleNamespace(select=select))
-    world.books.append({"kb_name": "textbooks", "document_key": "book.md"})
+    world.mount_course_document("textbooks", textbook, "book.md")
     grant = world.grant()
     with account_context("bob"):
         names = TurnGrantIssuer._expanded_kb_names([])

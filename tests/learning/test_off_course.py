@@ -42,7 +42,7 @@ def off_course_turn(learning_turn, monkeypatch):
 
     async def tutor(_self, payload):
         event = {
-            "schema": "tm.learning_event.v5",
+            "schema": "tm.learning_event.v6",
             "session_id": payload["session_id"],
             "turn_id": payload["turn_id"],
             "course_id": course.course_id,

@@ -56,7 +56,7 @@ def ingest_focus(store, bound, turn_id):
             candidate_kp_ids=frozenset({"kp-eigen"}),
             events=[
                 {
-                    "schema": "tm.learning_event.v5",
+                    "schema": "tm.learning_event.v6",
                     "session_id": sid,
                     "turn_id": turn_id,
                     "course_id": cid,

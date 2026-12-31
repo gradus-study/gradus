@@ -25,8 +25,13 @@ def casdoor_account(owner_files, client, monkeypatch):
     lesson = owner_files / "users" / "d" / "knowledge_bases" / "own" / "raw" / "lesson.md"
     lesson.parent.mkdir(parents=True)
     lesson.write_text("# Hypothesis testing\nType I and Type II error.", encoding="utf-8")
+    from tests._support.document_registry import register_documents
+
+    document_id = register_documents(lesson.parents[1] / "metadata.json", ["lesson.md"])[
+        "lesson.md"
+    ]
     with account.account_context("d"):
-        yield
+        yield document_id
 
 
 def test_own_file_grounds_although_its_resolved_id_is_account_qualified(casdoor_account):
@@ -43,7 +48,7 @@ def test_own_file_grounds_although_its_resolved_id_is_account_qualified(casdoor_
             TopicSource(
                 id="file-source",
                 kind=TopicSourceKind.FILE,
-                source_id="lesson.md",
+                source_id=casdoor_account,
                 label="lesson.md",
                 metadata={"kb_name": "user:kb:own", "path": "lesson.md"},
             )
@@ -51,4 +56,6 @@ def test_own_file_grounds_although_its_resolved_id_is_account_qualified(casdoor_
     )
 
     assert grounded.available
+    assert grounded.source_id == casdoor_account
+    assert grounded.metadata["documents"] == [casdoor_account]
     assert "Type I and Type II error" in grounded.excerpt

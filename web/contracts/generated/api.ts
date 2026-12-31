@@ -6123,8 +6123,8 @@ export interface components {
     readonly CourseBook: {
       /** Available */
       readonly available?: boolean | null;
-      /** Document Key */
-      readonly document_key: string;
+      /** Document Id */
+      readonly document_id: string;
       /** Kb Name */
       readonly kb_name?: string | null;
       /** Unavailable Reason */
@@ -6143,9 +6143,7 @@ export interface components {
       /** Aliases */
       readonly aliases?: readonly string[];
       /** Books */
-      readonly books?: readonly (
-        components["schemas"]["CourseBook"] | string
-      )[];
+      readonly books?: readonly components["schemas"]["CourseBook"][];
       /** Canonical Name */
       readonly canonical_name: string;
       /** Discipline */
@@ -6475,8 +6473,8 @@ export interface components {
     };
     /** DraftSourceRequest */
     readonly DraftSourceRequest: {
-      /** Document Key */
-      readonly document_key: string;
+      /** Document Id */
+      readonly document_id: string;
       /** Kb Id */
       readonly kb_id: string;
       /**

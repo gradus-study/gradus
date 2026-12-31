@@ -526,8 +526,8 @@ def _in_libraries(
 ) -> bool:
     """Whether a course uses this document of the library known by ``names``."""
     return any(
-        book.get("document_key") == row.get("document_key")
-        and book.get("kb_name") in names
+        book.get("document_id")
+        and book.get("document_id") == row.get("document_id")
         and not book.get("unresolved")
         for book in books
     )
@@ -761,9 +761,9 @@ async def handle_search_v6(
                 mark_course_files(own_rows, books, own_names)
                 # Figures come from the textbook library, which may have a file of the same name.
                 course_material_document_ids.update(
-                    str(book["document_key"])
+                    str(book["document_id"])
                     for book in books
-                    if book.get("document_key")
+                    if book.get("document_id")
                     and not book.get("unresolved")
                     and not any(book.get("kb_name") in names for names in own_names.values())
                 )
@@ -778,9 +778,9 @@ async def handle_search_v6(
                         },
                     ):
                         row["_course_material"] = True
-                        document_key = row.get("document_key")
-                        if document_key:
-                            course_material_document_ids.add(str(document_key))
+                        document_id = row.get("document_id")
+                        if document_id:
+                            course_material_document_ids.add(str(document_id))
                 rows = CourseBookOrdering.order(
                     rows,
                     books,
@@ -896,10 +896,10 @@ async def handle_search_v6(
                 except Exception:
                     item = dict(figure)
                     notes.append("Optional bibliography lookup failed.")
-                figure_document_key = item.get("document_key") or item.get("source_document_key")
+                figure_document_id = item.get("document_id")
                 item["source_identity"] = (
                     "course_material"
-                    if figure_document_key in course_material_document_ids
+                    if figure_document_id in course_material_document_ids
                     else "public_reference"
                 )
                 if route.kb_name is not None:
@@ -929,8 +929,7 @@ async def handle_search_v6(
                     "sources": [
                         source
                         for source in kb.sources
-                        if source.library_ref not in own.libraries
-                        or source.document_id is not None
+                        if source.library_ref not in own.libraries or source.document_id is not None
                     ]
                 }
             )

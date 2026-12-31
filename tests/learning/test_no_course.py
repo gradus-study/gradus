@@ -180,7 +180,7 @@ async def unbound(configured, explicit_account, monkeypatch, tmp_path):
     async def tutor(_self, payload):
         payloads.append(payload)
         event = {
-            "schema": "tm.learning_event.v5",
+            "schema": "tm.learning_event.v6",
             "session_id": payload["session_id"],
             "turn_id": payload["turn_id"],
             "course_id": payload["metadata"]["deeptutor"]["course_id"] or None,
@@ -349,7 +349,7 @@ async def test_deleting_unbound_source_removes_both_tables_and_prevents_replay(
     buffer = LearningIngestBuffer.for_request(payload, {}, "")
     buffer.accept(
         {
-            "schema": "tm.learning_event.v5",
+            "schema": "tm.learning_event.v6",
             "session_id": env.session["id"],
             "turn_id": turn["id"],
             "course_id": None,
@@ -580,7 +580,7 @@ async def test_repeated_buffer_ingest_does_not_duplicate_unbound_records(unbound
         buffer = LearningIngestBuffer.for_request(env.payloads[0], {}, "")
         buffer.accept(
             {
-                "schema": "tm.learning_event.v5",
+                "schema": "tm.learning_event.v6",
                 "session_id": env.session["id"],
                 "turn_id": turn["id"],
                 "course_id": None,

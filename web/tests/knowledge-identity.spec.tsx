@@ -133,7 +133,7 @@ describe("book identity in the picker", () => {
   it("filters three Chinese libraries without reusing a key", () => {
     const books: PickerBook[] = LIBS.map((library, index) => ({
       kb_name: library.name,
-      document_key: `books/${index}.pdf`,
+      document_id: `books/${index}.pdf`,
       title: `${library.name}教材`,
       edition: "",
     }));

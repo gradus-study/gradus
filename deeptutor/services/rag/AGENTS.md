@@ -2,7 +2,7 @@
 
 证据管课本、学生的资料和题库。讲解或学务说要什么，它找出来，注明出处。
 
-规则见 [evidence.md](../../../docs/rules/evidence.md)。代码分布见 [README.md](README.md)，一次查找怎么走、返回什么结论，见 [tm_service](../../adapters/tm_service/README.md)，关键词和语义怎么合在一起、有哪些设置，见 [hybrid](hybrid/README.md)。
+规则见 [evidence.md](../../../docs/rules/evidence.md)。代码分布见 [README.md](README.md)，一次查找怎么走、返回什么结论，见 [tm_service](../../adapters/tm_service/README.md)，服务实现和设置见[资料库检索服务](../../../library_search_service/README.md)，后端检索计划见[编排说明](../../../library_search_service/integration.md)。
 
 ## 1. 管什么，不管什么
 

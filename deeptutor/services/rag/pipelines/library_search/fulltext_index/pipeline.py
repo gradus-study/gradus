@@ -1,19 +1,13 @@
-"""Builds, updates and reads the page-located SQLite FTS5 full-text index of a library.
-
-Per-KB ``parse_policy`` (``cache_only`` refuses live parsing) and
-tag-weighted document scores.
-"""
+"""Parse library files and build page-located chunks for the search service."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
 import os
 from pathlib import Path
-import sqlite3
 from types import SimpleNamespace
 from typing import Any, Callable, Iterable
 
@@ -29,8 +23,7 @@ from deeptutor.services.parsing.progress import (
     failure_code,
 )
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.rag.doc_weights import doc_multipliers, kb_config_entry
-from deeptutor.services.rag.kb_paths import resolve_kb_dir
+from deeptutor.services.rag.doc_weights import kb_config_entry
 from deeptutor.services.rag.source_pages import (
     SourcePageError,
     build_pdf_documents,
@@ -54,15 +47,12 @@ from deeptutor.services.rag.tm_blocks.ocr_adapters import ocr_pages_digest
 from deeptutor.utils.document_images import has_words
 from deeptutor.utils.file_types import FileTypeRouter
 
-from . import storage
-
 # Derivation entry carrying the sha256 of the imported ocr_pages a cached
 # tm_blocks document was converted from (stale-document check).
 OCR_PAGES_STAMP = "ocr_pages_sha256"
 from .section_view import SectionViewAnnotator
 from .slides import SLIDE_SUFFIXES, slide_documents
 
-PROVIDER = storage.PROVIDER
 _DocumentLoader = Callable[[Path, Path], list[Any]]
 
 
@@ -728,23 +718,6 @@ class FulltextIndex:
             raise self._empty_pdf_error
         return bool(self._loaded_keys)
 
-    @staticmethod
-    def _fulltext_index_version(kb_dir: Path) -> Path | None:
-        from deeptutor.services.rag.library_search_readers import read_library_statuses
-
-        status = read_library_statuses([kb_dir])[kb_dir]
-        if not status["usable"]:
-            return None
-        return None
-
-    @staticmethod
-    def _read_meta(path: Path) -> dict[str, Any] | None:
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        return payload if isinstance(payload, dict) else None
-
     def _with_section_titles(
         self,
         chunks: list[dict[str, Any]],
@@ -756,129 +729,6 @@ class FulltextIndex:
             cache_root = None
         annotator = SectionViewAnnotator(cache_root, self._parse_records)
         return annotator.annotate(chunks), list(annotator.catalog_missing)
-
-    def _search_sync(
-        self,
-        query: str,
-        kb_name: str,
-        *,
-        top_k: int,
-        document_keys: list[str] | None,
-        citation_numberer: Callable[[], int] | None = None,
-    ) -> dict[str, Any]:
-        empty = {
-            "query": query,
-            "answer": "",
-            "content": "",
-            "provider": PROVIDER,
-            "sources": [],
-        }
-        if not str(query or "").strip() or top_k <= 0 or document_keys == []:
-            return empty
-        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        storage_dir = self._fulltext_index_version(kb_dir)
-        if storage_dir is None:
-            return empty
-        try:
-            rows = storage.search_database(
-                storage.database_path(storage_dir),
-                query,
-                top_k=top_k,
-                document_keys=document_keys,
-                doc_weights=doc_multipliers(
-                    kb_dir, kb_base_dir=Path(self.kb_base_dir), kb_name=kb_name
-                )
-                or None,
-            )
-        except storage.FtsSchemaMismatch as exc:
-            message = f"{exc} Rebuild this knowledge base to use the current tokenizer."
-            self.logger.error("%s", message)
-            return {
-                **empty,
-                "answer": message,
-                "content": message,
-                "error": message,
-                "error_type": "needs_reindex",
-                "needs_reindex": True,
-            }
-        except (storage.FtsStorageError, sqlite3.Error) as exc:
-            message = f"fulltext_index search failed: {exc}"
-            self.logger.exception("fulltext_index search failed for KB %s", kb_name)
-            return {
-                **empty,
-                "answer": message,
-                "content": message,
-                "error": message,
-                "error_type": "fts_query_failed",
-            }
-        if not rows:
-            return empty
-        source_fields = (
-            "file_name",
-            "document_key",
-            "source_digest",
-            "page",
-            "page_label",
-            "page_index",
-            "section",
-            "locator_kind",
-            "block_ids",
-            "snippet",
-            "score",
-        )
-        sources = []
-        for row in rows:
-            source = {field: row[field] for field in source_fields}
-            if "doc_weight" in row:  # Raw BM25 next to the weighted score
-                source["bm25_raw"] = row["bm25_raw"]
-                source["doc_weight"] = row["doc_weight"]
-            if row["page_source"] is not None:
-                source.update(
-                    {
-                        "page_source": row["page_source"],
-                        "alignment_score": row["alignment_score"],
-                        "alignment_method": row["alignment_method"],
-                    }
-                )
-            sources.append(source)
-        content_parts = []
-        for source, row in zip(sources, rows, strict=True):
-            if row["locator_kind"] == "page":
-                label = f"page {row['page']}"
-            else:
-                label = f"section {row['section'] or row['file_name']}"
-            prefix = ""
-            if citation_numberer is not None:
-                # Per-call 1..k; the turn ledger rewrites it in collect order.
-                source["n"] = citation_numberer()
-                prefix = f"[{source['n']}] "
-            content_parts.append(f"{prefix}[{row['file_name']} · {label}]\n{row['content']}")
-        content = "\n\n".join(content_parts)
-        return {
-            "query": query,
-            "answer": content,
-            "content": content,
-            "provider": PROVIDER,
-            "sources": sources,
-        }
-
-    async def search(self, query: str, kb_name: str, **kwargs: Any) -> dict[str, Any]:
-        top_k = kwargs.get("top_k") or 5
-        try:
-            top_k = max(1, min(int(top_k), 50))
-        except (TypeError, ValueError):
-            top_k = 5
-        document_keys = kwargs.get("document_keys")
-        if document_keys is not None:
-            document_keys = [str(key) for key in document_keys]
-        return await asyncio.to_thread(
-            self._search_sync,
-            query,
-            kb_name,
-            top_k=top_k,
-            document_keys=document_keys,
-            citation_numberer=kwargs.get("citation_numberer"),
-        )
 
 
 __all__ = [

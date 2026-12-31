@@ -38,7 +38,7 @@ SID = "session-1"
 
 def _envelope(seq: int, event_type: str = "move_executed", **fields: Any) -> dict[str, Any]:
     data = {
-        "schema": "tm.learning_event.v5",
+        "schema": "tm.learning_event.v6",
         "session_id": SID,
         "turn_id": fields.pop("turn_id", "turn-1"),
         "course_id": fields.pop("course_id", ""),
@@ -202,6 +202,10 @@ def test_validator_whole_batch_rejections() -> None:
         _request([_envelope(0, schema="tm.learning_event.v5.1")]), None
     ).validate()
     assert minor.error == "unknown_schema" and not minor.rows
+    current_minor = LearningEventValidator(
+        _request([_envelope(0, schema="tm.learning_event.v6.1")]), None
+    ).validate()
+    assert current_minor.error == "unknown_schema" and not current_minor.rows
 
 
 def test_validator_per_event_rules() -> None:
@@ -465,7 +469,10 @@ async def test_buffer_needs_the_declaration_and_a_course_block() -> None:
         "session_id": SID,
         "turn_id": "turn-1",
         "metadata": {
-            "deeptutor": {"course_id": "", "learning_ingest": {"schema": "tm.learning_event.v5"}}
+            "deeptutor": {
+                "course_id": "",
+                "learning_ingest": {"schema": "tm.learning_event.v6"},
+            }
         },
     }
     declared = LearningIngestBuffer.for_request(

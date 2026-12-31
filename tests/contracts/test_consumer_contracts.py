@@ -30,8 +30,8 @@ from tests.adapters.test_tm_retrieval_grant import SYNTHETIC_RETRIEVAL_SECRET, _
 from tests.contracts.helpers import CONTRACTS, errors, example, load_schema
 
 TURN = CONTRACTS / "tm.turn_request.v10.json"
-STREAM = CONTRACTS / "tm.stream_event.v10.json"
-LEARNING = CONTRACTS / "tm.learning_event.v5.json"
+STREAM = CONTRACTS / "tm.stream_event.v11.json"
+LEARNING = CONTRACTS / "tm.learning_event.v6.json"
 
 
 # ---- I1 request ---------------------------------------------------------------------------------------------
@@ -252,7 +252,7 @@ def test_deeptutor_vocabulary_and_limits_equal_the_schema() -> None:
     assert set(event) == LearningEventValidator.ENVELOPE_KEYS
     assert set(_properties("LearningEventPayload")) == LearningPayloadFilter.ALLOWED_KEYS
     assert event["seq"]["exclusiveMaximum"] == LearningIngestLimits.DT_SEQ_BASE
-    assert LearningDataVocabulary.ENVELOPE_SCHEMA == "tm.learning_event.v5"
+    assert LearningDataVocabulary.ENVELOPE_SCHEMA == "tm.learning_event.v6"
     assert load_schema(LEARNING)["$id"].endswith(LearningDataVocabulary.ENVELOPE_SCHEMA)
     # The turn_focus closed sets and emission rule are copied from x-turn-focus.
     focus = load_schema(LEARNING)["$defs"]["LearningEvent"]["x-turn-focus"]
@@ -270,7 +270,7 @@ def test_deeptutor_vocabulary_and_limits_equal_the_schema() -> None:
 
 def _learning_sample() -> dict[str, Any]:
     return {
-        "schema": "tm.learning_event.v5",
+        "schema": "tm.learning_event.v6",
         "session_id": "s1",
         "turn_id": "t1",
         "course_id": "course-synthetic",
@@ -402,7 +402,7 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
         SimpleNamespace(), extra_event_types=frozenset({"learning_event"})
     )
     seen = set()
-    for path in sorted((CONTRACTS / "examples" / "tm.stream_event.v10").glob("event.*.json")):
+    for path in sorted((CONTRACTS / "examples" / "tm.stream_event.v11").glob("event.*.json")):
         raw = path.read_bytes()
         event = client._parse_line(raw, event_count=0, max_events=10, partial_response=False)
         assert event == _json.loads(raw)
@@ -420,7 +420,7 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
     undeclared = tm_client.TmServiceClient(SimpleNamespace())
     with pytest.raises(TmServiceError, match="unknown tm-service event type"):
         undeclared._parse_line(
-            (CONTRACTS / "examples/tm.stream_event.v10/event.learning_event.json").read_bytes(),
+            (CONTRACTS / "examples/tm.stream_event.v11/event.learning_event.json").read_bytes(),
             event_count=0,
             max_events=10,
             partial_response=False,
@@ -428,7 +428,7 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
 
 
 def test_stream_citation_rows_use_document_id_without_a_compatibility_field() -> None:
-    event = example("tm.stream_event.v10", "event.sources.json")
+    event = example("tm.stream_event.v11", "event.sources.json")
     source_row = event["data"]["sources"][0]
     assert source_row["document_id"] == "doc-synthetic-a"
     assert "document_key" not in source_row
@@ -441,16 +441,16 @@ def test_stream_citation_rows_use_document_id_without_a_compatibility_field() ->
 
 
 def test_turn_points_example_is_kept_unchanged() -> None:
-    data = example("tm.stream_event.v10", "event.turn_points.json")["data"]
+    data = example("tm.stream_event.v11", "event.turn_points.json")["data"]
     points = TurnPoints()
     points.accept(data)
     assert points.record == data
 
 
 def test_learning_event_example_is_ingested_without_any_drop() -> None:
-    event = example("tm.learning_event.v5", "event.move_executed.json")
-    assert event["schema"] == "tm.learning_event.v5"
-    assert example("tm.stream_event.v10", "event.learning_event.json")["data"] == event
+    event = example("tm.learning_event.v6", "event.move_executed.json")
+    assert event["schema"] == "tm.learning_event.v6"
+    assert example("tm.stream_event.v11", "event.learning_event.json")["data"] == event
     request = IngestRequest(
         session_id=event["session_id"],
         turn_id=event["turn_id"],
@@ -490,7 +490,7 @@ def test_learning_event_example_is_ingested_without_any_drop() -> None:
 )
 def test_turn_focus_examples_are_ingested_without_any_drop(name: str) -> None:
     """The published focus facts pass the receiver with no dropped field (kp null is a fact)."""
-    event = example("tm.learning_event.v5", name)
+    event = example("tm.learning_event.v6", name)
     assert errors(LEARNING, "event", event) == []
     request = IngestRequest(
         session_id=event["session_id"],
@@ -510,12 +510,12 @@ def test_turn_focus_examples_are_ingested_without_any_drop(name: str) -> None:
 
 
 def test_turn_focus_cross_rules_are_schema_enforced() -> None:
-    teach = example("tm.learning_event.v5", "event.turn_focus_teach_complete.json")
+    teach = example("tm.learning_event.v6", "event.turn_focus_teach_complete.json")
     assert errors(LEARNING, "event", {**teach, "kp_id": None})
     assert errors(
         LEARNING, "event", {**teach, "payload": {"relation": "teach", "navigation": "none"}}
     )
-    off = example("tm.learning_event.v5", "event.turn_focus_off_syllabus.json")
+    off = example("tm.learning_event.v6", "event.turn_focus_off_syllabus.json")
     assert errors(LEARNING, "event", {**off, "kp_id": "kp-synthetic"})
     assert errors(
         LEARNING, "event", {**off, "payload": {"relation": "off_syllabus", "navigation": "next"}}
@@ -526,7 +526,7 @@ def test_turn_focus_cross_rules_are_schema_enforced() -> None:
 
 def test_move_executed_example_uses_the_vocabulary_declared_by_the_schema() -> None:
     """The move and its vocabulary version are checked against the published schema, not a copy in DT."""
-    event = example("tm.learning_event.v5", "event.move_executed.json")
+    event = example("tm.learning_event.v6", "event.move_executed.json")
     vocab = load_schema(LEARNING)["$defs"]["LearningEvent"]["x-move-vocab"]
     assert event["event_type"] == "move_executed"
     assert event["move_vocab_version"] in vocab
@@ -536,7 +536,7 @@ def test_move_executed_example_uses_the_vocabulary_declared_by_the_schema() -> N
     if event.get("move_subtype"):
         assert event["move_subtype"] in declared["move_subtypes"][event["move"]]
     assert errors(LEARNING, "event", event) == []
-    assert errors(STREAM, "event", example("tm.stream_event.v10", "event.learning_event.json")) == []
+    assert errors(STREAM, "event", example("tm.stream_event.v11", "event.learning_event.json")) == []
 
 
 def test_move_vocabulary_v2_adds_production_moves_and_keeps_v1_valid() -> None:
@@ -629,7 +629,7 @@ def test_every_schema_valid_payload_value_is_kept_by_the_filter(key: str) -> Non
     assert values
     for value in values:
         payload = {key: value}
-        event = example("tm.learning_event.v5", "event.move_executed.json")
+        event = example("tm.learning_event.v6", "event.move_executed.json")
         if key == "points":
             value = [{**point, "kp_id": f"kp-{i}"} for i, point in enumerate(value)]
             payload[key] = value
@@ -658,7 +658,6 @@ def test_payload_keys_and_kinds_equal_the_filter_table() -> None:
         "int": "integer",
         "codes": "array",
         "ids": "array",
-        "document": "string",
         "notation_text": "string",
         "notation_key": "string",
         "notation_kind": "string",
@@ -708,7 +707,7 @@ def test_deeptutor_limits_equal_the_schema_limits() -> None:
     assert _branch(payload["chapter_key"])["maxLength"] == LearningIngestLimits.MAX_ID_CHARS
     assert _branch(payload["chapter_key"])["pattern"] == LearningIngestLimits.CODE_PATTERN.pattern
     assert (
-        _branch(payload["document_key"])["maxLength"] == LearningIngestLimits.MAX_DOCUMENT_KEY_CHARS
+        _branch(payload["document_id"])["maxLength"] == LearningIngestLimits.MAX_ID_CHARS
     )
     assert LearningIngestLimits.CODE_PATTERN.pattern == _branch(payload["reason"])["pattern"]
     # The turn_focus kp is an Ident-pattern candidate id (or the explicit null).
@@ -735,7 +734,7 @@ def test_values_beyond_the_schema_limits_are_not_kept() -> None:
     too_many = [f"code_{i}" for i in range(LearningPayloadFilter.MAX_CODES + 1)]
     kept = LearningPayloadFilter().apply({"failure_codes": too_many})
     assert kept == {"failure_codes": too_many[: LearningPayloadFilter.MAX_CODES]}
-    event = example("tm.learning_event.v5", "event.move_executed.json")
+    event = example("tm.learning_event.v6", "event.move_executed.json")
     event["payload"] = {"hint_level": 1, "note": "x" * (LearningIngestLimits.MAX_PAYLOAD_BYTES + 1)}
     request = IngestRequest(
         session_id=event["session_id"],
@@ -757,7 +756,7 @@ def _ingest_example(tmp_path: Any, name: str) -> tuple[Any, Any]:
     from deeptutor.learning.learning_data import LearningDataStore
     from deeptutor.learning.storage import LearningStore
 
-    event = example("tm.learning_event.v5", name)
+    event = example("tm.learning_event.v6", name)
     assert errors(LEARNING, "event", event) == []
     store = LearningStore(root=tmp_path / "learning")
     result = LearningDataStore(store).ingest(
@@ -785,17 +784,17 @@ def test_published_chapter_answers_seen_example_excludes_that_chapter_only(tmp_p
     payload = event["payload"]
     with store._connect() as conn:
         assert LearningDataStore.answers_seen_chapters(conn) == {
-            (payload["document_key"], payload["chapter_key"])
+            (payload["document_id"], payload["chapter_key"])
         }
         assert LearningDataStore.answer_shown_exercise_ids(conn) == set()  # no scoring change
 
     seen, chapters = LearningService(store).seen_exercises(path_id="any-path")
     assert seen == set()
-    assert chapters == {(payload["document_key"], payload["chapter_key"])}
+    assert chapters == {(payload["document_id"], payload["chapter_key"])}
 
 
 def test_exercise_ids_limit_is_32_on_both_sides() -> None:
-    base = example("tm.learning_event.v5", "event.hint_given_answer_shown.json")
+    base = example("tm.learning_event.v6", "event.hint_given_answer_shown.json")
     ids = [f"item-synthetic-{i}" for i in range(33)]
     at_limit = {**base, "payload": {**base["payload"], "exercise_ids": ids[:32]}}
     over = {**base, "payload": {**base["payload"], "exercise_ids": ids}}

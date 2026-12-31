@@ -29,7 +29,7 @@ sh service/start.sh
 
 ## 接口
 
-`POST /v1/turns` 收 `tm.turn_request.v10`，返回 NDJSON，每行一个 `tm.stream_event.v10` 事件。格式见 [`contracts/`](../../contracts/CONTRACTS.md)，请求的样例在 `contracts/examples/tm.turn_request.v10/`。`GET /healthz` 查看是否在运行。
+`POST /v1/turns` 收 `tm.turn_request.v10`，返回 NDJSON，每行一个 `tm.stream_event.v11` 事件。格式见 [`contracts/`](../../contracts/CONTRACTS.md)，请求的样例在 `contracts/examples/tm.turn_request.v10/`。`GET /healthz` 查看是否在运行。
 
 ```bash
 curl -N -H "Authorization: Bearer $TM_SERVICE_TOKEN" -H 'Content-Type: application/json' \

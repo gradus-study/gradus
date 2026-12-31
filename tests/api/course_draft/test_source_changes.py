@@ -37,7 +37,11 @@ async def test_removing_a_source_clears_knowledge_point_references(env: CourseEn
     tool = MasterySourcesTool()
     preview = await tool.execute(
         **tool_kwargs(
-            path_id, action="preview", add=[{"kind": "file", "source_id": "la", "label": "LA"}]
+            path_id,
+            action="preview",
+            add=[
+                {"kind": "file", "source_id": env.shelf["math_tb"].document_id("la"), "label": "LA"}
+            ],
         )
     )
     assert preview.success, preview.content
@@ -45,7 +49,11 @@ async def test_removing_a_source_clears_knowledge_point_references(env: CourseEn
     assert (await tool.execute(**tool_kwargs(path_id, action="commit", preview_id=pid))).success
     replay = await tool.execute(**tool_kwargs(path_id, action="commit", preview_id=pid))
     assert replay.success and json.loads(replay.content)["replayed"] is True
-    source = next(s for s in LearningStore().get_topic(path_id).sources if s.source_id == "la")
+    source = next(
+        s
+        for s in LearningStore().get_topic(path_id).sources
+        if s.source_id == env.shelf["math_tb"].document_id("la")
+    )
     assert source.metadata.get("kb_name") == "admin:kb:math_tb"
     built = await MasteryBuildTool().execute(
         **tool_kwargs(
@@ -104,7 +112,13 @@ async def test_any_accessible_library_or_document_can_be_added(admin_env: Course
         **tool_kwargs(
             path_id,
             action="preview",
-            add=[{"kind": "file", "source_id": "extra.pdf", "metadata": {"kb_name": "untagged"}}],
+            add=[
+                {
+                    "kind": "file",
+                    "source_id": admin_env.shelf["untagged"].document_id("extra.pdf"),
+                    "metadata": {"kb_name": "untagged"},
+                }
+            ],
         )
     )
     assert file_preview.success, file_preview.content
@@ -141,7 +155,11 @@ async def test_a_preview_from_another_session_cannot_be_committed(env: CourseEnv
     tool = MasterySourcesTool()
     preview = await tool.execute(
         **tool_kwargs(
-            path_id, action="preview", add=[{"kind": "file", "source_id": "la", "label": "LA"}]
+            path_id,
+            action="preview",
+            add=[
+                {"kind": "file", "source_id": env.shelf["math_tb"].document_id("la"), "label": "LA"}
+            ],
         )
     )
     pid = json.loads(preview.content)["preview_id"]
@@ -155,12 +173,18 @@ async def test_a_preview_from_another_session_cannot_be_committed(env: CourseEnv
 async def test_commit_after_the_learner_changed_the_item_is_refused(env: CourseEnv) -> None:
     path_id = await create_course(env)
     tool = MasterySourcesTool()
-    upload = candidates_of(path_id)["u1"]
+    upload = candidates_of(path_id)[env.shelf["mine"].document_id("u1")]
     preview = await tool.execute(
         **tool_kwargs(
             path_id,
             action="preview",
-            add=[{"kind": "file", "source_id": "u1", "metadata": {"kb_name": "user:kb:mine"}}],
+            add=[
+                {
+                    "kind": "file",
+                    "source_id": env.shelf["mine"].document_id("u1"),
+                    "metadata": {"kb_name": "user:kb:mine"},
+                }
+            ],
         )
     )
     assert preview.success, preview.content
@@ -172,7 +196,10 @@ async def test_commit_after_the_learner_changed_the_item_is_refused(env: CourseE
     assert off.status_code == 200, off.text
     commit = await tool.execute(**tool_kwargs(path_id, action="commit", preview_id=pid))
     assert commit.success is False and "fresh preview" in commit.content
-    assert not any(s.source_id == "u1" for s in LearningStore().get_topic(path_id).sources)
+    assert not any(
+        s.source_id == env.shelf["mine"].document_id("u1")
+        for s in LearningStore().get_topic(path_id).sources
+    )
 
 
 @pytest.mark.asyncio
@@ -199,8 +226,10 @@ async def test_a_preview_cannot_be_committed_once_its_library_is_revoked(
 ) -> None:
     path_id = await create_course(env)
     add = {
-        "candidate": {"candidate_id": candidates_of(path_id)["cm"]["id"]},
-        "document": {"kind": "file", "source_id": "cm"},
+        "candidate": {
+            "candidate_id": candidates_of(path_id)[env.shelf["phys_tb"].document_id("cm")]["id"]
+        },
+        "document": {"kind": "file", "source_id": env.shelf["phys_tb"].document_id("cm")},
         "library": {"kind": "knowledge_base", "source_id": "admin:kb:phys_tb"},
     }[by]
     preview, plan = await call_sources(path_id, action="preview", add=[add])
@@ -224,7 +253,7 @@ async def test_metadata_is_whitelisted_and_candidate_wins(admin_env: CourseEnv) 
             add=[
                 {
                     "kind": "file",
-                    "source_id": "la",
+                    "source_id": admin_env.shelf["math_tb"].document_id("la"),
                     "metadata": {"kb_name": "math_tb", "path": "../../etc/passwd", "evil": "x"},
                 }
             ],
@@ -256,33 +285,38 @@ async def test_status_points_at_an_uncommitted_preview(env: CourseEnv) -> None:
 @pytest.mark.asyncio
 async def test_pre_build_remove_by_candidate_id(env: CourseEnv) -> None:
     path_id = await create_course(env)
-    la = candidates_of(path_id)["la"]
+    la = candidates_of(path_id)[env.shelf["math_tb"].document_id("la")]
     assert la["checked"] and not la["attached"]
     preview, plan = await call_sources(path_id, action="preview", remove=[la["id"]])
     assert preview.success, preview.content
     assert plan["candidates"] == [
         {"candidate_id": la["id"], "checked": False, "title": la["title"]}
     ]
-    assert candidates_of(path_id)["la"]["checked"], "a preview changes nothing"
+    assert candidates_of(path_id)[env.shelf["math_tb"].document_id("la")]["checked"], (
+        "a preview changes nothing"
+    )
     commit, _ = await call_sources(path_id, action="commit", preview_id=plan["preview_id"])
     assert commit.success, commit.content
-    assert candidates_of(path_id)["la"]["checked"] is False, (
+    assert candidates_of(path_id)[env.shelf["math_tb"].document_id("la")]["checked"] is False, (
         "the card shows the recommendation unticked"
     )
     assert "pending_material_change" not in await status_of(path_id)
     await build(path_id)
     attached = {s.source_id for s in LearningStore().get_topic(path_id).sources}
-    assert "la" not in attached and "la2" in attached
+    assert (
+        env.shelf["math_tb"].document_id("la") not in attached
+        and env.shelf["math_tb2"].document_id("la2") in attached
+    )
 
 
 @pytest.mark.asyncio
 async def test_add_by_candidate_id_attaches_like_the_card(env: CourseEnv) -> None:
     path_id = await create_course(env)
-    upload = candidates_of(path_id)["u1"]
+    upload = candidates_of(path_id)[env.shelf["mine"].document_id("u1")]
     _p, plan = await call_sources(path_id, action="preview", add=[{"candidate_id": upload["id"]}])
     commit, _ = await call_sources(path_id, action="commit", preview_id=plan["preview_id"])
     assert commit.success, commit.content
-    assert candidates_of(path_id)["u1"]["attached"] is True
+    assert candidates_of(path_id)[env.shelf["mine"].document_id("u1")]["attached"] is True
     unknown, _ = await call_sources(path_id, action="preview", remove=["cand_nope"])
     assert unknown.success is False
 
@@ -290,7 +324,7 @@ async def test_add_by_candidate_id_attaches_like_the_card(env: CourseEnv) -> Non
 @pytest.mark.asyncio
 async def test_pending_preview_drops_after_a_newer_learner_choice(env: CourseEnv) -> None:
     path_id = await create_course(env)
-    la = candidates_of(path_id)["la"]
+    la = candidates_of(path_id)[env.shelf["math_tb"].document_id("la")]
     _p, plan = await call_sources(path_id, action="preview", remove=[la["id"]])
     assert (await status_of(path_id))["pending_material_change"]["preview_id"] == plan["preview_id"]
     toggled = await env.api.put(
@@ -337,7 +371,7 @@ async def test_preview_next_step_is_conditional_on_consent(env: CourseEnv) -> No
 @pytest.mark.asyncio
 async def test_commit_is_atomic_and_rejects_add_plus_remove(env: CourseEnv) -> None:
     path_id = await create_course(env)
-    la = candidates_of(path_id)["la"]
+    la = candidates_of(path_id)[env.shelf["math_tb"].document_id("la")]
     both, _ = await call_sources(
         path_id, action="preview", add=[{"candidate_id": la["id"]}], remove=[la["id"]]
     )
@@ -357,7 +391,7 @@ async def test_commit_is_atomic_and_rejects_add_plus_remove(env: CourseEnv) -> N
 async def test_mastery_sources_preview_commit_truncates_long_model_title(env: CourseEnv) -> None:
 
     path_id = await create_course(env)
-    la = candidates_of(path_id)["la"]
+    la = candidates_of(path_id)[env.shelf["math_tb"].document_id("la")]
     long_title = "Model Generated Book Title " * 15
     assert len(long_title) > SOURCE_LABEL_MAX_CHARS
 

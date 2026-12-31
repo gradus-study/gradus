@@ -293,8 +293,7 @@ class CourseWireBlock:
             "path_id": course.path_id if bound else "",
             "path_status": course.path_status if bound else "",
             "kind": course.kind if bound else "",
-            # The tutoring v1 protocol retains its document-key string projection.
-            "books": [book["document_key"] for book in course.books if not book["unresolved"]]
+            "books": [book["document_id"] for book in course.books if not book["unresolved"]]
             if bound
             else [],
             "binding_id": binding.binding_id if binding is not None else "",

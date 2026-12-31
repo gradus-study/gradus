@@ -13,8 +13,8 @@ Interface assumptions (B1-B14). The implementation must satisfy these. A failing
   B2  Migrations. mastery_schema_migrations(name) holds tm_learning_data_v1 once and tm_error_tags_seed_v1 once.
       The table has columns (name, applied_at), as storage.py:529 and :653 already use.
   B3  Stream. A stream line is {"type": <str>, "data": {...}} as in tests/adapters/tm_service_stub.py. The new type
-      is "learning_event" with data = the tm.learning_event.v5 envelope. It is accepted only
-      when the request carries metadata.deeptutor.learning_ingest == {"schema": "tm.learning_event.v5"}.
+      is "learning_event" with data = the tm.learning_event.v6 envelope. It is accepted only
+      when the request carries metadata.deeptutor.learning_ingest == {"schema": "tm.learning_event.v6"}.
   B4  Capability. deeptutor.adapters.tm_service.capability.TmMasteryCapability().run(context, stream) is the
       ingest point. It is driven with TM_SERVICE_URL pointing at ScriptedTm (env set by configure_tm_env).
       The context is the one the fake orchestrator recorded (env.turns.contexts[turn_id]).
@@ -95,7 +95,7 @@ TURN_RECORD_NEW_COLUMNS = ("events_count", "rejected_count", "ingest_status", "i
 MARKER = "tm_learning_data_v1"
 SEED_MARKER = "tm_error_tags_seed_v1"
 
-ENVELOPE_SCHEMA = "tm.learning_event.v5"
+ENVELOPE_SCHEMA = "tm.learning_event.v6"
 CAPABILITY_KEY = "learning_ingest"
 TM_EVENT_TYPES = (
     "move_executed",
@@ -278,7 +278,7 @@ def learning_envelope(
     event_type: str,
     **fields: Any,
 ) -> dict[str, Any]:
-    """A tm.learning_event.v5 envelope with its published field names. Override any field through fields."""
+    """A tm.learning_event.v6 envelope with its published field names. Override any field through fields."""
     envelope: dict[str, Any] = {
         "schema": ENVELOPE_SCHEMA,
         "session_id": session_id,
@@ -311,7 +311,7 @@ def published_learning_line(
     *,
     kp_ids: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    event = example("tm.learning_event.v5", name)
+    event = example("tm.learning_event.v6", name)
     event.update(session_id=session_id, turn_id=turn_id, course_id=course_id, seq=seq)
     if kp_ids:
         kp_id = event.get("kp_id")

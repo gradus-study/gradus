@@ -20,18 +20,43 @@ beforeEach(() => setupMyLearningTest());
 afterEach(() => cleanupMyLearningTest());
 
 describe("course page", () => {
-  it("matches course book availability by library when document keys collide", async () => {
+  it.each([false, true])("does not offer an available link or select an arbitrary reason for duplicate document IDs (reversed: %s)", async (reversed) => {
+    api.courses[0].books = [
+      { kb_name: "first", document_id: "doc-ambiguous", available: true, unresolved: false },
+      { kb_name: "second", document_id: "doc-ambiguous", available: false, unresolved: false, unavailable_reason: "revoked" },
+    ];
+    if (reversed) api.courses[0].books.reverse();
+    api.topics = [{
+      ...api.topics[0],
+      sources: [{
+        ...api.topics[0].sources[0],
+        id: "src_ambiguous",
+        source_id: "doc-ambiguous",
+        label: "SYNTH Ambiguous Book",
+        available: true,
+        metadata: { kb_name: "first" },
+      }],
+    }];
+    render(<TmCourseDetail courseId="calc" />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Books/ }));
+    const row = screen.getByText("SYNTH Ambiguous Book").closest("li")!;
+    expect(within(row).getByText("Unavailable")).toBeTruthy();
+    expect(within(row).queryByText("Shared access revoked")).toBeNull();
+    expect(within(row).queryByRole("link")).toBeNull();
+  });
+
+  it("matches course book availability by stable document ID after moving libraries", async () => {
     api.courses[0].books = [
       {
-        kb_name: "revoked-library",
-        document_key: "same.pdf",
+        kb_name: "moved-revoked-library",
+        document_id: "doc-revoked",
         unavailable_reason: "revoked",
         unresolved: false,
         available: false,
       },
       {
-        kb_name: "available-library",
-        document_key: "same.pdf",
+        kb_name: "moved available library",
+        document_id: "doc-available",
         unavailable_reason: null,
         unresolved: false,
         available: true,
@@ -44,7 +69,7 @@ describe("course page", () => {
           {
             ...api.topics[0].sources[0],
             id: "src_revoked",
-            source_id: "same.pdf",
+            source_id: "doc-revoked",
             label: "SYNTH Revoked Library Book",
             available: true,
             metadata: { kb_name: "revoked-library" },
@@ -52,7 +77,7 @@ describe("course page", () => {
           {
             ...api.topics[0].sources[0],
             id: "src_available",
-            source_id: "same.pdf",
+            source_id: "doc-available",
             label: "SYNTH Available Library Book",
             available: true,
             metadata: { kb_name: "available-library" },
@@ -67,7 +92,16 @@ describe("course page", () => {
     const revokedRow = screen.getByText("SYNTH Revoked Library Book").closest("li")!;
     const availableRow = screen.getByText("SYNTH Available Library Book").closest("li")!;
     expect(within(revokedRow).getByText("Shared access revoked")).toBeTruthy();
+    expect(within(revokedRow).getByText("moved-revoked-library")).toBeTruthy();
+    expect(within(revokedRow).queryByText("revoked-library")).toBeNull();
+    expect(within(revokedRow).queryByRole("link")).toBeNull();
     expect(within(availableRow).queryByText("Shared access revoked")).toBeNull();
+    expect(within(availableRow).getByText("moved available library")).toBeTruthy();
+    expect(within(availableRow).queryByText("available-library")).toBeNull();
+    expect(within(availableRow).getByRole("link")).toHaveAttribute(
+      "href",
+      "/knowledge-bases/moved%20available%20library",
+    );
   });
 
   it("shows progress, the outline with the current section, and the course's conversations and books", async () => {

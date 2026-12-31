@@ -52,7 +52,6 @@ ALLOWED_SOURCES = (
     "services/config/context_window_detection.py",
     "services/config/readiness.py",
     "services/settings/provider_probe.py",
-    "services/rag/hybrid/client.py",  # configured embedding/reranking service
     "runtime/agentic/",
     "tools/",
 )

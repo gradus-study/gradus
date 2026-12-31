@@ -6,12 +6,12 @@
   "move_vocab_version": "d44.v2",
   "payload": {
     "chapter_key": "ch39",
-    "document_key": "doc-synthetic-a",
+    "document_id": "doc-synthetic-a",
     "kind": "chapter_answers_seen",
     "source": "answer_request"
   },
   "phase": "performance",
-  "schema": "tm.learning_event.v5",
+  "schema": "tm.learning_event.v6",
   "seq": 0,
   "session_id": "session-1",
   "turn_id": "turn-1"

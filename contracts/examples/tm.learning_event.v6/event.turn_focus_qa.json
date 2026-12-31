@@ -5,18 +5,18 @@
   "kp_id": "kp-synthetic",
   "move_vocab_version": "d44.v2",
   "payload": {
-    "navigation": "continue",
+    "navigation": "return",
     "points": [
       {
         "coverage": "complete",
         "kp_id": "kp-synthetic",
         "learner_said": "Asked about the synthetic point.",
-        "relation": "teach",
+        "relation": "qa",
         "taught": "The synthetic fact and its deciding condition."
       }
     ]
   },
-  "schema": "tm.learning_event.v5",
+  "schema": "tm.learning_event.v6",
   "seq": 2,
   "session_id": "session-1",
   "turn_id": "turn-1"

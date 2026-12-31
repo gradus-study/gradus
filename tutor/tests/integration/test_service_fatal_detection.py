@@ -19,7 +19,7 @@ class FatalDetectionWithoutDebugStatusTests(unittest.IsolatedAsyncioTestCase):
 
         turn = SimpleNamespace(
             session_id="s", turn_id="t",
-            metadata={"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v5"}}},
+            metadata={"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v6"}}},
         )
         events = [
             event

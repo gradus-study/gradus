@@ -39,7 +39,7 @@ def test_delivered_turn_emits_one_turn_focus_last_before_done(make_rig) -> None:
     assert L.schema_errors(L.LEARNING_SCHEMA, "event", focus) == []
     assert L.schema_errors(L.STREAM_SCHEMA, "event", {"type": "learning_event", "data": focus}) == []
     assert isinstance(focus.pop("created_at"), (int, float))
-    assert focus == {"schema": "tm.learning_event.v5", "session_id": "p302-session", "turn_id": "turn-1",
+    assert focus == {"schema": "tm.learning_event.v6", "session_id": "p302-session", "turn_id": "turn-1",
                      "course_id": H.CID_LINEAR, "seq": 0, "move_vocab_version": MOVE_VOCAB_VERSION,
                      **PIPE_FOCUS_EVENT}
 

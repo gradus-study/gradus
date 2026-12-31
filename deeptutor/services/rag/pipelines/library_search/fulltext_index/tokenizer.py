@@ -45,9 +45,7 @@ def tokenize(text: str) -> list[str]:
                 )
             )
 
-    non_cjk = "".join(
-        " " if _CJK_RUN.fullmatch(character) else character for character in source
-    )
+    non_cjk = "".join(" " if _CJK_RUN.fullmatch(character) else character for character in source)
     for match in _WORD.finditer(non_cjk):
         pieces.append((match.start(), [_singularize_ascii_word(match.group(0))]))
 
@@ -57,12 +55,4 @@ def tokenize(text: str) -> list[str]:
     return list(dict.fromkeys(tokens))
 
 
-def fts_expression(tokens: list[str], *, any_term: bool = False) -> str:
-    """Build a safe FTS5 expression from normalized, punctuation-free tokens."""
-    if not tokens:
-        return ""
-    operator = " OR " if any_term else " AND "
-    return operator.join(f'"{token}"' for token in tokens)
-
-
-__all__ = ["fts_expression", "tokenize"]
+__all__ = ["tokenize"]

@@ -42,15 +42,42 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="fail when a file differs from its model")
     parser.add_argument("--schemas-only", action="store_true",
                         help="export/check schemas without starting the local example service")
+    parser.add_argument("--contract", action="append", default=[],
+                        help="export/check only this contract family, e.g. tm.learning_event.v6")
     args = parser.parse_args()
     target = ROOT.parent / "contracts"
+    documents = build_schema_documents()
+    current_families = {Path(name).stem for name in documents}
+    selected = set(args.contract)
+    if selected - {Path(name).stem for name in documents}:
+        parser.error("--contract must name a current tutor contract")
+    documents = {
+        name: document for name, document in documents.items()
+        if not selected or Path(name).stem in selected
+    }
+    # A nested breaking change needs a new outer contract too. Check the
+    # complete batch before writing so a failed export cannot leave half a batch.
+    for name, document in documents.items():
+        path = target / name
+        if name.startswith("tm.stream_event.") and path.is_file():
+            published = json.loads(path.read_text(encoding="utf-8"))
+            previous = published["$defs"]["LearningEvent"]["properties"]["schema"]
+            current = document["$defs"]["LearningEvent"]["properties"]["schema"]
+            if canonical_schema(previous) != canonical_schema(current):
+                print(
+                    f"{name} changes its embedded learning-event schema; "
+                    "upgrade the stream contract before exporting its nested breaking change",
+                    file=sys.stderr,
+                )
+                return 1
     files = {
         name: (render_schema(doc), True)
-        for name, doc in build_schema_documents().items()
+        for name, doc in documents.items()
     }
     files.update({} if args.schemas_only else {
         f"examples/{name}": (render_example(v), False)
         for name, v in build_examples().items()
+        if not selected or name.partition("/")[0] in selected
     })
     drift: list[str] = []
     for name, (text, canonical) in files.items():
@@ -64,6 +91,8 @@ def main() -> int:
     stale = [
         path for name, path in example_files(target).items()
         if not args.schemas_only and f"examples/{name}" not in files
+        and name.partition("/")[0] in current_families
+        and (not selected or name.partition("/")[0] in selected)
     ]
     if args.check:
         drift.extend(p.relative_to(target).as_posix() for p in stale)
