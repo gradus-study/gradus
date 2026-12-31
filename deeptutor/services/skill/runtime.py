@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from contextvars import ContextVar
 from pathlib import Path
 from typing import Iterator
 
@@ -13,17 +12,13 @@ from deeptutor.services.skill.service import (
     render_skills_manifest,
 )
 
-library_workspace: ContextVar[str] = ContextVar("skill_library_workspace", default="")
-
 
 def skill_metadata_sources(
-    *, account_root: Path, admin_root: Path, workspace_root: Path | None = None
+    *, account_root: Path, admin_root: Path
 ) -> Iterator[tuple[SkillService, str]]:
     """Yield metadata sources in runtime order without assignment filtering."""
     from deeptutor.services.skill.service import BUILTIN_SKILLS_ROOT
 
-    if workspace_root is not None:
-        yield SkillService(root=workspace_root / "skills", builtin_root=None), "workspace"
     yield SkillService(root=account_root / "skills", builtin_root=None), "account"
     if admin_root != account_root:
         yield SkillService(root=admin_root / "skills", builtin_root=None), "admin"
@@ -68,13 +63,10 @@ def skill_sources(*, workspace_id: str = "", for_turn: bool = False):
 
 def runtime_skills() -> dict[str, SkillService]:
     from deeptutor.access.resources import current_resources
-    from deeptutor.multi_user.paths import current_workspace_id
 
     selected = current_resources().skills
     resolved: dict[str, SkillService] = {}
-    for service, granted, _source in skill_sources(
-        workspace_id=current_workspace_id(), for_turn=True
-    ):
+    for service, granted, _source in skill_sources(for_turn=True):
         for info in service.list_skills():
             name = info.name
             if selected is not None and name not in selected:

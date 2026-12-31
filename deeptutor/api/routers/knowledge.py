@@ -2265,13 +2265,8 @@ def _list_knowledge_bases():
     """List all available knowledge bases with their details."""
     from deeptutor.access.knowledge_resources import library_request
     from deeptutor.access.resources import current_resources
-    from deeptutor.multi_user.paths import current_workspace_id
 
-    if (
-        library_request.get()
-        or current_resources().knowledge_bases is not None
-        or current_workspace_id()
-    ):
+    if library_request.get() or current_resources().knowledge_bases is not None:
         return _resource_knowledge_bases()
     try:
         manager = get_kb_manager()
@@ -4041,13 +4036,9 @@ async def create_knowledge_base(
             if storage_workspace_id is not None
             else nullcontext()
         )
-        with scope_manager as selected_scope:
+        with scope_manager:
             token = library_request.set(False) if storage_workspace_id is not None else None
             try:
-                if selected_scope is not None and selected_scope.archived:
-                    raise WorkspaceError(
-                        "Restore the storage workspace before creating a knowledge base."
-                    )
                 from deeptutor.multi_user.paths import current_workspace_id
 
                 resource_id = qualified_kb_id(valid_name, current_workspace_id())

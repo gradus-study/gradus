@@ -153,7 +153,7 @@ def find_own_materials() -> OwnMaterials:
     from deeptutor.access.knowledge_resources import qualified_kb_id
     from deeptutor.access.library import storage_owner_id
     from deeptutor.knowledge.kb_types import is_connected_kb
-    from deeptutor.multi_user.paths import current_workspace_id, workspace_context
+    from deeptutor.multi_user.paths import workspace_context
     from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
     from deeptutor.services.rag.kb_paths import resolve_kb_dir
 
@@ -162,22 +162,21 @@ def find_own_materials() -> OwnMaterials:
     found = OwnMaterials(user_id=str(get_current_user().id))
     resources: list[tuple[str, Any]] = []
     with single_access_decision():
-        for workspace_id in dict.fromkeys(("", current_workspace_id())):
-            with workspace_context(workspace_id):
-                rows, shared_unreadable = list_knowledge_bases_in_scope_with_status()
-            found.shared_libraries_unreadable |= shared_unreadable
-            for row in rows:
-                if row.get("source") != "user" or row.get("assigned"):
+        with workspace_context():
+            rows, shared_unreadable = list_knowledge_bases_in_scope_with_status()
+        found.shared_libraries_unreadable = shared_unreadable
+        for row in rows:
+            if row.get("source") != "user" or row.get("assigned"):
+                continue
+            ref = qualified_kb_id(str(row["name"]))
+            try:
+                resource = resolve_for_rag(ref)
+            except AccessError as exc:
+                if exc.status_code in {403, 404}:
                     continue
-                ref = qualified_kb_id(str(row["name"]), workspace_id)
-                try:
-                    resource = resolve_for_rag(ref)
-                except AccessError as exc:
-                    if exc.status_code in {403, 404}:
-                        continue
-                    raise
-                if is_own(resource) and not is_connected_kb(resource.metadata):
-                    resources.append((ref, resource))
+                raise
+            if is_own(resource) and not is_connected_kb(resource.metadata):
+                resources.append((ref, resource))
     unowned = 0
     for ref, resource in resources:
         # The same rule as ``access.library``: old libraries record no owner and belong to the
