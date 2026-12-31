@@ -295,7 +295,7 @@ class DraftSourceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kb_id: str = Field(..., min_length=1, max_length=200)
-    document_key: str = Field(..., min_length=1, max_length=SOURCE_ID_MAX_CHARS)
+    document_id: str = Field(..., min_length=1, max_length=SOURCE_ID_MAX_CHARS)
     title: str = Field(default="", max_length=SOURCE_LABEL_MAX_CHARS)
 
 
@@ -853,17 +853,17 @@ class TopicDraftSourcesEndpoint:
     """Draft source attachment endpoint (class-based for OO gate compliance)."""
 
     @staticmethod
-    def _verify_readable_document(kb_id: str, document_key: str) -> str:
-        from deeptutor.access.knowledge import resolve_kb, resolve_kb_document_path
+    def _verify_readable_document(kb_id: str, document_id: str) -> str:
         from deeptutor.core.errors import AccessError
+        from deeptutor.evidence import catalog
 
         try:
-            resource = resolve_kb(kb_id, require_write=False)
+            book = catalog.book_by_id(kb_id, document_id)
         except AccessError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
-        if resolve_kb_document_path(resource.id, document_key) is None:
+        if book is None:
             raise HTTPException(status_code=404, detail="Document not found in knowledge base")
-        return resource.id
+        return book.knowledge_base
 
     @staticmethod
     async def add(path_id: str, body: DraftSourceRequest):
@@ -874,7 +874,7 @@ class TopicDraftSourcesEndpoint:
         kb_id = await asyncio.to_thread(
             TopicDraftSourcesEndpoint._verify_readable_document,
             body.kb_id,
-            body.document_key,
+            body.document_id,
         )
         try:
             return await asyncio.to_thread(
@@ -882,7 +882,7 @@ class TopicDraftSourcesEndpoint:
                 LearningStore(),
                 path_id,
                 kb_id,
-                body.document_key,
+                body.document_id,
                 body.title,
             )
         except DraftError as exc:

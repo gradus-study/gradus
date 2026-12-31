@@ -68,6 +68,16 @@ class CourseEnv:
     libraries: Libraries
     shelf: dict[str, Library] = field(default_factory=dict)
 
+    def document_id(self, key: str) -> str:
+        """The registered id of one uniquely named document on this test's shelf."""
+        hits = [
+            library.document_id(key)
+            for library in self.shelf.values()
+            if (library.raw / key).is_file()
+        ]
+        assert len(hits) == 1, (key, hits)
+        return hits[0]
+
 
 def _open(monkeypatch: pytest.MonkeyPatch, libraries: Libraries, *, admin: bool) -> CourseEnv:
     _block_external_sockets(monkeypatch)

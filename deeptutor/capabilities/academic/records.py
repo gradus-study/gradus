@@ -138,12 +138,11 @@ class CourseRecords:
         entry = self._identity(course)
         books = CourseBooks.entries(course.books)
         entry["books"] = [
-            {"kb_name": book["kb_name"], "doc": book["document_key"]}
+            {"kb_name": book["kb_name"], "document_id": book["document_id"]}
             for book in books
             if not book["unresolved"]
         ]
-        # Older courses keep only a file name; no single document of the student's matches it.
-        lost = [book["document_key"] for book in books if book["unresolved"]]
+        lost = [book["document_id"] for book in books if book["unresolved"]]
         if lost:
             entry["books_without_a_matching_document"] = lost
         read = self._read(course)

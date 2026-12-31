@@ -254,8 +254,7 @@ async def test_course_documents_are_preferences_not_library_restrictions(monkeyp
         canonical_name="Synthetic probability",
         user_id=get_current_user().id,
         books=[
-            {"kb_name": "synthetic-library", "document_key": "synthetic-document"},
-            "unresolved-book.txt",
+            {"kb_name": "synthetic-library", "document_id": "synthetic-document"},
         ],
     )
 
@@ -283,7 +282,7 @@ async def test_omitted_course_prefers_conversation_documents_when_available(
         discipline="math",
         canonical_name="Synthetic probability",
         user_id=get_current_user().id,
-        books=[{"kb_name": "synthetic-library", "document_key": "synthetic-document"}],
+        books=[{"kb_name": "synthetic-library", "document_id": "synthetic-document"}],
     )
     metadata = {}
     if conversation_course == "current":

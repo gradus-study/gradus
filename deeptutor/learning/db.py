@@ -846,9 +846,6 @@ class LearningDatabase:
         database._DB_FILENAME = Path(path).name
         return database
 
-
-
-
     @contextmanager
     def transaction(
         self,
@@ -1653,6 +1650,20 @@ class _WorkspaceMigration:
                     finally:
                         connection.close()
             with cls._process_lock(root):
+                # Another process may have published a database while this
+                # process was waiting for the migration lock.
+                for candidate in (
+                    root / _V1_DB_NAME,
+                    v2_db,
+                    root / _ARCHIVE_DIR_NAME / _STAGING_NAME / _V1_DB_NAME,
+                ):
+                    if candidate.is_file():
+                        uri = f"file:{quote(candidate.resolve().as_posix(), safe='/')}?mode=ro"
+                        connection = sqlite3.connect(uri, uri=True)
+                        try:
+                            LearningDataSchema.require_document_ids(connection)
+                        finally:
+                            connection.close()
                 legacy_db = root / _V1_DB_NAME
                 legacy_json_dir = root / ".legacy"
                 live_json = sorted(path for path in root.glob("*.json") if path.is_file())

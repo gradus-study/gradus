@@ -60,6 +60,30 @@ class Library:
 
         register_documents(self.folder / "metadata.json", list(documents), raw_dir=self.raw)
 
+    def move(self, old_key: str, new_key: str, *, destination: Library | None = None) -> None:
+        """Rename a synthetic registered document while retaining its stable identity."""
+        from deeptutor.knowledge.document_registry import (
+            document_id_for_path,
+            register_library_document,
+        )
+
+        metadata = self.folder / "metadata.json"
+        identity = document_id_for_path(metadata, old_key)
+        target = destination or self
+        old_path, new_path = self.raw / old_key, target.raw / new_key
+        new_path.parent.mkdir(parents=True, exist_ok=True)
+        old_path.rename(new_path)
+        register_library_document(target.folder / "metadata.json", new_key, document_id=identity)
+        registry = json.loads(metadata.read_text(encoding="utf-8"))
+        registry["library_search_documents"].pop(old_key, None)
+        metadata.write_text(json.dumps(registry), encoding="utf-8")
+
+    def document_id(self, key: str) -> str:
+        """Read the identity assigned to a synthetic document at fixture ingestion."""
+        from deeptutor.knowledge.document_registry import document_id_for_path
+
+        return document_id_for_path(self.folder / "metadata.json", key)
+
     def describe(self, key: str, **bib: Any) -> None:
         """Record what is known of a document as a book."""
         path = self.folder / "doc_meta.json"

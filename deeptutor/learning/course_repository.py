@@ -642,12 +642,14 @@ class CourseRepository:
     def _course(self, row: sqlite3.Row | None) -> Course | None:
         if row is None:
             return None
-        try:
-            from deeptutor.learning.course_books import CourseBooks
+        from deeptutor.learning.course_books import CourseBooks, CourseMaterialMigrationRequired
 
+        try:
             books = CourseBooks.resolve(
                 json.loads(row["books_json"] or "[]"), owner_id=row["user_id"]
             )
+        except CourseMaterialMigrationRequired:
+            raise
         except (TypeError, ValueError):
             books = []
         return Course(

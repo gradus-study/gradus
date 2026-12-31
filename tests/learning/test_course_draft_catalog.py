@@ -28,8 +28,9 @@ def test_candidates_use_catalog_identity_and_titles(monkeypatch, ref):
             kind="book",
             discipline="math",
             authors=("Author",),
+            document_id="doc-algebra",
         ),
-        catalog.BookEntry(kb, "no-bib.pdf", ""),
+        catalog.BookEntry(kb, "no-bib.pdf", "", document_id="doc-bare"),
         catalog.BookEntry("account:kb:books", "foreign.pdf", "Not this library"),
     ]
     monkeypatch.setattr(catalog, "list_books", lambda: books)
@@ -37,10 +38,10 @@ def test_candidates_use_catalog_identity_and_titles(monkeypatch, ref):
     candidates = CandidateMatcher([library]).match(MatchContext(discipline="math"))
 
     assert {item["source_id"]: item["title"] for item in candidates} == {
-        "nested/shared.pdf": "Catalog Algebra",
-        "no-bib.pdf": "no-bib.pdf",
+        "doc-algebra": "Catalog Algebra",
+        "doc-bare": "no-bib.pdf",
     }
-    algebra = next(item for item in candidates if item["source_id"] == "nested/shared.pdf")
+    algebra = next(item for item in candidates if item["source_id"] == "doc-algebra")
     assert algebra["document_kind"] == "book"
     assert algebra["discipline"] == "math"
     assert "Catalog Algebra" in algebra["_jev_question"]
@@ -55,15 +56,15 @@ def test_document_membership_never_opens_legacy_index(monkeypatch):
         catalog,
         "list_books",
         lambda: [
-            catalog.BookEntry("admin:kb:books", "nested/book.pdf", "Book"),
-            catalog.BookEntry("user:kb:books", "mine.pdf", "Mine"),
+            catalog.BookEntry("admin:kb:books", "nested/book.pdf", "Book", document_id="doc-book"),
+            catalog.BookEntry("user:kb:books", "mine.pdf", "Mine", document_id="doc-mine"),
         ],
     )
     assert CandidateMatcher.documents_keys(Library("books", False, ref="admin:kb:books")) == {
-        "nested/book.pdf"
+        "doc-book"
     }
     assert CandidateMatcher.documents_keys(Library("books", True, ref="user:kb:books")) == {
-        "mine.pdf"
+        "doc-mine"
     }
 
 
@@ -74,9 +75,11 @@ def test_file_access_uses_catalog_not_filesystem_fallback(tmp_path, monkeypatch)
     monkeypatch.setattr(
         catalog,
         "list_books",
-        lambda: [catalog.BookEntry("admin:kb:books", "nested/book.pdf", "Book")],
+        lambda: [
+            catalog.BookEntry("admin:kb:books", "nested/book.pdf", "Book", document_id="doc-book")
+        ],
     )
-    visible = SourceRules.normalize_add({"kind": "file", "source_id": "nested/book.pdf"})
+    visible = SourceRules.normalize_add({"kind": "file", "source_id": "doc-book"})
     hidden = SourceRules.normalize_add({"kind": "file", "source_id": "uncatalogued.pdf"})
     assert SourceRules.accessible(visible, [library])["metadata"]["kb_name"] == "admin:kb:books"
     assert SourceRules.accessible(hidden, [library]) is None
@@ -85,8 +88,8 @@ def test_file_access_uses_catalog_not_filesystem_fallback(tmp_path, monkeypatch)
 def test_match_reads_catalog_once_for_all_libraries(monkeypatch):
     list_books = Mock(
         return_value=[
-            catalog.BookEntry("admin:kb:a", "book.pdf", "Book A"),
-            catalog.BookEntry("admin:kb:b", "book.pdf", "Book B"),
+            catalog.BookEntry("admin:kb:a", "book.pdf", "Book A", document_id="doc-a"),
+            catalog.BookEntry("admin:kb:b", "book.pdf", "Book B", document_id="doc-b"),
         ]
     )
     monkeypatch.setattr(catalog, "list_books", list_books)

@@ -958,11 +958,11 @@ async def test_a_book_known_only_by_file_name_is_named_not_dropped():
         discipline="math",
         canonical_name="old",
         user_id=get_current_user().id,
-        books=["Old book.pdf", {"kb_name": "lib", "document_key": "new.pdf"}],
+        books=[{"kb_name": "lib", "document_id": "new-document"}],
     )
     [entry] = (await _status(course_ids=[course.course_id]))["courses"]
-    assert entry["books"] == [{"kb_name": "lib", "doc": "new.pdf"}]
-    assert entry["books_without_a_matching_document"] == ["Old book.pdf"]
+    assert entry["books"] == [{"kb_name": "lib", "document_id": "new-document"}]
+    assert "books_without_a_matching_document" not in entry
 
 
 @pytest.mark.asyncio

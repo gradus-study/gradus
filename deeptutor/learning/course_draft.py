@@ -268,6 +268,7 @@ class Library:
 @dataclass(slots=True)
 class _Doc:
     key: str
+    path: str
     title: str
     kind: str
     discipline: str
@@ -344,14 +345,15 @@ class CandidateMatcher:
     def _documents(cls, library: Library, books: list[catalog.BookEntry]) -> list[_Doc]:
         """The library's visible books with their cataloged bibliographic fields."""
         catalog_books = {
-            book.document_key: book
+            book.document_id: book
             for book in books
             if book.knowledge_base == (library.ref or SourceRules.canonical_kb(library.name))
         }
         return [
             _Doc(
                 key=key,
-                title=catalog_books[key].title or key,
+                path=catalog_books[key].document_key,
+                title=catalog_books[key].title or catalog_books[key].document_key,
                 kind=catalog_books[key].kind or "",
                 discipline=cls.normalize_discipline(catalog_books[key].discipline),
                 author=cls._author(catalog_books[key]),
@@ -371,7 +373,7 @@ class CandidateMatcher:
     @classmethod
     def documents_keys(cls, library: Library) -> set[str]:
         return {
-            book.document_key
+            book.document_id
             for book in catalog.list_books()
             if book.knowledge_base == (library.ref or SourceRules.canonical_kb(library.name))
         }
@@ -506,6 +508,7 @@ class CandidateMatcher:
                         "title": doc.title,
                         "source_kind": "file",
                         "source_id": doc.key,
+                        "path": doc.path,
                         "document_kind": doc.kind,
                         "discipline": doc.discipline or library.discipline,
                     }
@@ -695,6 +698,8 @@ class SourceRules:
             return cls.same_library(candidate["kb_ref"], explicit, candidate["kb_name"], source_id)
         if source_id != candidate["source_id"]:
             return False
+        if kind == "file":
+            return True
         return cls.same_library(candidate["kb_ref"], explicit, candidate["kb_name"], kb)
 
     @staticmethod
@@ -710,9 +715,9 @@ class SourceRules:
 
     @classmethod
     def identity(cls, kind: str, source_id: str, kb: str) -> tuple[str, str, str]:
-        """De-duplication key: a file is (kind, key, library); a knowledge_base normalizes its library id."""
+        """Files retain their identity across libraries; library sources retain their scope."""
         if kind == "file":
-            return (kind, source_id, cls.canonical_kb(kb))
+            return (kind, source_id, "")
         if kind == "knowledge_base":
             return (kind, cls.canonical_kb(source_id), "")
         return (kind, source_id, "")
@@ -773,7 +778,11 @@ class SourceRules:
                 continue
             if candidate["source_id"] != item["source_id"]:
                 continue
-            if kb and not cls.same_library(candidate["kb_ref"], explicit, candidate["kb_name"], kb):
+            if (
+                kind != "file"
+                and kb
+                and not cls.same_library(candidate["kb_ref"], explicit, candidate["kb_name"], kb)
+            ):
                 continue
             found.append(candidate)
         if not found:
@@ -810,22 +819,22 @@ class SourceRules:
             library = library_for(item["source_id"])
             return None if library is None else {**item, "source_id": library.kb_ref}
         if kind == "file":
-            key = item["source_id"]
-            kb = str(item["metadata"].get("kb_name") or "")
-
-            def holds(lib: Library) -> bool:
-                return key in CandidateMatcher.documents_keys(lib)
-
-            if kb:
-                library = library_for(kb)
-                owners = [library] if library is not None and holds(library) else []
-            else:
-                owners = [lib for lib in libraries if holds(lib)]
-            if len(owners) != 1:
+            books = [
+                book
+                for book in catalog.list_books()
+                if book.document_id == item["source_id"]
+                and library_for(book.knowledge_base) is not None
+            ]
+            if len(books) != 1:
                 return None
+            book = books[0]
             return {
                 **item,
-                "metadata": {**item["metadata"], "kb_name": owners[0].kb_ref, "path": key},
+                "metadata": {
+                    **item["metadata"],
+                    "kb_name": book.knowledge_base,
+                    "path": book.document_key,
+                },
             }
         return None
 
@@ -898,9 +907,10 @@ class CourseDraft:
         return [*shared, *own]
 
     @staticmethod
-    def candidate_id(kb_ref: str, document_key: str = "") -> str:
-        """Stable, path-safe id keyed by the library reference and document."""
-        digest = hashlib.sha256(f"{kb_ref}\0{document_key}".encode()).hexdigest()[:16]
+    def candidate_id(kb_ref: str, document_id: str = "") -> str:
+        """File choices follow a document across renames and library moves."""
+        identity = f"document\0{document_id}" if document_id else f"library\0{kb_ref}"
+        digest = hashlib.sha256(identity.encode()).hexdigest()[:16]
         return f"cand_{digest}"
 
     # ---- learner choices -----------------------------------------------------------------------
@@ -1128,7 +1138,7 @@ class CourseDraft:
         """The topic source a checked candidate becomes."""
         metadata: dict[str, Any] = {"course_draft_candidate": candidate["id"]}
         if candidate["source_kind"] == "file":
-            metadata.update(kb_name=candidate["kb_ref"], path=candidate["source_id"])
+            metadata.update(kb_name=candidate["kb_ref"], path=candidate.get("path", ""))
         return {
             "kind": candidate["source_kind"],
             "source_id": candidate["source_id"],
@@ -1203,7 +1213,7 @@ class CourseDraft:
         present = [group for group in GROUP_ORDER if any(c["group"] == group for c in candidates)]
         present += sorted({c["group"] for c in candidates} - set(present))
         references = [
-            (book.get("kb_name"), book.get("document_key"))
+            (book.get("kb_name"), book.get("document_id"))
             for book in (course.books if course is not None else [])
         ]
         for source in getattr(topic, "sources", []) or []:
@@ -1474,7 +1484,7 @@ class CourseDraft:
         store: Any,
         path_id: str,
         kb_id: str,
-        document_key: str,
+        document_id: str,
         title: str = "",
     ) -> dict[str, Any]:
         """Attach a library book to the course draft even when it is not in the draft's candidates."""
@@ -1483,9 +1493,9 @@ class CourseDraft:
             raise DraftError("Mastery topic not found", status_code=404)
         raw = {
             "kind": "file",
-            "source_id": document_key,
+            "source_id": document_id,
             "label": title,
-            "metadata": {"kb_name": kb_id, "path": document_key},
+            "metadata": {"kb_name": kb_id},
         }
         try:
             _progress, _topic, _course, candidates = CourseDraft.draft_candidates(store, path_id)
@@ -1737,21 +1747,21 @@ class CourseDraft:
 
     @staticmethod
     def books_from_sources(sources: list[Any]) -> list[dict[str, Any]]:
-        """Keep the KB with each document key; label-only sources remain unresolved."""
+        """Keep stable document identities; a display label is never an identity."""
         books: list[dict[str, Any]] = []
         seen: set[tuple[str, str, str]] = set()
         for source in sources:
             kind, source_id, kb = SourceRules.source_parts(source)
             if kind not in BOOK_SOURCE_KINDS:
                 continue
-            entry = str(source_id or source.label or "").strip()
+            entry = str(source_id or "").strip()
             identity = SourceRules.identity(kind, entry, kb)
             if entry and identity not in seen:
                 seen.add(identity)
                 books.append(
                     {
                         "kb_name": kb if source_id and kb else None,
-                        "document_key": entry,
+                        "document_id": entry,
                         "unresolved": not (source_id and kb),
                     }
                 )

@@ -103,11 +103,15 @@ def test_list_books_uses_only_visible_knowledge_bases(libraries, student):
 
     assert catalog.list_books() == [
         catalog.BookEntry(
-            "admin:kb:visible", "algebra.pdf", "Algebra",
+            "admin:kb:visible",
+            "algebra.pdf",
+            "Algebra",
             document_id=_document_id(visible, "algebra.pdf"),
         ),
         catalog.BookEntry(
-            "admin:kb:visible", "geometry.pdf", "",
+            "admin:kb:visible",
+            "geometry.pdf",
+            "",
             document_id=_document_id(visible, "geometry.pdf"),
         ),
     ]
@@ -140,6 +144,86 @@ def test_book_identity_survives_a_registered_rename(libraries, student):
     assert after.document_key == "renamed.pdf"
     assert catalog.book_by_id(visible.ref, "not-a-document-id") is None
     assert catalog.library_document_ids(visible.ref) == (before.document_id,)
+
+
+def test_book_by_id_never_returns_the_replacement_at_a_resolved_path(
+    libraries, student, monkeypatch
+):
+    visible = libraries.site("visible", {"old.md": "Original"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("old.md")
+    project = catalog.book_info
+
+    def replace_before_projection(kb, key):
+        visible.move("old.md", "moved.md")
+        visible.add({"old.md": "Replacement"})
+        return project(kb, key)
+
+    monkeypatch.setattr(catalog, "book_info", replace_before_projection)
+    assert catalog.book_by_id(visible.ref, identity) is None
+
+
+@pytest.mark.parametrize("change", ["registry_move", "file_replace", "revoke"])
+def test_document_text_by_id_rejects_changes_during_extraction(
+    libraries, student, monkeypatch, change
+):
+    visible = libraries.site("visible", {"old.md": "Original"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("old.md")
+
+    async def extract(snapshot, **kwargs):
+        assert snapshot.read_text() == "Original"
+        if change == "registry_move":
+            visible.move("old.md", "moved.md")
+            visible.add({"old.md": "Replacement"})
+        elif change == "file_replace":
+            replacement = visible.raw / "replacement.md"
+            replacement.write_text("Replacement")
+            replacement.replace(visible.raw / "old.md")
+        else:
+            libraries.revoke(student, visible.ref)
+        # No potentially mismatched extraction may escape to the caller.
+        return "Original"
+
+    monkeypatch.setattr(
+        "deeptutor.utils.document_extractor.extract_text_from_path_isolated", extract
+    )
+    with pytest.raises(catalog.DocumentUnavailable, match="Document is not available"):
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+
+
+@pytest.mark.parametrize("change", ["hidden", "revoked", "outage"])
+def test_stable_id_reads_observe_current_visibility(libraries, student, monkeypatch, change):
+    visible = libraries.site("visible", {"notes.md": "Synthetic original"})
+    identity = visible.document_id("notes.md")
+    if change != "hidden":
+        libraries.grant(student, visible.ref)
+        assert catalog.book_by_id(visible.ref, identity).document_id == identity
+        if change == "revoked":
+            libraries.revoke(student, visible.ref)
+        else:
+            lose_connection(monkeypatch)
+    if change == "outage":
+        with pytest.raises(AccessError) as error:
+            catalog.book_by_id(visible.ref, identity)
+        assert error.value.status_code == 503
+    else:
+        assert catalog.book_by_id(visible.ref, identity) is None
+    with pytest.raises(
+        catalog.DocumentUnavailable,
+        match=DOCUMENT_BUSY if change == "outage" else DOCUMENT_GONE,
+    ):
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+
+
+def test_stable_id_text_survives_rename_and_does_not_read_same_name_replacement(libraries, student):
+    visible = libraries.site("visible", {"old.md": "Synthetic original"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("old.md")
+    visible.move("old.md", "nested/new.md")
+    visible.add({"old.md": "Synthetic replacement"})
+    assert catalog.document_text_by_id(visible.ref, identity, max_chars=100) == "Synthetic original"
+    assert visible.document_id("old.md") != identity
 
 
 def test_library_documents_returns_keys_for_a_visible_library(libraries, student):
@@ -252,11 +336,18 @@ def test_list_books_populates_bibliographic_metadata(libraries, student, authors
 
     assert catalog.list_books() == [
         catalog.BookEntry(
-            "admin:kb:visible", "algebra.pdf", "Algebra", "book", "math", expected,
+            "admin:kb:visible",
+            "algebra.pdf",
+            "Algebra",
+            "book",
+            "math",
+            expected,
             document_id=_document_id(visible, "algebra.pdf"),
         ),
         catalog.BookEntry(
-            "admin:kb:visible", "no-bib.pdf", "",
+            "admin:kb:visible",
+            "no-bib.pdf",
+            "",
             document_id=_document_id(visible, "no-bib.pdf"),
         ),
     ]
@@ -815,9 +906,7 @@ def test_visual_source_renders_page_from_linked_kb(libraries, student, tmp_path)
     assert visual.mime_type == "image/webp"
     assert visual.image.startswith(b"RIFF")
     assert visual.image_url.startswith("/api/knowledge-bases/Visible%20KB/source-page?")
-    assert visual.url == (
-        "/api/knowledge-bases/Visible%20KB/files/synthetic.pdf#page=1"
-    )
+    assert visual.url == ("/api/knowledge-bases/Visible%20KB/files/synthetic.pdf#page=1")
     assert "Synthetic source page" in visual.source_text
     text_part, image_part = visual.model_content
     assert text_part["type"] == "text"

@@ -1,5 +1,6 @@
 """Lifecycle and rollback checks over synthetic academic records."""
 
+from contextlib import contextmanager
 import sqlite3
 
 import pytest
@@ -8,6 +9,52 @@ from deeptutor.learning.db import LearningDatabase
 from deeptutor.learning.models import LearningEvidence, LearningProgress, TopicMetadata, TopicSource
 from deeptutor.learning.path_repository import PathRepository
 from deeptutor.learning.storage import LearningStore
+
+
+@pytest.mark.parametrize("location", ["", "v2", "staged"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_workspace_rechecks_databases_published_while_waiting_for_lock(
+    tmp_path, monkeypatch, location, existing
+):
+    from deeptutor.learning import db
+
+    root = tmp_path / "learning"
+    directory = {
+        "": root,
+        "v2": db.mastery_v2_root(root),
+        "staged": root / db._ARCHIVE_DIR_NAME / db._STAGING_NAME,
+    }[location]
+    published = {}
+    database = directory / "mastery.sqlite3"
+    if existing:
+        directory.mkdir(parents=True)
+        with sqlite3.connect(database) as connection:
+            connection.execute("CREATE TABLE tm_answer_exposures (document_id TEXT)")
+
+    @contextmanager
+    def after_wait(cls, locked_root):
+        assert locked_root == root
+        directory.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(database) as connection:
+            connection.execute("DROP TABLE IF EXISTS tm_answer_exposures")
+            connection.execute("CREATE TABLE tm_answer_exposures (document_key TEXT)")
+            connection.execute("INSERT INTO tm_answer_exposures VALUES ('old.pdf')")
+        published.update(
+            (path.relative_to(root), path.read_bytes())
+            for path in root.rglob("*")
+            if path.is_file()
+        )
+        yield
+
+    # Deterministically publish at lock acquisition, without sleeps or a race.
+    from deeptutor.learning.db import _WorkspaceMigration
+
+    monkeypatch.setattr(_WorkspaceMigration, "_process_lock", classmethod(after_wait))
+    with pytest.raises(RuntimeError, match="coordinated document id migration"):
+        LearningDatabase.prepare_mastery_v2_root(root)
+    assert {
+        path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()
+    } == published
 
 
 @pytest.mark.parametrize("location", ["", "v2", "staged"])
@@ -27,7 +74,9 @@ def test_workspace_migration_refuses_path_references_before_archiving(tmp_path, 
         connection.execute("CREATE TABLE tm_answer_exposures (document_key TEXT)")
         connection.execute("INSERT INTO tm_answer_exposures VALUES ('synthetic/old.pdf')")
     paths_before = {path.relative_to(root) for path in root.rglob("*")}
-    before = {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    before = {
+        path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()
+    }
 
     with pytest.raises(RuntimeError, match="coordinated document id migration"):
         LearningDatabase.prepare_mastery_v2_root(root)
@@ -97,19 +146,24 @@ def test_turn_admissions_is_preserved_but_not_created(tmp_path, existing_table):
                 "admission_id TEXT, fingerprint TEXT, facts TEXT, "
                 "PRIMARY KEY(user_id, workspace_id, admission_id))"
             )
-            conn.execute(
-                "INSERT INTO turn_admissions VALUES ('u','w','a','f','{}')"
-            )
+            conn.execute("INSERT INTO turn_admissions VALUES ('u','w','a','f','{}')")
 
     initialized = LearningDatabase(root)
     with initialized.connect() as conn:
-        exists = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='turn_admissions'"
-        ).fetchone() is not None
+        exists = (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='turn_admissions'"
+            ).fetchone()
+            is not None
+        )
         assert exists is existing_table
         if existing_table:
             assert tuple(conn.execute("SELECT * FROM turn_admissions").fetchone()) == (
-                "u", "w", "a", "f", "{}"
+                "u",
+                "w",
+                "a",
+                "f",
+                "{}",
             )
 
 
