@@ -299,6 +299,29 @@ class VectorIndexManager:
             return _status_row(label, "missing", "vector_index_missing", operation_id=operation_id)
         try:
             connection = store.connection
+            tables = {
+                str(row[0])
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            if not {
+                "chunks",
+                "library_documents",
+                "library_passages",
+                "library_vectors",
+            }.issubset(tables):
+                return _status_row(
+                    label, "corrupt", "vector_index_corrupt", operation_id=operation_id
+                )
+            # Scan passage IDs and probe chunk primary keys, not large text values,
+            # so integrity checks stay cheap for libraries with hundreds of thousands of passages.
+            if connection.execute(
+                """SELECT 1 FROM library_passages AS p
+                   LEFT JOIN chunks AS c ON c.id=p.internal_chunk_id
+                   WHERE c.id IS NULL LIMIT 1"""
+            ).fetchone():
+                return _status_row(
+                    label, "corrupt", "vector_index_corrupt", operation_id=operation_id
+                )
             document_count = int(
                 connection.execute("SELECT count(*) FROM library_documents").fetchone()[0]
             )
@@ -368,9 +391,6 @@ class VectorIndexManager:
             else:
                 vector_state, reason = "missing", "vector_index_missing"
             schema = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            has_chunks = connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chunks'"
-            ).fetchone()
             return LibraryStatus(
                 library_id=label,
                 vector_state=vector_state,
@@ -378,9 +398,9 @@ class VectorIndexManager:
                 last_updated_at=None,
                 clipped_ratio=clipped_ratio,
                 operation_id=operation_id,
-                fulltext_available=has_chunks is not None,
+                fulltext_available=True,
                 fulltext_version=None,
-                fulltext_schema_version=schema if has_chunks else None,
+                fulltext_schema_version=schema,
                 document_count=document_count,
                 vector_documents_disabled=document_count - enabled,
                 vector_documents_complete=complete,

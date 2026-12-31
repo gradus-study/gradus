@@ -73,6 +73,60 @@ def _seed_pending(
         store.close()
 
 
+@pytest.mark.parametrize("vector_enabled", [False, True])
+def test_status_reports_corrupt_when_a_passage_has_no_chunk(
+    tmp_path: Path, vector_enabled: bool
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    _seed_pending(registry, "status", [("doc-1", "synthetic passage")])
+    store = registry.open("status", create=False)
+    try:
+        with store.transaction() as connection:
+            connection.execute(
+                "UPDATE library_documents SET vector_enabled=?", (int(vector_enabled),)
+            )
+    finally:
+        store.close()
+    manager = VectorIndexManager(registry)
+    assert manager.statuses(["status"])[0].fulltext_available is True
+
+    store = registry.open("status", create=False)
+    try:
+        with store.transaction() as connection:
+            connection.execute(
+                "DELETE FROM chunks WHERE id IN (SELECT internal_chunk_id FROM library_passages)"
+            )
+    finally:
+        store.close()
+
+    status = manager.statuses(["status"])[0]
+
+    assert status.vector_state == "corrupt"
+    assert status.reason_code == "vector_index_corrupt"
+    assert status.fulltext_available is False
+
+
+@pytest.mark.parametrize(
+    "table", ["chunks", "library_passages", "library_vectors", "library_documents"]
+)
+def test_status_reports_corrupt_when_a_required_table_is_missing(
+    tmp_path: Path, table: str
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("status")
+    try:
+        with store.transaction() as connection:
+            connection.execute(f"DROP TABLE {table}")
+    finally:
+        store.close()
+
+    status = VectorIndexManager(registry).statuses(["status"])[0]
+
+    assert status.vector_state == "corrupt"
+    assert status.reason_code == "vector_index_corrupt"
+    assert status.fulltext_available is False
+
+
 def test_status_counts_incomplete_documents_without_reading_passage_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
