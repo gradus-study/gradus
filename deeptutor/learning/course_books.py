@@ -8,6 +8,22 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+def unique_readable_books(books: Iterable[Any]) -> dict[str, Any]:
+    """Keep only identities with exactly one entry in the visible catalog."""
+    unique: dict[str, Any] = {}
+    ambiguous: set[str] = set()
+    for book in books:
+        identity = book.document_id
+        if not identity or identity in ambiguous:
+            continue
+        if identity in unique:
+            del unique[identity]
+            ambiguous.add(identity)
+        else:
+            unique[identity] = book
+    return unique
+
+
 class CourseMaterialMigrationRequired(ValueError):
     """Stored path references cannot be read as stable document identities."""
 
@@ -38,19 +54,25 @@ class CourseBookAvailability:
             for kb in libraries
             if (keys := catalog.library_document_ids(kb)) is not None
         }
-        self.locations = {book.document_id: book.knowledge_base for book in catalog.list_books()}
+        self.locations = {
+            identity: book.knowledge_base
+            for identity, book in unique_readable_books(catalog.list_books()).items()
+        }
 
     def status(self, kb: str | None, key: str | None) -> dict[str, Any]:
         """Return current availability; a null key checks the library itself."""
         reason = None
-        if key is not None and key in self.locations:
-            pass
+        if key is not None:
+            if key in self.locations:
+                pass
+            elif kb not in self.documents:
+                reason = "revoked" if kb else "unresolved"
+            else:
+                reason = "unresolved" if key in self.documents[kb] else "deleted"
         elif not kb:
             reason = "unresolved"
         elif kb not in self.documents:
             reason = "revoked"
-        elif key is not None and key not in self.documents[kb]:
-            reason = "deleted"
         return {"available": reason is None, "unavailable_reason": reason}
 
     def books(self, entries: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:

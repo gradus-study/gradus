@@ -10,6 +10,7 @@ from typing import Any
 import uuid
 
 from deeptutor.learning import prompts as learning_prompts
+from deeptutor.learning.course_books import unique_readable_books
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -132,7 +133,11 @@ async def _knowledge_base_inventory(kb_ref: str) -> tuple[list[str], int]:
 
         resource = await asyncio.to_thread(resolve_kb, kb_ref)
         books = await asyncio.to_thread(catalog.list_books)
-        documents = [book.document_id for book in books if book.knowledge_base == resource.id]
+        documents = [
+            book.document_id
+            for book in unique_readable_books(books).values()
+            if book.knowledge_base == resource.id
+        ]
     except Exception:
         logger.exception("Knowledge-base inventory failed source_id=%s", kb_ref)
         return [], 0
@@ -168,7 +173,7 @@ async def _ground_file_source(source: TopicSource) -> TopicSource:
         from deeptutor.evidence import catalog
 
         books = await asyncio.to_thread(catalog.list_books)
-        book = next((book for book in books if book.document_id == document_id), None)
+        book = unique_readable_books(books).get(document_id)
         if book is None:
             raise catalog.DocumentUnavailable("Document is not available")
         kb_ref = book.knowledge_base

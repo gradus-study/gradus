@@ -5,9 +5,17 @@ import pytest
 from deeptutor.evidence import catalog
 from deeptutor.learning.course_draft import CourseDraft
 from deeptutor.learning.course_store import CourseStore
+from deeptutor.learning.models import TopicSource
 from deeptutor.learning.storage import LearningStore
 from deeptutor.learning.topic_generation import _ground_file_source
-from tests.api.course_draft.conftest import CourseEnv, add_book, create_course
+from tests.api.course_draft.conftest import (
+    STUDENT,
+    CourseEnv,
+    add_book,
+    build,
+    create_course,
+    shelve,
+)
 
 
 @pytest.mark.asyncio
@@ -83,3 +91,122 @@ async def test_draft_attachment_rejects_path_fields_and_does_not_guess_an_id(env
     response = await add_book(env, path_id, kb_id=env.shelf["math_tb"].ref, document_key="la")
     assert response.status_code == 422, response.text
     assert [source.kind.value for source in LearningStore().get_topic(path_id).sources] == ["goal"]
+
+
+@pytest.mark.asyncio
+async def test_grounding_refuses_duplicate_visible_id_instead_of_reading_either_book(monkeypatch):
+    monkeypatch.setattr(
+        catalog,
+        "list_books",
+        lambda: [
+            catalog.BookEntry("admin:kb:a", "a.pdf", "A", document_id="doc-shared"),
+            catalog.BookEntry("admin:kb:b", "b.pdf", "B", document_id="doc-shared"),
+        ],
+    )
+    monkeypatch.setattr(
+        catalog,
+        "document_text_by_id",
+        lambda *_args, **_kwargs: pytest.fail("ambiguous identity must not be read"),
+    )
+    source = TopicSource(
+        id="source-a",
+        kind="file",
+        source_id="doc-shared",
+        label="Synthetic",
+        metadata={"kb_name": "admin:kb:a"},
+    )
+
+    grounded = await _ground_file_source(source)
+
+    assert grounded.available is False
+    assert grounded.metadata["unavailable_during_generation"] is True
+
+
+@pytest.mark.asyncio
+async def test_whole_library_choice_keeps_its_saved_id_after_draft_reload(env: CourseEnv):
+    library = shelve(
+        env.libraries,
+        "unclassified",
+        {"misc.pdf": ("other", "Unclassified document", "")},
+    )
+    path_id = await create_course(env)
+    # Stored before document choices switched to stable document identities.
+    saved_id = "cand_ad11d6f0c87dfdad"
+    CourseDraft.record_choices(LearningStore(), path_id, {saved_id: True})
+    after = CourseDraft.build_draft(LearningStore(), path_id)
+    reloaded = next(
+        item
+        for group in after["groups"]
+        for item in group["candidates"]
+        if item["source_kind"] == "knowledge_base" and item["source_id"] == library.ref
+    )
+    assert reloaded["id"] == saved_id
+    assert reloaded["checked"] is True
+    assert reloaded["attached"] is False
+
+    await build(path_id)
+    sources = LearningStore().get_topic(path_id).sources
+    attached = next(source for source in sources if source.source_id == library.ref)
+    assert attached.kind.value == "knowledge_base"
+    assert attached.metadata["course_draft_candidate"] == saved_id
+    assert CourseDraft.load_choices(LearningStore(), path_id)[saved_id] is True
+
+
+@pytest.mark.asyncio
+async def test_duplicate_id_in_two_readable_libraries_is_rejected_until_ownership_is_unique(
+    env: CourseEnv,
+):
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    original, duplicate = env.shelf["math_tb"], env.shelf["math_tb2"]
+    original.add({"original.md": "Synthetic original"})
+    identity = original.document_id("original.md")
+    path_id = await create_course(env)
+    added = await add_book(env, path_id, kb_id=original.ref, document_id=identity)
+    assert added.status_code == 200, added.text
+    source = next(
+        source
+        for source in LearningStore().get_topic(path_id).sources
+        if source.source_id == identity
+    )
+    register_library_document(
+        duplicate.folder / "metadata.json", "duplicate.md", document_id=identity
+    )
+    duplicate.add({"duplicate.md": "Synthetic conflicting document"})
+    assert sum(book.document_id == identity for book in catalog.list_books()) == 2
+
+    draft = CourseDraft.build_draft(LearningStore(), path_id)
+    assert all(
+        candidate["source_id"] != identity
+        for group in draft["groups"]
+        for candidate in group["candidates"]
+    )
+    attached = next(item for item in draft["attached"] if item["source_id"] == identity)
+    assert attached["available"] is False and attached["candidate_id"] is None
+    book = next(book for book in draft["course"]["books"] if book["document_id"] == identity)
+    assert book["available"] is False
+    listed = await env.api.get("/api/courses")
+    assert listed.status_code == 200, listed.text
+    course = next(c for c in listed.json()["courses"] if c["path_id"] == path_id)
+    assert next(book for book in course["books"] if book["document_id"] == identity)[
+        "available"
+    ] is False
+    assert (await _ground_file_source(source)).available is False
+
+    other_path = await create_course(
+        env, course={"discipline": "math", "canonical_name": "Synthetic separate course"}
+    )
+    refused = await add_book(env, other_path, kb_id=original.ref, document_id=identity)
+    assert refused.status_code == 400, refused.text
+    assert all(
+        item.source_id != identity for item in LearningStore().get_topic(other_path).sources
+    )
+
+    # An unreadable duplicate does not participate in the readable ownership set.
+    env.libraries.revoke(STUDENT, duplicate.ref)
+    restored = CourseDraft.build_draft(LearningStore(), path_id)
+    assert next(book for book in restored["course"]["books"] if book["document_id"] == identity)[
+        "available"
+    ] is True
+    grounded = await _ground_file_source(source)
+    assert grounded.available is True and grounded.excerpt == "Synthetic original"

@@ -103,6 +103,27 @@ def test_match_reads_catalog_once_for_all_libraries(monkeypatch):
     assert {item["title"] for item in candidates} == {"Book A", "Book B"}
 
 
+def test_duplicate_visible_document_id_is_neither_a_candidate_nor_readable(monkeypatch):
+    monkeypatch.setattr(
+        catalog,
+        "list_books",
+        lambda: [
+            catalog.BookEntry("admin:kb:a", "a.pdf", "Book A", document_id="doc-shared"),
+            catalog.BookEntry("admin:kb:b", "b.pdf", "Book B", document_id="doc-shared"),
+        ],
+    )
+    libraries = [
+        Library("a", False, purpose="textbook", ref="admin:kb:a"),
+        Library("b", False, purpose="textbook", ref="admin:kb:b"),
+    ]
+
+    candidates = CandidateMatcher(libraries).match(MatchContext(discipline="math"))
+    item = SourceRules.normalize_add({"kind": "file", "source_id": "doc-shared"})
+
+    assert all(candidate["source_id"] != "doc-shared" for candidate in candidates)
+    assert SourceRules.accessible(item, libraries) is None
+
+
 @pytest.mark.parametrize(
     ("authors", "et_al", "expected"),
     [

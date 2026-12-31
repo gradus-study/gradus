@@ -88,6 +88,29 @@ def test_availability_follows_identity_to_a_current_readable_library(monkeypatch
     ]
 
 
+def test_duplicate_visible_document_id_is_unavailable_instead_of_overwritten(monkeypatch):
+    monkeypatch.setattr(catalog, "library_document_ids", lambda kb: ("doc-a",))
+    monkeypatch.setattr(
+        catalog,
+        "list_books",
+        lambda: [
+            catalog.BookEntry("admin:kb:a", "a.pdf", "A", document_id="doc-a"),
+            catalog.BookEntry("admin:kb:b", "b.pdf", "B", document_id="doc-a"),
+        ],
+    )
+
+    snapshot = CourseBookAvailability([("admin:kb:a", "doc-a")])
+
+    assert snapshot.books([{"kb_name": "admin:kb:a", "document_id": "doc-a"}]) == [
+        {
+            "kb_name": "admin:kb:a",
+            "document_id": "doc-a",
+            "available": False,
+            "unavailable_reason": "unresolved",
+        }
+    ]
+
+
 def test_qualified_books_need_no_catalog_lookup(monkeypatch):
     def unexpected_lookup():
         pytest.fail("qualified books must not trigger legacy resolution")

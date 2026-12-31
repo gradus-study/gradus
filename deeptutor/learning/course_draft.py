@@ -344,9 +344,11 @@ class CandidateMatcher:
     @classmethod
     def _documents(cls, library: Library, books: list[catalog.BookEntry]) -> list[_Doc]:
         """The library's visible books with their cataloged bibliographic fields."""
+        from deeptutor.learning.course_books import unique_readable_books
+
         catalog_books = {
             book.document_id: book
-            for book in books
+            for book in unique_readable_books(books).values()
             if book.knowledge_base == (library.ref or SourceRules.canonical_kb(library.name))
         }
         return [
@@ -372,9 +374,11 @@ class CandidateMatcher:
 
     @classmethod
     def documents_keys(cls, library: Library) -> set[str]:
+        from deeptutor.learning.course_books import unique_readable_books
+
         return {
             book.document_id
-            for book in catalog.list_books()
+            for book in unique_readable_books(catalog.list_books()).values()
             if book.knowledge_base == (library.ref or SourceRules.canonical_kb(library.name))
         }
 
@@ -819,9 +823,11 @@ class SourceRules:
             library = library_for(item["source_id"])
             return None if library is None else {**item, "source_id": library.kb_ref}
         if kind == "file":
+            from deeptutor.learning.course_books import unique_readable_books
+
             books = [
                 book
-                for book in catalog.list_books()
+                for book in unique_readable_books(catalog.list_books()).values()
                 if book.document_id == item["source_id"]
                 and library_for(book.knowledge_base) is not None
             ]
@@ -909,7 +915,7 @@ class CourseDraft:
     @staticmethod
     def candidate_id(kb_ref: str, document_id: str = "") -> str:
         """File choices follow a document across renames and library moves."""
-        identity = f"document\0{document_id}" if document_id else f"library\0{kb_ref}"
+        identity = f"document\0{document_id}" if document_id else f"{kb_ref}\0"
         digest = hashlib.sha256(identity.encode()).hexdigest()[:16]
         return f"cand_{digest}"
 
@@ -1508,11 +1514,17 @@ class CourseDraft:
                 exc_info=True,
             )
             candidates = None
+        normalized = SourceRules.normalize_add(raw)
+        candidate = None
         if candidates is not None:
-            normalized = SourceRules.normalize_add(raw)
             resolved, candidate = SourceRules.with_candidate(normalized, candidates)
-            if candidate is not None:
-                raw = {**resolved, "kind": resolved["kind"].value}
+        if candidate is not None:
+            raw = {**resolved, "kind": resolved["kind"].value}
+        else:
+            accessible = SourceRules.accessible(normalized, CourseDraft.accessible_libraries())
+            if accessible is None:
+                raise DraftError("The selected document is not uniquely readable.")
+            raw = {**accessible, "kind": accessible["kind"].value}
         CourseDraft.apply_source_changes(
             store,
             path_id,
