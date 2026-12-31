@@ -16,9 +16,10 @@ import Tooltip from "@/shared/ui/Tooltip";
 
 interface ProfileLinkProps {
   collapsed?: boolean;
+  menuItem?: boolean;
 }
 
-export function ProfileLink({ collapsed = false }: ProfileLinkProps) {
+export function ProfileLink({ collapsed = false, menuItem = false }: ProfileLinkProps) {
   const pathname = usePathname();
   const { t } = useTranslation();
   const [status, setStatus] = useState<AuthStatus | null>(null);
@@ -66,6 +67,7 @@ export function ProfileLink({ collapsed = false }: ProfileLinkProps) {
                 : "text-[var(--muted-foreground)] hover:bg-[var(--background)]/50 hover:text-[var(--foreground)]"
             }`}
           aria-label={t("My profile")}
+          role={menuItem ? "menuitem" : undefined}
         >
           {avatar}
         </Link>
@@ -77,6 +79,7 @@ export function ProfileLink({ collapsed = false }: ProfileLinkProps) {
     <Tooltip label={t("My profile")} as="div" className="w-full" side="right">
       <Link
         href="/profile"
+        role={menuItem ? "menuitem" : undefined}
         className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13.5px] transition-colors
           ${
             active

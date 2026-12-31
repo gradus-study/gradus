@@ -89,8 +89,8 @@ it("loads conversation history while navigation remains usable, then preserves s
   expect(scroller).not.toContainElement(
     screen.getByRole("tab", { name: "Home" }),
   );
-  // Settings lives in the header's workspace menu, outside the history scroller.
-  fireEvent.click(screen.getByRole("button", { name: /General workspace/ }));
+  // Settings lives in the header's app menu, outside the history scroller.
+  fireEvent.click(screen.getByRole("button", { name: "Gradus" }));
   expect(scroller).not.toContainElement(
     screen.getByRole("menuitem", { name: "Settings" }),
   );
@@ -135,7 +135,7 @@ it("keeps Home pinned even when a previous layout folded it into More", async ()
   expect(screen.getAllByRole("tab", { name: "Home" })).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Arrange Home" })).toBeNull();
   fireEvent.click(screen.getByRole("link", { name: "New conversation" }));
-  // The new chat stays in the tab's workspace (General here).
+  // Starting a conversation does not add retired scope parameters.
   expect(fixture.push).toHaveBeenCalledWith("/chat");
 });
 

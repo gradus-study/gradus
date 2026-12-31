@@ -7,7 +7,6 @@ const pass = ({ children }: { children?: ReactNode }) => <>{children}</>
 vi.mock('@/context/PageCustomizationContext', () => ({ PageCustomizationProvider: pass }))
 vi.mock('@/components/access/CapabilityAccessContext', () => ({ CapabilityAccessProvider: pass }))
 vi.mock('@/components/access/CapabilityGate', () => ({ default: pass }))
-vi.mock('@/components/workspaces/WorkspaceRuntimeBoundary', () => ({ WorkspaceRuntimeBoundary: pass }))
 vi.mock('@/features/chat', () => ({ ChatRuntimeProvider: pass }))
 vi.mock('@/features/ui-layout/slots', () => ({ LayoutPageBar: () => null }))
 vi.mock('@/components/sidebar/WorkspaceSidebar', () => ({ default: () => <nav>sidebar</nav> }))

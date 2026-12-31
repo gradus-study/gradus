@@ -7,7 +7,6 @@ import { CapabilityAccessProvider } from "@/components/access/CapabilityAccessCo
 import CapabilityGate from "@/components/access/CapabilityGate";
 import { ChatRuntimeProvider } from "@/features/chat";
 import { Suspense } from "react";
-import { WorkspaceRuntimeBoundary } from "@/components/workspaces/WorkspaceRuntimeBoundary";
 
 export default function WorkspaceLayout({
   children,
@@ -18,15 +17,13 @@ export default function WorkspaceLayout({
     <CapabilityAccessProvider>
       <PageCustomizationProvider>
         <Suspense>
-          <WorkspaceRuntimeBoundary>
-            <ChatRuntimeProvider>
-              <AppShell sidebar={<WorkspaceSidebar />} pageBar={<LayoutPageBar />}>
-                <CapabilityGate>{children}</CapabilityGate>
-              </AppShell>
-            </ChatRuntimeProvider>
-          </WorkspaceRuntimeBoundary>
+          <ChatRuntimeProvider>
+            <AppShell sidebar={<WorkspaceSidebar />} pageBar={<LayoutPageBar />}>
+              <CapabilityGate>{children}</CapabilityGate>
+            </AppShell>
+          </ChatRuntimeProvider>
         </Suspense>
-    </PageCustomizationProvider>
+      </PageCustomizationProvider>
     </CapabilityAccessProvider>
   );
 }

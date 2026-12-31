@@ -1,5 +1,7 @@
 'use client'
 // Modified by the Gradus project, 2026.
+// SPDX-License-Identifier: Apache-2.0
+// Derived from DeepTutor: web/components/workspaces/WorkspaceNavigation.tsx.
 
 import { Suspense, useEffect } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
@@ -22,7 +24,7 @@ function ScopeCanonicalizer() {
 }
 
 /** Canonicalize legacy URLs while keeping ordinary navigation unchanged. */
-export function WorkspaceNavigation() {
+export function LegacyScopeCanonicalizer() {
   return (
     <Suspense>
       <ScopeCanonicalizer />

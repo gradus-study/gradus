@@ -214,35 +214,33 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
 /* Their times line up with the records' own. */
 .dt-record-children [role="button"], .dt-record-loose [role="button"] { padding-right: var(--dt-nav-pad-x); }
 
-/* ---- Sidebar header: the workspace menu ------------------------------ */
+/* ---- Sidebar header: the app menu ------------------------------ */
 .dt-sidebar-header { display: flex; align-items: center; gap: 4px; height: 52px; padding: 0 8px; flex-shrink: 0; }
 .dt-sidebar-header > .dt-nav-icon { opacity: 0; transition: opacity 140ms, background-color 140ms, color 140ms; }
 .dt-product-sidebar:hover .dt-sidebar-header > .dt-nav-icon,
 .dt-sidebar-header > .dt-nav-icon:focus-visible { opacity: 1; }
 .dt-sidebar-header .dt-sidebar-search { opacity: 1; }
-.dt-workspace-menu { position: relative; flex: 1; min-width: 0; }
-/* The collapsed rail: the open header stood on end (workspace, expand,
-   search), the shelves, and a new conversation at the foot. The workspace
+.dt-app-menu { position: relative; flex: 1; min-width: 0; }
+/* The collapsed rail: the open header stood on end (brand, expand,
+   search), the shelves, and a new conversation at the foot. The app
    menu, which holds settings and the account, opens beside the rail. */
 .dt-rail .dt-nav-icon { width: 36px; height: 36px; color: var(--muted-foreground); }
 .dt-rail .dt-nav-icon:hover { background: var(--accent); color: var(--foreground); }
 .dt-rail-brand { display: grid; place-items: center; width: 36px; height: 36px; }
 .dt-rail-divider { width: 18px; height: 1px; margin: 5px 0; background: color-mix(in srgb, var(--border) 85%, transparent); }
 .dt-rail-foot { display: flex; flex-direction: column; align-items: center; gap: 4px; flex-shrink: 0; padding-top: 6px; }
-.dt-workspace-menu.is-rail { flex: none; margin-bottom: 2px; }
-.dt-workspace-menu.is-rail .dt-workspace-trigger { justify-content: center; width: 36px; height: 36px; padding: 0; }
-.dt-workspace-menu.is-rail .dt-workspace-panel { top: 0; left: calc(100% + 10px); width: 264px; }
-.dt-workspace-trigger { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 8px; border-radius: var(--dt-radius-md); font-size: 13.5px; font-weight: 600; color: var(--foreground); transition: background-color 140ms; }
-.dt-workspace-trigger:hover, .dt-workspace-trigger[aria-expanded="true"] { background: var(--accent); }
-.dt-workspace-trigger:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.dt-workspace-glyph { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 6px; color: #fff; font-weight: 600; line-height: 1; }
-.dt-workspace-glyph.is-general { padding: 1px; background: transparent; }
+.dt-app-menu.is-rail { flex: none; margin-bottom: 2px; }
+.dt-app-menu.is-rail .dt-app-trigger { justify-content: center; width: 36px; height: 36px; padding: 0; }
+.dt-app-menu.is-rail .dt-app-panel { top: 0; left: calc(100% + 10px); width: 264px; }
+.dt-app-trigger { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 8px; border-radius: var(--dt-radius-md); font-size: 13.5px; font-weight: 600; color: var(--foreground); transition: background-color 140ms; }
+.dt-app-trigger:hover, .dt-app-trigger[aria-expanded="true"] { background: var(--accent); }
+.dt-app-trigger:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .dt-popover {
   position: absolute; z-index: 60; top: calc(100% + 4px); left: 0;
   padding: 6px; border-radius: var(--dt-radius-lg); background: var(--popover); color: var(--popover-foreground);
   box-shadow: var(--dt-shadow-md); transform-origin: top left; animation: dt-pop-in 140ms var(--dt-ease);
 }
-.dt-workspace-panel { width: max(100%, 260px); }
+.dt-app-panel { width: max(100%, 260px); }
 .dt-menu-label { padding: 6px 8px 4px; font-size: 11.5px; font-weight: 500; color: var(--muted-foreground); }
 .dt-menu-item, .dt-menu-slot :is(a, button) {
   display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 5px 8px;

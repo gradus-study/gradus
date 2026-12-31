@@ -2,9 +2,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
-import { WorkspaceNavigation } from '@/components/workspaces/WorkspaceNavigation'
-import { WorkspaceRuntimeBoundary } from '@/components/workspaces/WorkspaceRuntimeBoundary'
-import { activeWorkspaceId } from '@/lib/workspace-scope'
+import { LegacyScopeCanonicalizer } from '@/components/layout/LegacyScopeCanonicalizer'
 import { invalidateClientCache, withClientCache } from '@/core/client-cache'
 
 const fixture = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), query: new URLSearchParams() }))
@@ -13,27 +11,20 @@ vi.mock('next/navigation', () => ({
   usePathname: () => window.location.pathname,
   useSearchParams: () => fixture.query,
 }))
-it('keeps links in the default scope', () => {
-  window.history.replaceState(null, '', '/chat')
-  fixture.query = new URLSearchParams()
-  fixture.push.mockClear()
-  render(<><WorkspaceNavigation /><a href="/co-writer" onClick={event => event.preventDefault()}>Notebook</a></>)
-  fireEvent.click(screen.getByText('Notebook'))
+it.each([
+  ['/learning/books?readerPage=4#text', '/learning/books?readerPage=4#text'],
+  ['/learning/books?dt_workspace=removed&readerPage=4#text', '/learning/books?readerPage=4#text'],
+  ['/chat?workspace=old&skill_workspace=old&dt_workspace=old', '/chat'],
+])('canonicalizes %s to %s without router navigation', (input, expected) => {
+  window.history.replaceState(null, '', input)
+  fixture.query = new URLSearchParams(window.location.search)
+  render(<LegacyScopeCanonicalizer />)
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe(expected)
   expect(fixture.push).not.toHaveBeenCalled()
-})
-
-it('writes the tab workspace into a URL that arrived without one', () => {
-  window.history.replaceState(null, '', '/chat')
-  activeWorkspaceId()
-  window.history.replaceState(null, '', '/learning/books')
-  fixture.query = new URLSearchParams()
-  fixture.replace.mockClear()
-  render(<WorkspaceNavigation />)
-  expect(window.location.pathname + window.location.search).toBe('/learning/books')
   expect(fixture.replace).not.toHaveBeenCalled()
 })
 
-it('keeps a reading navigation target when workspace back-fill starts afterwards', async () => {
+it('does not cancel a pending reading navigation while canonicalizing the current URL', async () => {
   window.history.replaceState(null, '', '/learning/books?dt_workspace=first')
   fixture.query = new URLSearchParams('dt_workspace=first')
   let finishPush!: () => void
@@ -59,7 +50,7 @@ it('keeps a reading navigation target when workspace back-fill starts afterwards
 
   const view = render(
     <>
-      <WorkspaceNavigation />
+      <LegacyScopeCanonicalizer />
       <a
         href="/learning/books/next?dt_workspace=first"
         onClick={event => {
@@ -77,7 +68,7 @@ it('keeps a reading navigation target when workspace back-fill starts afterwards
   fixture.query = new URLSearchParams()
   view.rerender(
     <>
-      <WorkspaceNavigation />
+      <LegacyScopeCanonicalizer />
       <a
         href="/learning/books/next?dt_workspace=first"
         onClick={event => {
@@ -97,14 +88,6 @@ it('keeps a reading navigation target when workspace back-fill starts afterwards
   )
 })
 
-it('does not navigate when the retired workspace is named', async () => {
-  window.history.replaceState(null, '', '/learning/books?dt_workspace=removed')
-  fixture.query = new URLSearchParams('dt_workspace=removed')
-  fixture.push.mockClear()
-  render(<WorkspaceNavigation />)
-  await vi.waitFor(() => expect(fixture.push).not.toHaveBeenCalled())
-})
-
 it('removes retired scope parameters without losing the reading target or remounting content', () => {
   function Content() {
     const [value, setValue] = useState('')
@@ -112,30 +95,14 @@ it('removes retired scope parameters without losing the reading target or remoun
   }
   window.history.replaceState(null, '', '/learning/books?readerPage=4#text')
   fixture.query = new URLSearchParams('readerPage=4')
-  const view = render(<><WorkspaceNavigation /><Content /></>)
+  const view = render(<><LegacyScopeCanonicalizer /><Content /></>)
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Unsent question' } })
   window.history.replaceState(null, '', '/learning/books?dt_workspace=retired&workspace=old&skill_workspace=old&readerPage=4#text')
   fixture.query = new URLSearchParams(window.location.search)
-  view.rerender(<><WorkspaceNavigation /><Content /></>)
+  view.rerender(<><LegacyScopeCanonicalizer /><Content /></>)
   expect(window.location.pathname + window.location.search + window.location.hash)
     .toBe('/learning/books?readerPage=4#text')
   expect(screen.getByRole('textbox')).toHaveValue('Unsent question')
-})
-
-it('resets content for query-only switches and back navigation, but retains it within one workspace', () => {
-  function Content() {
-    const [value, setValue] = useState('')
-    return <input aria-label="Local state" value={value} onChange={event => setValue(event.target.value)} />
-  }
-  fixture.query = new URLSearchParams('dt_workspace=first')
-  const view = render(<WorkspaceRuntimeBoundary><Content /></WorkspaceRuntimeBoundary>)
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'First workspace only' } })
-  fixture.query = new URLSearchParams('dt_workspace=first&tab=files')
-  view.rerender(<WorkspaceRuntimeBoundary><Content /></WorkspaceRuntimeBoundary>)
-  expect(screen.getByRole('textbox')).toHaveValue('First workspace only')
-  fixture.query = new URLSearchParams()
-  view.rerender(<WorkspaceRuntimeBoundary><Content /></WorkspaceRuntimeBoundary>)
-  expect(screen.getByRole('textbox')).toHaveValue('First workspace only')
 })
 
 it('does not let invalidated in-flight requests overwrite fresh cache entries', async () => {

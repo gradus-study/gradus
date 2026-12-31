@@ -35,6 +35,5 @@ function show() {
 it('does not expose a workspace move from a conversation row', () => {
   show()
   expect(screen.queryByRole('menuitem', { name: 'Move to workspace' })).toBeNull()
-  expect(screen.queryByRole('menuitem', { name: 'General workspace' })).toBeNull()
   expect(screen.queryByRole('menuitem', { name: 'Algebra' })).toBeNull()
 })

@@ -31,8 +31,8 @@ import { useSidebarResize } from "@/hooks/useSidebarResize";
 import { CategoryBody, CategoryTabs, useCategoryNavigation } from "@/components/sidebar/CategoryNavigation";
 import { isLearningSession } from "@/lib/navigation";
 import Tooltip from "@/shared/ui/Tooltip";
-import { Wordmark } from "@/components/layout/Wordmark";
-import { WorkspaceMenu } from "@/components/sidebar/WorkspaceMenu";
+import { PRODUCT_NAME, Wordmark } from "@/components/layout/Wordmark";
+import { AppMenu } from "@/components/sidebar/AppMenu";
 import { SHORTCUTS, matchesShortcut } from "@/lib/shortcuts";
 import { handleShortcutHelpKey } from "@/lib/shortcut-help";
 import { RecordHeader, useRecordView } from "@/components/sidebar/RecordList";
@@ -96,7 +96,7 @@ export interface SidebarShellProps {
    * the current ``collapsed`` state so footer items (e.g. Admin / Sign out) can
    * switch to their icon-only variant when the rail is collapsed.
    */
-  footerSlot?: ReactNode | ((collapsed: boolean) => ReactNode);
+  footerSlot?: ReactNode | ((collapsed: boolean, menuItem?: boolean) => ReactNode);
 }
 
 export function SidebarShell({
@@ -133,10 +133,10 @@ export function SidebarShell({
   const collapsed = sidebarCollapsed && !isMobile;
   const resize = useSidebarResize(collapsed || isMobile, initialWidth, widthStorageKey);
 
-  // The account links live in the workspace menu, which always shows them in
+  // The account links live in the app menu, which always shows them in
   // full, open sidebar or rail.
   const renderedFooter =
-    typeof footerSlot === "function" ? footerSlot(false) : footerSlot;
+    typeof footerSlot === "function" ? footerSlot(false, true) : footerSlot;
   // Conversations read like the learning and partner records: by day, in
   // the order the learner picked, searchable in place.
   const chatView = useRecordView("deeptutor.navigation.chats.sort");
@@ -292,14 +292,14 @@ export function SidebarShell({
   if (collapsed) {
     return (
       <aside className={`${bodySlot ? "" : "dt-product-sidebar"} dt-rail relative flex h-dvh w-[60px] shrink-0 flex-col items-center bg-[var(--secondary)] py-3 transition-all duration-200`}>
-        {/* The open sidebar's header, stood on end: the workspace (with its
+        {/* The open sidebar's header, stood on end: the brand menu (with its
             menu of settings and account), the way back out, then search. */}
         {bodySlot ? (
-          <Link href={brandHref} prefetch={false} aria-label="Gradus" className="dt-rail-brand">
-            <Image src="/brand/icon.svg" alt="Gradus" width={28} height={28} className="h-7 w-7" />
+          <Link href={brandHref} prefetch={false} aria-label={PRODUCT_NAME} className="dt-rail-brand">
+            <Image src="/brand/icon.svg" alt={PRODUCT_NAME} width={28} height={28} className="h-7 w-7" />
           </Link>
         ) : (
-          <WorkspaceMenu compact accountSlot={renderedFooter} onNavigate={() => drawer?.close()} />
+          <AppMenu compact accountSlot={renderedFooter} onNavigate={() => drawer?.close()} />
         )}
         <Tooltip label={t("Expand sidebar")} side="right">
           <button
@@ -368,7 +368,7 @@ export function SidebarShell({
         </div>
       ) : (
         <div className="dt-sidebar-header">
-          <WorkspaceMenu accountSlot={renderedFooter} onNavigate={() => drawer?.close()} />
+          <AppMenu accountSlot={renderedFooter} onNavigate={() => drawer?.close()} />
           <Tooltip label={t("navigation.search")} side="bottom" shortcut={SHORTCUTS.search}>
             <button
               type="button"

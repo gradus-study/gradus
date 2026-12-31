@@ -137,11 +137,11 @@ export default function UtilitySidebar() {
       onRenameSession={handleRenameSession}
       onDeleteSession={handleDeleteSession}
       onOrganizeSession={handleOrganizeSession}
-      footerSlot={(collapsed) => (
+      footerSlot={(collapsed, menuItem) => (
         <>
-          <ProfileLink collapsed={collapsed} />
-          <AdminLink collapsed={collapsed} />
-          <LogoutButton collapsed={collapsed} />
+          <ProfileLink collapsed={collapsed} menuItem={menuItem} />
+          <AdminLink collapsed={collapsed} menuItem={menuItem} />
+          <LogoutButton collapsed={collapsed} menuItem={menuItem} />
         </>
       )}
     />
