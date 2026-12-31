@@ -154,9 +154,9 @@ compose exec -T app python scripts/ensure_create_library_default.py
 compose exec -T app python scripts/ensure_create_library_default.py --apply
 ```
 
-会话数据库的边界检查由 `scripts/checks/session_storage.py` 提供扫描逻辑，
-它不是独立的命令行程序；每次改动后由对应的离线测试导入并扫描
-`deeptutor/` 中的会话数据库访问：
+`scripts/checks/session_storage.py` 没有独立的命令行入口。下面的离线测试导入
+`storage_sites`，静态扫描学务规则指定的模块和 `deeptutor.services.workspace`
+中的会话存储访问，并与已审查的例外清单比对：
 
 ```bash
 python -m pytest -q tests/checks/test_session_storage.py
@@ -164,12 +164,6 @@ python -m pytest -q tests/checks/test_session_storage.py
 
 这两项检查都不需要真实学生数据；默认建库授权的 `--apply` 例外，它只应在
 已确认目标环境和变更范围后运行。
-
-增量识别的运维脚本见
-[`deeptutor/services/ocr_incremental/README.md`](../deeptutor/services/ocr_incremental/README.md)
-和 [`deeptutor/services/ocr/README.md`](../deeptutor/services/ocr/README.md)；
-保留的资料库名称迁移脚本见
-[`scripts/migrate/README.md`](../scripts/migrate/README.md)。
 
 ## 排查
 

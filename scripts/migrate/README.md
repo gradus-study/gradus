@@ -1,31 +1,5 @@
 # One-off migrations
 
-## Rename library search storage
-
-`library_search_names.py` migrates library configuration, metadata, and index
-sidecars written by an earlier library-search release. It is retained for
-existing data until the library-search migration is complete.
-
-Run it against a staged copy of the data directory first. The default is a
-read-only preview:
-
-```bash
-python -m scripts.migrate.library_search_names DATA_DIR [DATA_DIR ...] --dry-run
-```
-
-After reviewing the output and taking a backup, run the same command without
-`--dry-run`. Keep the backend stopped for the migration. `--reverse` restores
-the old on-disk names and is intended only for a tested rollback:
-
-```bash
-python -m scripts.migrate.library_search_names DATA_DIR [DATA_DIR ...] --reverse
-```
-
-The migration is tested by
-`tests/scripts/migrate/test_library_search_names.py`. Do not remove this
-script or its test while `FB-02`/`FB-03` still require the stored-name
-migration.
-
 ## Read-only registered-reference preflight
 
 Run the independent read-only registration preflight with an explicitly supplied JSON
