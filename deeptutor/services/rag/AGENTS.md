@@ -18,6 +18,7 @@
 - 不归证据：`deeptutor/learning/` 里的判分代码归学务。
 - 文字识别本身是单独的服务，这里只管什么时候识别、结果怎么入库。
 - `library_search_service/` 是证据里单独运行的资料库检索服务（Python 3.14），后端只经 `lib.*` 接口调用它，不导入它的代码。它不管账号授权、文件路径和后端业务流程。目录和命令见它的 [README](../../../library_search_service/README.md)，要做的事见[任务单](../../../docs/tasks/library-search-service.md)。
+- 后端检索编排在 `pipelines/library_search/`：`search.py` 组织课本检索，`own_libraries.py` 组织学生资料检索，`recall.py` 组织召回计划与定位读取，`other_language.py` 处理异语言候选，`web_fallback_config.py` 保存网页补搜门槛。
 
 ## 3. 公开接口
 

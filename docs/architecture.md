@@ -87,6 +87,7 @@ flowchart TB
 - **Gradus 自己有三个程序：`app`（界面和后端同一个容器）、`tm-service`（讲解，与 `app` 共用镜像）和 `library-search`（资料库检索服务，独立镜像）。** 部署时还有 Casdoor、GoModel，和旧版网页搜索的 `searxng`、`bridge`，共七个容器，见 [deployment.md](deployment.md)。
 - **后端和讲解的代码不能互相导入，只经 [`contracts/`](../contracts/CONTRACTS.md) 里的接口来往。** `scripts/checks/tutor_boundary.py` 检查。
 - **网页和后端之间的协议另有版本**，见 [browser-turn-protocol.md](../contracts/browser-turn-protocol.md)。版本不同的网页会被拒绝，所以界面和后端一起发布。
+- **后端检索编排位于 `deeptutor/services/rag/pipelines/library_search/`。** 查询计划、学生资料与课本的检索组织、网页补搜留在这里；向量索引只由资料库检索服务维护，见[编排说明](../library_search_service/integration.md)。
 - 后端自己的模型调用（普通模式、起标题等）按 `data/user/settings/` 里的供应商设置去连，**还没有统一走网关**。
 - 部署配置里的 `searxng`、`bridge` 是旧版本的网页搜索，现在的后端不用；但 `app` 仍等 `bridge` 健康才启动，暂时要一起跑。
 
@@ -232,7 +233,7 @@ sequenceDiagram
 | `user/settings/` | 设置和供应商密钥，JSON 和 YAML | 后端 |
 | `user/chat_history.db` | 对话、消息、轮次和事件 | 对话记录 |
 | `user/workspace/` | 默认工作区：学习记录 `learning/mastery/mastery.sqlite3`，收藏、笔记（`co-writer/documents/`）和生成的文件 | 学习记录归学务，笔记归账号与权限 |
-| `user/.runtime/` | 运行状态，如工作区登记 `workspaces.sqlite3` | 后端 |
+| `user/.runtime/` | 运行状态，如删除会话时用来互斥的 `workspaces.sqlite3` | 后端 |
 | `user/ocr/` | 附件的识别任务、结果和花费 | 文字识别客户端 |
 | `user/usage.sqlite3` | 模型用量 | 后端 |
 | `users/<账号 ID>/` | 其他账号的数据，里面有自己的 `user/`、`knowledge_bases/` 等，结构和 `data/` 相同 | |

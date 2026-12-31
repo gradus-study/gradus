@@ -1,6 +1,6 @@
 # 后端检索编排
 
-后端保留查询改写、语言 lane、概念计划、学科范围、定位读取、图表选择和网页补搜策略。`search.search_kb()` 将关键词查询、文档权重与范围、定位段落、学科补位和排除条件合并成一个 `lib.search.v2` 请求。资料库检索服务负责全文/BM25、向量召回、融合和精排；后端按返回顺序使用 passage identity 和 `match_score`。
+后端保留查询改写、语言 lane、概念计划、学科范围、定位读取、图表选择和网页补搜策略。编排代码在 `deeptutor/services/rag/pipelines/library_search/`：`search.search_kb()` 将关键词查询、文档权重与范围、定位段落、学科补位和排除条件合并成一个 `lib.search.v2` 请求，`own_libraries.py` 组织学生资料检索，`recall.py` 组织召回计划与定位读取，`other_language.py` 处理异语言候选。资料库检索服务负责全文/BM25、向量召回、融合和精排；后端按返回顺序使用 passage identity 和 `match_score`。
 
 学生自己的资料库沿用查询改写、库选择上限、等待时间和来源放置策略；关键词召回计划使用 `vector_mode="disabled"`。服务标签沿用已授权的资料库名；服务契约不接受的名称会映射为 `kb-` 加名称 UTF-8 字节 SHA-256 的前 32 位十六进制，服务导入时必须使用同一标签。附件使用证据登记的对话附件库标签，后端核对账号和对话后，经 `lib.search.v2` 做关键词召回与精排，不用向量；异语言候选从服务读入同一次查询计划。
 

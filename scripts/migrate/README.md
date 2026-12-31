@@ -170,6 +170,121 @@ Delete this script, its dedicated tests, its import-boundary exemption and
 entrypoint registration when production migration is complete and the rollback
 period has ended.
 
+## Reading, metadata and academic document identities
+
+**Stop the backend and all services before either preview or apply, and keep them
+stopped until verification or rollback is finished.** Do not run against live
+stores. `document_identity.py` is an offline, one-off migration; it never starts
+OCR, parsing, models, or the search service. Delete it and its synthetic tests
+after production migration is complete and the rollback period has ended.
+
+The data root and every account in scope must be supplied explicitly. Shared
+libraries are always included. Use repeated `--account-id` for ordinary accounts,
+and `--admin-account-id` for administrators who use the shared data root.
+The reading database is shared: if it contains an account not explicitly supplied,
+the entire run refuses to proceed. Supply all its accounts together.
+
+```bash
+# Read-only preview; use the backend Python environment, from the repository root.
+python -m scripts.migrate.document_identity \
+  --data-root /absolute/synthetic/data --account-id synthetic-student \
+  --admin-account-id synthetic-admin
+
+# The backup directory must not exist, its parent must exist, and it must be
+# outside (and not an ancestor of) the data root.
+python -m scripts.migrate.document_identity \
+  --data-root /absolute/synthetic/data --account-id synthetic-student \
+  --admin-account-id synthetic-admin \
+  --apply --backup-dir /absolute/synthetic/new-private-backup
+```
+
+The authoritative mapping is only each selected library's
+`metadata.json.library_search_documents` (`document_id` and `path`), the registry
+defined in `deeptutor/knowledge/document_registry.py`. No IDs are allocated.
+Missing/ambiguous references abort the whole audit before any backup or data
+write; errors identify the storage, library scope and number of unresolved
+references, never text content. An unscoped historical reference must match exactly
+one ID across the account's libraries and shared libraries. An opaque candidate
+hash without a registry match is reported with library scope `<candidate>`, since
+the old record contains no recoverable library/path.
+
+The persistence inventory, checked against the parents of `5fcaeb59` and
+`5a4e5b3b`, is:
+
+| Store | Transformation |
+|---|---|
+| `system/reading/positions.sqlite3`, `reading_positions` | Map the document values and rename `document_key` to `document_id`; SQLite updates the composite primary key. Page, timestamp, size and digest stay unchanged. |
+| Each library's `doc_meta.json` | Map object keys to IDs, retaining tags, weights' inputs and bibliographic/custom fields. Fill missing page measurements through `DocMetaPageCount.apply`. |
+| `parse_artifacts/source_pages.json` | Map each page's `document_key` value, retaining the field name and physical-page metadata expected by today's reader. |
+| `parse_artifacts/parse_signatures.json` | Map `documents` keys; digest, engine and parser signature stay unchanged. |
+| `.library_search_service/p1b11d_tree_catalog.json` | Map document identity fields and identity-keyed metadata maps. |
+| `.library_search_service/p1b11d_document_catalog_*.json` | Map outer/nested document identities and change the hashed filename to the ID-based filename. Existing destination files are refused. |
+| Learning SQLite `tm_courses.books_json` | Replace `document_key` with `document_id`; old string-only entries become unresolved, ID-bearing bibliography entries. |
+| Learning SQLite `mastery_paths.state_json` | Map file sources' `source_id`, bibliographies, selected sources' `metadata.documents`, and candidate references, including `metadata.course_draft_candidate`. Display `metadata.path` and labels stay unchanged. |
+| Learning SQLite `mastery_topic_sources` | Map file rows' `external_id` and identity/candidate references in `metadata_json`. The row's `source_id` is a topic-source record ID, not a document ID, and stays unchanged. |
+| Learning SQLite `mastery_events.payload_json` | Map sources and candidate references in saved material-change previews/history, including `affected_candidates`, so pending previews retain their checked/unchecked decisions. |
+| Learning SQLite `tm_course_proposals.payload_json` | Map embedded bibliographies/source references without changing proposal state or ranking results. |
+| Learning SQLite `tm_course_draft_versions.snapshot_json` | Apply the same source/reference conversion to every historical snapshot; do not change version numbers or revisions. |
+| Learning SQLite `tm_course_draft_choices.candidate_id` | Replace the former library/path hash with the current document-ID hash, retaining checked state and timestamp. Whole-library candidate hashes and the first-build marker stay unchanged. |
+| Learning SQLite `tm_answer_exposures` | Map nonempty document values and rename the column/unique constraint to `document_id`. Exercise-only rows with an empty document stay empty. |
+| Learning SQLite `tm_events` | Rename/map payload `document_key`; upgrade `tm.learning_event.v5` to `tm.learning_event.v6`, whose material field is `document_id`. Other payloads and event fields stay unchanged. |
+
+Learning files are located with `PathService`: beneath each selected account's
+`user/workspace/learning/`, inspect `mastery/mastery.sqlite3`, the former
+`mastery.sqlite3`, and `archive/.v1-migration-in-progress/mastery.sqlite3`.
+The same shared administrator file is visited only once. No unknown directories,
+session stores, attachment originals, retired question-bank tables or external
+service databases are searched or changed. This is not the remaining attachment
+and conversation migration.
+
+Existing content-addressed parse caches and OCR work caches do not change names.
+JEV question keys are hashes of question text, not candidate IDs, so
+`tm_course_draft_jev` stays untouched. File-hash bookkeeping in `metadata.json`
+and indexing-run records still describes raw-relative file paths and is not
+converted. Process-local page, metadata and weight caches disappear when the
+stopped processes restart.
+
+Page measurements use existing physical-page records, exact signature-selected
+`tm_blocks` parse-cache records, or the existing cheap PDF inspection. No
+`doc_meta` entries are added or dropped; an unmeasurable missing count stays absent.
+When the current source digest is known, stale parse records do not supply its count.
+Valid existing counts remain unchanged. `DocMetaPageCount` owns digest and
+text-layer lifecycle rules, including retaining user-set bibliography on a proven
+source change.
+
+Preview prints JSON lines with `storage`, `kind`, `before`, `after`, and `changed`.
+`before` and `after` count stored entries/rows and must agree; `changed` counts
+entries/rows with rewritten identities or measurements. The final line reports
+the mode and number of files to replace. Schema-only column renames can change a
+file even when `changed` is zero. Review every line and resolve every failure
+before applying. Nonempty SQLite WAL/journal files are refused: stop all writers
+and checkpoint the database with the deployment's normal offline procedure first.
+
+Run it as the application user (uid/gid 1000 in the deployment images, for example
+`docker run -u 1000:1000 ...`): replaced files keep their permission bits but are
+owned by whoever runs the script.
+
+Apply audits everything in memory, copies **all** files to be changed into the new
+private backup directory with their data-root-relative layout, then publishes
+temporary files by atomic replacement. It checks all SQLite table row counts;
+collisions or count changes abort before publication. Publication is per file,
+not a cross-file transaction. On any apply error, keep services stopped and
+restore the backups; there is no reverse mode or interrupted-run recovery.
+Already registered IDs are retained. After migration, run a fresh preview and
+verify representative reads before restarting.
+
+Rollback is a plain copy, with services still stopped:
+
+```bash
+cp -a /absolute/synthetic/new-private-backup/. /absolute/synthetic/data/
+```
+
+This restores original files byte-for-byte. ID-named per-document catalog caches
+created by the migration may remain alongside the restored path-named caches;
+remove just those new cache files (the names appear in the migration's reviewed
+plan), or leave them unused by the old reader. Never remove source/parse files.
+Backups may contain private academic data: do not publish or commit them.
+
 ## Private conversation-reference inventory
 
 This standalone read-only tool builds a versioned, private input inventory for a

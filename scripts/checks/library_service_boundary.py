@@ -39,7 +39,6 @@ FORBIDDEN_FULLTEXT_SYMBOLS = frozenset({"connect_database", "VisualBlockReader",
 FULLTEXT_SQLITE_EXEMPT = frozenset(
     {
         "deeptutor/services/rag/pipelines/library_search/fulltext_index/storage.py",
-        "deeptutor/services/rag/hybrid/index.py",
         "scripts/migrate/import_library_vectors.py",
         "scripts/build_kb_dense_index.py",
     }

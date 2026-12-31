@@ -691,7 +691,7 @@ def test_position_and_figure_pools_keep_the_book_scope_keys(tmp_path, monkeypatc
         judge=_layer_judge(2.5, 2.5),
         discipline_backfill_min=1,
     )
-    from deeptutor.services.rag.hybrid import recall
+    from deeptutor.services.rag.pipelines.library_search import recall
 
     monkeypatch.setattr(recall, "figure_locator_rows", figures)
     metadata = Path(pipeline.kb_base_dir) / "books" / "metadata.json"

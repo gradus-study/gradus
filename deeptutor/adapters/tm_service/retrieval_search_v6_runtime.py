@@ -34,8 +34,8 @@ from .source_text_v3_contract import SHORT_MATERIAL_MAX_PAGES
 
 if TYPE_CHECKING:
     from deeptutor.multi_user.models import KnowledgeResource
-    from deeptutor.services.rag.hybrid.own_libraries import OwnSearchResult
     from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
+    from deeptutor.services.rag.pipelines.library_search.own_libraries import OwnSearchResult
     from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
     from deeptutor.services.rag.pipelines.library_search.web_fallback import WebResult
 
@@ -46,9 +46,11 @@ logger = logging.getLogger(__name__)
 
 
 def match_threshold() -> float:
-    from deeptutor.services.rag.hybrid.config import HybridConfig
+    from deeptutor.services.rag.pipelines.library_search.web_fallback_config import (
+        WebFallbackConfig,
+    )
 
-    return HybridConfig.from_env().web_threshold
+    return WebFallbackConfig.from_env().web_threshold
 
 
 def read_search_purpose(resource: KnowledgeResource) -> tuple[str | None, bool]:
@@ -407,7 +409,7 @@ def textbook_folder(resource: Any) -> Path:
 
 
 async def look_up_own_materials(service: TmRetrievalService, seconds: float) -> OwnMaterials:
-    from deeptutor.services.rag.hybrid.own_libraries import run_apart
+    from deeptutor.services.rag.pipelines.library_search.own_libraries import run_apart
 
     try:
         return await asyncio.wait_for(run_apart(service._find_own_materials), seconds)
@@ -560,8 +562,8 @@ async def handle_search_v6(
     """
     from deeptutor.core.errors import AccessError
     from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
-    from deeptutor.services.rag.hybrid.own_libraries import WAIT_SECONDS
     from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+    from deeptutor.services.rag.pipelines.library_search.own_libraries import WAIT_SECONDS
     from deeptutor.services.rag.pipelines.library_search.web_fallback import FallbackWebSearch
 
     from .retrieval_scope import InternalUserScope, ScopeError

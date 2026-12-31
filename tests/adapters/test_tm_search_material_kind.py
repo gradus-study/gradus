@@ -21,7 +21,7 @@ from deeptutor.adapters.tm_service.retrieval_search_v6_contract import Retrieval
 from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import attachments
-from deeptutor.services.rag.hybrid import search as hybrid
+from deeptutor.services.rag.pipelines.library_search import search as search_orchestration
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.web_fallback import WebResult
 from deeptutor.services.session import get_session_store
@@ -129,7 +129,7 @@ def nothing_else(conversation, monkeypatch):
 
     for name in ("search", "_lane_writer_map", "_judge_client", "_retrieve_figures"):
         monkeypatch.setattr(LibrarySearchPipeline, name, used)
-    monkeypatch.setattr(hybrid, "search_kb", used)
+    monkeypatch.setattr(search_orchestration, "search_kb", used)
     conversation.search.side_effect = used
     yield conversation
     conversation.search.assert_not_awaited()
@@ -429,7 +429,10 @@ def test_a_question_reaches_a_small_file_in_the_other_language(
 
     reranker = Reranker(monkeypatch, lambda text: 0.9 if text == PAGES[page] else 0.1)
     assert ask(nothing_else, query=question)["sources"][0]["page_index"] == page
-    assert len(reranker.requests) == 1 and len(reranker.requests[0]) <= hybrid.RERANK_POOL
+    assert (
+        len(reranker.requests) == 1
+        and len(reranker.requests[0]) <= search_orchestration.RERANK_POOL
+    )
 
 
 CROSS = "怎样把预测和测量结合起来"
@@ -570,7 +573,7 @@ def test_a_long_file_in_the_question_language_takes_one_request(nothing_else, mo
     replace_file([f"第 {i} 节讲频谱泄漏的性质 {i}。" for i in range(120)])
     reranker = Reranker(monkeypatch)
     assert ask(nothing_else)["outcome"] == "results"
-    assert [len(documents) for documents in reranker.requests] == [hybrid.RERANK_POOL]
+    assert [len(documents) for documents in reranker.requests] == [search_orchestration.RERANK_POOL]
 
 
 def test_the_tutor_service_recognizes_these_notes_word_for_word(monkeypatch):

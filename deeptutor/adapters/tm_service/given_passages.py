@@ -36,7 +36,7 @@ async def read_given_texts(
     held_hashes: Collection[str] = (),
 ) -> GivenTexts:
     """Look the passages up in the files of the conversation and in the libraries at ``folders``."""
-    from deeptutor.services.rag.hybrid.search import library_passage_hashes
+    from deeptutor.services.rag.pipelines.library_search.search import library_passage_hashes
 
     if not chunk_ids:
         return GivenTexts()
@@ -63,8 +63,8 @@ async def _sent_passage_hashes(
     session_id: str, chunk_ids: Collection[str]
 ) -> tuple[frozenset[str], bool]:
     from deeptutor.services.rag import attachment_passage_texts, is_attachment_passage
-    from deeptutor.services.rag.hybrid.search import HELD_TEXT_SECONDS
     from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
+    from deeptutor.services.rag.pipelines.library_search.search import HELD_TEXT_SECONDS
 
     wanted = [value for value in chunk_ids if is_attachment_passage(value)]
     if not wanted:

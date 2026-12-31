@@ -14,7 +14,7 @@ from deeptutor.services.rag.pipelines.library_search.final_sources import conten
 
 if TYPE_CHECKING:
     from deeptutor.multi_user.models import KnowledgeResource
-    from deeptutor.services.rag.hybrid.own_libraries import OwnSearchResult
+    from deeptutor.services.rag.pipelines.library_search.own_libraries import OwnSearchResult
 
 #: Course books get this small lead among passages of the same layer.
 COURSE_LEAD = 0.02
@@ -78,7 +78,7 @@ class OwnMaterials:
 
         ``threshold``: the score from which a passage counts as found.
         """
-        from deeptutor.services.rag.hybrid.own_libraries import MAX_OWN_LIBRARIES
+        from deeptutor.services.rag.pipelines.library_search.own_libraries import MAX_OWN_LIBRARIES
 
         if result is not None:
             self.failure = result.failure or self.failure

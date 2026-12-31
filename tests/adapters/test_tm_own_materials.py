@@ -36,8 +36,7 @@ from deeptutor.adapters.tm_service.retrieval_service import (
     LibrarySearchKbSearcher,
     TmRetrievalService,
 )
-from deeptutor.services.rag.hybrid import own_libraries
-from deeptutor.services.rag.hybrid import search as hybrid
+from deeptutor.services.rag.pipelines.library_search import own_libraries
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.query_expander import ExpandedQueries
 from deeptutor.services.rag.pipelines.library_search.web_fallback import (
@@ -407,7 +406,7 @@ def test_a_library_without_any_index_is_reported(world, monkeypatch):
 
     monkeypatch.setattr(own_libraries, "read_library_statuses", building_status)
     monkeypatch.setattr(
-        "deeptutor.services.rag.hybrid.own_libraries.indexed_and_unread_documents",
+        "deeptutor.services.rag.pipelines.library_search.own_libraries.indexed_and_unread_documents",
         lambda kb_dir: ([], 1, 0) if kb_dir == notes_dir else (["book.md"], 0, 0),
     )
     response = world.ask()
