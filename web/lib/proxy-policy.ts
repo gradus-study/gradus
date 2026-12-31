@@ -9,13 +9,6 @@
 
 export const LOGIN_PATH = "/login";
 export const COOKIE_NAME = "dt_token";
-export const CODEX_CALLBACK_PATH = "/auth/callback";
-export const CODEX_CALLBACK_API_PATH = "/api/auth/openai-codex/callback";
-
-export function isCodexCallbackPath(pathname: string): boolean {
-  return pathname === CODEX_CALLBACK_PATH;
-}
-
 // Paths whose responses come from the backend, not the Next app. The middleware
 // rewrites these to DEEPTUTOR_API_BASE_URL so the browser can use frontend-
 // relative URLs (e.g. `:3782/api/...` or `.../ws`) and let the rewrite

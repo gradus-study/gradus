@@ -105,6 +105,31 @@ it('adds a provider through a two-step dialog and saves the connection once', as
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 
+it('saves a custom provider under the name the admin types', async () => {
+  await renderAdmin(<AdminProvidersWorkspace />)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
+  const dialog = screen.getByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Custom' }))
+  fireEvent.change(within(dialog).getByLabelText('Name'), {
+    target: { value: 'Campus gateway' },
+  })
+  fireEvent.change(within(dialog).getByLabelText('Address'), {
+    target: { value: 'https://gateway.example/v1' },
+  })
+  fireEvent.change(within(dialog).getByLabelText('API key'), {
+    target: { value: 'sk-test' },
+  })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Finish' }))
+
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(1))
+  expect(adminTest.registry.mock.calls[0][0].fields).toMatchObject({
+    name: 'Campus gateway',
+    provider: 'custom',
+    base_url: 'https://gateway.example/v1',
+  })
+})
+
 it('keeps the advanced panel collapsed and saves service overrides immediately including restore auto', async () => {
   saveThroughStore()
   await renderAdmin(<AdminProvidersWorkspace />)

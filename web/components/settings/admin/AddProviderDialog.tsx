@@ -6,7 +6,6 @@ import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Dialog, Button } from "@/shared/ui";
 import ProviderIcon from "@/components/common/ProviderIcon";
-import { CodexOAuthCard } from "@/components/settings/CodexOAuthCard";
 import { inputClass } from "@/components/settings/shared";
 import { formatProviderLabel } from "@/lib/provider-branding";
 import { randomUuid } from "@/core/random-uuid";
@@ -93,7 +92,6 @@ function AddProviderFlow({
       : formatProviderLabel(choice.value, choice.label, uiLanguage);
   const selected = choices.find((choice) => choice.value === vendor);
   const custom = vendor === "custom";
-  const oauth = selected?.auth_mode === "oauth";
   const visible = choices.filter(
     (choice) =>
       providerMatchesFilter(choice, filter) &&
@@ -150,10 +148,6 @@ function AddProviderFlow({
           {t("Cancel")}
         </Button>
       </>
-    ) : oauth ? (
-      <Button variant="secondary" onClick={onClose}>
-        {t("Cancel")}
-      </Button>
     ) : (
       <>
         <Button
@@ -264,67 +258,61 @@ function AddProviderFlow({
               {selected ? label(selected) : ""}
             </span>
           </div>
-          {oauth ? (
-            <CodexOAuthCard />
-          ) : (
-            <>
-              {custom && (
-                <label className="grid gap-1.5 text-[13px] font-medium">
-                  <span>{t("Name")}</span>
-                  <input
-                    data-autofocus
-                    className={inputClass}
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </label>
-              )}
-              <label className="grid gap-1.5 text-[13px] font-medium">
-                <span>{t("Address")}</span>
-                <input
-                  className={inputClass}
-                  value={address}
-                  placeholder={defaultUrl}
-                  onChange={(event) => setAddress(event.target.value)}
-                />
-                {addressError && (
-                  <span role="alert" className="text-[12px] font-normal text-red-600">
-                    {addressError}
-                  </span>
-                )}
-              </label>
-              <label className="grid gap-1.5 text-[13px] font-medium">
-                <span>{t("API key")}</span>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  className={inputClass}
-                  value={apiKey}
-                  onChange={(event) => setApiKey(event.target.value)}
-                />
-              </label>
-              <ProviderAdvancedFields
-                apiFormat={apiFormat}
-                apiFormats={selected?.api_formats}
-                onApiFormatChange={setApiFormat}
-                overrides={serviceOverrides}
-                autoServices={providerChoiceAutoServices(selected)}
-                bindingFor={(service) =>
-                  selected &&
-                  (selected.services.includes(service) ||
-                    service === "llm" ||
-                    service === "search")
-                    ? selected.value
-                    : "custom"
-                }
-                onOverridesChange={setServiceOverrides}
+          {custom && (
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              <span>{t("Name")}</span>
+              <input
+                data-autofocus
+                className={inputClass}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
               />
-              {error && (
-                <p role="alert" className="text-[12.5px] text-red-600">
-                  {error}
-                </p>
-              )}
-            </>
+            </label>
+          )}
+          <label className="grid gap-1.5 text-[13px] font-medium">
+            <span>{t("Address")}</span>
+            <input
+              className={inputClass}
+              value={address}
+              placeholder={defaultUrl}
+              onChange={(event) => setAddress(event.target.value)}
+            />
+            {addressError && (
+              <span role="alert" className="text-[12px] font-normal text-red-600">
+                {addressError}
+              </span>
+            )}
+          </label>
+          <label className="grid gap-1.5 text-[13px] font-medium">
+            <span>{t("API key")}</span>
+            <input
+              type="password"
+              autoComplete="off"
+              className={inputClass}
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+            />
+          </label>
+          <ProviderAdvancedFields
+            apiFormat={apiFormat}
+            apiFormats={selected?.api_formats}
+            onApiFormatChange={setApiFormat}
+            overrides={serviceOverrides}
+            autoServices={providerChoiceAutoServices(selected)}
+            bindingFor={(service) =>
+              selected &&
+              (selected.services.includes(service) ||
+                service === "llm" ||
+                service === "search")
+                ? selected.value
+                : "custom"
+            }
+            onOverridesChange={setServiceOverrides}
+          />
+          {error && (
+            <p role="alert" className="text-[12.5px] text-red-600">
+              {error}
+            </p>
           )}
         </div>
       )}

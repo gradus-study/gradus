@@ -3,13 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveBackendApiBase } from "./lib/backend-runtime-config";
 import { prepareBackendForwardHeaders } from "./lib/backend-forward";
 import {
-  CODEX_CALLBACK_API_PATH,
   COOKIE_NAME,
   LOGIN_PATH,
   classifyToken,
   isAuthExempt,
   isBackendPath,
-  isCodexCallbackPath,
   isWebSocketPath,
 } from "./lib/proxy-policy";
 
@@ -45,12 +43,6 @@ function redirectToLogin(
 
 export function proxy(req: NextRequest): NextResponse {
   const { pathname, search } = req.nextUrl;
-
-  if (isCodexCallbackPath(pathname)) {
-    return NextResponse.rewrite(
-      new URL(CODEX_CALLBACK_API_PATH + search, API_BASE_URL),
-    );
-  }
 
   // 1. Bridge the origin gap: forward backend-relative paths to the API server.
   //    This keeps the URL knowledge in one place (the entrypoint + system.json)
