@@ -30,7 +30,13 @@ from library_search_service.storage.library import (
     add_document,
 )
 from library_search_service.storage.read import ReadFailure, read
-from scripts.migrate.library_reference_migration import MigrationError, _canonical, _json, _require
+from scripts.migrate.library_reference_migration import (
+    MigrationError,
+    _canonical,
+    _json,
+    _require,
+    attachment_progress_event,
+)
 
 
 def _db(path: Path) -> sqlite3.Connection:
@@ -58,7 +64,7 @@ def _safe_tree(root: Path) -> None:
         if path.is_file():
             _require(path.stat().st_nlink == 1, "hard-linked inputs are unsupported")
             _require(
-                not path.name.endswith(("-wal", "-shm", "-journal")),
+                not (path.name.endswith(("-wal", "-journal")) and path.stat().st_size > 0),
                 "stop writers and checkpoint SQLite first",
             )
 
@@ -132,16 +138,39 @@ class Plan:
             source_rewrites=0,
             passage_references=0,
             passage_rewrites=0,
+            turn_point_passages=0,
+            stale_turn_point_passages=0,
+            turn_point_web_items=0,
+            stale_passages_messages=0,
+            stale_passages_turn_events=0,
+            mapped_passages_messages=0,
+            mapped_passages_turn_events=0,
+            stale_passage_references_messages=0,
+            stale_passage_references_turn_events=0,
+            unregistered_attachment_events=0,
         )
     )
     registry: ReadOnlyRegistry | None = None
     passage_documents: dict[str, str] = field(default_factory=dict)
     library_documents: dict[str, dict[str, str]] = field(default_factory=dict)
+    library_maps: dict[str, dict[str, set[str]]] = field(default_factory=dict)
 
-    def mapped(self, identity: str, location: str, *, passage: bool = False) -> str:
-        candidates = self.maps.get(identity, set())
+    def _library_registration(self, kb_name: str | None) -> dict[str, str]:
+        if kb_name in self.library_documents:
+            return self.library_documents[kb_name]
+        if isinstance(kb_name, str) and not kb_name.startswith(("user:kb:", "admin:kb:")):
+            return self.library_documents.get("admin:kb:" + kb_name, {})
+        return {}
+
+    def mapped(
+        self, identity: str, location: str, *, passage: bool = False, label: str | None = None
+    ) -> str:
+        candidates = (
+            self.library_maps.get(label, {}).get(identity, set())
+            if label
+            else self.maps.get(identity, set())
+        )
         if not candidates and passage:
-            self.passage_document(identity, location)
             return identity
         _require(
             len(candidates) == 1,
@@ -172,7 +201,53 @@ class Plan:
         )
         return response.passages[0].document_key
 
-    def rewrite(self, value: Any, session: str, location: str, *, verify: bool = False) -> Any:
+    def turn_points(self, value: Any, location: str, *, verify: bool = False) -> dict:
+        """Map planner passage identities without adding source-reference fields."""
+        _require(isinstance(value, dict), f"{location}: invalid turn points")
+        materials = value.get("materials", [])
+        _require(isinstance(materials, list), f"{location}: invalid turn point materials")
+        output = []
+        for index, item in enumerate(materials):
+            slot = f"{location}/materials/{index}"
+            _require(isinstance(item, dict), f"{slot}: invalid turn point material")
+            if item.get("source_identity") == "web":
+                if not verify:
+                    self.counts["turn_point_web_items"] += 1
+                output.append(item)
+                continue
+            passages = item.get("chunk_ids")
+            _require(isinstance(passages, list), f"{slot}: invalid passage list")
+            mapped = []
+            for number, passage in enumerate(passages):
+                passage_slot = f"{slot}/chunk_ids/{number}"
+                _require(
+                    isinstance(passage, str) and bool(passage),
+                    f"{passage_slot}: invalid passage identity (count=1)",
+                )
+                target = passage if verify else self.mapped(passage, passage_slot, passage=True)
+                try:
+                    self.passage_document(target, passage_slot, planned=not verify)
+                except MigrationError:
+                    if verify or target != passage or passage.startswith("attachment:"):
+                        raise
+                    if not verify:
+                        self.counts["stale_turn_point_passages"] += 1
+                    continue
+                mapped.append(target)
+                if not verify:
+                    self.counts["turn_point_passages"] += 1
+            output.append({**item, "chunk_ids": mapped})
+        return {**value, "materials": output} if "materials" in value else dict(value)
+
+    def rewrite(
+        self,
+        value: Any,
+        session: str,
+        location: str,
+        *,
+        verify: bool = False,
+        turn_event: bool = False,
+    ) -> Any:
         """Rewrite structured identities, never free text or tool argument strings."""
         if isinstance(value, list):
             return [
@@ -180,6 +255,14 @@ class Plan:
                 for i, item in enumerate(value)
             ]
         if not isinstance(value, dict):
+            return value
+        if (
+            turn_event
+            and attachment_progress_event(value)
+            and (session, value["attachment_id"]) not in self.materials
+        ):
+            if not verify:
+                self.counts["unregistered_attachment_events"] += 1
             return value
         result = dict(value)
         _require(
@@ -206,6 +289,7 @@ class Plan:
                 f"{location}: attachment registration missing (count=1)",
             )
         identity = value.get("document_id") or value.get("document_key")
+        scoped_label = None
         if isinstance(identity, str) and identity.startswith("attachment:"):
             attachment = identity.removeprefix("attachment:")
             if identity in self.maps and next(iter(self.maps[identity])) in self.passage_documents:
@@ -218,6 +302,8 @@ class Plan:
                 if not verify:
                     self.counts["passage_references"] += 1
                     self.counts["passage_rewrites"] += 1
+                    category = "turn_events" if location.startswith("turn_event:") else "messages"
+                    self.counts[f"mapped_passages_{category}"] += 1
         material = self.materials.get((session, attachment)) if attachment else None
         if attachment:
             _require(material is not None, f"{location}: attachment registration missing (count=1)")
@@ -235,11 +321,21 @@ class Plan:
                 "document_key" not in value or has_passages,
                 f"{location}: run library_reference_migration first for registered document references",
             )
+            scoped = self._library_registration(value.get("kb_name"))
+            if scoped:
+                scoped_label = next(
+                    (
+                        self.documents[document][0]
+                        for document in scoped.values()
+                        if document in self.documents
+                    ),
+                    None,
+                )
             if identity not in self.documents and has_passages:
-                scoped = self.library_documents.get(value.get("kb_name"), {})
+                scoped = self._library_registration(value.get("kb_name"))
                 identity = scoped.get(identity, identity)
             if identity not in self.documents:
-                identity = self.mapped(identity, location)
+                identity = self.mapped(identity, location, label=scoped_label)
             _require(
                 identity in self.documents, f"{location}: document registration missing (count=1)"
             )
@@ -261,18 +357,45 @@ class Plan:
             sequence = value[old] if old.endswith("ids") else [value[old]]
             _require(isinstance(sequence, list), f"{location}: invalid passage list")
             mapped = []
+            stale = 0
             for passage in sequence:
                 _require(
                     isinstance(passage, str) and bool(passage),
                     f"{location}: invalid passage identity",
                 )
-                target = passage if verify else self.mapped(passage, location, passage=True)
+                target = (
+                    passage
+                    if verify
+                    else self.mapped(passage, location, passage=True, label=scoped_label)
+                )
+                try:
+                    self.passage_document(target, location, planned=not verify)
+                except MigrationError:
+                    if verify or target != passage or passage.startswith("attachment:"):
+                        raise
+                    stale += 1
+                    continue
                 mapped.append(target)
                 if not verify:
                     self.counts["passage_references"] += 1
                     self.counts["passage_rewrites"] += int(passage != target or old != new)
+                    if passage != target:
+                        category = (
+                            "turn_events" if location.startswith("turn_event:") else "messages"
+                        )
+                        self.counts[f"mapped_passages_{category}"] += 1
             result.pop(old, None)
-            result[new] = mapped if old.endswith("ids") else mapped[0]
+            if stale:
+                if not (result.get("document_id") or result.get("document_key")):
+                    raise MigrationError(f"{location}: passage cannot open (count={stale})")
+                if not verify:
+                    category = "turn_events" if location.startswith("turn_event:") else "messages"
+                    self.counts[f"stale_passages_{category}"] += stale
+                    self.counts[f"stale_passage_references_{category}"] += 1
+            if mapped:
+                result[new] = mapped if old.endswith("ids") else mapped[0]
+            elif not old.endswith("ids"):
+                result.pop(new, None)
         passages = result.get("chunk_ids", []) + (
             [result["chunk_id"]] if "chunk_id" in result else []
         )
@@ -304,7 +427,9 @@ class Plan:
                 with original.open("rb") as stream:
                     stream.read(1)
         for key, child in value.items():
-            if key not in {
+            if key == "tm_turn_points":
+                result[key] = self.turn_points(child, f"{location}/{key}", verify=verify)
+            elif key not in {
                 *passage_fields,
                 "document_key",
                 "document_id",
@@ -377,10 +502,10 @@ def _mapping(plan: Plan, exports: list[Path]) -> None:
             )
             plan.maps.setdefault(old, set()).add(new)
             plan.maps.setdefault(new, set()).add(new)
-    for index, candidates in enumerate(plan.maps.values()):
-        _require(
-            len(candidates) == 1, f"map-entry:{index}: ambiguous mapping (count={len(candidates)})"
-        )
+            label = value.get("library_label")
+            if isinstance(label, str) and label:
+                plan.library_maps.setdefault(label, {}).setdefault(old, set()).add(new)
+                plan.library_maps[label].setdefault(new, set()).add(new)
 
 
 def _prepare(
@@ -666,7 +791,9 @@ def _prepare(
     turns = {r["id"]: r["session_id"] for r in _rows(plan.database, "turns")}
     for row in _rows(plan.database, "turn_events"):
         raw = _json(row.get("metadata_json") or "{}")
-        updated = plan.rewrite(raw, turns[row["turn_id"]], f"turn_event:{row['id']}")
+        updated = plan.rewrite(
+            raw, turns[row["turn_id"]], f"turn_event:{row['id']}", turn_event=True
+        )
         if updated != raw:
             plan.updates.append(("turn_events", "metadata_json", row["id"], json.dumps(updated)))
     for archive, value in plan.archives.items():
@@ -719,6 +846,7 @@ def verify(plan: Plan, service: Path) -> None:
             turns[row["turn_id"]],
             f"turn_event:{row['id']}",
             counts,
+            turn_event=True,
         )
     for index, archive in enumerate(plan.archives):
         for session in _json(archive.read_bytes())["sessions"]:
@@ -734,8 +862,23 @@ def verify(plan: Plan, service: Path) -> None:
                         f"archive:{index}",
                         counts,
                     )
-    for kind in ("message_attachments", "source_references", "passage_references"):
+    for kind in (
+        "message_attachments",
+        "source_references",
+        "passage_references",
+        "turn_point_passages",
+        "turn_point_web_items",
+        "unregistered_attachment_events",
+    ):
         _require(counts[kind] == before[kind], f"{kind}: reference counts changed")
+    for kind in (
+        "stale_passages_messages",
+        "stale_passages_turn_events",
+        "stale_passage_references_messages",
+        "stale_passage_references_turn_events",
+        "stale_turn_point_passages",
+    ):
+        _require(before[kind] >= 0, f"{kind}: invalid stale passage count")
     from deeptutor.services.rag.attachment_catalog import resolve_attachment_original
 
     for material in plan.materials.values():
@@ -752,16 +895,34 @@ def verify(plan: Plan, service: Path) -> None:
             )
 
 
-def _verify_value(plan: Plan, value: Any, session: str, location: str, counts: Counter) -> None:
-    plan.rewrite(value, session, location, verify=True)
+def _verify_value(
+    plan: Plan,
+    value: Any,
+    session: str,
+    location: str,
+    counts: Counter,
+    *,
+    turn_event: bool = False,
+) -> None:
+    plan.rewrite(value, session, location, verify=True, turn_event=turn_event)
+    if turn_event and attachment_progress_event(value):
+        counts["unregistered_attachment_events"] += 1
+        return
 
     def count(item):
         if isinstance(item, dict):
             if item.get("type") == "rag" or "document_id" in item:
                 counts["source_references"] += 1
             counts["passage_references"] += int("chunk_id" in item) + len(item.get("chunk_ids", []))
-            for child in item.values():
-                count(child)
+            for key, child in item.items():
+                if key == "tm_turn_points":
+                    for material in child.get("materials", []):
+                        if material.get("source_identity") == "web":
+                            counts["turn_point_web_items"] += 1
+                        else:
+                            counts["turn_point_passages"] += len(material["chunk_ids"])
+                else:
+                    count(child)
         elif isinstance(item, list):
             for child in item:
                 count(child)

@@ -77,7 +77,36 @@ prerequisite; this command does not combine private workspace databases.
 Preview output contains only integer counts, never filenames or text:
 `conversations`, `attachments`, `message_attachments`, `source_references`,
 `passage_references` count stored occurrences (including repeated event copies);
-the corresponding `*_rewrites` count changed identities/rows. `original_files`
+the corresponding `*_rewrites` count changed identities/rows.
+`turn_point_passages` separately counts non-web
+`tm_turn_points.materials[].chunk_ids` occurrences. These IDs use the supplied
+passage maps or the attachment-passage mapping; already current IDs remain
+unchanged. Each passage must resolve before any files are written.
+Historical passage IDs that are neither mapped nor present in the service are
+removed from references while document and page metadata are retained.
+`stale_passages_messages` and `stale_passages_turn_events` count removed IDs by
+location; `stale_passage_references_messages` and
+`stale_passage_references_turn_events` count affected reference objects.
+`mapped_passages_messages` and `mapped_passages_turn_events` count passage
+identities changed through an ID map by location. These location-specific
+counts are included in the rollout checklist.
+`stale_turn_point_passages` counts removed IDs from turn-point materials.
+Materials retain an empty `chunk_ids` list when all their passage IDs are stale.
+An all-stale reference without a registered document identity still stops the
+run. Maps are scoped by their exported library label when `kb_name` identifies
+the library; unscoped references must resolve uniquely across supplied maps.
+Only referenced ambiguous IDs stop the migration.
+`source_identity` is a source category, not a document identity; it and the
+material's `n`, `page`, and `title` stay unchanged. Materials whose
+`source_identity` is `web` pass through untouched and count as
+`turn_point_web_items`, not passage references.
+`unregistered_attachment_events` counts unchanged attachment progress events
+at the top level of `turn_events.metadata_json` without an attachment
+registration, with or without `failure`. These events contain `attachment_id`,
+`filename`, and `phase`, optionally `failure`, `request_id`, `session_id`, and
+`unread_pages`. Registered events are migrated normally. Missing registrations
+in `sources`, nested objects, or other locations still refuse the run.
+These counters appear in both preview and apply output. `original_files`
 and `original_bytes` describe originals to move, `parse_products` describes
 recognized-page files, `indexed_passages` counts existing chunks to import, and
 `backup_files` / `backup_bytes` estimate the actual existing files to copy,
@@ -111,7 +140,7 @@ on the data partitions.
 
 `--backup-dir` must be absent or a newly
 created empty directory, outside both non-overlapping input trees. Symlinks,
-hard links, SQLite sidecars, unfinished moves, and service libraries located
+hard links, nonempty SQLite `-wal` or `-journal` files, unfinished moves, and service libraries located
 outside the backed-up service directory are refused. Originals are moved only
 after every account's backup finishes.
 The script does not write reverse commands, receipts, hard links, checkpoints,
@@ -119,10 +148,13 @@ or retry state. On any apply failure, **do not retry on partially migrated
 data**: restore the backup files and delete the manifest's new paths first.
 
 After writing, it rereads persisted data, checks the counts of message
-attachments, sources, and passage references, and opens every attachment through
+attachments, sources, passage references, turn-point passages, web materials,
+and unregistered progress events, and opens every attachment through
 `resolve_attachment_original` and every passage through the same storage read
 operation used by `lib.read.v1`. Original SHA-256 values must be unchanged; every
-passage must belong to its referenced document. One unresolved reference fails
+source passage must belong to its referenced document. Turn-point passages are
+also opened individually, without adding document fields to planner materials.
+One unresolved reference fails
 the command and instructs the operator to restore. This is offline data
 verification, not a substitute for online authorization checks or staging
 rehearsal. Already saved library originals, metadata, and service contents are
@@ -466,6 +498,13 @@ The inventory and all stored JSON reject duplicate keys at every nesting level
 and non-finite constants. Empty inventories are allowed for retired-field-only
 cleanup, but do not exempt any reference encountered from validation.
 
+Generate one `<account>-inventory.json` per account with
+`python -m scripts.migrate.registered_reference_inventory --data-root /absolute/synthetic/data --account-id synthetic-owner --output-dir /absolute/synthetic/inventories`
+(repeat `--account-id` as needed): the output directory must already exist outside
+the data tree, existing files are refused, and only counts are printed in account
+argument order; all registered paths are included, unregistered libraries are
+skipped and counted, and metadata is never written or conversation databases read.
+
 Supported changes, all in the same account database publication:
 
 - In `messages.metadata_json.sources`, `messages.events_json[*].metadata.sources`
@@ -503,8 +542,14 @@ passed through, except that message `attachments_json` and entire source rows
 carrying attachment identities or passage fields (`chunk_id`, `chunkId`,
 `chunk_ids`, `passage_id`, `passage_ids`) pass through unchanged. Those rows belong
 to `conversation_attachment_migration`, not this registered-document migration.
-They are excluded from this script's registered-reference counters; no passage
-or attachment validity is claimed. Other unsupported reference locations still
+The same delegation preserves `tm_turn_points` metadata and top-level attachment
+progress metadata in `turn_events` (`attachment_id`, `filename`, `phase`, with
+optional `failure`, `request_id`, `session_id`, and `unread_pages`).
+`type="workspace_item"` source rows are generated workspace files; both
+migrations preserve them unchanged and exclude them from reference counts.
+Workspace items and attachment progress events are excluded from this script's
+registered-reference counters; passage and attachment validity is not claimed
+for delegated attachment rows. Other unsupported reference locations still
 refuse the run. The complete inventory's account, library kind and path ownership
 are checked before reading any metadata. Preflight also checks that every listed
 metadata path is a regular, single-link file before reading the first one, and
@@ -699,10 +744,19 @@ The private JSON format is `gradus-private-library-id-map`, `version: 1`:
 - `full_migration_ready` is always `false`.
 
 The exporter checks database integrity, the completion marker, schema versions,
-absence of staged imports/journals/unresolved moves/alternate catalog locations,
+absence of staged imports/pending journals/unresolved moves/alternate catalog locations,
 mapping uniqueness and exact coverage, original chunk rows, and target document,
-passage, ownership and content-fingerprint consistency. Each document mapping
-must have at least one passage whose persisted mapping independently confirms
+passage, ownership and content-fingerprint consistency. The source may use WAL
+mode and have shared-memory files or empty WAL/rollback journals, just as for
+import; non-empty WAL or rollback journals are refused. Target and catalog
+databases must remain in rollback mode without any journal or shared-memory files.
+All databases are opened read-only with `immutable=1`, without creating sidecars.
+Source chunks are compared after the importer's exact-duplicate reduction:
+only the minimum `id` for each identical `(document_key, locator_kind,
+page_index, section, content)` is retained. Repeated legacy passage IDs from
+those duplicates appear only once in the map. Existing passage metadata is
+checked for the retained rows; unrelated passage metadata is still refused.
+Each document mapping must have at least one passage whose persisted mapping independently confirms
 the source-to-target document ownership; documents with no passages are refused
 because their mapping cannot be independently established. A truly empty
 library with no documents and no passages remains valid. It hashes and compares
@@ -710,8 +764,8 @@ input file identities and bytes again immediately before publication. Offline
 operation is mandatory: this check does not lock out arbitrary concurrent writers
 or protect against a writer starting after the final check.
 
-Missing/stale/ambiguous mappings, deduplicated source rows, deleted or moved
-entities, later service additions, unknown schemas and observed input changes
+Missing/stale/ambiguous mappings, differences beyond exact-duplicate reduction,
+deleted or moved entities, later service additions, unknown schemas and observed input changes
 are refused. No partial map or guessed replacement is exported. Even an empty
 map requires a completed import and matching empty source and target.
 Any subsequent change to any of the three databases invalidates this export,

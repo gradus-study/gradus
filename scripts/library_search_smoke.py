@@ -21,6 +21,7 @@ SEARCH_SCHEMA = "lib.search.v2"
 DEFAULT_WAIT_TIMEOUT = 300.0
 POLL_INTERVAL = 1.0
 QUERY_TERMS = 8
+PASSAGE_SCAN_LIMIT = 20
 SEARCH_LIMIT = 50
 
 
@@ -77,7 +78,7 @@ def search_query(text: str) -> str:
     return " ".join(text.split()[:QUERY_TERMS])
 
 
-async def _first_passage(client: LibrarySearchClient, library_id: str) -> tuple[str, str] | None:
+async def _probe_passage(client: LibrarySearchClient, library_id: str) -> tuple[str, str] | None:
     inventory = await client.read(
         {
             "schema_version": READ_SCHEMA,
@@ -95,12 +96,22 @@ async def _first_passage(client: LibrarySearchClient, library_id: str) -> tuple[
             "kind": "document_passages",
             "library_id": library_id,
             "document_key": document_key,
-            "limit": 1,
+            "limit": PASSAGE_SCAN_LIMIT,
         }
     )
     if not page["passages"]:
         return None
-    return document_key, page["passages"][0]["passage"]["text"]
+    longest_text = ""
+    longest_length = -1
+    for row in page["passages"]:
+        text = row["passage"]["text"]
+        length = len(text.split())
+        if length >= QUERY_TERMS:
+            return document_key, text
+        if length > longest_length:
+            longest_text = text
+            longest_length = length
+    return document_key, longest_text
 
 
 def _search_request(library_id: str, query: str) -> dict[str, Any]:
@@ -120,9 +131,9 @@ def _search_request(library_id: str, query: str) -> dict[str, Any]:
 async def check_library(
     client: LibrarySearchClient, library_id: str, *, require_vectors: bool
 ) -> LibraryResult:
-    """Search one library using words from its own first passage."""
+    """Search one library using a passage from its first document."""
     try:
-        sampled = await _first_passage(client, library_id)
+        sampled = await _probe_passage(client, library_id)
         if sampled is None:
             return LibraryResult(library_id)
         document_key, text = sampled

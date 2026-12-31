@@ -879,12 +879,17 @@ def relocate_library(
 
 
 def _export_snapshot(paths: list[Path]) -> list[dict[str, Any]]:
-    """Fingerprint offline rollback-mode inputs without creating SQLite sidecars."""
+    """Fingerprint the offline source, target and catalog without creating sidecars."""
     snapshots = []
-    for path in paths:
-        if path.is_symlink() or not path.is_file() or _wal_mode(path):
+    for role, path in zip(("source", "target", "catalog"), paths, strict=True):
+        if path.is_symlink() or not path.is_file():
             raise ValueError("Unsupported export input.")
-        if any(Path(f"{path}{suffix}").exists() for suffix in ("-wal", "-shm", "-journal")):
+        if role == "source":
+            if _logs(path):
+                raise ValueError("Export requires offline inputs without pending journals.")
+        elif _wal_mode(path):
+            raise ValueError("Unsupported export input.")
+        elif any(Path(f"{path}{suffix}").exists() for suffix in ("-wal", "-shm", "-journal")):
             raise ValueError("Export requires offline inputs without journals.")
         before = path.stat()
         digest = hashlib.sha256()
@@ -903,7 +908,7 @@ def _export_snapshot(paths: list[Path]) -> list[dict[str, Any]]:
 
 @contextmanager
 def _export_database(path: Path) -> Iterator[sqlite3.Connection]:
-    # Offline, journal-free files were checked before opening. Immutable prevents sidecars.
+    # Offline files were checked for pending journals. Immutable prevents sidecars.
     with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)) as connection:
         if connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError("Invalid export database.")
@@ -969,7 +974,8 @@ def _verified_export_rows(
     ):
         raise ValueError("Target documents do not match.")
     columns = "id, document_key, locator_kind, page_index, section, content"
-    original = source.execute(f"SELECT {columns} FROM chunks ORDER BY id").fetchall()
+    retained = f"WHERE id IN ({DISTINCT_CHUNKS})"
+    original = source.execute(f"SELECT {columns} FROM chunks {retained} ORDER BY id").fetchall()
     documents_with_passages = {row[1] for row in original}
     if documents - documents_with_passages:
         raise ValueError("A document mapping has no passage ownership evidence.")
@@ -978,7 +984,7 @@ def _verified_export_rows(
     ]
     all_columns = ", ".join(source_columns)
     if (
-        source.execute(f"SELECT {all_columns} FROM chunks ORDER BY id").fetchall()
+        source.execute(f"SELECT {all_columns} FROM chunks {retained} ORDER BY id").fetchall()
         != target.execute(f"SELECT {all_columns} FROM chunks ORDER BY id").fetchall()
     ):
         raise ValueError("Source and target passages differ.")
@@ -998,6 +1004,15 @@ def _verified_export_rows(
         and len(persisted) != source.execute("SELECT count(*) FROM library_passages").fetchone()[0]
     ):
         raise ValueError("Ambiguous source passages.")
+    if persisted is not None:
+        discarded = {
+            row[0]
+            for row in source.execute(f"SELECT id FROM chunks WHERE id NOT IN ({DISTINCT_CHUNKS})")
+        }
+        # Import removes metadata for discarded chunks, but not unrelated passage rows.
+        persisted = {
+            internal: row for internal, row in persisted.items() if internal not in discarded
+        }
     expected = {}
     old_ids: set[str] = set()
     for internal, document, locator, page, section, content in original:
