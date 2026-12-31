@@ -104,9 +104,9 @@ class DeleteRecordEvidenceTool(BaseTool):
             description=(
                 "Remove one evidence entry the student asked to delete, after reading its "
                 "evidence_id with read_student_records. Effective immediately; no confirmation "
-                "card. Does not delete the conversation or unrelated entries, or change an "
-                "established mastery level. The same evidence cannot return from its original "
-                "source turns; a different turn, even in the same conversation, may add evidence."
+                "card. The conversation and unrelated entries remain, and an established mastery "
+                "level is unchanged. The same evidence cannot return from its original source; "
+                "a distinct later response, including in that conversation, may add evidence."
             ),
             parameters=[
                 ToolParameter(

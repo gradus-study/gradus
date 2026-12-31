@@ -1,12 +1,11 @@
 {
-  "reason": "Academic code still reads or writes these session tables directly. Remove an entry once its operation goes through a public port; new entries need a boundary review. Added 2026-12-31: DeleteRecordEvidenceTool.remove performs the student's evidence deletion through LearningService.for_student_records().student_records.delete_evidence in the required synchronous transaction; this reviewed tool operation must remain covered.",
+  "reason": "Academic code still reads or writes these session tables directly. Remove an entry once its operation goes through a public port; new entries need a boundary review.",
   "sites": [
     "deeptutor/learning/assessment.py:reconcile_linked_assessments:f3aefd6f9568a090",
     "deeptutor/learning/assessment.py:record_assessment:3f86a12776936846",
     "deeptutor/learning/topic_materials.py:_load_question_bank_material:19be3f01940e7acb",
     "deeptutor/learning/topic_materials.py:_session_store:9663cfb8dc36cd49",
     "deeptutor/services/workspace/dependencies.py:_question_sessions:cea686ef457b7a4a",
-    "deeptutor/services/workspace/dependencies.py:_with_historical_references:331cef646360a966",
-    "deeptutor/capabilities/academic/student_records.py:DeleteRecordEvidenceTool.get_definition:b5031a07bcfa6cce"
+    "deeptutor/services/workspace/dependencies.py:_with_historical_references:331cef646360a966"
   ]
 }
