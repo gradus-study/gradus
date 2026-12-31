@@ -316,7 +316,7 @@ function CourseBooks({
         const unavailable = ambiguous || book.available === false || courseBook?.available === false;
         const reason = courseBookUnavailableLabel(courseBook?.unavailable_reason, t) ||
           (unavailable ? t("Unavailable") : "");
-        const kb = libraryName ?? "";
+        const kb = courseBook?.kb_name ?? libraryName ?? "";
         const content = (
           <>
             <BookOpen size={16} strokeWidth={1.6} aria-hidden />

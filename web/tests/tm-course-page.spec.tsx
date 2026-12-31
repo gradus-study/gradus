@@ -20,11 +20,12 @@ beforeEach(() => setupMyLearningTest());
 afterEach(() => cleanupMyLearningTest());
 
 describe("course page", () => {
-  it("does not offer an available link or select an arbitrary reason for duplicate document IDs", async () => {
+  it.each([false, true])("does not offer an available link or select an arbitrary reason for duplicate document IDs (reversed: %s)", async (reversed) => {
     api.courses[0].books = [
       { kb_name: "first", document_id: "doc-ambiguous", available: true, unresolved: false },
       { kb_name: "second", document_id: "doc-ambiguous", available: false, unresolved: false, unavailable_reason: "revoked" },
     ];
+    if (reversed) api.courses[0].books.reverse();
     api.topics = [{
       ...api.topics[0],
       sources: [{
@@ -54,7 +55,7 @@ describe("course page", () => {
         available: false,
       },
       {
-        kb_name: "available-library",
+        kb_name: "moved available library",
         document_id: "doc-available",
         unavailable_reason: null,
         unresolved: false,
@@ -91,7 +92,16 @@ describe("course page", () => {
     const revokedRow = screen.getByText("SYNTH Revoked Library Book").closest("li")!;
     const availableRow = screen.getByText("SYNTH Available Library Book").closest("li")!;
     expect(within(revokedRow).getByText("Shared access revoked")).toBeTruthy();
+    expect(within(revokedRow).getByText("moved-revoked-library")).toBeTruthy();
+    expect(within(revokedRow).queryByText("revoked-library")).toBeNull();
+    expect(within(revokedRow).queryByRole("link")).toBeNull();
     expect(within(availableRow).queryByText("Shared access revoked")).toBeNull();
+    expect(within(availableRow).getByText("moved available library")).toBeTruthy();
+    expect(within(availableRow).queryByText("available-library")).toBeNull();
+    expect(within(availableRow).getByRole("link")).toHaveAttribute(
+      "href",
+      "/knowledge-bases/moved%20available%20library",
+    );
   });
 
   it("shows progress, the outline with the current section, and the course's conversations and books", async () => {
