@@ -17,7 +17,7 @@ SUMMARY_BUDGET_BYTES = 6 * 1024
 TRAIT_LINE_CHARS = 1000
 
 
-def _clip_trait_lines(traits: list[dict[str, Any]]) -> None:
+def _clip_trait_lines(traits: list[dict[str, Any]]) -> bool:
     """Keep every trait on the wire: a line too long for the contract is clipped, never dropped."""
     clipped = 0
     for trait in traits:
@@ -28,6 +28,7 @@ def _clip_trait_lines(traits: list[dict[str, Any]]) -> None:
                 clipped += 1
     if clipped:
         logger.warning("learner summary clipped a long trait line: lines=%d", clipped)
+    return clipped > 0
 
 
 async def build_learner_record(
@@ -37,9 +38,11 @@ async def build_learner_record(
     facts = await service.build_learner_record(
         snapshot=snapshot, course_name=course_name, session_id=session_id
     )
-    _clip_trait_lines(facts.summary["traits"])
+    clipped = _clip_trait_lines(facts.summary["traits"])
     # Validate before trimming too: malformed source data is not a budget problem.
     value = LearnerRecordV1.model_validate(facts.summary).model_dump(mode="json", by_alias=True)
+    if clipped:
+        value["truncated"] = True
 
     def size() -> int:
         return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))

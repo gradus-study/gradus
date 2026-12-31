@@ -202,7 +202,20 @@ async def test_long_trait_text_is_clipped_in_the_summary_not_dropped(learning, c
     assert traits[1]["situation"] == "Short situation"
     assert {row.ref for row in built.entries if row.kind == "trait"} == {"t1", "t2"}
     assert "learner summary clipped a long trait line" in caplog.text
+    assert built.summary["truncated"] is True
     assert "情" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_clipped_trait_line_marks_a_small_summary_truncated(learning):
+    """Clipping loses text even when the summary is far under budget, so it must say so."""
+    store, service = learning
+    add_trait(store, situation="s" * 1200, how="Short use", n=1)
+    built = await build_learner_record(
+        service, snapshot=None, course_name=None, session_id="current"
+    )
+    assert len(built.summary["traits"][0]["situation"]) == 1000
+    assert built.summary["truncated"] is True
 
 
 @pytest.mark.asyncio
