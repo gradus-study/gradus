@@ -112,32 +112,6 @@ def test_workspace_catalog_must_name_the_signed_in_owner(owner_files, client):
     ).allowed
 
 
-@pytest.mark.parametrize(
-    ("wrong_root", "archived"),
-    [(True, False), (False, True)],
-    ids=("another-account-root", "archived-scope"),
-)
-def test_student_cannot_use_workspace_with_wrong_root_or_archived_scope(
-    owner_files, client, wrong_root, archived
-):
-    root, content = store_course(owner_files)
-    account_root = (owner_files / "users" / "p").resolve() if wrong_root else root.resolve()
-    scope = WorkspaceScope("course", account_root, content.resolve(), archived=archived)
-
-    with pytest.raises(WorkspaceError, match="no longer supported"):
-        with workspace_context(scope):
-            pytest.fail("Invalid registered scopes must be rejected before access")
-    assert (
-        not native_backend(client)
-        .check(
-            Principal("d", ""),
-            Action.read,
-            Resource(ResourceType.knowledge_base, "workspace:course:kb:own"),
-        )
-        .allowed
-    )
-
-
 def test_shared_skill_file_is_not_owned_by_a_student(owner_files, client):
     write_manifest(owner_files, ResourceType.skill, "shared-item")
     selected = native_backend(client)

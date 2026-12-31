@@ -80,10 +80,8 @@ def admin_library_visibility(root: Path, names) -> dict[str, bool]:
     }
 
 
-def owner_paths(principal, administrative=False, account_only=False):
+def owner_paths(principal, administrative=False):
     from deeptutor.multi_user import paths
-    from deeptutor.multi_user.models import LOCAL_ADMIN_ID
-    from deeptutor.multi_user.paths import WorkspacePathService, get_workspace_scope
     from deeptutor.services.path_service import PathService
 
     root = (
@@ -93,35 +91,11 @@ def owner_paths(principal, administrative=False, account_only=False):
     contained(root, root / "user" / "workspace")
     contained(root, root / "user" / ".runtime")
     contained(root, root / "user" / "settings")
-    account = PathService(workspace_root=root)
-    scope = get_workspace_scope()
-    if account_only or scope is None or not scope.workspace_id:
-        return account, ""
-    if scope.account_root != root.resolve() or scope.archived:
-        raise Denied("owner_scope")
-    # The installed scope came from the workspace owner. Revalidate it from its
-    # read-only catalog rather than a service that infers scope from local role.
-    from contextlib import closing
-    import sqlite3
-
-    catalog = account.get_runtime_state_dir() / "workspaces.sqlite3"
-    with closing(sqlite3.connect(f"{catalog.as_uri()}?mode=ro", uri=True)) as conn:
-        rows = [json.loads(row[0]) for row in conn.execute("SELECT payload FROM workspaces")]
-    if not any(
-        row.get("workspace_id") == scope.workspace_id
-        and row.get("owner_id") == (LOCAL_ADMIN_ID if administrative else principal.user_id)
-        and row.get("kind") == "workspace"
-        and not row.get("archived")
-        and Path(row["path"]).resolve() == scope.content_root.resolve()
-        for row in rows
-    ):
-        raise Denied("owner_scope")
-    return WorkspacePathService(account, scope), scope.workspace_id
+    return PathService(workspace_root=root)
 
 
-def qualify(principal, kind, name, workspace=""):
-    scope = f"workspace:{workspace}:" if workspace else ""
-    return f"account:{principal.user_id}:{scope}{kind}:{name}"
+def qualify(principal, kind, name):
+    return f"account:{principal.user_id}:{kind}:{name}"
 
 
 def library_owner(encoded):
@@ -213,7 +187,7 @@ def knowledge(principal, action, resource, administrative=False):
 
     if action not in {Action.read, Action.use, Action.write}:
         raise Denied("unsupported_request")
-    own, workspace = owner_paths(principal, administrative)
+    own = owner_paths(principal, administrative)
     rid = resource.id
     owner = storage_owner(principal, administrative)
     foreign = False
@@ -232,7 +206,6 @@ def knowledge(principal, action, resource, administrative=False):
             if not known:
                 raise Denied("owner_scope")
             own = PathService(workspace_root=child(paths.USERS_ROOT, account_id))
-            workspace = ""
             owner = Principal(account_id, "")
             foreign = True
     source = None
@@ -240,14 +213,11 @@ def knowledge(principal, action, resource, administrative=False):
         if rid.startswith(prefix):
             source, rid = label, rid[len(prefix) :]
             break
-    own_prefix = qualify(owner, "kb", "", workspace)
+    own_prefix = qualify(owner, "kb", "")
     if rid.startswith(own_prefix):
         source, rid = "user", rid[len(own_prefix) :]
     if rid.startswith("workspace:"):
-        prefix = f"workspace:{workspace}:kb:"
-        if not workspace or not rid.startswith(prefix):
-            raise Denied("owner_scope")
-        source, rid = "user", rid[len(prefix) :]
+        raise Denied("owner_scope")
     own_root = own.get_knowledge_bases_root()
     contained(own.workspace_root, own_root)
     admin_root = paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
@@ -294,8 +264,8 @@ def knowledge(principal, action, resource, administrative=False):
             continue
         if not is_connected_kb(library) and not directory.is_dir():
             continue
-        canonical = qualify(owner, "kb", name, workspace) if label == "user" else f"admin:kb:{name}"
-        if administrative and label == "user" and not workspace and not foreign:
+        canonical = qualify(owner, "kb", name) if label == "user" else f"admin:kb:{name}"
+        if administrative and label == "user" and not foreign:
             canonical = f"admin:kb:{name}"
         value = KnowledgeResource(
             id=canonical,
@@ -372,7 +342,7 @@ def knowledge_scope_candidates(principal, administrative=False):
     from deeptutor.knowledge.manager import KnowledgeBaseManager
     from deeptutor.multi_user import paths
 
-    own, _ = owner_paths(principal, administrative)
+    own = owner_paths(principal, administrative)
     root = contained(own.workspace_root, own.get_knowledge_bases_root())
     if administrative:
         return root, (), False
@@ -395,7 +365,7 @@ def model_rows(principal, administrative=False):
 
     from .models import is_owner_bound
 
-    own, _ = owner_paths(principal, administrative)
+    own = owner_paths(principal, administrative)
     rows = []
     for source, root in (("personal", own.workspace_root), ("admin", paths.ADMIN_WORKSPACE_ROOT)):
         # Settings and credentials remain account-local in content workspaces.
@@ -503,11 +473,11 @@ def file_resource(principal, action, resource, administrative=False):
 
     if action not in {Action.read, Action.use, Action.write}:
         raise Denied("unsupported_request")
-    own, workspace = owner_paths(principal, administrative)
+    own = owner_paths(principal, administrative)
     kind = resource.type.value
     name = resource.id
     owner = storage_owner(principal, administrative)
-    prefix = qualify(owner, kind, "", workspace if kind == "skill" else "")
+    prefix = qualify(owner, kind, "")
     if name.startswith(prefix):
         name = name[len(prefix) :]
     shared = name.startswith(f"admin:{kind}:")
@@ -519,8 +489,6 @@ def file_resource(principal, action, resource, administrative=False):
     feature = "skills" if kind == "skill" else "personas"
     filename = "SKILL.md" if kind == "skill" else "PERSONA.md"
     own_root = own.get_workspace_dir() / feature
-    if kind == "persona" and workspace:
-        own_root = own.account.get_workspace_dir() / feature
     contained(
         (
             paths.ADMIN_WORKSPACE_ROOT
@@ -546,11 +514,7 @@ def file_resource(principal, action, resource, administrative=False):
         file = child(directory, filename)
         if not file.is_file():
             continue
-        canonical = (
-            qualify(owner, kind, name, workspace if kind == "skill" else "")
-            if source == "user"
-            else f"{source}:{kind}:{name}"
-        )
+        canonical = qualify(owner, kind, name) if source == "user" else f"{source}:{kind}:{name}"
         return OwnerPlan(
             canonical,
             owned=source in {"user", "builtin"},
@@ -583,19 +547,18 @@ def session(principal, action, resource, administrative=False):
         requested_workspace = scope[1] if len(scope) == 2 else ""
         rid = parts[1]
     if owner.user_id == principal.user_id:
-        service, workspace = owner_paths(principal, administrative)
+        service = owner_paths(principal, administrative)
         canonical_owner = storage_owner(owner, administrative)
     else:
         service = PathService(workspace_root=child(paths.USERS_ROOT, owner.user_id))
-        workspace = ""
         canonical_owner = owner
-    if requested_workspace is not None and requested_workspace != workspace:
+    if requested_workspace:
         raise Denied("owner_scope")
     contained(service.workspace_root, service.get_chat_history_db())
     metadata = SQLiteSessionReader(service.get_chat_history_db()).get_session(rid)
     if not metadata or metadata.get("deleted_at") is not None:
         raise Denied("owner_unavailable")
-    canonical = qualify(canonical_owner, "session", rid, workspace)
+    canonical = qualify(canonical_owner, "session", rid)
     return OwnerPlan(
         canonical,
         owned=owner == principal or owner.user_id == principal.user_id,
@@ -635,21 +598,17 @@ def listing_candidates(principal, kind, administrative=False):
         from deeptutor.multi_user.models import LOCAL_ADMIN_ID
 
         rows = []
-        owner_paths(principal, administrative)
-        account, _ = owner_paths(principal, administrative, account_only=True)
+        account = owner_paths(principal, administrative)
         owner_id = LOCAL_ADMIN_ID if administrative else principal.user_id
         metadata = knowledge_metadata_candidates(account, owner_id)
         for item in metadata:
-            workspace_id = item["workspace_id"]
             name = item["name"]
-            if administrative and not workspace_id:
+            if administrative:
                 public_id = f"admin:kb:{name}"
                 policy_id = public_id
             else:
-                public_id = qualified_kb_id(name, workspace_id)
-                policy_id = qualify(
-                    storage_owner(principal, administrative), "kb", name, workspace_id
-                )
+                public_id = qualified_kb_id(name)
+                policy_id = qualify(storage_owner(principal, administrative), "kb", name)
             rows.append((public_id, policy_id, True))
         if not administrative:
             admin_metadata = KnowledgeBaseManager.metadata_candidates(
@@ -675,30 +634,21 @@ def listing_candidates(principal, kind, administrative=False):
     if kind is ResourceType.skill:
         from deeptutor.services.skill.runtime import skill_metadata_sources
 
-        own, workspace_id = owner_paths(principal, administrative)
-        account, _ = owner_paths(principal, administrative, account_only=True)
+        account = owner_paths(principal, administrative)
         account_root = account.get_workspace_dir()
-        # Workspace skill manifests live at the selected content root, not in
-        # its private application-data tree.
-        workspace_root = own.scope.content_root if workspace_id else None
         contained(account.workspace_root, account_root / "skills")
         contained(
             paths.ADMIN_WORKSPACE_ROOT, paths.ADMIN_WORKSPACE_ROOT / "user" / "workspace" / "skills"
         )
-        if workspace_root is not None:
-            contained(workspace_root, workspace_root / "skills")
         rows = []
         owner = storage_owner(principal, administrative)
         for service, source in skill_metadata_sources(
             account_root=account_root,
             admin_root=paths.ADMIN_WORKSPACE_ROOT / "user" / "workspace",
-            workspace_root=workspace_root,
         ):
             for item in service.list_skills(strict=True):
-                if source in {"workspace", "account"}:
-                    policy_id = qualify(
-                        owner, "skill", item.name, workspace_id if source == "workspace" else ""
-                    )
+                if source == "account":
+                    policy_id = qualify(owner, "skill", item.name)
                     owned = True
                 else:
                     policy_id = f"{source}:skill:{item.name}"
@@ -709,7 +659,7 @@ def listing_candidates(principal, kind, administrative=False):
     if kind is ResourceType.persona:
         from deeptutor.services.persona.service import PersonaService
 
-        own, _ = owner_paths(principal, administrative, account_only=True)
+        own = owner_paths(principal, administrative)
         own_root = contained(own.workspace_root, own.get_workspace_dir() / "personas")
         own_service = PersonaService(root=own_root)
         admin_root = paths.ADMIN_WORKSPACE_ROOT / "user" / "workspace" / "personas"
@@ -732,7 +682,7 @@ def listing_candidates(principal, kind, administrative=False):
     if kind is ResourceType.session:
         from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
 
-        own, _ = owner_paths(principal, administrative)
+        own = owner_paths(principal, administrative)
         reader = SQLiteSessionReader(contained(own.workspace_root, own.get_chat_history_db()))
         # The public sentinel is store-scoped; history is not a policy catalog.
         reader.list_sessions(limit=1)

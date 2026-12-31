@@ -350,7 +350,7 @@ def dispatch(backend, module, name, args, kwargs):
         "account_kb_manager",
     }:
         try:
-            paths = backend.storage_paths(_principal(), account_only=name == "account_kb_manager")
+            paths = backend.storage_paths(_principal())
         except Busy:
             raise _busy() from None
         root = paths.get_knowledge_bases_root()

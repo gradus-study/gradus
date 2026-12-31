@@ -682,19 +682,19 @@ class CasdoorBackend:
             raise_busy=True,
         )
 
-    def _paths(self, principal, account_only):
+    def _paths(self, principal):
         from .casdoor_resources import owner_paths
 
         subject = yield from self._account(principal)
         administrative = yield from self._enforce(
             subject, Action.manage, Resource(ResourceType.system, "*")
         )
-        paths, _ = yield Local(owner_paths, (principal, administrative, account_only))
+        paths = yield Local(owner_paths, (principal, administrative))
         return paths
 
-    def storage_paths(self, principal, *, account_only=False):
+    def storage_paths(self, principal):
         result = self._run(
-            self._paths(principal, account_only),
+            self._paths(principal),
             "storage_paths",
             Resource(ResourceType.system, "*"),
             None,

@@ -125,9 +125,7 @@ async def list_skills() -> dict[str, list[dict[str, object]]]:
     service = get_skill_service()
     own_items = [info.to_dict() for info in service.list_skills()]
     user = get_current_user()
-    from deeptutor.services.skill.runtime import library_workspace
-
-    if user.is_admin or library_workspace.get():
+    if user.is_admin:
         return {"skills": own_items}
     own_names = {item.get("name") for item in own_items}
     merged = list(own_items)

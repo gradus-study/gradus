@@ -637,8 +637,6 @@ def _install_request_workspace(request) -> None:
             and params.get("resource_library") == "true"
         )
         library_viewer.set(None)
-        from deeptutor.services.skill.runtime import library_workspace
-
         skill_workspace = (
             params.get("skill_workspace", "") if path.startswith("/api/skills") else ""
         )
@@ -647,7 +645,6 @@ def _install_request_workspace(request) -> None:
                 status_code=400,
                 detail="Workspace selection parameters are no longer supported.",
             )
-        library_workspace.set("")
         install_workspace_scope(None)
     except WorkspaceError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

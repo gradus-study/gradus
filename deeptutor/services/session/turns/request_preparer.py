@@ -174,12 +174,8 @@ class TurnRequestPreparer:
         replace_assistant_message_id: int | str | None = None,
         persist_llm_selection_only: bool = False,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        from deeptutor.multi_user.paths import get_workspace_scope
         from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
 
-        active_scope = get_workspace_scope()
-        if active_scope is not None and active_scope.archived:
-            raise RuntimeError("Restore this workspace before starting a conversation.")
         payload = TurnRequest.model_validate(
             {key: value for key, value in payload.items() if key != "type"}
         ).to_payload()
@@ -262,11 +258,6 @@ class TurnRequestPreparer:
         persist_llm_selection_only: bool = False,
         saved_attachments: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        from deeptutor.multi_user.paths import get_workspace_scope
-
-        active_scope = get_workspace_scope()
-        if active_scope is not None and active_scope.archived:
-            raise RuntimeError("Restore this workspace before starting a conversation.")
         # ``TurnRuntimeManager`` remains a one-version compatibility facade;
         # transport adapters normally strip their envelope before reaching it.
         payload = TurnRequest.model_validate(

@@ -65,9 +65,7 @@ def resolve_qualified(kb_ref: str, *, require_write=False):
 
         token = library_request.set(False)
         try:
-            with workspace_context(workspace_id) as scope:
-                if require_write and scope.archived:
-                    raise WorkspaceError("Restore this workspace before changing its resources.")
+            with workspace_context(workspace_id):
                 # Explicit own prefix prevents fallback to a granted admin KB.
                 resource = _resolve_kb(f"user:kb:{name}", require_write=require_write)
         finally:
