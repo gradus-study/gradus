@@ -519,7 +519,7 @@ export function TmKnowledgePage() {
     if (kbParam && !activeLibrary) return;
     const match = catalog.items.find(
       (book) =>
-        book.documentKey === bookParam &&
+        book.documentId === bookParam &&
         (!activeLibrary || book.kbId === activeLibrary.kbId),
     );
     if (!match) return;
@@ -692,8 +692,8 @@ export function TmKnowledgePage() {
   };
 
   const deleteBook = async (book: CatalogBook) => {
-    if (!book.documentKey) return;
-    await deleteKbFile(book.kbId, book.documentKey);
+    if (!book.documentId) return;
+    await deleteKbFile(book.kbId, book.documentId);
     await refresh({ silent: true });
   };
 
@@ -702,7 +702,7 @@ export function TmKnowledgePage() {
     setSelectedBookId(row.book.bookId);
     replaceCatalogue({
       kb: activeLibrary?.kbId ?? kbParam,
-      book: row.book.documentKey,
+      book: row.book.documentId,
     });
     setShownKbIds((previous) =>
       previous.includes(row.book.kbId)

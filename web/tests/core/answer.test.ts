@@ -34,7 +34,7 @@ test("a citation leads to a page of a book or to a web address", () => {
 
   const book = resolver.resolve("1");
   assert.equal(book?.kind === "book" && book.target.pageId, "3");
-  assert.match(book!.href, /^\/learning\/reader\/kb1\.[\w-]+\.[\w-]+\.[\w-]+\?page=3$/);
+  assert.match(book!.href, /^\/learning\/reader\/kb2\.[\w-]+\.[\w-]+\?page=3$/);
   assert.deepEqual(resolver.resolve("2"), { kind: "web", href: "https://example.org/limits" });
   assert.equal(resolver.resolve("3"), null);
 });

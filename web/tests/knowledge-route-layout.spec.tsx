@@ -302,7 +302,7 @@ describe("the knowledge page route", () => {
   });
 
   it("opens the book named by ?book= and shows its details", async () => {
-    nav.search = "kb=admin%3Akb%3Atextbooks&book=books%2Fcontrol.pdf";
+    nav.search = "kb=admin%3Akb%3Atextbooks&book=doc-control-1";
     render(<TmKnowledgePage />);
 
     expect(
@@ -312,12 +312,12 @@ describe("the knowledge page route", () => {
   });
 
   it("resolves a library name in ?kb= and keeps the opened book", async () => {
-    nav.search = "kb=Textbooks&book=books%2Fcontrol.pdf";
+    nav.search = "kb=Textbooks&book=doc-control-1";
     render(<TmKnowledgePage />);
 
     await waitFor(() =>
       expect(nav.replace).toHaveBeenCalledWith(
-        "/knowledge-bases?kb=admin%3Akb%3Atextbooks&book=books%2Fcontrol.pdf",
+        "/knowledge-bases?kb=admin%3Akb%3Atextbooks&book=doc-control-1",
         { scroll: false },
       ),
     );

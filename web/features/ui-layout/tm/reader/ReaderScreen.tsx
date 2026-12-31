@@ -372,7 +372,8 @@ export function ReaderScreen({
   // and phones overlay it so a narrow column loses no height while reading.
   const autoHide = compact || isMobile;
   const [book, setBook] = useState<ReaderBook | null>(null);
-  const presentsFiles = dataSource.presentsFiles === true;
+  const fileName = dataSource.fileName?.(bookId);
+  const presentsFiles = dataSource.presentsFiles === true || Boolean(fileName || book?.fileView);
   const [toc, setToc] = useState<ReaderToc | null>(null);
   const [activePageId, setActivePageId] = useState<string | null>(
     initialPageId?.trim() || null,
@@ -1894,7 +1895,7 @@ export function ReaderScreen({
   const pageTotal =
     presentsFiles && !toc?.complete && pdfCountedBookId !== bookId ? null : pages.length;
   const labelledPage = currentIndex >= 0 ? currentIndex + 1 : 0;
-  const title = book?.title ?? dataSource.fileName?.(bookId) ?? "";
+  const title = book?.title ?? fileName ?? "";
   const pageLabel =
     labelledPage === 0
       ? ""

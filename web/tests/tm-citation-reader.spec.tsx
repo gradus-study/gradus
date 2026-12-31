@@ -81,14 +81,14 @@ function tmSourcesEvents() {
 }
 
 const calculus: ReaderTabTarget = {
-  bookId: encodeReaderBookId("kb-a", "doc-synthetic-a", "doc-synthetic-a"),
+  bookId: encodeReaderBookId("kb-a", "doc-synthetic-a"),
   pageId: "12",
   citedPageId: "12",
   label: "Synthetic Calculus",
 };
 
 const algebra: ReaderTabTarget = {
-  bookId: encodeReaderBookId("kb-a", "doc-synthetic-b", "doc-synthetic-b"),
+  bookId: encodeReaderBookId("kb-a", "doc-synthetic-b"),
   pageId: "40",
   citedPageId: "40",
   label: "Synthetic Algebra",

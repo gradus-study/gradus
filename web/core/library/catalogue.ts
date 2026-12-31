@@ -44,7 +44,7 @@ function bookOf(row: Schemas["CatalogBookModel"]): Book | null {
   if (!record) return null;
   const { kbName, documentKey, documentId, title, authors, pageCount, isRecognizing } = record;
   return {
-    id: encodeReaderBookId(kbName, documentKey, documentId ?? undefined),
+    id: encodeReaderBookId(kbName, documentId ?? undefined),
     // A document without a title of its own is named by its path in the library.
     title: title === documentKey ? documentKey.split("/").pop()! : title,
     authors: authors.filter((name) => !isNoAuthor(name)),

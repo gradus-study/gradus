@@ -24,7 +24,7 @@ initI18n("en");
 configure({ asyncUtilTimeout: 5000 });
 vi.setConfig({ testTimeout: 15000 });
 
-export const BOOK_ID = encodeReaderBookId("books", "unit/source.pdf");
+export const BOOK_ID = encodeReaderBookId("books", "doc-source-1");
 export const PAGE_COUNT = 20;
 
 export const PDF_RECORD: CatalogBookRecord = {

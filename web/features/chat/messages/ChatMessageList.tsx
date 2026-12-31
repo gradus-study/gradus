@@ -1713,7 +1713,7 @@ export const UserMessage = memo(function UserMessage({
                   bookId: ref.book_id,
                   pageId: firstPageId,
                   citedPageId: firstPageId,
-                  label: readerBook?.documentKey ?? ref.book_id,
+                  label: t("Book"),
                 });
                 if (opened) event.preventDefault();
               },

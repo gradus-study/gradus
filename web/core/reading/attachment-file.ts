@@ -5,9 +5,7 @@ import { extOf } from "../composer/file-kinds";
 import { apiFetch, apiUrl } from "../http/client";
 import { decodeReaderAttachmentId, type ReaderAttachmentRef } from "./attachment-id";
 
-import { decodeReaderBookId } from "./book-id";
-import { libraryFileMissing, rawFileUrl } from "./library-book";
-import { originalState } from "./original-status";
+import { libraryFileMissing, rawFileUrl, originalState } from "./original-status";
 import type {
   ReaderBook,
   ReaderDataSource,
@@ -19,23 +17,12 @@ import type {
 
 export * from "./attachment-id";
 
-type LibrarySlidesRef = {
+export type LibrarySlidesRef = {
   kind: "library";
   kbName: string;
-  documentKey: string;
-  documentId?: string;
+  documentId: string;
   filename: string;
 };
-
-/**
- * Slides in a library, or null for any other book. A library has page images
- * and reflowed text of its PDFs only, so its slides are shown from the file.
- */
-export function decodeLibrarySlidesId(id: string): LibrarySlidesRef | null {
-  const ref = decodeReaderBookId(id);
-  if (!ref || !/\.pptx?$/i.test(ref.documentKey)) return null;
-  return { kind: "library", ...ref, filename: ref.documentKey.split("/").pop()! };
-}
 
 type FileRef = ReaderAttachmentRef | LibrarySlidesRef;
 type StoredFileRef = Exclude<FileRef, { kind: "deleted" }>;
@@ -106,26 +93,23 @@ export const failureOf = (error: unknown): "offline" | "failed" =>
 export class AttachmentReaderDataSource implements ReaderDataSource {
   readonly presentsFiles = true;
 
+  constructor(private readonly librarySlides?: LibrarySlidesRef) {}
+
   /** Converted Office files; the browser keeps each until it is dropped here. */
   private readonly converted = new Map<string, { version: string; url: Promise<string> }>();
   private static readonly MAX_CONVERTED = 3;
 
   fileName(bookId: string): string {
-    return AttachmentReaderDataSource.ref(bookId).filename;
+    return this.ref(bookId).filename;
   }
 
   async getBook(bookId: string, signal?: AbortSignal): Promise<ReaderBook> {
-    const ref = AttachmentReaderDataSource.ref(bookId);
+    const ref = this.ref(bookId);
     if (ref.kind === "deleted") {
       return { id: bookId, title: ref.filename, unavailable: "deleted" };
     }
     const format = formatOf(ref.filename);
-    const path = await AttachmentReaderDataSource.resolvePath(ref, signal);
-    if (!path) {
-      const unavailable =
-        ref.kind === "library" ? await libraryFileMissing(ref, signal) : "deleted";
-      return { id: bookId, title: ref.filename, unavailable };
-    }
+    const path = AttachmentReaderDataSource.resolvePath(ref);
     const book: ReaderBook = {
       id: bookId,
       title: ref.filename,
@@ -156,7 +140,7 @@ export class AttachmentReaderDataSource implements ReaderDataSource {
 
   /** One page until PDF.js counts a document; anything else is one page. */
   async getToc(bookId: string): Promise<ReaderToc> {
-    const ref = AttachmentReaderDataSource.ref(bookId);
+    const ref = this.ref(bookId);
     if (ref.kind === "deleted") return { bookId, pages: [], complete: true };
     const format = formatOf(ref.filename);
     return {
@@ -167,7 +151,7 @@ export class AttachmentReaderDataSource implements ReaderDataSource {
   }
 
   async getPage(bookId: string, pageId: string): Promise<ReaderPage> {
-    const ref = AttachmentReaderDataSource.ref(bookId);
+    const ref = this.ref(bookId);
     if (ref.kind === "deleted") throw new Error("The attachment was deleted");
     const page: ReaderPage = {
       ...AttachmentReaderDataSource.page(pageId),
@@ -178,16 +162,14 @@ export class AttachmentReaderDataSource implements ReaderDataSource {
     };
     const format = formatOf(ref.filename);
     if (format === "image") {
-      const path = await AttachmentReaderDataSource.resolvePath(ref);
-      if (!path) throw new Error("The attachment was deleted");
+      const path = AttachmentReaderDataSource.resolvePath(ref);
       return { ...page, imageUrl: apiUrl(path) };
     }
     if (format === "pdf" && ref.kind === "file") {
       return { ...page, imageUrl: AttachmentReaderDataSource.pageImageUrl(ref, pageId) };
     }
     if (format !== "text") return page;
-    const path = await AttachmentReaderDataSource.resolvePath(ref);
-    if (!path) throw new Error("The attachment was deleted");
+    const path = AttachmentReaderDataSource.resolvePath(ref);
     const response = await apiFetch(path, { cache: "no-store" });
     if (!response.ok) throw new Error(`Attachment request failed (${response.status})`);
     const text = decodeText(await response.arrayBuffer()).slice(0, MAX_TEXT_CHARS);
@@ -247,39 +229,15 @@ export class AttachmentReaderDataSource implements ReaderDataSource {
     return URL.createObjectURL(await response.blob());
   }
 
-  private static async resolvePath(
+  private static resolvePath(
     ref: StoredFileRef,
-    signal?: AbortSignal,
-  ): Promise<string | null> {
+  ): string {
     if (ref.kind === "library") {
-      const documentId =
-        ref.documentId ||
-        (await AttachmentReaderDataSource.lookupDocumentId(ref.kbName, ref.documentKey, signal));
-      return documentId ? rawFileUrl(ref.kbName, documentId) : null;
+      return rawFileUrl(ref.kbName, ref.documentId);
     }
     return `/files/attachments/${[ref.sessionId, ref.attachmentId, ref.filename]
       .map(encodeURIComponent)
       .join("/")}`;
-  }
-
-  private static async lookupDocumentId(
-    kbName: string,
-    documentKey: string,
-    signal?: AbortSignal,
-  ): Promise<string | null> {
-    const query = new URLSearchParams({ kb_name: kbName, offset: "0", limit: "10000" });
-    const response = await apiFetch(`/api/kb-catalog/books?${query.toString()}`, { signal });
-    if (!response.ok) {
-      if (response.status === 403 || response.status === 404) return null;
-      throw new Error(`Catalog lookup failed (${response.status})`);
-    }
-    const body = (await response.json()) as {
-      items?: Array<{ path?: unknown; document_id?: unknown }>;
-    };
-    const match = body.items?.find((item) => item.path === documentKey);
-    return typeof match?.document_id === "string" && match.document_id.trim()
-      ? match.document_id.trim()
-      : null;
   }
 
   private static pageImageUrl(
@@ -297,8 +255,8 @@ export class AttachmentReaderDataSource implements ReaderDataSource {
     return { id, title: "", chapterId: "", chapterTitle: "", index: Number(id) - 1 };
   }
 
-  private static ref(bookId: string): FileRef {
-    const ref = decodeReaderAttachmentId(bookId) ?? decodeLibrarySlidesId(bookId);
+  private ref(bookId: string): FileRef {
+    const ref = this.librarySlides ?? decodeReaderAttachmentId(bookId);
     if (!ref) throw new Error("Not an attachment");
     return ref;
   }

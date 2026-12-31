@@ -82,7 +82,7 @@ describe("the reader drawer with a catalog", () => {
   });
 
   it("ignores a stale catalog answer after switching books", async () => {
-    const otherBook = encodeReaderBookId("books", "unit/other.pdf");
+    const otherBook = encodeReaderBookId("books", "doc-other-1");
     const otherCatalog = {
       kb_name: "books",
       document_key: "unit/other.pdf",
@@ -95,7 +95,7 @@ describe("the reader drawer with a catalog", () => {
     const dataSource = new ExistingApiReaderDataSource(
       async () => RECORD,
       (ref) =>
-        ref.documentKey === "unit/source.pdf"
+        ref.documentId === "doc-source-1"
           ? new Promise<unknown>((_, reject) => {
               rejectFirst = reject;
             })
@@ -177,7 +177,7 @@ describe("the reader drawer with a catalog", () => {
   });
 
   it("restores the new book's page when the book changes", async () => {
-    const otherBook = encodeReaderBookId("books", "unit/other.pdf");
+    const otherBook = encodeReaderBookId("books", "doc-other-1");
     const dataSource = sourceWith(CATALOG);
     const { rerender } = render(
       <ReaderScreen

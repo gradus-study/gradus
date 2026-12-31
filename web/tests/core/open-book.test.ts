@@ -59,7 +59,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-const BOOK = encodeReaderBookId("Mine", "unit/signals.pdf", "doc-signals-1");
+const BOOK = encodeReaderBookId("Mine", "doc-signals-1");
 const file = (filename: string) =>
   encodeReaderAttachmentId({ kind: "file", sessionId: "s1", attachmentId: "a1", filename });
 async function open(at: BookPlace = { bookId: BOOK }) {
@@ -412,7 +412,7 @@ test("a PDF is shown with its opening index, which is asked for in the first loo
   assert.deepEqual([indexed!.url, ...addresses].map(asksFor), ["a1", "latest", "latest"]);
 
   row = { ...row, document_id: "doc-notes-2", path: "unit/notes.md" };
-  const notes = opened(await open({ bookId: encodeReaderBookId("Mine", "unit/notes.md", "doc-notes-2") }));
+  const notes = opened(await open({ bookId: encodeReaderBookId("Mine", "doc-notes-2") }));
   assert.equal(notes.file, null);
   assert.match(addresses.at(-1)!, /\/documents\/doc-notes-2\/file(?!.*opening_index)/);
 });
@@ -457,6 +457,7 @@ test("a source opens its book at its page, also past the recorded count", async 
   server.books = () => json({ total: 1, items: [{ ...row, title: "", display_label: "" }] });
   assert.equal(opened(await open()).title, "signals.pdf", "without a title it has its file name, not its path");
   server.books = () => json({ total: 0, items: [] });
+  server.files = says(404);
   server.Mine = says(200);
   assert.deepEqual(why(await open()), ["deleted", false]);
   server.Mine = says(404);
@@ -487,7 +488,7 @@ test("a source opens its book at its page, also past the recorded count", async 
   }) as typeof fetch;
   try {
     const reopened = opened(await open({
-      bookId: encodeReaderBookId("Mine", "renamed/moved.pdf", "doc-signals-1"),
+      bookId: encodeReaderBookId("Mine", "doc-signals-1"),
     }));
     assert.equal(reopened.title, "Moved Signals");
     assert.equal(reopened.file?.kind, "pdf");
@@ -551,7 +552,7 @@ test("sent files show what they are: a text, a picture or a PDF", async () => {
 
 test("a library document that is no PDF has its text and no images of pages", async () => {
   Object.assign(row, { path: "unit/notes.md" });
-  const reading = await open({ bookId: encodeReaderBookId("Mine", "unit/notes.md", "doc-signals-1") });
+  const reading = await open({ bookId: encodeReaderBookId("Mine", "doc-signals-1") });
   const { page } = view(reading, 1);
   await settle(100);
   assert.deepEqual([opened(reading).views, opened(reading).file, page.get().imageUrl], [["text"], null, null]);

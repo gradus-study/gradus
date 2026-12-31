@@ -334,12 +334,12 @@ describe("the reader drawer with a catalog", () => {
   });
 
   it("aborts the replaced book's catalog request", async () => {
-    const otherBook = encodeReaderBookId("books", "unit/other.pdf");
+    const otherBook = encodeReaderBookId("books", "doc-other-1");
     let firstSignal: AbortSignal | undefined;
     const dataSource = new ExistingApiReaderDataSource(
       async () => RECORD,
       (ref, signal) => {
-        if (ref.documentKey === "unit/source.pdf") {
+        if (ref.documentId === "doc-source-1") {
           firstSignal = signal;
           return new Promise<unknown>(() => {});
         }

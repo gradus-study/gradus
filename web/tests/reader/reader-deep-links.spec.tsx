@@ -128,7 +128,7 @@ describe('reader surface', () => {
   })
 
   it('links a stored reader id to its page', () => {
-    const bookId = encodeReaderBookId('我的资料', '题库/错题.pdf')
+    const bookId = encodeReaderBookId("我的资料", "doc-zh-1")
     render(
       <ChatMessageList
         messages={[

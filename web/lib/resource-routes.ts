@@ -31,15 +31,15 @@ export function knowledgeBaseRoute(name?: string | null): string {
  * The catalogue page with one library selected and, optionally, one book's
  * detail open. `kb` takes an id or a library name; the page resolves a name to
  * the qualified id, so a reader that only knows the name can still link here.
- * `book` is the catalogue's document key, the identity both pages share.
+ * `book` is the persistent document id, the identity both pages share.
  */
 export function knowledgeBookRoute(
   kbReference?: string | null,
-  documentKey?: string | null,
+  documentId?: string | null,
 ): string {
   const params = new URLSearchParams();
   if (kbReference?.trim()) params.set("kb", kbReference.trim());
-  if (documentKey?.trim()) params.set("book", documentKey.trim());
+  if (documentId?.trim()) params.set("book", documentId.trim());
   const query = params.toString();
   return query ? `/knowledge-bases?${query}` : "/knowledge-bases";
 }

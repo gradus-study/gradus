@@ -28,7 +28,7 @@ function source(
   )
 }
 
-const BOOK = encodeReaderBookId(RECORD.kbName, RECORD.documentKey)
+const BOOK = encodeReaderBookId(RECORD.kbName, RECORD.documentId)
 
 describe('ExistingApiReaderDataSource reflow pages', () => {
   it('answers with the page image without asking for the reflow', async () => {

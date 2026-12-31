@@ -1,5 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-/** Knowledge page deep links preserve document keys and distinguish library routes. */
+/** Knowledge page deep links preserve document ids and distinguish library routes. */
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +24,7 @@ describe("the knowledge page route", () => {
     vi.unstubAllGlobals();
   });
 
-  it("writes the opened book's document key into the address bar", async () => {
+  it("writes the opened book's document id into the address bar", async () => {
     const user = userEvent.setup();
     render(<TmKnowledgePage />);
 
@@ -32,7 +32,7 @@ describe("the knowledge page route", () => {
       await screen.findByRole("button", { name: /Automatic Control/ }),
     );
     expect(nav.replace).toHaveBeenCalledWith(
-      "/knowledge-bases?book=books%2Fcontrol.pdf",
+      "/knowledge-bases?book=doc-control-1",
       { scroll: false },
     );
   });

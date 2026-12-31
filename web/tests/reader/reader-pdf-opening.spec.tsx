@@ -117,7 +117,7 @@ describe("reader original view for PDF books", () => {
           { ...PDF_RECORD, documentKey, documentId },
           { ...CATALOG, document_key: documentKey },
         ),
-        bookId: encodeReaderBookId("books", documentKey),
+        bookId: encodeReaderBookId("books", documentId),
       });
 
       const options = await waitForPdfDocument();
