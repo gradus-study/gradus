@@ -35,14 +35,7 @@ MIGRATION_SERVICE_IMPORTS = {
 }
 TEST_SERVICE_ROOT = "tests/library_search_service/"
 FULLTEXT_SQLITE_FILENAME = "fulltext_index.sqlite3"
-FORBIDDEN_FULLTEXT_SYMBOLS = frozenset({"connect_database", "VisualBlockReader", "read_passages"})
-FULLTEXT_SQLITE_EXEMPT = frozenset(
-    {
-        "deeptutor/services/rag/pipelines/library_search/fulltext_index/storage.py",
-        "scripts/migrate/import_library_vectors.py",
-        "scripts/build_kb_dense_index.py",
-    }
-)
+FULLTEXT_SQLITE_EXEMPT_PREFIX = "scripts/migrate/"
 FULLTEXT_SQLITE_GUIDANCE = (
     "请改用 library_search_service 的 HTTP 接口（lib.read.v1 / lib.search.v2 / lib.status.v2），"
     "不要直接打开 fulltext_index SQLite。"
@@ -152,7 +145,12 @@ def _references_any_name(node: ast.AST, names: set[str]) -> bool:
 
 
 def fulltext_sqlite_violations(root: Path) -> list[str]:
-    """Fail if deeptutor/ or scripts/ opens or imports fulltext_index SQLite directly."""
+    """Fail if deeptutor/ or scripts/ opens the legacy fulltext_index SQLite directly.
+
+    One-time migration scripts under ``scripts/migrate/`` may still read the old file: their
+    purpose is to move existing data out of it, and keeping the read local to the script keeps
+    the backend package free of legacy storage code.
+    """
     failures: list[str] = []
     for directory in ("deeptutor", "scripts"):
         base = root / directory
@@ -160,7 +158,7 @@ def fulltext_sqlite_violations(root: Path) -> list[str]:
             continue
         for path in sorted(base.rglob("*.py")):
             relative = path.relative_to(root).as_posix()
-            if relative in FULLTEXT_SQLITE_EXEMPT:
+            if relative.startswith(FULLTEXT_SQLITE_EXEMPT_PREFIX):
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             db_path_vars: set[str] = set()
@@ -177,37 +175,26 @@ def fulltext_sqlite_violations(root: Path) -> list[str]:
                     for alias in node.names:
                         if alias.name == "connect":
                             sqlite_connect_aliases.add(alias.asname or alias.name)
-                elif isinstance(node, ast.Assign) and _contains_fulltext_filename(node.value):
-                    for target in node.targets:
-                        if isinstance(target, ast.Name):
-                            db_path_vars.add(target.id)
-                elif (
-                    isinstance(node, ast.AnnAssign)
-                    and node.value is not None
-                    and isinstance(node.target, ast.Name)
-                    and _contains_fulltext_filename(node.value)
-                ):
-                    db_path_vars.add(node.target.id)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and "fulltext_index" in (node.module or ""):
-                    bad_names = sorted(
-                        alias.name
-                        for alias in node.names
-                        if alias.name in FORBIDDEN_FULLTEXT_SYMBOLS
-                    )
-                    for name in bad_names:
-                        failures.append(
-                            f"失败：{relative}:{node.lineno} 从 {node.module} 导入了 {name}。"
-                            f"{FULLTEXT_SQLITE_GUIDANCE}"
+            # Paths are often assembled from a filename constant and then turned into a URI.
+            # Resolve assignment chains independent of declaration order.
+            previous: set[str] | None = None
+            while previous != db_path_vars:
+                previous = db_path_vars.copy()
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Assign):
+                        value, targets = node.value, node.targets
+                    elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                        value, targets = node.value, [node.target]
+                    else:
+                        continue
+                    if _contains_fulltext_filename(value) or _references_any_name(
+                        value, db_path_vars
+                    ):
+                        db_path_vars.update(
+                            target.id for target in targets if isinstance(target, ast.Name)
                         )
-                elif isinstance(node, ast.Call):
-                    callee = (
-                        node.func.id
-                        if isinstance(node.func, ast.Name)
-                        else node.func.attr
-                        if isinstance(node.func, ast.Attribute)
-                        else ""
-                    )
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
                     is_sqlite_connect = (
                         isinstance(node.func, ast.Attribute)
                         and node.func.attr == "connect"
@@ -216,12 +203,7 @@ def fulltext_sqlite_violations(root: Path) -> list[str]:
                     ) or (
                         isinstance(node.func, ast.Name) and node.func.id in sqlite_connect_aliases
                     )
-                    if callee in FORBIDDEN_FULLTEXT_SYMBOLS:
-                        failures.append(
-                            f"失败：{relative}:{node.lineno} 调用了 {callee}。"
-                            f"{FULLTEXT_SQLITE_GUIDANCE}"
-                        )
-                    elif is_sqlite_connect and any(
+                    if is_sqlite_connect and any(
                         _contains_fulltext_filename(arg) or _references_any_name(arg, db_path_vars)
                         for arg in (*node.args, *(kw.value for kw in node.keywords))
                     ):

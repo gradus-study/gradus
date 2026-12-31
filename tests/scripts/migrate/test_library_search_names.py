@@ -17,9 +17,13 @@ import sys
 import pytest
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from scripts.migrate import library_search_names as migration
 from tests._support.legacy_dense_export import write_dense_export
+from tests._support.legacy_fulltext_db import (
+    create_legacy_database,
+    insert_legacy_chunks,
+    write_legacy_published_metadata,
+)
 
 # What an earlier release wrote, spelled out rather than read from the script.
 OLD_ENGINE = "cheap_first"
@@ -51,13 +55,11 @@ def _old_library(
     folder = folder or root / name
     version = folder / "version-1"
     version.mkdir(parents=True)
-    connection = sqlite3.connect(storage.database_path(version))
+    connection = create_legacy_database(version / NEW_FILE)
     connection.execute("PRAGMA journal_mode=WAL")
-    storage.LocatorSchema.define(connection)
-    storage.replace_document(
+    insert_legacy_chunks(
         connection,
-        document_key="guide.md",
-        chunks=[
+        [
             {
                 "document_key": "guide.md",
                 "source_digest": "a" * 64,
@@ -72,7 +74,7 @@ def _old_library(
     )
     connection.commit()
     connection.close()
-    storage.LocatorSchema.write_metadata(version)
+    write_legacy_published_metadata(version)
     write_dense_export(version)
     # Read-only readers leave the -wal and -shm behind; they carry the file's name.
     for suffix in ("", "-wal", "-shm"):

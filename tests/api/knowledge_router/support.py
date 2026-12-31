@@ -8,7 +8,6 @@ import httpx
 import pytest
 
 from tests._knowledge_router_import import import_knowledge_router
-from tests.rag_fixtures import seed_ready_fts
 
 try:
     from fastapi import FastAPI
@@ -65,18 +64,6 @@ def _invalid_upload_payload() -> list[tuple[str, tuple[str, bytes, str]]]:
 
 def _uppercase_upload_payload() -> list[tuple[str, tuple[str, bytes, str]]]:
     return [("files", ("报告.PDF", b"%PDF-1.4\n", "application/pdf"))]
-
-
-def _write_ready_library_search_version(kb_dir: Path) -> None:
-    version_dir = kb_dir / "version-1"
-    version_dir.mkdir(parents=True, exist_ok=True)
-    (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
-    (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
-    (version_dir / "meta.json").write_text(
-        json.dumps({"provider": "library_search", "signature": "sig", "version": "version-1"}),
-        encoding="utf-8",
-    )
-    seed_ready_fts(version_dir)
 
 
 def _install_http_transport(monkeypatch, transport: httpx.AsyncBaseTransport) -> None:
@@ -139,25 +126,3 @@ def _config_library(monkeypatch, tmp_path: Path) -> Path:
     )
     (root / "demo").mkdir()
     return catalog
-
-
-def _write_upload_task_kb(tmp_path: Path) -> Path:
-    base_dir = knowledge_router_module.current_kb_base_dir()
-    kb_dir = base_dir / "kb"
-    (kb_dir / "raw").mkdir(parents=True)
-    _write_ready_library_search_version(kb_dir)
-    (base_dir / "kb_config.json").write_text(
-        json.dumps(
-            {
-                "knowledge_bases": {
-                    "kb": {
-                        "path": "kb",
-                        "rag_provider": "library_search",
-                        "status": "ready",
-                    }
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    return base_dir

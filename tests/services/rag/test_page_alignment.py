@@ -14,9 +14,8 @@ from typing import Any
 import pytest
 
 from deeptutor.services.rag.pipelines.library_search.chunk_types import ChunkIdentity
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import SCHEMA_VERSION
+from deeptutor.services.rag.pipelines.library_search.chunking import CHUNK_OVERLAP, CHUNK_SIZE
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
 from deeptutor.services.rag.tm_blocks import (
     AdapterSource,
     AlignmentChunkKey,
@@ -131,7 +130,7 @@ class TestPageAlignmentComponents:
         markdown_hash = "a" * 64
         pdf_hash = "b" * 64
         chunk_signature = MarkdownPageAligner.chunk_signature()
-        assert chunk_signature == (f"{storage.CHUNK_SIZE}_{storage.CHUNK_OVERLAP}_v1")
+        assert chunk_signature == (f"{CHUNK_SIZE}_{CHUNK_OVERLAP}_v1")
         target = cache.store(
             markdown_hash,
             pdf_hash,
@@ -364,7 +363,7 @@ class TestPageAlignmentPipeline:
             "alignment_method",
         )
         rows = [tuple(row[field] for field in fields) for row in stored_rows(base / "books")]
-        assert service_status(base / "books")["fulltext_schema_version"] == SCHEMA_VERSION == 9
+        assert service_status(base / "books")["fulltext_schema_version"] == 9
         assert any(row[4] == "aligned" for row in rows)
         assert any(row[4] is None for row in rows)
         for row in rows:

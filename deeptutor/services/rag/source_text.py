@@ -5,9 +5,11 @@ from io import BytesIO
 from pathlib import Path
 
 from deeptutor.multi_user.models import KnowledgeResource
+from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search.parse_signatures import (
+    read_parse_signatures,
+)
 
-from .pipelines.library_search.book_catalog import TreeCatalogBuilder
-from .pipelines.library_search.fulltext_index.storage import read_parse_signatures
 from .source_pages import parse_artifacts_dir
 from .tm_blocks.models import TmBlocksDocument
 from .tm_blocks.ocr_adapters import OcrAdapterRegistry

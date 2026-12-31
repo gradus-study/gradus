@@ -22,8 +22,9 @@ from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCat
 from deeptutor.services.rag.pipelines.library_search.coverage import (
     LibrarySearchCoverageError,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
+from deeptutor.services.rag.pipelines.library_search.parse_signatures import (
+    read_parse_signatures,
     write_parse_signatures,
 )
 import deeptutor.services.rag.pipelines.library_search.pipeline as library_search_pipeline
@@ -36,6 +37,22 @@ from deeptutor.services.rag.source_pages import (
 from tests._support.library_seed import seed_library
 from tests._support.pdf_fixtures import PDFBuilder
 from tests._support.recognized_books import blank_pdf, recognize
+
+
+def test_parse_signature_reader_rejects_non_mapping_documents_and_empty_write_is_noop(
+    tmp_path: Path,
+) -> None:
+    artifacts = tmp_path / "parse_artifacts"
+    artifacts.mkdir()
+    signature_path = artifacts / "parse_signatures.json"
+    signature_path.write_text(json.dumps({"version": 1, "documents": []}), encoding="utf-8")
+
+    assert read_parse_signatures(artifacts) == {}
+
+    signature_path.unlink()
+    write_parse_signatures(artifacts, {})
+
+    assert not signature_path.exists()
 
 
 def test_new_library_parse_artifacts_feed_catalog_and_page_lookup_then_remove(
@@ -87,7 +104,7 @@ def test_new_library_parse_artifacts_feed_catalog_and_page_lookup_then_remove(
     )
     pipeline = LibrarySearchPipeline(
         str(base),
-        fts_pipeline=FulltextIndex(str(base), cache_root=base.parent / "parse_cache"),
+        fts_pipeline=LibraryDocumentParser(str(base), cache_root=base.parent / "parse_cache"),
     )
 
     assert asyncio.run(pipeline.initialize("new-library", [str(source)]))
@@ -178,7 +195,7 @@ def test_concurrent_adds_keep_both_parse_artifact_documents(tmp_path: Path, libr
     def add(path: Path) -> None:
         pipeline = LibrarySearchPipeline(
             str(base),
-            fts_pipeline=FulltextIndex(str(base), cache_root=base.parent / "parse_cache"),
+            fts_pipeline=LibraryDocumentParser(str(base), cache_root=base.parent / "parse_cache"),
         )
         assert asyncio.run(pipeline.add_documents("concurrent-library", [str(path)]))
 

@@ -10,7 +10,7 @@ from pathlib import Path
 import pikepdf
 import pytest
 
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
 from deeptutor.services.rag.tm_blocks import OcrAdapterRegistry, TmBlocksCache
 from deeptutor.services.rag.tm_blocks import ocr_adapters as oa
 from deeptutor.services.rag.tm_blocks.page_text import PageTextBuilder
@@ -215,9 +215,9 @@ def test_pipeline_reuses_imported_tm_blocks_and_names_visuals_after_the_kb_file(
         def active_engine(self):
             return ""
 
-    pages = FulltextIndex(str(kb), cache_root=root, parse_service=Stub())._load_mineru_pages(
-        raw, kb, "ovisocr"
-    )
+    pages = LibraryDocumentParser(
+        str(kb), cache_root=root, parse_service=Stub()
+    )._load_mineru_pages(raw, kb, "ovisocr")
     assert calls == []  # tm_blocks from the import are reused, nothing is converted
     visuals = [v for page in pages for v in page.visual_blocks]
     assert visuals and {v.file_name for v in visuals} == {"Real Book Title.pdf"}
@@ -244,7 +244,11 @@ def _rescan(tmp_path, books):
         if kind in ("ok", "sha_mismatch", "missing"):
             _write(work / sha[:16] / "ocr_pages.json", _payload())
         entries.append(
-            {"sha256": sha, "source_path": rel, "kind": "markdown" if kind == "md" else "pdf_full_ocr"}
+            {
+                "sha256": sha,
+                "source_path": rel,
+                "kind": "markdown" if kind == "md" else "pdf_full_ocr",
+            }
         )
     manifest = _write(
         tmp_path / "rescan.json", {"schema": "rescan_manifest", "version": 1, "entries": entries}

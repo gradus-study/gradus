@@ -19,7 +19,6 @@ from deeptutor.services.rag.pipelines.library_search.final_sources import (
     content_hash,
     dedup_by_content,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.unified_pool import phase_normalized
 
 # ----------------------------------------------------------------- JEV floor

@@ -15,13 +15,12 @@ from typing import Any
 import pytest
 
 from deeptutor.access.account import account_context
-from deeptutor.services.rag.pipelines.library_search import book_catalog
+from deeptutor.services.rag.pipelines.library_search import book_catalog, parse_signatures
 from deeptutor.services.rag.pipelines.library_search.book_catalog import (
     TreeCatalogBuilder,
     TreeDocument,
     TreeSection,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from tests._support.parsed_pages import DIGEST
 from tests._support.parsed_pages import block as _block
 from tests._support.parsed_pages import document as _document
@@ -62,7 +61,7 @@ def book(library) -> Path:
 
 
 def _build(library) -> dict[str, TreeDocument]:
-    documents, _storage, _database = TreeCatalogBuilder.build(resource(library))
+    documents, _storage = TreeCatalogBuilder.build(resource(library))
     return {document.file_name: document for document in documents}
 
 
@@ -266,18 +265,18 @@ def test_document_catalog_is_stale_when_any_freshness_input_changes(
 
     # The parser signature used by the index changed.
     parse_dir = book_catalog.TreeCatalogBuilder._parse_storage_dir(library.folder)
-    records = storage.read_parse_signatures(parse_dir)
+    records = parse_signatures.read_parse_signatures(parse_dir)
     key = document_id(library, KEY)
     changed = {key: {**records[key], "parser_signature": "another-sig"}}
-    storage.write_parse_signatures(parse_dir, changed)
+    parse_signatures.write_parse_signatures(parse_dir, changed)
     assert _kept(library) is None
-    storage.write_parse_signatures(parse_dir, records)
+    parse_signatures.write_parse_signatures(parse_dir, records)
     assert _kept(library) is not None
 
     # The index does not say any more which parser it used.
-    (parse_dir / storage.PARSE_SIGNATURES_FILENAME).unlink()
+    (parse_dir / parse_signatures.PARSE_SIGNATURES_FILENAME).unlink()
     assert _kept(library) is None
-    storage.write_parse_signatures(parse_dir, records)
+    parse_signatures.write_parse_signatures(parse_dir, records)
     assert _kept(library) is not None
 
     # A rewritten parse cache changes ``_parse_state``.

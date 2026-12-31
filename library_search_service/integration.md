@@ -6,6 +6,10 @@
 
 服务请求失败会作为检索不可用返回，不作为“没有材料”处理，也不会触发网页补搜。`score` 是匹配程度，不是正确概率。`DEEPTUTOR_KB_HYBRID_WEB_THRESHOLD` 仍由后端用于弱匹配和网页补搜判断。连接服务使用 `LIBRARY_SEARCH_SERVICE_URL` 和 `LIBRARY_SEARCH_TOKEN`。
 
+## 后端解析与读取
+
+后端保留解析、切段和解析缓存签名：`document_parsing.py` 的 `LibraryDocumentParser` 产出段落交给服务，`chunking.py` 定义切段参数，`parse_signatures.py` 保存解析缓存签名，`tokenizer.py`、`slides.py`、`section_view.py` 和 `errors.py` 供判定、目录读取和错误处理使用。后端不直接打开全文索引 SQLite 文件；按资料列段落、读文档清单、读段落引用和读图走 `deeptutor/services/rag/library_search_readers.py`（经 `lib.read.v1`）。
+
 ## 建向量索引
 
 向量索引由本服务维护，通过 `POST /internal/lib/rebuild`（`lib.rebuild.v1`）按库标签触发重建。后端不再提供本地构建脚本；重建期间检索继续使用旧向量。

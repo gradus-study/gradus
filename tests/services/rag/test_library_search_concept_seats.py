@@ -18,7 +18,7 @@ import pytest
 pytestmark = pytest.mark.usefixtures("library_search")
 
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
 from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
 from deeptutor.services.rag.pipelines.library_search.lanes import (
@@ -39,6 +39,11 @@ from deeptutor.services.rag.pipelines.library_search.query_expander import (
     ConceptPlan,
     ExpandedQueries,
     decompose_concepts,
+)
+from tests._support.legacy_fulltext_db import (
+    LEGACY_DB_FILENAME,
+    create_legacy_database,
+    insert_legacy_chunks,
 )
 from tests.services.rag._pipe_a_support import make_pipeline
 
@@ -165,31 +170,29 @@ def _pipeline(
         judge=_Judge(),
         concept_client=concept_client,
     )
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     scanner_dir = root / "scanner_index"
     scanner_dir.mkdir(parents=True, exist_ok=True)
-    db_path = scanner_dir / "fulltext_index.sqlite3"
-    connection = storage.LocatorSchema.define(sqlite3.connect(db_path))
+    db_path = scanner_dir / LEGACY_DB_FILENAME
+    connection = create_legacy_database(db_path, with_visuals=False)
     try:
-        for name, pages in documents.items():
-            storage.replace_document(
-                connection,
-                document_key=name,
-                chunks=[
-                    {
-                        "document_key": name,
-                        "source_digest": DIGEST,
-                        "file_name": name,
-                        "page_index": int(page.metadata["page_index"]),
-                        "page": int(page.metadata["page"]),
-                        "section": page.metadata.get("section"),
-                        "locator_kind": "page",
-                        "content": page.text,
-                    }
-                    for page in pages
-                ],
-            )
+        insert_legacy_chunks(
+            connection,
+            [
+                {
+                    "document_key": name,
+                    "source_digest": DIGEST,
+                    "file_name": name,
+                    "page_index": int(page.metadata["page_index"]),
+                    "page": int(page.metadata["page"]),
+                    "section": page.metadata.get("section"),
+                    "locator_kind": "page",
+                    "content": page.text,
+                }
+                for name, pages in documents.items()
+                for page in pages
+            ],
+        )
         connection.commit()
     finally:
         connection.close()
@@ -197,14 +200,12 @@ def _pipeline(
 
 
 def _db(root: Path) -> Path:
-    return root / "scanner_index" / "fulltext_index.sqlite3"
+    return root / "scanner_index" / LEGACY_DB_FILENAME
 
 
 def _exercise_rows_from_synthetic_index(db_path: Path) -> list[dict[str, Any]]:
     """Exercise the section mapper against a synthetic SQLite corpus."""
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    connection = storage.connect_database(db_path, immutable=True)
+    connection = sqlite3.connect(db_path)
     try:
         raw = connection.execute(
             "SELECT id, file_name, document_key, source_digest, page, page_label, page_index, "

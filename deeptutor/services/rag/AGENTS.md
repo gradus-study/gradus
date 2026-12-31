@@ -19,6 +19,7 @@
 - 文字识别本身是单独的服务，这里只管什么时候识别、结果怎么入库。
 - `library_search_service/` 是证据里单独运行的资料库检索服务（Python 3.14），后端只经 `lib.*` 接口调用它，不导入它的代码。它不管账号授权、文件路径和后端业务流程。目录和命令见它的 [README](../../../library_search_service/README.md)，要做的事见[任务单](../../../docs/tasks/library-search-service.md)。
 - 后端检索编排在 `pipelines/library_search/`：`search.py` 组织课本检索，`own_libraries.py` 组织学生资料检索，`recall.py` 组织召回计划与定位读取，`other_language.py` 处理异语言候选，`web_fallback_config.py` 保存网页补搜门槛。
+- 解析和切段在 `pipelines/library_search/document_parsing.py`（`LibraryDocumentParser`），切段参数在 `chunking.py`，解析签名在 `parse_signatures.py`，分词在 `tokenizer.py`，幻灯片后缀在 `slides.py`，章节标题在 `section_view.py`，需要重建的异常在 `errors.py`。全文索引只由资料库检索服务读写；后端读取文档清单、段落和图走 `library_search_readers.py` 或客户端，不直接打开全文索引 SQLite 文件。
 
 ## 3. 公开接口
 

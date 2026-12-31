@@ -33,8 +33,8 @@ from deeptutor.services.ocr_incremental import service
 from deeptutor.services.ocr_incremental.steps import KbOps
 from deeptutor.services.rag import factory
 from deeptutor.services.rag.factory import get_pipeline
+from deeptutor.services.rag.pipelines.library_search import document_parsing as pipeline
 from deeptutor.services.rag.pipelines.library_search.coverage import audit_kb_coverage
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.adapters.test_tm_source_attachment import scan
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
@@ -473,7 +473,7 @@ def test_batch_outcomes_keep_readable_text_and_reject_false_index_receipts(
             with pytest.raises(RuntimeError, match="failed to read PDF"):
                 asyncio.run(call(NAME, paths))
         elif operation == "add_documents" and composition.endswith("scan"):
-            with pytest.raises(pipeline.FulltextIndexNeedsMineruParse, match="No searchable text"):
+            with pytest.raises(pipeline.NeedsMineruParse, match="No searchable text"):
                 asyncio.run(call(NAME, paths))
         else:
             result = asyncio.run(call(NAME, paths))

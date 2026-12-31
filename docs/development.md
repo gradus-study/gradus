@@ -141,7 +141,7 @@ python -m pytest -q -p no:cacheprovider -p randomly --randomly-seed=N \
 - 有的测试需要 Redis 或系统程序，没有就跳过。报告结果时写明跳过了什么。
 - `tests/integration/test_prompt_cache.py` 要设 `DEEPTUTOR_CACHE_E2E=1`，会真的调用模型并花钱。
 - 测试数据用编的，不用真实对话或课本。
-- 后端检索编排的测试在 `tests/services/rag/` 和 `tests/adapters/test_tm_*.py`；编排实现位于 `deeptutor/services/rag/pipelines/library_search/`，调用资料库检索服务，不在后端构建向量索引。
+- 后端检索编排的测试在 `tests/services/rag/` 和 `tests/adapters/test_tm_*.py`；编排实现位于 `deeptutor/services/rag/pipelines/library_search/`，解析与切段在 `document_parsing.py`、`chunking.py`、`parse_signatures.py`、`tokenizer.py` 等模块，调用资料库检索服务，不在后端构建向量索引，也不直接打开全文索引文件。
 - `library_search_service/` 的契约测试随后端测试运行，保持契约模型不导入 FAISS。服务行为测试（`tests/library_search_service/`）不随后端测试运行，用 Python 3.14，先安装 `requirements/library-search-service-dev.txt`，再运行 `python -m pytest -q --confcutdir=tests/library_search_service tests/library_search_service` 和 `python -m pytest -q --noconftest tests/checks/test_library_service_boundaries.py`。CI 与改动行覆盖率把服务代码计入后端的 95% 门槛。
 
 ## 持续运维检查
