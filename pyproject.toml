@@ -500,7 +500,6 @@ allow_indirect_imports = true
 source_modules = ["deeptutor.learning"]
 excluded_sources = [
     "deeptutor.learning.qbank",
-    "deeptutor.learning.exercise_index",
     "deeptutor.learning.tests",
 ]
 forbidden_modules = [
@@ -535,12 +534,10 @@ source_modules = [
 ]
 excluded_sources = [
     "deeptutor.learning.qbank",
-    "deeptutor.learning.exercise_index",
     "deeptutor.learning.tests",
 ]
 forbidden_modules = [
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.learning.qbank",
-    "deeptutor.learning.exercise_index",
     "deeptutor.services.kb_catalog",
     "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.adapters.tm_service.retrieval_service",
@@ -572,7 +569,6 @@ type = "context-forbidden"
 allow_indirect_imports = true
 source_modules = [
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.learning.qbank",
-    "deeptutor.learning.exercise_index",
     "deeptutor.services.kb_catalog",
     "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.adapters.tm_service.retrieval_service",
@@ -595,7 +591,6 @@ forbidden_modules = [
 ]
 excluded_targets = [
     "deeptutor.learning.qbank",
-    "deeptutor.learning.exercise_index",
     "deeptutor.learning.tests",
 ]
 public_modules = ["deeptutor.learning.service", "deeptutor.adapters.tm_service.snapshot"]
@@ -603,7 +598,6 @@ broken_contract_guidance = "上述文件越过学务边界；请改用学务包 
 ignore_imports = [
     "deeptutor.adapters.tm_service.retrieval_service -> deeptutor.learning.course_store",
     "deeptutor.adapters.tm_service.retrieval_service -> deeptutor.learning.storage",
-    "deeptutor.learning.exercise_index -> deeptutor.learning.prompts",
     "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_draft",
     "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_models",
     "deeptutor.services.ocr_incremental.discipline_label -> deeptutor.learning.course_draft",
@@ -618,7 +612,6 @@ type = "context-forbidden"
 allow_indirect_imports = true
 source_modules = [
     "deeptutor.learning.qbank",
-    "deeptutor.learning.exercise_index",
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
     "deeptutor.knowledge", "deeptutor.services.parsing", "deeptutor.services.ocr_incremental",
     "deeptutor.adapters.tm_service.retrieval_service", "deeptutor.adapters.tm_service.retrieval_endpoint",
@@ -698,7 +691,6 @@ academic_modules = [
 ]
 academic_exclusions = [
     "deeptutor.learning.qbank",
-    "deeptutor.learning.exercise_index",
     "deeptutor.learning.tests",
 ]
 session_public_modules = [

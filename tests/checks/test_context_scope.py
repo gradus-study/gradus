@@ -24,7 +24,6 @@ def contexts():
     [
         ("deeptutor/learning/grader.py", "学务"),
         ("deeptutor/learning/qbank/store.py", "证据"),
-        ("deeptutor/learning/exercise_index.py", "证据"),
         ("deeptutor/adapters/tm_service/snapshot.py", "学务"),
         ("deeptutor/adapters/tm_service/retrieval_scope.py", "证据"),
         ("web/app/page.tsx", "用户界面"),

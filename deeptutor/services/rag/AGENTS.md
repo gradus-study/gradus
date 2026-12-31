@@ -14,7 +14,7 @@
 
 以根目录的 [contexts.yml](../../../contexts.yml) 为准。容易弄错的几处：
 
-- 归证据，但不在本目录：`deeptutor/learning/` 里的 `qbank/`、`exercise_index.py`；`deeptutor/adapters/tm_service/` 里的 `retrieval_*.py` 和 `citation_sources.py`；资料库、书目、文档解析和 `ocr_incremental/`。
+- 归证据，但不在本目录：`deeptutor/learning/` 里的 `qbank/`；`deeptutor/adapters/tm_service/` 里的 `retrieval_*.py` 和 `citation_sources.py`；资料库、书目、文档解析和 `ocr_incremental/`。
 - 不归证据：`deeptutor/learning/` 里的判分代码归学务。
 - 文字识别本身是单独的服务，这里只管什么时候识别、结果怎么入库。
 - `library_search_service/` 是证据里单独运行的资料库检索服务（Python 3.14），后端只经 `lib.*` 接口调用它，不导入它的代码。它不管账号授权、文件路径和后端业务流程。目录和命令见它的 [README](../../../library_search_service/README.md)，要做的事见[任务单](../../../docs/tasks/library-search-service.md)。
