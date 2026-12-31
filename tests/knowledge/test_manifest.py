@@ -54,7 +54,7 @@ class TestDocumentCounting:
 
     def test_hidden_bookkeeping_is_not_a_document(self, tmp_path: Path) -> None:
         """``.DS_Store`` is not something the user uploaded."""
-        kb_dir = _kb(tmp_path, "a.pdf", ".DS_Store", ".obsidian/workspace.json")
+        kb_dir = _kb(tmp_path, "a.pdf", ".DS_Store", ".editor/workspace.json")
 
         manifest = build_manifest(name="Course", kb_dir=kb_dir, entry=_READY)
 
@@ -136,9 +136,11 @@ class TestConnectedKbs:
 
     def test_remote_server_kb_is_not_reported_as_empty(self, tmp_path: Path) -> None:
         """A hosted KB has documents we simply cannot see — "0" would be a lie."""
-        entry = {"type": "lightrag_server", "server_url": "https://example.invalid"}
+        entry = {"type": "unknown_external", "server_url": "https://example.invalid"}
+        kb_dir = _kb(tmp_path, "private.pdf")
+        entry["external_path"] = str(kb_dir)
 
-        manifest = build_manifest(name="Remote", kb_dir=tmp_path / "Remote", entry=entry)
+        manifest = build_manifest(name="Remote", kb_dir=kb_dir, entry=entry)
 
         assert not manifest.enumerable
         assert manifest.unavailable == UNAVAILABLE_REMOTE
@@ -212,15 +214,6 @@ class TestManifestReport:
         report = render_manifest_report(manifest, language="en")
 
         assert 'No document name matches "zzz"' in report
-
-    def test_report_declares_a_remote_kb_unlistable(self, tmp_path: Path) -> None:
-        entry = {"type": "lightrag_server"}
-        manifest = build_manifest(name="Remote", kb_dir=tmp_path / "Remote", entry=entry)
-
-        report = render_manifest_report(manifest, language="en")
-
-        assert "remote server" in report
-        assert "0" not in report
 
     def test_report_of_an_empty_kb_says_so(self, tmp_path: Path) -> None:
         kb_dir = _kb(tmp_path)

@@ -100,7 +100,7 @@ def test_present_blank_string_is_classified_separately_from_absent() -> None:
     still rejects the call, but the corrective message must say the key was
     empty — not that it was omitted — or the model retries verbatim."""
     definition = ToolDefinition(
-        name="obsidian_create_note",
+        name="write_note",
         description="",
         parameters=[
             ToolParameter(name="path", type="string"),
@@ -114,7 +114,7 @@ def test_present_blank_string_is_classified_separately_from_absent() -> None:
     assert [arg.name for arg in absent] == []
     assert [arg.name for arg in blank] == ["content"]
 
-    message = missing_args_message("obsidian_create_note", absent, empty=blank)
+    message = missing_args_message("write_note", absent, empty=blank)
     assert "received empty value(s)" in message
     assert "`content`" in message
     assert "present but blank" in message
@@ -123,7 +123,7 @@ def test_present_blank_string_is_classified_separately_from_absent() -> None:
 
 def test_mixed_absent_and_blank_args_are_both_named() -> None:
     definition = ToolDefinition(
-        name="obsidian_create_note",
+        name="write_note",
         description="",
         parameters=[
             ToolParameter(name="path", type="string"),
@@ -133,7 +133,7 @@ def test_mixed_absent_and_blank_args_are_both_named() -> None:
     absent, blank = unsatisfied_required_args(definition, {"content": "   "})
     assert [arg.name for arg in absent] == ["path"]
     assert [arg.name for arg in blank] == ["content"]
-    message = missing_args_message("obsidian_create_note", absent, empty=blank)
+    message = missing_args_message("write_note", absent, empty=blank)
     assert "without its required argument(s): `path`" in message
     assert "received empty value(s) for required argument(s): `content`" in message
 

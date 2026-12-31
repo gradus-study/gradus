@@ -35,7 +35,6 @@ from .runtime_settings import (
     get_runtime_settings_service,
     load_auth_settings,
     load_integrations_settings,
-    load_lightrag_server_settings,
     load_query_rewrite_settings,
     load_system_settings,
 )
@@ -99,7 +98,6 @@ __all__ = [
     "get_prior_image_reinject_limit",
     "load_auth_settings",
     "load_integrations_settings",
-    "load_lightrag_server_settings",
     "load_query_rewrite_settings",
     "load_system_settings",
 ]

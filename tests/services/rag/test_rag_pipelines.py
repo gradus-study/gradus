@@ -19,7 +19,7 @@ class _FakePipeline:
         self.search_result = search_result or {
             "answer": "fake answer",
             "sources": [{"id": 1}],
-            "provider": "kiwix",  # deliberately wrong; service must overwrite
+            "provider": "other_engine",  # deliberately wrong; service must overwrite
         }
 
     async def initialize(self, kb_name: str, file_paths, **kwargs) -> bool:
@@ -136,21 +136,6 @@ async def test_search_aliases_answer_and_content(fake_service) -> None:
     result = await service.search(query="q2", kb_name="kb")
     assert result["content"] == "only-answer"
     assert result["answer"] == "only-answer"
-
-
-@pytest.mark.asyncio
-async def test_add_documents_delegates_to_pipeline(fake_service) -> None:
-    original, pipeline = fake_service
-    service = RAGService(kb_base_dir=original.kb_base_dir, provider="kiwix")
-    service._pipelines["kiwix"] = pipeline
-    (Path(service.kb_base_dir) / "kb").mkdir()
-
-    assert await service.add_documents(kb_name="kb", file_paths=["doc.txt"]) is True
-    assert pipeline.calls[-1] == {
-        "op": "add_documents",
-        "kb_name": "kb",
-        "files": ["doc.txt"],
-    }
 
 
 @pytest.mark.asyncio

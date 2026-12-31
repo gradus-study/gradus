@@ -179,136 +179,6 @@ def site(make_user, network, mu_isolated_root):
     )
 
 
-def _probe(client, url):
-    return client.post(f"{KB}/probe-lightrag-server", json={"server_url": url}).json()
-
-
-def _connect(client, url, name="lib"):
-    return client.post(f"{KB}/connect-lightrag-server", json={"name": name, "server_url": url})
-
-
-@pytest.mark.parametrize("url", REFUSED)
-def test_a_student_cannot_probe_or_connect_an_internal_server(site, url):
-    assert _probe(site.clients["alice"], url)["ok"] is False
-    assert _connect(site.clients["alice"], url).status_code == 400
-    assert site.dialled == []
-
-
-def test_the_probe_does_not_tell_internal_services_apart(site):
-    verdicts = set()
-    for url in REFUSED:
-        verdict = _probe(site.clients["alice"], url)
-        verdict.pop("base_url")
-        verdicts.add(json.dumps(verdict, sort_keys=True))
-    site.service.respond = lambda *request: (200, {}, {"hello": "world"})
-    verdict = _probe(site.clients["alice"], "http://rag.example.com")
-    verdict.pop("base_url")
-    verdicts.add(json.dumps(verdict, sort_keys=True))
-    assert len(verdicts) == 1
-
-
-def test_a_student_still_connects_a_public_server_at_the_checked_address(site):
-    response = _connect(site.clients["alice"], "http://rag.example.com:9621")
-    assert response.status_code == 200, response.text
-    assert site.sent == [("rag.example.com:9621", "/auth-status")]
-    assert site.dialled == [PUBLIC]
-
-
-def test_a_student_is_not_redirected_inward(site):
-    site.service.respond = lambda *request: (
-        302,
-        {"location": "http://db.internal/auth-status"},
-        {},
-    )
-    assert _probe(site.clients["alice"], "http://rag.example.com")["ok"] is False
-    assert set(site.dialled) == {PUBLIC}
-
-
-def test_an_administrator_still_uses_internal_servers(site):
-    assert _probe(site.clients["operator"], "http://db.internal")["ok"] is True
-    assert _connect(site.clients["operator"], "http://db.internal").status_code == 200
-    assert {host for host, _ in site.sent} == {"db.internal"}
-
-
-def _record(site, name, entry):
-    from deeptutor.access.account import account_context
-    from deeptutor.access.knowledge import current_kb_manager
-
-    with account_context(site.users[name].id):
-        manager = current_kb_manager()
-        (manager.base_dir / "old").mkdir(parents=True, exist_ok=True)
-        manager.config = manager._load_config()
-        manager.config.setdefault("knowledge_bases", {})["old"] = entry
-        manager._save_config()
-        return manager.base_dir
-
-
-RECORDS = {
-    "lightrag-server": {"type": "lightrag_server", "server_url": "http://db.internal"},
-    "weknora": {
-        "type": "weknora",
-        "server_url": "http://db.internal",
-        "api_key": "k",
-        "knowledge_base_id": "1",
-    },
-    "kiwix": {"type": "kiwix", "server_url": "http://db.internal", "zim_name": "wiki"},
-}
-
-
-def _search(site, reader, base_dir, provider):
-    from deeptutor.access.account import account_context
-    from deeptutor.services.rag.factory import get_pipeline
-
-    async def run():
-        pipeline = get_pipeline(provider, kb_base_dir=str(base_dir))
-        return await pipeline.search("q", "old")
-
-    with account_context(site.users[reader].id):
-        return asyncio.run(run())
-
-
-@pytest.mark.parametrize("provider", RECORDS)
-@pytest.mark.parametrize("reader", ["alice", "operator"])
-def test_retrieval_refuses_a_saved_internal_address(site, provider, reader):
-    base_dir = _record(site, "alice", {**RECORDS[provider], "rag_provider": provider})
-    result = _search(site, reader, base_dir, provider)
-    assert result["content"] == ""
-    assert "public internet" in result["answer"]
-    assert site.dialled == []
-
-
-@pytest.mark.parametrize("provider", RECORDS)
-def test_students_still_search_a_shared_internal_library(site, provider):
-    base_dir = _record(site, "operator", {**RECORDS[provider], "rag_provider": provider})
-    _search(site, "alice", base_dir, provider)
-    assert {host for host, _ in site.sent} == {"db.internal"}
-
-
-def test_retrieval_checks_the_address_again_after_connecting(site):
-    assert _connect(site.clients["alice"], "http://rag.example.com", "old").status_code == 200
-    base_dir = _record(
-        site, "alice", {**RECORDS["lightrag-server"], "server_url": "http://rag.example.com"}
-    )
-    assert _search(site, "alice", base_dir, "lightrag-server")["content"] == "CONTEXT"
-    site.dialled.clear()
-    site.hosts["rag.example.com"] = "10.0.0.5"
-    assert _search(site, "alice", base_dir, "lightrag-server")["content"] == ""
-    assert site.dialled == []
-
-
-@pytest.mark.parametrize("provider", RECORDS)
-def test_retrieval_cannot_change_its_address_after_the_check(site, provider):
-    url = "http://flip.example.com"
-    record = {**RECORDS[provider], "rag_provider": provider, "server_url": url}
-    base_dir = _record(site, "alice", record)
-    for checks in (1, 2):
-        site.hosts["flip.example.com"] = itertools.chain(
-            [PUBLIC] * checks, itertools.repeat(PRIVATE)
-        )
-        _search(site, "alice", base_dir, provider)
-    assert PRIVATE not in site.dialled
-
-
 def test_a_user_mcp_server_error_does_not_reveal_internal_names(site):
     messages = set()
     for host in ("db.internal", "nowhere.internal", "nat64.example.com"):
@@ -527,19 +397,21 @@ def test_oauth_discovery_cannot_name_an_internal_server(site):
 
 @pytest.mark.parametrize("state", ["closed", "silent"])
 def test_the_next_public_address_is_tried(network, state):
-    from deeptutor.services.rag.pipelines.lightrag_server.client import LightRagServerClient
-    from deeptutor.services.rag.pipelines.lightrag_server.config import LightRagServerConfig
+    from deeptutor.services.mcp.network import checked_transport
 
     getattr(network, state).add(OTHER)
     network.hosts["two.example.com"] = [OTHER, PUBLIC]
-    client = LightRagServerClient(
-        LightRagServerConfig("http://two.example.com", ""), public_only=True, timeout=1
-    )
-    assert asyncio.run(client.auth_status())["auth_configured"] is False
+
+    async def request():
+        transport = checked_transport("http://two.example.com")
+        async with httpx.AsyncClient(transport=transport, timeout=1) as client:
+            return await client.get("http://two.example.com/auth-status")
+
+    assert asyncio.run(request()).json()["auth_configured"] is False
     assert network.dialled == [OTHER, PUBLIC]
     network.closed.add(PUBLIC)
     with pytest.raises(httpx.ConnectError):
-        asyncio.run(client.auth_status())
+        asyncio.run(request())
 
 
 def test_a_stalled_name_lookup_ends_with_the_connect_timeout(network, monkeypatch):
@@ -571,7 +443,6 @@ def test_an_httpx_without_the_expected_pool_is_refused(monkeypatch):
 
 def test_one_internal_address_refuses_the_whole_host(site):
     site.hosts["mixed.example.com"] = [PUBLIC, PRIVATE]
-    assert _probe(site.clients["alice"], "http://mixed.example.com")["ok"] is False
     assert "public internet" in _test_mcp(site, "http://mixed.example.com/mcp")["error"]
     assert site.dialled == []
 
@@ -618,8 +489,6 @@ def test_tls_checks_the_host_name_and_ignores_an_environment_proxy(
         monkeypatch.setenv(proxy, "http://proxy.internal:3128")
         site.hosts["proxy.internal"] = "10.0.0.9"
     site.hosts["evil.example.com"] = PUBLIC
-    assert _probe(site.clients["alice"], "https://rag.example.com")["ok"] is True
-    assert _probe(site.clients["alice"], "https://evil.example.com")["ok"] is False
     site.service.respond = _mcp
     assert _test_mcp(site, "https://rag.example.com/mcp")["ok"] is True
     assert "certificate" in _test_mcp(site, "https://evil.example.com/mcp")["error"]

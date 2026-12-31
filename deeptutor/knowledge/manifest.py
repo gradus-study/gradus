@@ -16,15 +16,6 @@ consumers can never disagree:
 * the ``kb_files`` tool enumerates on demand (:func:`render_manifest_report`)
   for the full list, which a system-prompt manifest deliberately truncates.
 
-Most inventories are a directory walk. A *connected* KB whose documents live
-behind an API has no directory, but that does not always mean the inventory is
-unknowable: when the service exposes a listing call, this module reads it through
-:data:`_REMOTE_INVENTORY_READERS` and reports the result exactly like a local one
-(Tencent IMA's ``get_knowledge_list`` is the first such reader). Only when there
-is no reader, or the call fails, does a KB fall back to being reported as
-non-enumerable. A remote listing may be bounded by a request budget, in which
-case the count is flagged as a lower bound rather than being presented as a total.
-
 Deliberately NOT reported: how many documents made it into the *index*. Every
 per-file index record available is unreliable — provider chunk counts drift
 with the chunking config, ``metadata.json``'s ``file_hashes`` is only
@@ -36,19 +27,14 @@ document set plus the KB's index *status* and stops there.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 import fnmatch
 import os
 from pathlib import Path
 from typing import Any
 
-from deeptutor.knowledge.kb_types import (
-    IMA_KB_TYPE,
-    KIWIX_KB_TYPE,
-    LIGHTRAG_SERVER_KB_TYPE,
-    external_root_of,
-)
+from deeptutor.knowledge.kb_types import external_root_of, is_connected_kb
 
 # Documents listed per KB in the system-prompt manifest. Bounded because the
 # manifest rides in every turn's prompt prefix; ``kb_files`` serves the tail.
@@ -63,38 +49,6 @@ KB_FILES_MAX_LIMIT = 1000
 # produces user-facing copy; the renderers localise these.
 UNAVAILABLE_REMOTE = "remote"
 UNAVAILABLE_MISSING = "missing"
-
-# KB types that hold no local document set at all: their content lives behind
-# an API. Reporting them as "0 documents" would be a lie, so they are reported
-# as non-enumerable unless a remote reader below can list them for real.
-_NON_DOCUMENT_KB_TYPES: dict[str, str] = {
-    LIGHTRAG_SERVER_KB_TYPE: UNAVAILABLE_REMOTE,
-    IMA_KB_TYPE: UNAVAILABLE_REMOTE,
-    KIWIX_KB_TYPE: UNAVAILABLE_REMOTE,
-}
-
-# The document names a connected KB's own service can list, plus whether that
-# listing is complete. Readers take the KB entry and the store that holds it.
-# ``None`` means the inventory could not be read at all, so the KB is reported as
-# non-enumerable — the pre-reader behaviour.
-RemoteInventoryReader = Callable[[Mapping[str, Any], Path], "tuple[list[str], bool] | None"]
-
-
-def _ima_inventory(entry: Mapping[str, Any], kb_base_dir: Path) -> tuple[list[str], bool] | None:
-    """List a connected Tencent IMA library through its own browse API."""
-    from deeptutor.services.rag.pipelines.ima.inventory import read_inventory
-
-    inventory = read_inventory(entry, kb_base_dir)
-    if inventory is None:
-        return None
-    return list(inventory.documents), inventory.complete
-
-
-# Connected KB types whose inventory is readable over their API. Imported lazily
-# inside each reader so this module stays free of service-layer imports.
-_REMOTE_INVENTORY_READERS: dict[str, RemoteInventoryReader] = {
-    IMA_KB_TYPE: _ima_inventory,
-}
 
 
 @dataclass(frozen=True)
@@ -150,7 +104,7 @@ def iter_kb_documents(root: Path) -> Iterator[Path]:
     tree and repeated calls agree.
 
     A *document* is a non-hidden regular file. Hidden entries (``.DS_Store``,
-    ``.obsidian/``) are OS/editor bookkeeping rather than anything the user
+    ``.editor/``) are OS/editor bookkeeping rather than anything the user
     added, and a manifest that counts ``.DS_Store`` as a document is simply
     wrong — so they are skipped at every level. Symlinked directories are not
     followed, so a linked folder pointing into itself cannot loop. File symlinks
@@ -181,13 +135,12 @@ def document_root(kb_dir: Path, entry: Mapping[str, Any]) -> Path | None:
     """Where ``entry``'s documents live on this machine, or ``None`` if nowhere.
 
     Ordinary indexed KBs own ``<kb_dir>/raw``. A connected KB that points at a
-    real folder (``linked``, ``obsidian``) is enumerated in place. A remote
-    service such as a LightRAG server has no local document set at all.
+    linked index is enumerated in place. Unknown external kinds are not read.
     """
     external = external_root_of(entry)
     if external:
         return Path(str(external)).expanduser()
-    if str(entry.get("type") or "").strip() in _NON_DOCUMENT_KB_TYPES:
+    if is_connected_kb(dict(entry)):
         return None
     return kb_dir / "raw"
 
@@ -218,13 +171,9 @@ def build_manifest(
         "pattern": pattern.strip(),
     }
 
-    reader = _REMOTE_INVENTORY_READERS.get(kb_type)
-    if reader is not None:
-        return _remote_manifest(manifest_fields, record, kb_dir.parent, reader=reader, limit=limit)
-
     root = document_root(kb_dir, record)
     if root is None:
-        return KbManifest(**manifest_fields, unavailable=_NON_DOCUMENT_KB_TYPES[kb_type])
+        return KbManifest(**manifest_fields, unavailable=UNAVAILABLE_REMOTE)
     if not root.is_dir():
         # An external folder that moved, or a KB whose indexing never got as far
         # as creating ``raw/``. Either way the document set is unknown, not empty.
@@ -238,40 +187,6 @@ def build_manifest(
         total=len(all_names),
         matched=len(matched_names),
         documents=tuple(KbDocument(name=rel, size=_size_of(root / rel)) for rel in kept),
-    )
-
-
-def _remote_manifest(
-    fields: dict[str, Any],
-    entry: Mapping[str, Any],
-    kb_base_dir: Path,
-    *,
-    reader: RemoteInventoryReader,
-    limit: int,
-) -> KbManifest:
-    """Build a manifest from a connected service's own document listing.
-
-    Failing to reach the service is reported as non-enumerable rather than as an
-    empty KB — the same distinction the local path draws for a missing folder.
-    Sizes are unknown over an API, so documents carry ``0`` and the renderers
-    omit the size rather than printing a misleading "0 B".
-    """
-    try:
-        listing = reader(entry, kb_base_dir)
-    except Exception:
-        listing = None
-    if listing is None:
-        return KbManifest(**fields, unavailable=UNAVAILABLE_REMOTE)
-
-    names, complete = listing
-    matched_names = _filter_names(names, fields["pattern"])
-    kept = matched_names[: max(0, limit)]
-    return KbManifest(
-        **fields,
-        total=len(names),
-        matched=len(matched_names),
-        documents=tuple(KbDocument(name=name, size=0) for name in kept),
-        total_is_lower_bound=not complete,
     )
 
 

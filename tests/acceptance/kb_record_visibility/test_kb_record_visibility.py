@@ -369,14 +369,14 @@ class TestKbRecordVisibility:
         assert body["metadata"]["last_error"].startswith("Traceback")
         # Older records may hold a store path; nothing uses it, so nobody is shown it.
         assert "db_path" not in body["metadata"]
-        assert body["metadata"]["server_url"] == "http://127.0.0.1:9099"
+        assert "server_url" not in body["metadata"]
         assert body["progress"]["error"].startswith("Traceback")
         assert body["progress"]["task_id"]
         assert body["statistics"]["index_versions"]
         linked = await self.get(client, "admin", f"/api/knowledge-bases/{LINKED}")
         assert linked.status_code == 200, linked.text
         assert linked.json()["metadata"]["external_path"]
-        assert linked.json()["metadata"]["vault_path"] == "/srv/secret/vault"
+        assert "vault_path" not in linked.json()["metadata"]
 
     async def test_student_record_has_no_admin_only_fields(self, client):
         for who in ("plain", "granted"):
@@ -935,20 +935,6 @@ class TestKbRecordVisibility:
         )
         assert probe.status_code == 200, probe.text
         assert probe.json()["external_path"] == str(folder.resolve())
-
-    async def test_lightrag_server_config_and_preflight_are_admin_only(self, client):
-        for path in (
-            "/api/knowledge-bases/rag-pipelines/lightrag-server/config",
-            "/api/knowledge-bases/rag-pipelines/lightrag_server/preflight",
-        ):
-            refused = await self.get(client, "plain", path)
-            assert refused.status_code == 403, f"{path}: {refused.text}"
-        refused = await client.put(
-            "/api/knowledge-bases/rag-pipelines/lightrag-server/config",
-            headers={"x-test-user": "plain"},
-            json={"server_url": "http://127.0.0.1:9099"},
-        )
-        assert refused.status_code == 403, refused.text
 
     # --- fail closed ------------------------------------------------------------------
 

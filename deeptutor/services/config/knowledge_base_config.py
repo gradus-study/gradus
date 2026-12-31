@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from deeptutor.knowledge.kb_types import is_connected_kb
 from deeptutor.runtime.home import get_runtime_data_root
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.path_service import get_path_service
@@ -31,7 +32,7 @@ def _default_payload() -> dict[str, Any]:
             "rag_provider": DEFAULT_PROVIDER,
             "search_mode": "hybrid",
             # Per-engine default retrieval mode, set from the engine cards
-            # (e.g. {"lightrag-server": "hybrid"}). A KB's own
+            # (e.g. {"library_search": "hybrid"}). A KB's own
             # ``search_mode`` still wins; this is the fallback for that engine.
             "provider_modes": {},
         },
@@ -108,6 +109,14 @@ class KnowledgeBaseConfigService:
             if not isinstance(config, dict):
                 continue
 
+            # Typed records are pointers owned outside the managed-library
+            # lifecycle. In particular, an unknown legacy type must remain
+            # external/unavailable rather than being turned back into a
+            # provider-backed local KB. ``linked`` is the supported exception,
+            # and its provider/core fields must remain untouched.
+            if is_connected_kb(config):
+                continue
+
             raw_provider = config.get("rag_provider")
             config["rag_provider"] = normalize_provider_name(raw_provider)
 
@@ -155,7 +164,16 @@ class KnowledgeBaseConfigService:
             "needs_reindex": bool(kb_config.get("needs_reindex", False)),
             **kb_config,
         }
-        merged["rag_provider"] = normalize_provider_name(merged.get("rag_provider"))
+        if is_connected_kb(kb_config):
+            # Do not inject the default provider into an external record that
+            # has no provider of its own. A linked record keeps its core
+            # binding exactly as persisted; unknown types remain unavailable.
+            if "rag_provider" in kb_config:
+                merged["rag_provider"] = kb_config["rag_provider"]
+            else:
+                merged.pop("rag_provider", None)
+        else:
+            merged["rag_provider"] = normalize_provider_name(merged.get("rag_provider"))
         return merged
 
     @_config_write

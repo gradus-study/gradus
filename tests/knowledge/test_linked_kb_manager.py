@@ -3,8 +3,7 @@
 
 A linked KB mounts a pre-built index in place: no on-disk folder under
 ``base_dir``, read-only, and — critically — deleting it must never touch the
-user's external files. Mirrors the Obsidian pointer guarantees but for an
-engine-backed index queried via its bound ``rag_provider``.
+user's external files. The index is queried via its bound ``rag_provider``.
 """
 
 from __future__ import annotations
@@ -22,6 +21,32 @@ def _external_index(tmp_path: Path, library_search) -> Path:
     ext = tmp_path / "external_kb"
     seed_library(ext, library_search.fresh_label(), {"notes.txt": "Synthetic linked passage."})
     return ext
+
+
+@pytest.mark.parametrize("kind", ["unknown_external", "retired_pointer", "book"])
+def test_unknown_record_cannot_read_or_delete_same_named_local_files(tmp_path, kind):
+    manager = KnowledgeBaseManager(base_dir=tmp_path / "kbs")
+    local = manager.base_dir / "pointer"
+    (local / "raw").mkdir(parents=True)
+    secret = local / "raw" / "private.txt"
+    secret.write_text("Unrelated local document.")
+    manager.config["knowledge_bases"]["pointer"] = {
+        "type": kind,
+        "external_path": str(local),
+        "status": "ready",
+    }
+    manager._save_config()
+
+    assert "pointer" in manager.list_knowledge_bases()
+    with pytest.raises(ValueError, match="Unsupported knowledge base type"):
+        manager.get_knowledge_base_path("pointer")
+    info = manager.get_info("pointer")
+    assert info["status"] == "error"
+    assert info["statistics"]["raw_documents"] == 0
+    assert info["statistics"]["rag_initialized"] is False
+    assert manager.delete_knowledge_base("pointer", confirm=True)
+    assert secret.read_text() == "Unrelated local document."
+    assert "pointer" not in manager._load_config()["knowledge_bases"]
 
 
 def test_register_linked_kb_writes_pointer(tmp_path: Path, library_search) -> None:

@@ -105,14 +105,8 @@ export interface KnowledgeBase {
     indexed_embedding_dim?: number;
     current_embedding_model?: string;
     current_embedding_dim?: number;
-    /** Connected-source kind (e.g. "obsidian"); absent for ordinary indexed KBs. */
+    /** Pointer kind; absent for ordinary indexed libraries. */
     type?: string;
-    /** Absolute path of a connected Obsidian vault (when type === "obsidian"). */
-    vault_path?: string;
-    /** Connected Kiwix archive; article bytes remain on the configured server. */
-    server_url?: string;
-    zim_name?: string;
-    zim_title?: string;
   };
   progress?: ProgressInfo;
   statistics?: {
@@ -222,33 +216,6 @@ export const formatKnowledgeTimestamp = (value?: string): string | null => {
   return parsed ? parsed.toLocaleString() : value || null;
 };
 
-export const MARGINNOTE4_KB_TYPE = "marginnote4";
-
-/**
- * A connected MarginNote 4 library.
- *
- * It owns no documents and no index: the Add-on pushes objects into its own
- * store and the MarginNote tools read them, so the file, add-documents and
- * index-version surfaces have nothing to act on.
- */
-export const isMarginNoteKb = (kb: KnowledgeBase): boolean =>
-  kb.metadata?.type === MARGINNOTE4_KB_TYPE;
-
-/**
- * Connected/pointer kinds, mirroring the backend `CONNECTED_KB_TYPES`
- * (`deeptutor/knowledge/kb_types.py`). They own no local book collection, so
- * `DefaultSharedLibraries` never shares them by default.
- */
-const CONNECTED_KB_TYPES: ReadonlySet<string> = new Set([
-  "obsidian",
-  "linked",
-  "lightrag_server",
-  "ima",
-  "weknora",
-  MARGINNOTE4_KB_TYPE,
-  "kiwix",
-]);
-
 /**
  * Whether a library can be default-shared with students: an ordinary indexed
  * book library, not a connected/pointer kind. Mirrors
@@ -256,7 +223,7 @@ const CONNECTED_KB_TYPES: ReadonlySet<string> = new Set([
  * only appears where it actually has an effect.
  */
 export const isDefaultShareableKb = (kb: KnowledgeBase): boolean =>
-  !CONNECTED_KB_TYPES.has(kb.metadata?.type ?? "");
+  kb.metadata?.type !== "linked";
 
 export const KB_DETAIL_SECTIONS = [
   "files",
@@ -264,48 +231,28 @@ export const KB_DETAIL_SECTIONS = [
   "folders",
   "github",
   "versions",
-  "devices",
-  "kiwix",
   "settings",
 ] as const;
 
 export type KbDetailSection = (typeof KB_DETAIL_SECTIONS)[number];
 
-/**
- * The detail sections a KB has something to show in.
- *
- * A MarginNote library owns no raw files and builds no index, so files /
- * add-documents / index-versions would all render empty against it; what it
- * does have is the devices that feed it. Every other KB has the reverse. A
- * reader without write access gets no section for adding material.
- */
+/** Read-only libraries have no write sections; pointer libraries have no local folders. */
 export const kbDetailSections = (kb: KnowledgeBase): KbDetailSection[] =>
-  isMarginNoteKb(kb)
-    ? kb.read_only
-      ? ["settings"]
-      : ["devices", "settings"]
-    : kb.metadata?.type === "kiwix"
-      ? ["kiwix", "settings"]
-    : KB_DETAIL_SECTIONS.filter(
-        (section) =>
-          section !== "devices" &&
-          section !== "kiwix" &&
-          (section !== "folders" || !kb.metadata?.type) &&
-          !(kb.read_only && ["add", "folders", "github"].includes(section)),
-      );
+  KB_DETAIL_SECTIONS.filter(
+    (section) =>
+      (section !== "folders" || !kb.metadata?.type) &&
+      !(kb.read_only && ["add", "folders", "github"].includes(section)),
+  );
 
 /** Local source folders belong to ordinary, DeepTutor-managed indexed KBs. */
 export const kbSupportsLinkedFolders = (kb: KnowledgeBase): boolean =>
-  !isMarginNoteKb(kb) && !kb.metadata?.type;
+  !kb.metadata?.type;
 
 const normalizeProvider = (value: unknown): string | null =>
   typeof value === "string" ? value.trim() || null : null;
 
-/** The retrieval engine a KB is bound to, or null when missing. Connected vaults badge by source. */
+/** The retrieval engine a KB is bound to, or null when missing.  */
 export const kbProvider = (kb: KnowledgeBase): string | null => {
-  if (kb.metadata?.type === "obsidian") return "obsidian";
-  if (isMarginNoteKb(kb)) return MARGINNOTE4_KB_TYPE;
-  if (kb.metadata?.type === "kiwix") return "kiwix";
   return (
     normalizeProvider(kb.statistics?.rag_provider) ??
     normalizeProvider(kb.metadata?.rag_provider)
@@ -314,7 +261,6 @@ export const kbProvider = (kb: KnowledgeBase): string | null => {
 
 /** Source-document count for a KB, or null when unknown. */
 export const kbDocCount = (kb: KnowledgeBase): number | null => {
-  if (kb.metadata?.type === "kiwix") return null;
   const raw = kb.statistics?.raw_documents;
   if (typeof raw === "number") return raw;
   const indexed = kb.metadata?.last_indexed_count;

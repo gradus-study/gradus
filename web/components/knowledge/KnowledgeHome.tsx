@@ -13,7 +13,6 @@ import {
   Cpu,
   Database,
   HardDrive,
-  Library,
   Plus,
   Search,
   Server,
@@ -43,7 +42,6 @@ interface KnowledgeHomeProps {
   providers: RagProviderSummary[];
   onOpenKb: (name: string) => void;
   onOpenEngine: (id: string) => void;
-  onOpenSource: (id: "obsidian" | "marginnote4" | "kiwix") => void;
   onCreate: () => void;
   activeSection: KnowledgeHomeSection;
   onSectionChange: (section: KnowledgeHomeSection) => void;
@@ -101,7 +99,6 @@ export default function KnowledgeHome({
   providers,
   onOpenKb,
   onOpenEngine,
-  onOpenSource,
   onCreate,
   activeSection,
   onSectionChange,
@@ -142,37 +139,6 @@ export default function KnowledgeHome({
     [providers],
   );
 
-  const externalSources = useMemo(
-    () => [
-      {
-        id: "obsidian" as const,
-        name: t("Obsidian"),
-        description: t(
-          "A live Obsidian vault — browsed and edited in place, no index.",
-        ),
-        action: t("Connect vault"),
-        count: kbs.filter((kb) => kb.metadata?.type === "obsidian").length,
-      },
-      {
-        id: "marginnote4" as const,
-        name: t("MarginNote 4"),
-        description: t(
-          "Notes, excerpts and cards pushed in by the MarginNote 4 add-on.",
-        ),
-        action: t("Connect library"),
-        count: kbs.filter((kb) => kb.metadata?.type === "marginnote4").length,
-      },
-      {
-        id: "kiwix" as const,
-        name: t("Kiwix / ZIM"),
-        description: t("Search an existing ZIM archive through kiwix-serve. Articles stay on the server."),
-        action: t("Connect archive"),
-        count: kbs.filter((kb) => kb.metadata?.type === "kiwix").length,
-      },
-    ],
-    [kbs, t],
-  );
-
   const renderProvider = (provider: RagProviderSummary) => {
     const status = providerConnectionStatus(provider);
     const count = kbCountByProvider[provider.id] ?? 0;
@@ -210,32 +176,6 @@ export default function KnowledgeHome({
     );
   };
 
-  const renderExternalSource = (source: (typeof externalSources)[number]) => (
-    <button
-      key={source.id}
-      type="button"
-      onClick={() => onOpenSource(source.id)}
-      className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-[var(--border)] p-3.5 text-left transition-colors hover:border-[var(--ring)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-    >
-      <div className="flex min-w-0 items-center gap-2.5">
-        <KnowledgeEngineIcon engine={source.id} size={26} />
-        <span className="truncate text-[13.5px] font-medium text-[var(--foreground)]">
-          {source.name}
-        </span>
-      </div>
-      <p className="line-clamp-2 text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-        {source.description}
-      </p>
-      <div className="mt-auto flex items-center gap-2 pt-1 text-[11px] text-[var(--muted-foreground)]">
-        <span>{source.action}</span>
-        {source.count > 0 && (
-          <span>{t("{{count}} connected", { count: source.count })}</span>
-        )}
-        <ChevronRight className="ml-auto h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-60" />
-      </div>
-    </button>
-  );
-
   return (
     <FeaturePage>
         <PageHeader
@@ -269,7 +209,7 @@ export default function KnowledgeHome({
             {
               id: "knowledge-engines" as const,
               label: t("Knowledge engines"),
-              count: providers.length + externalSources.length,
+              count: providers.length,
               icon: Cpu,
             },
           ].map((item) => {
@@ -481,24 +421,6 @@ export default function KnowledgeHome({
               </div>
             </section>
 
-            <section>
-              <div className="mb-3 flex items-start gap-2">
-                <Library className="mt-0.5 h-4 w-4 shrink-0 text-[var(--muted-foreground)]" />
-                <div>
-                  <h2 className="text-[13px] font-medium text-[var(--foreground)]">
-                    {t("External knowledge sources")}
-                  </h2>
-                  <p className="mt-0.5 text-[11.5px] text-[var(--muted-foreground)]">
-                    {t(
-                      "Connect live libraries and note apps without rebuilding an index.",
-                    )}
-                  </p>
-                </div>
-              </div>
-              <div className={pageGridClass(2)}>
-                {externalSources.map(renderExternalSource)}
-              </div>
-            </section>
           </div>
         )}
     </FeaturePage>

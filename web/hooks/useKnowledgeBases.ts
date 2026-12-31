@@ -6,12 +6,7 @@ import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  connectImaKnowledgeBase as connectImaApi,
-  connectKiwix as connectKiwixApi,
-  connectWeKnora as connectWeKnoraApi,
   connectLinkedFolder as connectLinkedFolderApi,
-  connectMarginNote4Library as connectMarginNote4Api,
-  connectObsidianVault as connectObsidianApi,
   createKnowledgeBase as createKbApi,
   deleteKnowledgeBase as deleteKbApi,
   getKnowledgeUploadPolicy,
@@ -25,7 +20,6 @@ import {
   type KnowledgeUploadPolicy,
   type RagProviderSummary,
 } from "@/features/knowledge/api/catalog";
-import { connectLightRagServer as connectLightRagServerApi } from "@/features/knowledge/api/engines";
 import { uploadKnowledgeBaseFiles as uploadKbApi } from "@/features/knowledge/api/client";
 import { linkFolder as linkFolderApi, syncLinkedFolder as syncLinkedFolderApi, unlinkFolder as unlinkFolderApi } from "@/features/knowledge/api/client";
 import type {
@@ -327,15 +321,6 @@ export function useKnowledgeBases() {
     [history, load, progress],
   );
 
-  const connectObsidian = useCallback(
-    async (params: { name: string; vaultPath: string }) => {
-      await connectObsidianApi(params);
-      invalidateKnowledgeCaches();
-      await load({ force: true, showSpinner: false });
-    },
-    [load],
-  );
-
   const connectLinkedFolder = useCallback(
     async (params: { name: string; folderPath: string; provider: string }) => {
       await connectLinkedFolderApi(params);
@@ -393,66 +378,6 @@ export function useKnowledgeBases() {
     [load, progress],
   );
 
-  const connectLightRagServer = useCallback(
-    async (params: {
-      name: string;
-      serverUrl: string;
-      apiKey?: string;
-      mode?: string;
-    }) => {
-      await connectLightRagServerApi(params);
-      invalidateKnowledgeCaches();
-      await load({ force: true, showSpinner: false });
-    },
-    [load],
-  );
-
-  const connectMarginNote4 = useCallback(
-    async (params: { name: string }) => {
-      await connectMarginNote4Api(params);
-      invalidateKnowledgeCaches();
-      await load({ force: true, showSpinner: false });
-    },
-    [load],
-  );
-
-  const connectWeKnora = useCallback(
-    async (params: {
-      name: string;
-      serverUrl: string;
-      apiKey: string;
-      knowledgeBaseId: string;
-    }) => {
-      await connectWeKnoraApi(params);
-      invalidateKnowledgeCaches();
-      await load({ force: true, showSpinner: false });
-    },
-    [load],
-  );
-
-  const connectIma = useCallback(
-    async (params: {
-      name: string;
-      clientId: string;
-      apiKey: string;
-      knowledgeBaseId: string;
-    }) => {
-      await connectImaApi(params);
-      invalidateKnowledgeCaches();
-      await load({ force: true, showSpinner: false });
-    },
-    [load],
-  );
-
-  const connectKiwix = useCallback(
-    async (params: { name: string; serverUrl: string; zimName: string }) => {
-      await connectKiwixApi(params);
-      invalidateKnowledgeCaches();
-      await load({ force: true, showSpinner: false });
-    },
-    [load],
-  );
-
   return {
     kbs: combinedKbs,
     rawKbs: kbs,
@@ -473,16 +398,10 @@ export function useKnowledgeBases() {
     reindex,
     retry,
     deleteKb,
-    connectObsidian,
     connectLinkedFolder,
     linkFolder,
     unlinkFolder,
     syncLinkedFolder,
-    connectLightRagServer,
-    connectWeKnora,
-    connectMarginNote4,
-    connectIma,
-    connectKiwix,
   };
 }
 

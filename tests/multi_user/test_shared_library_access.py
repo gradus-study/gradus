@@ -80,7 +80,9 @@ def test_grants_stay_additive_and_still_cover_internal_libraries(
     add_admin_libraries(library_search, "shared-a")
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
-    admin_kb_manager().register_obsidian_vault("vault-x", str(admin_kb_manager().base_dir))
+    admin_kb_manager().register_linked_kb(
+        "vault-x", str(admin_kb_manager().base_dir), "library_search"
+    )
     make_kb(admin_kb_base_dir(), "shared-granted", library_search)
     alice = accounts["alice"]["id"]
     save_grant(
@@ -103,18 +105,15 @@ def test_grants_stay_additive_and_still_cover_internal_libraries(
         assert "admin:kb:vault-x" not in visible_ids()
 
 
-def test_connected_admin_libraries_are_not_shared(
-    as_user, seed_user, tmp_path
-) -> None:
+def test_connected_admin_libraries_are_not_shared(as_user, seed_user, tmp_path) -> None:
     accounts = seed_accounts(seed_user)
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
     manager = admin_kb_manager()
-    manager.register_obsidian_vault("vault", str(tmp_path))
-    manager.register_lightrag_server_kb("remote", "http://127.0.0.1:9")
+    manager.register_linked_kb("vault", str(tmp_path), "library_search")
     with as_user(accounts["alice"]["id"], username="alice"):
         ids = visible_ids()
-        for name in ("admin:kb:vault", "admin:kb:remote"):
+        for name in ("admin:kb:vault",):
             assert name not in ids
         with pytest.raises(AccessError):
             resolve_kb("admin:kb:vault")

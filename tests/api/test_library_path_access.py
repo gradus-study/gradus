@@ -131,12 +131,6 @@ def _spellings(lab):
 def _open_routes(lab, path):
     yield "link", lab.call("mallory", "POST", "/mine/link-folder", json={"folder_path": path})
     yield (
-        "obsidian",
-        lab.call(
-            "mallory", "POST", "/connect-obsidian", json={"name": "vault", "vault_path": path}
-        ),
-    )
-    yield (
         "folder",
         lab.call(
             "mallory", "POST", "/connect-folder", json={"name": "linked", "folder_path": path}
@@ -190,29 +184,6 @@ def test_allowed_root_and_admin_links_still_work(lab, monkeypatch):
     assert linked.status_code == 200, linked.text
     synced = lab.call("operator", "POST", f"/shared/sync-folder/{linked.json()['id']}")
     assert synced.json()["new_files"] == 1
-    for path, body in (
-        ("/connect-obsidian", {"name": "vault", "vault_path": str(anywhere)}),
-        ("/connect-marginnote4", {"name": "mn"}),
-    ):
-        response = lab.call("operator", "POST", path, json=body)
-        assert response.status_code == 200, response.text
-    missing = lab.call(
-        "operator", "POST", "/connect-obsidian", json={"name": "v2", "vault_path": "/no/such"}
-    )
-    assert missing.status_code == 400 and "does not exist" in missing.text
-
-
-def test_marginnote_without_a_path_still_connects(lab):
-    response = lab.call("mallory", "POST", "/connect-marginnote4", json={"name": "mn"})
-    assert response.status_code == 200, response.text
-
-
-@pytest.mark.parametrize("actor", ["mallory", "operator"])
-def test_marginnote_store_path_cannot_be_chosen(lab, actor):
-    path = str(lab.tmp / "x.db")
-    response = lab.call(actor, "POST", "/connect-marginnote4", json={"name": "mn", "db_path": path})
-    assert response.status_code == 422, response.text
-    assert lab.entry(actor, "mn") is None
 
 
 @pytest.mark.parametrize("actor", ["mallory", "operator"])
@@ -360,7 +331,7 @@ def test_old_pointer_record_serves_nothing(lab, field):
     assert (lab.victim / "raw" / "private.txt").read_text() == SECRET
 
 
-def test_old_records_reach_neither_retrieval_nor_the_vault_tools(lab):
+def test_external_records_do_not_reach_private_files(lab):
     from deeptutor.access.account import account_context
     from deeptutor.access.knowledge import (
         resolve_for_rag,
@@ -371,8 +342,8 @@ def test_old_records_reach_neither_retrieval_nor_the_vault_tools(lab):
     from deeptutor.services.rag.kb_paths import resolve_kb_dir
 
     lab.record("mallory", "linked", type="linked", external_path=str(lab.victim))
-    lab.record("mallory", "vault", type="obsidian", vault_path=str(lab.victim))
-    lab.record("mallory", "mn", type="marginnote4", db_path=str(lab.victim / "x.db"))
+    lab.record("mallory", "vault", type="unknown_external", external_path=str(lab.victim))
+    lab.record("mallory", "mn", type="unknown_store", db_path=str(lab.victim / "x.db"))
     with account_context("mallory"):
         for name in ("linked", "vault", "mn"):
             metadata = resolve_kb_metadata(name)
@@ -390,8 +361,8 @@ def test_deleting_old_connected_records_keeps_the_external_files(lab):
     database = lab.victim / "x.db"
     database.write_bytes(b"victim database")
     lab.record("mallory", "linked", type="linked", external_path=str(lab.victim))
-    lab.record("mallory", "vault", type="obsidian", vault_path=str(lab.victim))
-    lab.record("mallory", "mn", type="marginnote4", db_path=str(database))
+    lab.record("mallory", "vault", type="unknown_external", external_path=str(lab.victim))
+    lab.record("mallory", "mn", type="unknown_store", db_path=str(database))
     before = sorted(path for path in lab.victim.rglob("*"))
     for name in ("linked", "vault", "mn"):
         response = lab.call("mallory", "DELETE", f"/{name}")

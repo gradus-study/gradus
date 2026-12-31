@@ -39,16 +39,6 @@ beforeEach(() => {
     if (req.pathname === "/api/knowledge-bases/rag-pipelines/model-options") {
       return jsonResponse({});
     }
-    if (req.pathname === "/api/knowledge-bases/rag-pipelines/lightrag-server/config") {
-      return jsonResponse({ server_url: "", api_key_set: false, configured: false });
-    }
-    if (req.pathname === "/api/knowledge-bases/rag-pipelines/ima/config") {
-      return jsonResponse({
-        client_id: "",
-        api_key_set: false,
-        configured: false,
-      });
-    }
     if (req.pathname.endsWith("/preflight")) {
       return jsonResponse({ ok: true, checks: [] });
     }
@@ -57,12 +47,8 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it.each([
-  ["lightrag-server", "Connection defaults", true],
-  ["lightrag-server", "Connection defaults", false],
-  ["ima", "Credentials", true],
-  ["ima", "Credentials", false],
-])("%s settings follow the role (%s, admin: %s)", async (id, section, admin) => {
+it.each([true, false])("engine environment settings follow the role (admin: %s)", async (admin) => {
+  const id = "library_search";
   isAdmin = admin;
   render(
     <EngineDetail
@@ -70,14 +56,13 @@ it.each([
         id,
         name: id,
         description: "",
-        modes: id === "lightrag-server" ? ["local"] : [],
+        modes: [],
         default_mode: "local",
       }}
       kbs={[]}
       onBack={vi.fn()}
       onOpenKb={vi.fn()}
       onSelectMode={vi.fn()}
-      onChanged={vi.fn()}
       onError={vi.fn()}
     />,
   );
@@ -86,14 +71,9 @@ it.each([
     expect(calls.some((c) => c.pathname === "/api/auth/status")).toBe(true),
   );
   if (admin) {
-    expect(await screen.findByText(section)).toBeTruthy();
     expect(screen.getByText("Requirements & environment")).toBeTruthy();
   } else {
     await act(async () => {});
-    expect(screen.queryByText(section)).toBeNull();
     expect(screen.queryByText("Requirements & environment")).toBeNull();
-  }
-  if (id === "lightrag-server") {
-    expect(screen.getByText("Retrieval mode")).toBeTruthy();
   }
 });

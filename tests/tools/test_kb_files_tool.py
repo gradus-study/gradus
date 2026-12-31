@@ -88,13 +88,13 @@ class TestMountGate:
         assert "kb_files" not in tools
 
     def test_coexists_with_an_exclusive_knowledge_capability(self) -> None:
-        """An Obsidian vault owns the turn; co-selected KBs stay enumerable (#650)."""
+        """A capability owns the turn; co-selected KBs stay enumerable."""
         tools = compose_enabled_tools(
             registry=_EmptyRegistry(),
             requested_tools=[],
             optional_whitelist=[],
             mount_flags=ToolMountFlags(has_kb=True),
-            capability_owned=["obsidian_read"],
+            capability_owned=["read_note"],
             exclusive=True,
         )
         assert tools == [
@@ -102,7 +102,7 @@ class TestMountGate:
             "workspace_read",
             "workspace_search",
             "workspace_present",
-            "obsidian_read",
+            "read_note",
             "rag",
             "kb_files",
             "knowledge_frontier",

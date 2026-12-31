@@ -111,15 +111,6 @@ SOURCE = "deep_research"
 # produce evidence for a block-level research summary.
 RESEARCH_OPTIONAL_TOOLS: list[str] = default_optional_tools()
 
-# Read-only Obsidian tools a research block may use when the selected KB is a
-# connected Obsidian vault. Write tools stay out of research blocks — the
-# block loop only retrieves evidence, never mutates the vault. The vault root
-# is injected server-side as ``_vault_path`` (see ``_augment_tool_kwargs``).
-RESEARCH_OBSIDIAN_READ_TOOLS: tuple[str, ...] = (
-    "obsidian_search",
-    "obsidian_read",
-    "obsidian_list",
-)
 RESEARCH_BLOCK_TOOL_ALLOWLIST: frozenset[str] = frozenset(
     {
         "rag",
@@ -133,7 +124,6 @@ RESEARCH_BLOCK_TOOL_ALLOWLIST: frozenset[str] = frozenset(
         "workspace_read",
         "workspace_search",
         "workspace_present",
-        *RESEARCH_OBSIDIAN_READ_TOOLS,
     }
 )
 
@@ -237,7 +227,6 @@ CITABLE_TOOLS: frozenset[str] = frozenset(
         "web_search",
         "paper_search",
         "exec",
-        *RESEARCH_OBSIDIAN_READ_TOOLS,
     }
 )
 
@@ -361,29 +350,6 @@ class ResearchPipeline:
         self.kb_name = (kb_name or "").strip() or None
         self.enabled_tools = list(enabled_tools or [])
         self.runtime_config: dict[str, Any] = dict(runtime_config or {})
-
-        # Resolve whether the attached KB is a connected Obsidian vault. The
-        # metadata comes from the access-controlled resolver (never the model),
-        # and the resolution is a pure read with no RAG usage audit. Unresolvable
-        # references / ordinary KBs behave exactly as before (``rag``-style KB).
-        self._is_obsidian_kb = False
-        self._vault_path: str | None = None
-        if self.kb_name:
-            try:
-                from deeptutor.access.knowledge import resolve_kb_metadata
-                from deeptutor.knowledge.kb_types import OBSIDIAN_KB_TYPE
-
-                meta = resolve_kb_metadata(self.kb_name)
-                if meta and meta.get("type") == OBSIDIAN_KB_TYPE:
-                    self._is_obsidian_kb = True
-                    vault_path = str(meta.get("vault_path") or "").strip()
-                    if vault_path:
-                        self._vault_path = vault_path
-            except Exception:
-                logger.warning(
-                    "Failed to resolve KB metadata for %r; treating as non-Obsidian.",
-                    self.kb_name,
-                )
 
         # Read structured policy sub-dicts produced by
         # :func:`build_research_runtime_config`. All keys are best-effort —
@@ -1129,16 +1095,6 @@ class ResearchPipeline:
     def _kb_system_note(self) -> str:
         if not self.kb_name:
             return ""
-        if self._is_obsidian_kb:
-            return self._t(
-                "system.obsidian_kb_system_note",
-                default=(
-                    f"Attached knowledge base {self.kb_name!r} is a read-only "
-                    f"Obsidian vault. Gather evidence with obsidian_search, "
-                    f"obsidian_list and obsidian_read. Do not call rag."
-                ),
-                kb_name=self.kb_name,
-            )
         return self._t(
             "system.kb_system_note",
             default=(
@@ -2083,7 +2039,6 @@ class ResearchPipeline:
             caller_whitelist=frozenset(str(name) for name in raw_filter)
             if isinstance(raw_filter, list)
             else None,
-            exclusive_capability=bool(self._is_obsidian_kb),
         )
         view = await build_tool_view(
             base_registry=self.registry, scope=scope, language=self.language
@@ -2114,7 +2069,7 @@ class ResearchPipeline:
             optional_whitelist=RESEARCH_OPTIONAL_TOOLS,
             mount_flags=ToolMountFlags(
                 has_scientific_research=True,
-                has_kb=bool(self.kb_name and not self._is_obsidian_kb),
+                has_kb=bool(self.kb_name),
                 has_sources=False,
                 has_exec=exec_capability_available(),
             ),
@@ -2124,12 +2079,6 @@ class ResearchPipeline:
             for name in composed
             if name in RESEARCH_BLOCK_TOOL_ALLOWLIST and self._tool_in_registry(name)
         ]
-        if self._vault_path:
-            names.extend(
-                name
-                for name in RESEARCH_OBSIDIAN_READ_TOOLS
-                if name in RESEARCH_BLOCK_TOOL_ALLOWLIST and self._tool_in_registry(name)
-            )
         names.extend(getattr(self, "_scientific_mcp_names", []))
         return list(dict.fromkeys(names))
 
@@ -2184,11 +2133,6 @@ class ResearchPipeline:
             kwargs.setdefault("mode", "hybrid")
             if self.kb_name:
                 kwargs.setdefault("kb_name", self.kb_name)
-        elif tool_name in RESEARCH_OBSIDIAN_READ_TOOLS:
-            if self._vault_path:
-                # Server-owned: overwrite any model-supplied value so the path
-                # can't be forged to read outside the connected vault.
-                kwargs["_vault_path"] = self._vault_path
         elif tool_name == "web_search":
             kwargs.setdefault("query", context.user_message)
             if task_dir is not None:
@@ -2842,13 +2786,7 @@ class _BlockLoopHost:
             if not raw_answer.strip():
                 continue
             try:
-                query_key = {
-                    "obsidian_read": "note",
-                    "obsidian_list": "folder",
-                }.get(tool_name, "query")
-                query = str(tool_args.get(query_key) or "")
-                if tool_name == "obsidian_list" and not query:
-                    query = "/"
+                query = str(tool_args.get("query") or "")
                 summary = await self._pipeline._summarise_tool_result(
                     tool_name=tool_name,
                     query=query,
@@ -3253,7 +3191,6 @@ __all__ = [
     "LABEL_THINK",
     "LABEL_TOOL",
     "RESEARCH_BLOCK_TOOL_ALLOWLIST",
-    "RESEARCH_OBSIDIAN_READ_TOOLS",
     "ResearchPipeline",
     "ResearchedBlock",
     "ReportOutline",

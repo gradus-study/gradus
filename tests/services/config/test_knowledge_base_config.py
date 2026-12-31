@@ -60,13 +60,13 @@ class TestProviderApi:
         assert cfg["rag_provider"] == "library_search"
 
     def test_provider_mode_roundtrip(self, fresh_service) -> None:
-        assert fresh_service.get_provider_mode("lightrag-server") == ""
-        fresh_service.set_provider_mode("lightrag-server", "mix")
-        assert fresh_service.get_provider_mode("lightrag-server") == "mix"
+        assert fresh_service.get_provider_mode("other_engine") == ""
+        fresh_service.set_provider_mode("other_engine", "mix")
+        assert fresh_service.get_provider_mode("other_engine") == "mix"
         # Per-engine: setting one doesn't touch another.
-        fresh_service.set_provider_mode("weknora", "hybrid")
-        assert fresh_service.get_provider_mode("lightrag-server") == "mix"
-        assert fresh_service.get_provider_mode("weknora") == "hybrid"
+        fresh_service.set_provider_mode("library_search", "hybrid")
+        assert fresh_service.get_provider_mode("other_engine") == "mix"
+        assert fresh_service.get_provider_mode("library_search") == "hybrid"
 
 
 class TestPayloadNormalizationOnLoad:
@@ -106,6 +106,59 @@ class TestPayloadNormalizationOnLoad:
         kb = service.get_all_configs()["knowledge_bases"]["fresh-kb"]
         assert kb["rag_provider"] == "library_search"
         assert kb.get("needs_reindex", False) is False
+
+    def test_unknown_typed_record_stays_external_without_provider_restore(
+        self, tmp_path: Path
+    ) -> None:
+        config_path = tmp_path / "kb_config.json"
+        _write_kb_config(
+            config_path,
+            {
+                "defaults": {"rag_provider": "library_search"},
+                "knowledge_bases": {
+                    "old-external": {
+                        "path": "old-external",
+                        "type": "retired_external",
+                    }
+                },
+            },
+        )
+
+        service = KnowledgeBaseConfigService(config_path=config_path)
+        raw = service.get_all_configs()["knowledge_bases"]["old-external"]
+        merged = service.get_kb_config("old-external")
+
+        assert raw["type"] == "retired_external"
+        assert "rag_provider" not in raw
+        assert "needs_reindex" not in raw
+        assert merged["type"] == "retired_external"
+        assert "rag_provider" not in merged
+
+    def test_linked_record_preserves_core_provider(self, tmp_path: Path) -> None:
+        config_path = tmp_path / "kb_config.json"
+        _write_kb_config(
+            config_path,
+            {
+                "defaults": {"rag_provider": "library_search"},
+                "knowledge_bases": {
+                    "linked": {
+                        "path": "linked",
+                        "type": "linked",
+                        "external_path": "/srv/core/index",
+                        "rag_provider": "library_search",
+                    }
+                },
+            },
+        )
+
+        service = KnowledgeBaseConfigService(config_path=config_path)
+        raw = service.get_all_configs()["knowledge_bases"]["linked"]
+        merged = service.get_kb_config("linked")
+
+        assert raw["external_path"] == "/srv/core/index"
+        assert raw["rag_provider"] == "library_search"
+        assert merged["external_path"] == "/srv/core/index"
+        assert merged["rag_provider"] == "library_search"
 
     def test_existing_known_nondefault_kb_is_left_alone(self, tmp_path: Path) -> None:
         config_path = tmp_path / "kb_config.json"

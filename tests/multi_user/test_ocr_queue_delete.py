@@ -423,7 +423,7 @@ async def test_delete_unknown_file_id_on_connected_kb_is_404(env) -> None:
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
     manager = admin_kb_manager()
-    manager.config["knowledge_bases"]["shared-x"]["type"] = "obsidian"
+    manager.config["knowledge_bases"]["shared-x"]["type"] = "unknown_external"
     manager._save_config()
 
     response = await request(
@@ -508,7 +508,7 @@ async def test_delete_refuses_a_connected_kb(env) -> None:
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
     manager = admin_kb_manager()
-    manager.config["knowledge_bases"]["shared-x"]["type"] = "obsidian"
+    manager.config["knowledge_bases"]["shared-x"]["type"] = "unknown_external"
     manager._save_config()
 
     response = await request(
@@ -518,8 +518,8 @@ async def test_delete_refuses_a_connected_kb(env) -> None:
         "/api/knowledge-bases/shared-x/ocr-queue/row-failed",
     )
 
-    assert response.status_code == 409
-    assert "read-only" in response.json()["detail"]
+    assert response.status_code == 403
+    assert "unavailable" in response.json()["detail"].lower()
     assert env.staged.exists()
     assert (env.kb / "raw" / "book.pdf").exists()
     assert env.pipeline.removed == []

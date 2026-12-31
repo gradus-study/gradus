@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
-from deeptutor.services.rag.factory import LIGHTRAG_SERVER_PROVIDER
 from tests._support.library_seed import seed_library
 
 
@@ -91,26 +90,6 @@ def test_ready_service_library_ignores_active_embedding_signature(
     entry = reloaded.config["knowledge_bases"]["old-kb"]
     assert entry.get("needs_reindex", False) is False
     assert entry.get("embedding_mismatch", False) is False
-
-
-def test_remote_provider_does_not_probe_local_index_directories(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _patch_active_embedding(monkeypatch, sig_hash="active-signature")
-
-    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    manager.config["knowledge_bases"]["remote-kb"] = {
-        "path": "remote-kb",
-        "rag_provider": LIGHTRAG_SERVER_PROVIDER,
-        "needs_reindex": True,
-        "embedding_mismatch": True,
-    }
-    manager._save_config()
-    entry = KnowledgeBaseManager(base_dir=str(tmp_path)).config["knowledge_bases"]["remote-kb"]
-    assert entry["rag_provider"] == LIGHTRAG_SERVER_PROVIDER
-    assert entry["needs_reindex"] is True
-    assert entry["embedding_mismatch"] is True
 
 
 def test_ready_status_records_last_indexed_only_when_index_changes(

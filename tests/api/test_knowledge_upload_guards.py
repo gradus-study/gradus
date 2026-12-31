@@ -198,12 +198,12 @@ def test_upload_rejects_provider_mismatch_with_kb(monkeypatch, tmp_path: Path) -
     with TestClient(_build_app()) as client:
         response = client.post(
             "/api/knowledge-bases/kb/upload",
-            data={"rag_provider": "weknora"},
+            data={"rag_provider": "unsupported_provider"},
             files=_upload("demo.txt", b"hello"),
         )
 
     assert response.status_code == 400
-    assert "does not match kb provider" in response.json()["detail"].lower()
+    assert "unknown rag provider" in response.json()["detail"].lower()
     assert recorder.calls == []
 
 

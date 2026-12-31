@@ -276,7 +276,9 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_servi
         ],
     )
 
-    admin_kb_manager().register_obsidian_vault("vault-private", str(admin_kb_manager().base_dir))
+    admin_kb_manager().register_linked_kb(
+        "vault-private", str(admin_kb_manager().base_dir), "library_search"
+    )
 
     from tests.casdoor_fake import save_grant
 

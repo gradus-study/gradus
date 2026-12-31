@@ -6,7 +6,6 @@ import json
 
 import pytest
 
-import deeptutor.services.rag.pipelines.ima.config as ima_config_module
 from tests._knowledge_router_import import import_knowledge_router
 from tests.account_fixtures import auth_headers
 
@@ -63,65 +62,15 @@ def test_knowledge_source_error_translation_is_consistent_and_sanitized() -> Non
 
 
 def test_rag_providers_lists_available_engines(monkeypatch) -> None:
-    monkeypatch.setattr(ima_config_module, "is_ima_configured", lambda: True)
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.get("/api/knowledge-bases/rag-providers")
 
     assert response.status_code == 200
     payload = response.json()
     by_id = {p["id"]: p for p in payload["providers"]}
-    assert set(by_id) == {
-        "library_search",
-        "lightrag-server",
-        "ima",
-        "weknora",
-    }
-    # LibrarySearch works out of the box.
-    assert by_id["library_search"]["requires_api_key"] is False
-    # LightRAG Server is a thin HTTP client: always available, no API key gate
-    # (the per-KB endpoint is configured at connect time).
-    assert by_id["lightrag-server"]["requires_api_key"] is False
-    assert by_id["lightrag-server"]["configured"] is True
-    assert by_id["weknora"]["requires_api_key"] is True
-    assert by_id["weknora"]["configured"] is True
-    assert by_id["library_search"]["requires_api_key"] is False
+    assert set(by_id) == {"library_search"}
     assert by_id["library_search"]["configured"] is True
-    # IMA is a thin HTTPS client with no install, but it does need an account
-    # credential pair — configured here by the patched account settings.
-    assert by_id["ima"]["requires_api_key"] is True
-    assert by_id["ima"]["configured"] is True
-    # Mode-aware engines advertise their retrieval modes; vector engines don't.
-    assert "mix" in by_id["lightrag-server"]["modes"]
-    assert not by_id["library_search"].get("modes")
-    # IMA exposes a single retrieval call, so it advertises no modes.
-    assert not by_id["ima"].get("modes")
-
-
-def test_set_rag_provider_mode_persists_validates_and_reflects() -> None:
-    with TestClient(_build_app(), headers=auth_headers()) as client:
-        ok = client.put(
-            "/api/knowledge-bases/rag-providers/lightrag-server/mode", json={"mode": "MIX"}
-        )
-        assert ok.status_code == 200
-        assert ok.json()["mode"] == "mix"  # normalized
-
-        providers = client.get("/api/knowledge-bases/rag-providers").json()["providers"]
-        by_id = {p["id"]: p for p in providers}
-        assert by_id["lightrag-server"]["default_mode"] == "mix"
-
-        # Invalid mode for the engine → 400; mode-less engine → 404.
-        assert (
-            client.put(
-                "/api/knowledge-bases/rag-providers/lightrag-server/mode", json={"mode": "bogus"}
-            ).status_code
-            == 400
-        )
-        assert (
-            client.put(
-                "/api/knowledge-bases/rag-providers/library_search/mode", json={"mode": "x"}
-            ).status_code
-            == 404
-        )
+    assert by_id["library_search"]["requires_api_key"] is False
 
 
 def test_supported_file_types_returns_upload_policy() -> None:

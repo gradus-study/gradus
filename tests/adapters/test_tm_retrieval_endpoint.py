@@ -672,7 +672,7 @@ async def test_production_searcher_rejects_non_library_search_provider(
 
         def _resolve_provider(self, kb_name: str) -> str:
             del kb_name
-            return "kiwix"
+            return "unsupported_provider"
 
     monkeypatch.setattr(retrieval_service_module, "resolve_for_rag", lambda name: resource)
     monkeypatch.setattr(retrieval_service_module, "RAGService", FakeRagService)
@@ -702,7 +702,7 @@ def test_endpoint_maps_non_library_search_provider_to_conflict(
 
         def _resolve_provider(self, kb_name: str) -> str:
             del kb_name
-            return "kiwix"
+            return "unsupported_provider"
 
     monkeypatch.setattr(retrieval_service_module, "resolve_for_rag", lambda name: resource)
     monkeypatch.setattr(retrieval_service_module, "RAGService", FakeRagService)

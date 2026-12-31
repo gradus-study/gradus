@@ -254,7 +254,7 @@ interface KnowledgeBase {
   name: string;
   is_default?: boolean;
   metadata?: {
-    /** Connected-source kind, e.g. "obsidian". */
+    /** Pointer-source kind, when present. */
     type?: string;
     rag_provider?: string;
   };

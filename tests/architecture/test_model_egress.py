@@ -52,11 +52,6 @@ ALLOWED_SOURCES = (
     "services/config/context_window_detection.py",
     "services/config/readiness.py",
     "services/settings/provider_probe.py",
-    # DT's own retrieval connectors: remote services, never a model by URL.
-    "services/rag/pipelines/ima/",
-    "services/rag/pipelines/kiwix/",
-    "services/rag/pipelines/lightrag_server/",
-    "services/rag/pipelines/weknora/",
     "services/rag/hybrid/client.py",  # configured embedding/reranking service
     "runtime/agentic/",
     "tools/",

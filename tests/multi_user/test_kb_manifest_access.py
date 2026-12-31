@@ -84,7 +84,9 @@ def test_connected_libraries_keep_the_explicit_rule(mu_isolated_root, as_user) -
 
     with as_user("u_admin", role="admin"):
         _make_kb(admin_kb_manager(), "admin-kb", "secret.pdf")
-        admin_kb_manager().register_obsidian_vault("vault-x", str(admin_kb_manager().base_dir))
+        admin_kb_manager().register_linked_kb(
+            "vault-x", str(admin_kb_manager().base_dir), "library_search"
+        )
 
     with as_user("u_alice", role="user"):
         assert resolve_kb_manifest("admin:kb:vault-x") is None

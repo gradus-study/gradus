@@ -43,7 +43,6 @@ describe("the library search engine", () => {
         providers={providers}
         onOpenKb={vi.fn()}
         onOpenEngine={vi.fn()}
-        onOpenSource={vi.fn()}
         onCreate={vi.fn()}
         activeSection="knowledge-engines"
         onSectionChange={vi.fn()}

@@ -94,8 +94,6 @@ it("knowledgeSourceIconId returns null when provider and source type are missing
   expect(knowledgeSourceIconId({ provider: "library_search" })).toBe(
     "library_search",
   );
-  expect(knowledgeSourceIconId({ type: "obsidian" })).toBe("obsidian");
-  expect(knowledgeSourceIconId({ type: "marginnote4" })).toBe("marginnote4");
 });
 
 it("KnowledgeBaseDetail shows an error instead of defaulting to library_search when rag_provider is missing", async () => {
@@ -187,7 +185,6 @@ it("KnowledgeHome shows an error badge instead of defaulting to library_search w
       ]}
       onOpenKb={vi.fn()}
       onOpenEngine={vi.fn()}
-      onOpenSource={vi.fn()}
       onCreate={vi.fn()}
       activeSection="knowledge-bases"
       onSectionChange={vi.fn()}
@@ -237,7 +234,6 @@ it("KnowledgeHome handles a malformed non-string rag_provider alongside a health
       ]}
       onOpenKb={vi.fn()}
       onOpenEngine={vi.fn()}
-      onOpenSource={vi.fn()}
       onCreate={vi.fn()}
       activeSection="knowledge-bases"
       onSectionChange={vi.fn()}
@@ -272,7 +268,6 @@ it("KnowledgeHome keeps the missing-engine error off libraries the server could 
       providers={[]}
       onOpenKb={vi.fn()}
       onOpenEngine={vi.fn()}
-      onOpenSource={vi.fn()}
       onCreate={vi.fn()}
       activeSection="knowledge-bases"
       onSectionChange={vi.fn()}

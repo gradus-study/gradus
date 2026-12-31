@@ -228,7 +228,7 @@ def test_owner_storage_symlinks_deny(owner_files, server, client):
         owner_files / "users" / "p" / "knowledge_bases" / "own",
         target_is_directory=True,
     )
-    write_libraries(own / "knowledge_bases", {"redirect": {"type": "book"}})
+    write_libraries(own / "knowledge_bases", {"redirect": {}})
     assert (
         not native_backend(client)
         .check(
@@ -631,7 +631,6 @@ def test_knowledge_candidates_expose_only_listing_fields(owner_files):
             {
                 "knowledge_bases": {
                     "own": {
-                        "type": "book",
                         "description": "private",
                         "external_path": "/private/fixture",
                     }

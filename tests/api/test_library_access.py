@@ -119,13 +119,6 @@ def test_library_access_and_material_adders(library_api):
     assert upload("bob", "legacy.txt").status_code == 403
     assert call("operator", "DELETE", f"{ref}/documents/{legacy_id}").status_code == 200
     assert call("outsider", "GET", ref + "/files").status_code in {403, 404}
-    # This search endpoint resolves read access before invoking retrieval.
-    assert (
-        call(
-            "outsider", "GET", "/kiwix-articles", params={"kb_ref": ref[1:], "q": "test"}
-        ).status_code
-        == 404
-    )
     assert grant("bob", "read").status_code == 200
     assert upload("bob", "blocked.txt").status_code == 403
     revoked = call("owner", "DELETE", ref + "/access", json={"kind": "user", "subject": "bob"})

@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 
 import {
   getFileExtension,
-  isMarginNoteKb,
   kbCanReindex,
   kbDetailSections,
   kbProvider,
@@ -121,18 +120,18 @@ test("kbCanReindex supports recovery and changing a healthy KB's model", () => {
     kbProvider(
       kb({
         statistics: { rag_provider: 42 as unknown as string },
-        metadata: { rag_provider: "ima" },
+        metadata: { rag_provider: "library_search" },
       }),
     ),
-    "ima",
+    "library_search",
   );
   assert.equal(
     kbProvider(kb({ statistics: { rag_provider: "library_search" } })),
     "library_search",
   );
   assert.equal(
-    kbProvider(kb({ metadata: { rag_provider: "ima" } })),
-    "ima",
+    kbProvider(kb({ metadata: { rag_provider: "library_search" } })),
+    "library_search",
   );
 });
 
@@ -183,23 +182,6 @@ test("taskFailureMessage keeps trace details out of the primary error", () => {
 });
 
 test("engine status follows the credential and install state", () => {
-  // IMA holds one account credential pair.
-  assert.equal(
-    providerConnectionStatus({
-      id: "ima",
-      configured: false,
-      requires_api_key: true,
-    }),
-    "needs_key",
-  );
-  assert.equal(
-    providerConnectionStatus({
-      id: "ima",
-      configured: true,
-      requires_api_key: true,
-    }),
-    "ready",
-  );
   assert.equal(
     providerConnectionStatus({ id: "library_search", configured: true }),
     "ready",
@@ -218,7 +200,7 @@ test("engine status follows the credential and install state", () => {
   );
   assert.equal(
     providerConnectionStatus({
-      id: "lightrag-server",
+      id: "future-local",
       configured: true,
       setup_required: true,
     }),
@@ -226,24 +208,7 @@ test("engine status follows the credential and install state", () => {
   );
 });
 
-test("a MarginNote library shows devices instead of files and index versions", () => {
-  // It owns no raw documents and builds no index, so those three sections
-  // would render empty against it; what it does have is the devices that
-  // push objects into it.
-  const marginNote: KnowledgeBase = {
-    name: "MN4",
-    metadata: { type: "marginnote4" },
-  };
-  assert.deepEqual(kbDetailSections(marginNote), ["devices", "settings"]);
-  // Devices are managed by whoever may write to the library.
-  assert.deepEqual(kbDetailSections({ ...marginNote, read_only: true }), [
-    "settings",
-  ]);
-  assert.equal(isMarginNoteKb(marginNote), true);
-  assert.equal(kbProvider(marginNote), "marginnote4");
-});
-
-test("an ordinary knowledge base has no devices section", () => {
+test("an ordinary knowledge base exposes its document and index sections", () => {
   const indexed: KnowledgeBase = {
     name: "Papers",
     statistics: { rag_provider: "library_search" },
@@ -256,7 +221,6 @@ test("an ordinary knowledge base has no devices section", () => {
     "versions",
     "settings",
   ]);
-  assert.equal(isMarginNoteKb(indexed), false);
 });
 
 test("a read-only knowledge base offers no section for adding material", () => {
@@ -270,8 +234,8 @@ test("a read-only knowledge base offers no section for adding material", () => {
 test("connected knowledge bases do not expose local source-folder controls", () => {
   assert.deepEqual(
     kbDetailSections({
-      name: "Obsidian",
-      metadata: { type: "obsidian", vault_path: "/notes" },
+      name: "Linked",
+      metadata: { type: "linked" },
     }),
     ["files", "add", "github", "versions", "settings"],
   );

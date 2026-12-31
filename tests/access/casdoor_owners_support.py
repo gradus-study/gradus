@@ -56,7 +56,7 @@ def build_owner_files(mu_isolated_root, make_user):
     for owner, username in (("d", "default"), ("p", "personal")):
         make_user(owner, username=username)
         base = root / "users" / owner
-        write_libraries(base / "knowledge_bases", {"own": {"type": "book", "description": owner}})
+        write_libraries(base / "knowledge_bases", {"own": {"description": owner}})
         for kind in MANIFESTS:
             write_manifest(base, kind, "mine")
         with sqlite3.connect(base / "user" / "chat_history.db") as conn:
@@ -67,8 +67,8 @@ def build_owner_files(mu_isolated_root, make_user):
     write_libraries(
         root / "knowledge_bases",
         {
-            "visible": {"type": "book", "visible_to_students": True},
-            "hidden": {"type": "book", "visible_to_students": False},
+            "visible": {"visible_to_students": True},
+            "hidden": {"visible_to_students": False},
         },
     )
     # The first read of the store completes the records in it, which is a write.
@@ -170,8 +170,8 @@ def store_private_and_shared(root: Path, servers: McpServers, kind: ResourceType
     """
     student = root / "users" / "d"
     if kind is ResourceType.knowledge_base:
-        write_libraries(student / "knowledge_bases", {"private-item": {"type": "book"}})
-        write_libraries(root / "knowledge_bases", {"shared-item": {"type": "book"}})
+        write_libraries(student / "knowledge_bases", {"private-item": {}})
+        write_libraries(root / "knowledge_bases", {"shared-item": {}})
         return "account:kb:private-item", "admin:kb:shared-item", "admin:kb:shared-item"
     if kind is ResourceType.model:
         write_models(student, [model_profile("private-item", "custom") | {"owner_bound": True}])

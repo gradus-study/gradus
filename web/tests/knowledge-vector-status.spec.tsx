@@ -558,7 +558,7 @@ describe("KnowledgeBaseVectorStatusPanel", () => {
     }
   });
 
-  it("integrates into KbSettingsSection for regular KBs and stays hidden for MarginNote and Kiwix", async () => {
+  it("integrates into KbSettingsSection for regular KBs", async () => {
     const api = serveVectorApi({ role: "user", status: makeStatus() });
     const baseKb = {
       name: "regular-kb",
@@ -580,20 +580,5 @@ describe("KnowledgeBaseVectorStatusPanel", () => {
     ).toBe(true);
     unmount();
 
-    for (const type of ["marginnote4", "kiwix"]) {
-      const pointerApi = serveVectorApi({ role: "user", status: makeStatus() });
-      const { unmount: unmountPointer } = render(
-        <KbSettingsSection
-          kb={{ ...baseKb, name: `${type}-kb`, metadata: { type } } as unknown as KnowledgeBase}
-          onSetDefault={vi.fn().mockResolvedValue(undefined)}
-          onDelete={vi.fn().mockResolvedValue(undefined)}
-        />,
-      );
-      expect(screen.queryByText("向量索引")).toBeNull();
-      expect(
-        pointerApi.calls.some((c) => c.pathname.endsWith("/vector-status")),
-      ).toBe(false);
-      unmountPointer();
-    }
   });
 });

@@ -43,7 +43,6 @@ const EngineDetail = dynamic(
   },
 );
 const CreateKbModal = dynamic(() => import("./CreateKbModal"));
-const ConnectKiwixModal = dynamic(() => import("./ConnectKiwixModal"));
 
 export default function KnowledgePage() {
   const { t } = useTranslation();
@@ -74,16 +73,10 @@ export default function KnowledgePage() {
     reindex,
     retry,
     deleteKb,
-    connectObsidian,
     connectLinkedFolder,
     linkFolder,
     unlinkFolder,
     syncLinkedFolder,
-    connectLightRagServer,
-    connectWeKnora,
-    connectMarginNote4,
-    connectIma,
-    connectKiwix,
   } = useKnowledgeBases();
 
   const [explicitSelection, setExplicitSelection] = useState<string | null>(
@@ -95,24 +88,6 @@ export default function KnowledgePage() {
   const [homeSection, setHomeSection] =
     useState<KnowledgeHomeSection>(initialHomeSection);
   const [createOpen, setCreateOpen] = useState(false);
-  const [kiwixOpen, setKiwixOpen] = useState(false);
-  const [createPreset, setCreatePreset] = useState<{
-    mode: "new" | "link";
-    source?: string;
-  } | null>(null);
-
-  const openCreate = useCallback(() => {
-    setCreatePreset(null);
-    setCreateOpen(true);
-  }, []);
-  const openSource = useCallback((source: "obsidian" | "marginnote4" | "kiwix") => {
-    if (source === "kiwix") {
-      setKiwixOpen(true);
-      return;
-    }
-    setCreatePreset({ mode: "link", source });
-    setCreateOpen(true);
-  }, []);
   // Lands on the Overview console unless deep-linked to a KB or an engine.
   const [view, setView] = useState<"home" | "kb" | "engine">(
     initialEngine ? "engine" : initialKb ? "kb" : "home",
@@ -392,8 +367,7 @@ export default function KnowledgePage() {
               providers={providers}
               onOpenKb={openKb}
               onOpenEngine={openEngine}
-              onOpenSource={openSource}
-              onCreate={openCreate}
+              onCreate={() => setCreateOpen(true)}
               activeSection={homeSection}
               onSectionChange={setHomeSection}
             />
@@ -407,7 +381,6 @@ export default function KnowledgePage() {
               }}
               onOpenKb={openKb}
               onSelectMode={handleSelectMode}
-              onChanged={() => void refresh({ force: true })}
               onError={(message) => setError(message)}
             />
           ) : view === "engine" ? (
@@ -417,8 +390,7 @@ export default function KnowledgePage() {
               providers={providers}
               onOpenKb={openKb}
               onOpenEngine={openEngine}
-              onOpenSource={openSource}
-              onCreate={openCreate}
+              onCreate={() => setCreateOpen(true)}
               activeSection={homeSection}
               onSectionChange={setHomeSection}
             />
@@ -434,7 +406,7 @@ export default function KnowledgePage() {
                   ? (historyByKb[knowledgeBaseRef(selectedKb)] ?? [])
                   : []
               }
-              onCreate={openCreate}
+              onCreate={() => setCreateOpen(true)}
               onUpload={handleUpload}
               onLinkFolder={handleLinkFolder}
               onUnlinkFolder={handleUnlinkFolder}
@@ -461,25 +433,9 @@ export default function KnowledgePage() {
           uploadPolicy={uploadPolicy}
           onCreate={handleCreate}
           onConnectLinkedFolder={connectLinkedFolder}
-          onConnectObsidian={connectObsidian}
-          onConnectLightRagServer={connectLightRagServer}
-          onConnectWeKnora={connectWeKnora}
-          onConnectMarginNote4={connectMarginNote4}
-          onConnectIma={connectIma}
-          initialMode={createPreset?.mode}
-          initialSource={createPreset?.source}
           onConfigureProvider={(providerId) => {
             setCreateOpen(false);
             openEngine(providerId);
-          }}
-        />
-      ) : null}
-      {kiwixOpen ? (
-        <ConnectKiwixModal
-          onClose={() => setKiwixOpen(false)}
-          onConnect={async (params) => {
-            await connectKiwix(params);
-            openKb(`account:kb:${params.name}`);
           }}
         />
       ) : null}
