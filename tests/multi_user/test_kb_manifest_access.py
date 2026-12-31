@@ -12,8 +12,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from deeptutor.core.errors import AccessError
 from deeptutor.knowledge.manager import KnowledgeBaseManager
-from deeptutor.multi_user.knowledge_access import resolve_kb_manifest
+from deeptutor.multi_user.knowledge_access import (
+    current_kb_manager,
+    resolve_for_rag,
+    resolve_kb_manifest,
+    resolve_kb_metadata,
+)
 from tests._support.libraries import create_library
 
 
@@ -90,3 +98,30 @@ def test_connected_libraries_keep_the_explicit_rule(mu_isolated_root, as_user) -
 
     with as_user("u_alice", role="user"):
         assert resolve_kb_manifest("admin:kb:vault-x") is None
+
+
+def test_rag_rejects_retired_record_and_redacts_pointer_metadata(mu_isolated_root, as_user) -> None:
+    with as_user("u_alice", role="user"):
+        manager = current_kb_manager()
+        manager.config["knowledge_bases"]["retired"] = {
+            "type": "retired",
+            "external_path": "/synthetic/secret",
+            "db_path": "/synthetic/db",
+            "server_url": "https://synthetic.invalid",
+            "description": "Synthetic pointer",
+        }
+        manager._save_config()
+
+        with pytest.raises(AccessError, match="Knowledge base 'retired' is unavailable"):
+            resolve_for_rag("retired")
+
+        metadata = resolve_kb_metadata("retired")
+        assert metadata is not None
+        assert metadata["type"] == "retired"
+        assert metadata["description"] == "Synthetic pointer"
+        assert metadata["name"] == "retired"
+        assert metadata["rag_provider"] == "library_search"
+        assert metadata["needs_reindex"] is False
+        assert all(
+            key not in metadata for key in ("external_path", "db_path", "server_url")
+        )

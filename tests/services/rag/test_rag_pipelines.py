@@ -8,6 +8,7 @@ from typing import Any, Dict
 
 import pytest
 
+from deeptutor.services.rag.factory import _build_pipeline
 from deeptutor.services.rag.service import RAGService
 
 
@@ -57,6 +58,11 @@ def test_provider_argument_honored_for_known_provider(tmp_path) -> None:
     with pytest.raises(ValueError, match="Unknown RAG provider") as exc_info:
         RAGService(kb_base_dir=str(tmp_path), provider="no_such_engine")
     assert "library_search" in str(exc_info.value)
+
+
+def test_pipeline_builder_rejects_provider_outside_factory_registry(tmp_path) -> None:
+    with pytest.raises(ValueError, match="Unknown RAG provider: retired"):
+        _build_pipeline("retired", str(tmp_path))
 
 
 def test_initializer_and_document_adder_reject_unknown_provider(tmp_path: Path) -> None:

@@ -16,7 +16,7 @@ from deeptutor.access import entry, tools
 from deeptutor.access.account import Principal, account_context
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import Denied
-from deeptutor.access.casdoor_resources import child, listing_candidates, resolve
+from deeptutor.access.casdoor_resources import child, file_resource, listing_candidates, resolve
 from deeptutor.access.casdoor_translation import Permission, encode
 from deeptutor.access.entry import Action, Forbidden, Resource, ResourceType
 from deeptutor.services.mcp.config import load_mcp_config, mcp_config_path
@@ -504,6 +504,30 @@ def test_denied_admin_skill_does_not_hide_builtin_fallback(owner_files, client, 
     monkeypatch.setattr(service, "BUILTIN_SKILLS_ROOT", builtin)
     visible = native_backend(client).list_visible(Principal("d", ""), ResourceType.skill)
     assert visible == {"mine", "same-name"}
+
+
+def test_file_resource_strips_account_and_builtin_prefixes(owner_files, monkeypatch):
+    from deeptutor.services.skill import service
+
+    builtin = owner_files.parent / "builtin-skills"
+    (builtin / "builtin-item").mkdir(parents=True)
+    (builtin / "builtin-item" / "SKILL.md").write_text(
+        "---\nname: builtin-item\n---\nSynthetic"
+    )
+    monkeypatch.setattr(service, "BUILTIN_SKILLS_ROOT", builtin)
+
+    principal = Principal("d", "")
+    account_plan = file_resource(
+        principal, Action.read, Resource(ResourceType.skill, "account:d:skill:mine")
+    )
+    builtin_plan = file_resource(
+        principal, Action.read, Resource(ResourceType.skill, "builtin:skill:builtin-item")
+    )
+
+    assert account_plan.canonical_id == "account:d:skill:mine"
+    assert account_plan.owned
+    assert builtin_plan.canonical_id == "builtin:skill:builtin-item"
+    assert builtin_plan.owned
 
 
 @pytest.mark.parametrize(
