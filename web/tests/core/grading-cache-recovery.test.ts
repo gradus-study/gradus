@@ -414,3 +414,51 @@ for (const outcome of ["started", "adopted"] as const) {
     refreshed.leave();
   });
 }
+
+test("accepting a current edit keeps another tab's competing wording through saved-row reconciliation", async () => {
+  const D = "44444444-4444-4444-8444-444444444444";
+  let answer!: (value: SubmissionReplacementReceipt) => void;
+  const setup = page({ server: {
+    replaceSubmission: () => new Promise((resolve) => { answer = resolve; }),
+  } });
+  const keepCurrent = (id: string, content: string, predecessor?: string) =>
+    storeFailedSubmission("s1", {
+      submissionId: id, content, requestSnapshot: {
+        content, capability: "chat", language: "en", enabledTools: [], knowledgeBases: [],
+        submissionRequest: {
+          type: "start_turn", protocol_version: "9.0", client_submission_id: id, content,
+        },
+        ...(predecessor ? {
+          replacesSubmissionId: predecessor, replacementRootSubmissionId: A,
+          replacementRequest: {
+            type: "start_turn", protocol_version: "9.0", client_submission_id: id, content,
+          },
+        } : {}),
+      },
+    });
+  keepCurrent(A, "Earlier");
+  keepCurrent(B, "My current edit", A);
+  const at = setup.chat.open("s1");
+  await pass(0);
+  const waiting = at.sendUnsent(at.messages.get().at(-1)!.key);
+  await pass(0);
+  keepCurrent(D, "Other tab's current edit", A);
+  const sibling = readFailedSubmissions("s1", true).find((copy) => copy.submissionId === D);
+  answer({ status: "started", session_id: "s1", submission_id: B,
+    turn: { id: "accepted", status: "running" } });
+  assert.equal(await waiting, true);
+  assert.deepEqual(readFailedSubmissions("s1", true).find((copy) => copy.submissionId === D), sibling);
+  assert.equal(readFailedSubmissions("s1", true).some((copy) => copy.submissionId === A), false);
+  setup.leave();
+  const refreshed = page();
+  refreshed.rows.s1 = detail("s1", [{
+    ...saved(3, "user", "My current edit", 2), metadata: { client_submission_id: B },
+  }]);
+  const restored = refreshed.chat.open("s1");
+  await pass(0);
+  assert.deepEqual(readFailedSubmissions("s1", true), [sibling]);
+  assert.deepEqual(restored.messages.get().map((row) => row.text),
+    ["My current edit", "Other tab's current edit"]);
+  assert.deepEqual(commands("start_turn"), []);
+  refreshed.leave();
+});

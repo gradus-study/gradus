@@ -289,19 +289,10 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     }
     // Only once the server has answered is it certain that no earlier wording will run.
     const forgetReplaced = () => {
-      if (snapshot.replacementIntent === "retry") {
-        // Sibling edits can share a root without belonging to this recovery.
-        // Keep their text even when the server has accepted this wording.
-        clearFailedSubmissionChain(storageKey, replaces);
-        if (rootId !== submissionId) clearFailedSubmissionChain(storageKey, rootId);
-        return;
-      }
-      const wordings = readFailedSubmissions(storageKey, true).filter(rewords(rootId))
-        .flatMap((record) => record.submissionId || []);
-      for (const id of new Set([rootId, replaces, ...wordings])) {
-        // The copy of this one stays until the server is seen to have it.
-        if (id !== submissionId) clearFailedSubmission(storageKey, id);
-      }
+      // Sibling edits can share a root without belonging to this causal chain.
+      // The current copy stays until the server is seen to have it.
+      clearFailedSubmissionChain(storageKey, replaces);
+      if (rootId !== submissionId) clearFailedSubmissionChain(storageKey, rootId);
     };
     try {
       const receipt = await server.replaceSubmission(
@@ -600,11 +591,8 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     if (!unsent) return false;
     const { key, session, message, failedSubmissionId, rootId } = unsent;
     const storageKey = copiesOf(session);
-    for (const { submissionId } of readFailedSubmissions(storageKey, true).filter(rewords(rootId))) {
-      if (submissionId && !clearFailedSubmission(storageKey, submissionId)) return false;
-    }
-    if (rootId !== failedSubmissionId && !clearFailedSubmission(storageKey, rootId)) return false;
-    if (!clearFailedSubmission(storageKey, failedSubmissionId) &&
+    if (rootId !== failedSubmissionId && !clearFailedSubmissionChain(storageKey, rootId)) return false;
+    if (!clearFailedSubmissionChain(storageKey, failedSubmissionId) &&
         !message.failedSubmissionNotSaved) return false;
     discardRow(key, failedSubmissionId);
     return true;
