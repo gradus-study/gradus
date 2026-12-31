@@ -469,6 +469,14 @@ class LearningService:
 
         return ObjectiveConditions.enabled()
 
+    @classmethod
+    def for_student_records(cls) -> LearningService:
+        """Upgrade an existing library before student writes; never create an empty one."""
+        service = cls.for_point_learning_reads()
+        if service._store._db.db_path.is_file():
+            service._store._db.ensure_initialized()
+        return service
+
     async def read_learner_record_detail(
         self, *, session_id: str, turn_id: str, ref: str, page: int = 1, now: float | None = None
     ) -> dict[str, Any] | None:
@@ -591,6 +599,13 @@ class LearningService:
             tuple(page),
             token,
         )
+
+    @property
+    def student_records(self):
+        """Student-facing facts and scoped removals; never a mastery-level setter."""
+        from deeptutor.learning.student_records import StudentRecords
+
+        return StudentRecords(self._store)
 
     @property
     def condition_records(self) -> ConditionRecordStore:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 import sqlite3
@@ -179,6 +180,7 @@ class TraitStore:
         *,
         now: float,
         summary_sources: Iterable[tuple[str, str]] = (),
+        verified_evidence_ids: set[int] | None = None,
     ) -> dict[str, Any]:
         """Save accepted support atomically, or raise ValueError without writing.
 
@@ -189,8 +191,16 @@ class TraitStore:
         evidence = self._accepted_support(draft.evidence)
         with self._database.transaction() as conn:
             self._ensure_sources_live_in(conn, summary_sources)
+            self._ensure_dependencies_in(conn, verified_evidence_ids)
+            evidence = [
+                item for item in evidence if self._evidence_allowed_in(conn, draft.kind, item)
+            ]
+            if not evidence:
+                raise ValueError("Student removed this evidence")
             sessions = {item.session_id for item in evidence}
             for removal in self._removals_in(conn, kind=draft.kind):
+                if removal["reason"] == "student_deleted":
+                    continue
                 old_support = {
                     item["session_id"] for item in removal["sessions"] if item["role"] == "support"
                 }
@@ -249,8 +259,15 @@ class TraitStore:
         qualified = None if verified_evidence_ids is None else set(verified_evidence_ids)
         with self._database.transaction() as conn:
             self._ensure_sources_live_in(conn, summary_sources)
-            if self._owned_trait_in(conn, trait_id) is None:
+            self._ensure_dependencies_in(conn, verified_evidence_ids)
+            trait = self._owned_trait_in(conn, trait_id)
+            if trait is None:
                 raise ValueError("Trait not found")
+            accepted = [
+                item for item in accepted if self._evidence_allowed_in(conn, trait["kind"], item)
+            ]
+            if not accepted:
+                raise ValueError("Student removed this evidence")
             for item in accepted:
                 evidence_id = self._insert_evidence(conn, trait_id, item, excluded=0)
                 if qualified is not None:
@@ -462,6 +479,116 @@ class TraitStore:
         with self._database.connect() as conn:
             return self._traits_in(conn)
 
+    def list_removals(self) -> list[dict[str, Any]]:
+        """Own removed traits, their reasons, dates and source conversations."""
+        with self._database.connect() as conn:
+            return self._removals_in(conn)
+
+    def delete_by_student(self, trait_id: str, *, now: float) -> bool:
+        """Immediately remove an own trait and its issued refs, retaining the blacklist."""
+        with self._database.transaction() as conn:
+            trait = self._owned_trait_in(conn, trait_id)
+            if trait is None:
+                return False
+            for evidence in conn.execute(
+                "SELECT * FROM learning_trait_evidence WHERE trait_id=? AND user_id=?",
+                (trait_id, self._user_id),
+            ).fetchall():
+                self._exclude_evidence_in(conn, trait, evidence)
+            self._write_removal_in(conn, trait, "student_deleted", now)
+            return True
+
+    def delete_evidence_by_student(self, evidence_id: int, *, now: float) -> bool:
+        """Forget one observation, not its transcript or unrelated observations."""
+        with self._database.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM learning_trait_evidence WHERE id=? AND user_id=?",
+                (evidence_id, self._user_id),
+            ).fetchone()
+            if row is None:
+                return False
+            trait = self._owned_trait_in(conn, row["trait_id"])
+            self._exclude_evidence_in(conn, trait, row)
+            conn.execute(
+                "DELETE FROM learning_trait_evidence WHERE id=? AND user_id=?",
+                (evidence_id, self._user_id),
+            )
+            # Keep the existing deletion/confidence semantics; do not touch mastery.
+            self._refresh_after_deletion_in(conn, [row], user_id=self._user_id)
+            return True
+
+    def _exclude_evidence_in(
+        self, conn: sqlite3.Connection, trait: sqlite3.Row, row: sqlite3.Row
+    ) -> None:
+        turns = conn.execute(
+            "SELECT turn_id FROM learning_trait_evidence_turns WHERE evidence_id=?",
+            (row["id"],),
+        ).fetchall()
+        conn.executemany(
+            """INSERT OR IGNORE INTO learning_trait_evidence_exclusions
+                   (user_id,trait_id,trait_key,session_id,turn_id,role,evidence_key,evidence_id)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+            [
+                (
+                    self._user_id,
+                    trait["id"],
+                    self._trait_key(trait["kind"]),
+                    row["session_id"],
+                    turn["turn_id"],
+                    row["role"],
+                    self._observation_key(row["learner_quote"]),
+                    row["id"],
+                )
+                for turn in turns
+            ],
+        )
+
+    @staticmethod
+    def _trait_key(kind: str) -> str:
+        return hashlib.sha256(kind.encode()).hexdigest()
+
+    @staticmethod
+    def _observation_key(quote: str | None) -> str:
+        return hashlib.sha256((quote or "").strip().encode()).hexdigest()
+
+    def _ensure_dependencies_in(
+        self, conn: sqlite3.Connection, evidence_ids: set[int] | None
+    ) -> None:
+        """Student deletions invalidate consumed evidence, not other actions in this batch."""
+        if evidence_ids and any(
+            conn.execute(
+                """SELECT 1 FROM learning_trait_evidence_exclusions
+                   WHERE user_id=? AND evidence_id=?""",
+                (self._user_id, evidence_id),
+            ).fetchone()
+            for evidence_id in evidence_ids
+        ):
+            raise ValueError("Learning trait dependency was removed by student")
+
+    def _evidence_allowed_in(
+        self,
+        conn: sqlite3.Connection,
+        kind: str,
+        item: TraitEvidenceInput,
+    ) -> bool:
+        marks = ",".join("?" for _ in item.turn_ids)
+        return (
+            conn.execute(
+                """SELECT 1 FROM learning_trait_evidence_exclusions
+               WHERE user_id=? AND trait_key=? AND session_id=? AND evidence_key=? AND role=?"""
+                + f" AND turn_id IN ({marks})",
+                (
+                    self._user_id,
+                    self._trait_key(kind),
+                    item.session_id,
+                    self._observation_key(item.learner_quote),
+                    item.role,
+                    *item.turn_ids,
+                ),
+            ).fetchone()
+            is None
+        )
+
     def summary_context(self, *, record_limit: int) -> dict[str, Any]:
         """Read all own traits/removals and a bounded chronological turn index.
 
@@ -550,9 +677,15 @@ class TraitStore:
         qualified = None if verified_evidence_ids is None else set(verified_evidence_ids)
         with self._database.transaction() as conn:
             self._ensure_sources_live_in(conn, summary_sources)
+            self._ensure_dependencies_in(conn, verified_evidence_ids)
             trait = self._owned_trait_in(conn, trait_id)
             if trait is None:
                 raise ValueError("Trait not found")
+            evidence = [
+                item for item in evidence if self._evidence_allowed_in(conn, trait["kind"], item)
+            ]
+            if not evidence:
+                raise ValueError("Student removed this evidence")
             excluded = int(clue is not None)
             for item in evidence:
                 evidence_id = self._insert_evidence(conn, trait_id, item, excluded=excluded)
@@ -601,6 +734,7 @@ class TraitStore:
         """Remove a trait after one of its alternative explanations is confirmed."""
         with self._database.transaction() as conn:
             self._ensure_sources_live_in(conn, summary_sources)
+            self._ensure_dependencies_in(conn, verified_evidence_ids)
             trait = self._owned_trait_in(conn, trait_id)
             if trait is None:
                 raise ValueError("Trait not found")
@@ -785,11 +919,14 @@ class TraitStore:
             result.append(trait)
         return result
 
-    def _removals_in(self, conn: sqlite3.Connection, *, kind: str) -> list[dict[str, Any]]:
+    def _removals_in(
+        self, conn: sqlite3.Connection, *, kind: str | None = None
+    ) -> list[dict[str, Any]]:
         rows = conn.execute(
-            """SELECT * FROM learning_trait_removals WHERE user_id=? AND kind=?
-               ORDER BY removed_at,id""",
-            (self._user_id, kind),
+            "SELECT * FROM learning_trait_removals WHERE user_id=?"
+            + (" AND kind=?" if kind is not None else "")
+            + " ORDER BY removed_at,id",
+            (self._user_id, *((kind,) if kind is not None else ())),
         ).fetchall()
         result = []
         for row in rows:

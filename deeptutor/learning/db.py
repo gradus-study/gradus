@@ -505,6 +505,33 @@ class LearningDatabase:
                 prediction_misses INTEGER NOT NULL, calibration_json TEXT NOT NULL,
                 outcome_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS condition_evidence_exclusions (
+                user_id TEXT NOT NULL,
+                workspace_id TEXT NOT NULL,
+                knowledge_point_id TEXT NOT NULL,
+                conditions_version TEXT NOT NULL,
+                condition_number TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                evidence_key TEXT NOT NULL,
+                PRIMARY KEY(user_id,workspace_id,knowledge_point_id,conditions_version,
+                            condition_number,session_id,turn_id,evidence_key)
+            );
+            CREATE TABLE IF NOT EXISTS learning_trait_evidence_exclusions (
+                user_id TEXT NOT NULL,
+                trait_id TEXT NOT NULL,
+                trait_key TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                evidence_key TEXT NOT NULL,
+                evidence_id INTEGER NOT NULL,
+                PRIMARY KEY(user_id,trait_id,session_id,turn_id,role,evidence_key,evidence_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_trait_evidence_exclusions_key
+                ON learning_trait_evidence_exclusions(user_id,trait_key,session_id,turn_id,role);
+            CREATE INDEX IF NOT EXISTS idx_trait_evidence_exclusions_dependency
+                ON learning_trait_evidence_exclusions(user_id,evidence_id);
             CREATE TABLE IF NOT EXISTS condition_records (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id TEXT NOT NULL,

@@ -3,7 +3,7 @@
 import pytest
 
 from deeptutor.learning.teaching_repository import TeachingRepository
-from deeptutor.learning.trait_store import TraitStore, TraitSummaryBatch
+from deeptutor.learning.trait_store import TraitEvidenceInput, TraitStore, TraitSummaryBatch
 from deeptutor.learning.trait_summary import TraitSummarizer
 from tests.learning.test_trait_summary_turns import (
     stored_traits,
@@ -92,3 +92,46 @@ async def test_context_only_revocation_before_write_rejects_every_action(
     assert f"<turn_id>{context_turn}</turn_id>" in entry
     assert stored_traits(world) == before
     assert world.traits.summary_context(record_limit=80)["removals"] == []
+
+
+@pytest.mark.asyncio
+async def test_student_deletion_after_model_read_blocks_alternative_with_other_support_alive(
+    summary_model, monkeypatch
+):
+    world = summary_model
+    await ten_turn_summary(world, summary_answer(summary_trait()))
+    saved = stored_traits(world)[0]
+    other_turn = world.send("other-source")
+    other = summary_evidence("other-source", other_turn, role="support_worked")
+    world.traits.add_support(
+        saved["id"],
+        [
+            TraitEvidenceInput.model_validate(
+                {**other, "source": "conversation", "occurred_at": 111}
+            )
+        ],
+        now=111,
+    )
+    batch_turn = world.send("batch")
+    batch = TraitSummaryBatch(
+        "batch", tuple(row for row in world.rows() if row["session_id"] == "batch")
+    )
+    world.script.append(
+        summary_answer(confirmed_alternatives=[{"trait_id": saved["id"], "alternative_index": 0}])
+    )
+    original = TraitStore.confirm_alternative
+
+    def delete_before_write(self, *args, **kwargs):
+        assert self.delete_evidence_by_student(saved["evidence"][0]["id"], now=112)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(TraitStore, "confirm_alternative", delete_before_write)
+    assert await TraitSummarizer(
+        world.store._database, user_id=world.store.scope.user_id
+    ).summarize(batch)
+    remaining = world.traits.read(saved["id"])
+    assert remaining is not None
+    assert [e["session_id"] for e in remaining["evidence"]] == ["other-source"]
+    assert remaining["confidence"] == "weak"
+    assert world.traits.list_removals() == []
+    assert batch_turn

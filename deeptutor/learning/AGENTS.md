@@ -26,6 +26,7 @@
 | `service.py` 的 `LearningService` | 后端其他代码读写学习数据 |
 | `service.py` 的 `LearningService.read_point_learning_record(course_id, kp_id, *, before=None, limit=20)` | 按知识点跨对话只读学习记录；条目带 `session_id` 和 `turn_id` |
 | `service.py` 的 `LearningService.read_earlier_turn(session_id, turn_id)` | 只读当前学生未删除、未回收会话中的一轮原文；缺失、删除、回收或别人的编号均返回 `None` |
+| `service.py` 的 `LearningService.student_records` | 学生查看自己的特点、掌握度与依据，删除特点或单条依据；不提供改档入口，详见 [README](README.md#学生查看和删除) |
 | `service.py` 的 `session_deletion_consumer` | 删对话时清掉这个对话的记录 |
 | `turn_hooks.py` | 每轮前后，对话调用学务 |
 | `/api/courses`、`/api/mastery-paths`、`/api/question-notebook/practice` | 界面 |

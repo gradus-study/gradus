@@ -35,6 +35,11 @@ from deeptutor.capabilities.academic.practice_material import FindPracticeMateri
 from deeptutor.capabilities.academic.reading import AcademicToolRegistry
 from deeptutor.capabilities.academic.sent_files import ReadSentFileTool, SentFiles
 from deeptutor.capabilities.academic.stored_turn import condense
+from deeptutor.capabilities.academic.student_records import (
+    DeleteLearningTraitTool,
+    DeleteRecordEvidenceTool,
+    ReadStudentRecordsTool,
+)
 from deeptutor.capabilities.academic.tools import (
     ACADEMIC_TOOLS,
     AcademicBookTocTool,
@@ -226,6 +231,9 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
             ReadEarlierTurnTool(),
             ReadAboutMeTool(self._about_me_state),
             ReadPointLearningRecordTool(),
+            ReadStudentRecordsTool(),
+            DeleteLearningTraitTool(),
+            DeleteRecordEvidenceTool(),
             ReadSentFileTool(self._files),
             OfferAboutMeDraftTool(self._about_me_state),
             AcademicWriteFileTool(),
