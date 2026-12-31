@@ -83,36 +83,6 @@ def resolve_source(ref: SourceRef) -> Path:
     return path
 
 
-def render_source_page(ref: SourceRef) -> bytes:
-    from deeptutor.access.knowledge import resolve_for_rag
-    from deeptutor.core.errors import AccessError
-    from deeptutor.services.rag.source_visuals import page_image
-
-    # Authorize through the same source resolver as existing lesson snapshots.
-    resolve_source(ref)
-    try:
-        resource = resolve_for_rag(ref.kb_ref)
-    except AccessError as exc:
-        if exc.status_code == 503:
-            raise SourcePageError(
-                "The selected PDF is temporarily unavailable. Please try again later."
-            ) from exc
-        raise SourcePageError("The selected PDF is unavailable or access was revoked.") from exc
-    if resource is None:
-        raise SourcePageError("The selected PDF is unavailable or access was revoked.")
-    try:
-        _, pixels = page_image(
-            Path(resource.base_dir) / resource.name,
-            ref.document_key,
-            ref.page_index + 1,
-            expected_hash=ref.source_digest,
-            region=list(ref.crop) if ref.crop else None,
-        )
-        return pixels
-    except (OSError, ValueError) as exc:
-        raise SourcePageError(str(exc)) from exc
-
-
 def preview_url(ref: SourceRef) -> str:
     query = {
         "source_path": ref.document_key,
