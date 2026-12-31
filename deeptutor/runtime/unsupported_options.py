@@ -7,9 +7,13 @@ from typing import Any
 def _validate_history_references(options: Mapping[str, Any]) -> None:
     for name in ("history_references", "historyReferences"):
         references = options.get(name)
-        if isinstance(references, (str, bytes)):
-            raise RuntimeError(f"Unsupported option: {name} must be a list")
-        if any(str(reference).startswith("partner:") for reference in references or []):
+        if references is None:
+            continue
+        if not isinstance(references, list) or any(
+            not isinstance(reference, str) for reference in references
+        ):
+            raise RuntimeError(f"Unsupported option: {name} must be a list of strings")
+        if any(reference.strip().startswith("partner:") for reference in references):
             raise RuntimeError("Unsupported option: partner history reference")
 
 

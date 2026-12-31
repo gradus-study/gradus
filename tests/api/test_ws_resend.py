@@ -121,6 +121,70 @@ async def test_a_resend_uses_the_choices_saved_with_the_question(changed_since) 
     assert await chat.snapshot(turn) == saved
 
 
+@pytest.mark.parametrize("replay_snapshot", [False, True])
+async def test_branch_selection_api_state_survives_resend_and_regeneration(
+    open_chat, monkeypatch, replay_snapshot
+) -> None:
+    from deeptutor.api.routers import sessions as sessions_router
+
+    tutor = RecordingTutor()
+    chat = open_chat(tutor=tutor)
+    turn = await chat.ask("question")
+    messages = (await chat.saved(turn.session_id))["messages"]
+    selected = {str(turn.question_id): turn.answer_id}
+    monkeypatch.setattr(sessions_router, "get_sqlite_session_store", lambda: chat.store)
+
+    response = await sessions_router.update_branch_selection(
+        turn.session_id,
+        sessions_router.BranchSelectionRequest(selected_branches=selected),
+    )
+    await chat.regenerate(turn, replay_snapshot=replay_snapshot)
+
+    assert response == {"selected_branches": selected}
+    saved = await chat.saved(turn.session_id)
+    assert saved["preferences"]["selected_branches"] == selected
+    assert saved["messages"][0]["id"] == messages[0]["id"]
+    assert tutor.contexts[-1].user_message == "question"
+
+
+async def test_imported_legacy_session_can_be_replayed(open_chat) -> None:
+    tutor = RecordingTutor()
+    chat = open_chat(tutor=tutor)
+    session_id = "legacy-replay-session"
+    await chat.store.import_legacy_session(
+        session_id=session_id,
+        title="Imported",
+        created_at=1,
+        updated_at=2,
+        preferences={
+            "capability": "chat",
+            "tools": [],
+            "knowledge_bases": [],
+            "legacy_chat_settings": {"enable_web_search": False},
+            "legacy_migrated": True,
+        },
+        messages=[
+            {"role": "user", "content": "legacy question", "created_at": 1},
+            {"role": "assistant", "content": "old answer", "created_at": 2},
+        ],
+    )
+
+    detail = await chat.saved(session_id)
+    answer_id = detail["messages"][-1]["id"]
+    await chat._turn(
+        "regenerate",
+        session_id=session_id,
+        message_id=answer_id,
+        newest_seen_message_id=answer_id,
+        overrides={},
+    )
+
+    [context] = tutor.contexts
+    assert context.user_message == "legacy question"
+    detail = await chat.store.get_session(session_id)
+    assert detail["preferences"]["legacy_migrated"] is True
+
+
 async def test_a_plain_new_answer_uses_the_choices_of_the_conversation(changed_since) -> None:
     chat, tutor, turn, _since, _earlier = changed_since
 
