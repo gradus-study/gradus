@@ -110,7 +110,9 @@ occurrences**, including separate preview/full-trace copies, not unique document
 Unsupported references in the scanned JSON abort rather than being silently
 passed through, including `chunkId` and `attachment:` document identities even
 when registered. The complete inventory's account, library kind and path ownership
-are checked before reading any metadata. Non-finite numbers, including exponent
+are checked before reading any metadata. Preflight also checks that every listed
+metadata path is a regular, single-link file before reading the first one, and
+rechecks these constraints at each read. Non-finite numbers, including exponent
 overflow, are refused on input and cannot be serialized. String contents,
 including model tool arguments, are not parsed as additional JSON or rewritten as
 free text.
@@ -122,6 +124,9 @@ The mode-0700 directory must be outside the backend input tree. The receipt
 binds the explicit account/database path, inventory and metadata digests, both
 database digests and counts. Complete backup files are fsynced and hard-linked
 without replacement; filesystems without hard links fail closed.
+The receipt uses version 2: version-1 receipts are refused for both continuation
+and reversal because they do not attest to the current reference audit. They
+must not be upgraded by editing their version; keep them for operator review.
 The backup directory's parent is fsynced before publishing backup files.
 The target database is staged in its own directory, fsynced, atomically replaced
 and its directory fsynced; permission bits and ownership are preserved. Original
@@ -131,6 +136,11 @@ and the staged output.
 
 Repeat the same command and backup directory to resume an interrupted run.
 Existing backup files must match byte-for-byte and are never overwritten.
+An interruption after writing a temporary file but before its hard link leaves
+a private, single-link staging file. Preview compares its complete bytes with
+the newly audited before/after snapshots or expected receipt without modifying
+it. Apply removes such files only after every staging file has been verified,
+fsyncs the directory, and republishes the verified data.
 An interrupted hard-link publication may leave one private temporary alias
 of a backup file. Preview verifies its inode/link relationship without changing
 it; apply removes that alias only after verifying the expected snapshot bytes

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
+import stat
 import sys
 
 from deeptutor.knowledge.document_registry import document_registry, ensure_library_label
@@ -51,11 +52,21 @@ def _finite_float(raw: str) -> float:
     return value
 
 
-def _read_json(path: Path, description: str) -> tuple[object, bytes]:
+def _check_file(path: Path, description: str) -> None:
     try:
         for ancestor in (path, *path.parents):
             if ancestor.is_symlink():
                 raise PreflightError("inventory and metadata paths must not use symbolic links")
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise PreflightError(f"{description} must be an unaliased regular file")
+    except OSError:
+        raise PreflightError(f"{description} must contain readable, unique-key JSON") from None
+
+
+def _read_json(path: Path, description: str) -> tuple[object, bytes]:
+    try:
+        _check_file(path, description)
         content = path.read_bytes()
         value = json.loads(
             content,
@@ -140,6 +151,8 @@ def _preflight_sources(
     inventory_path: Path, sources: tuple[Source, ...], manifest_bytes: bytes
 ) -> PreflightResult:
     """Verify the already parsed inventory snapshot, not a fresh set of paths."""
+    for source in sources:
+        _check_file(source.metadata_file, "metadata")
     snapshots: dict[Path, bytes] = {inventory_path: manifest_bytes}
     global_ids: set[str] = set()
     references = 0

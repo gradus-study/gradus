@@ -454,7 +454,7 @@ def _read_backup(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _backup_layout(directory: Path) -> None:
+def _backup_layout(directory: Path) -> tuple[Path, ...]:
     names = {"before.sqlite3", "after.sqlite3", "receipt.json"}
     aliases = {
         alias
@@ -462,10 +462,41 @@ def _backup_layout(directory: Path) -> None:
         if (path := directory / name).exists()
         if (alias := _backup_alias(path)) is not None
     }
-    _require(
-        all(path.name in names or path in aliases for path in directory.iterdir()),
-        "backup directory contains unrelated files",
-    )
+    staged = []
+    for path in directory.iterdir():
+        _canonical(path)
+        if path.name in names or path in aliases:
+            continue
+        _require(
+            path.name.startswith(".reference-migration-"),
+            "backup directory contains unrelated files",
+        )
+        info = path.stat()
+        _require(
+            stat.S_ISREG(info.st_mode)
+            and stat.S_IMODE(info.st_mode) == 0o600
+            and info.st_uid == os.geteuid()
+            and info.st_nlink == 1,
+            "backup staging file must be private with no aliases",
+        )
+        staged.append(path)
+    return tuple(staged)
+
+
+def _recover_staged(directory: Path, expected: tuple[bytes, ...], *, apply: bool) -> None:
+    """Remove unpublished snapshots only after every candidate matches the audited plan."""
+    if not directory.exists():
+        return
+    staged = _backup_layout(directory)
+    for path in staged:
+        _require(
+            _read_backup(path) in expected,
+            "backup directory contains an unrelated temporary file",
+        )
+    if apply and staged:
+        for path in staged:
+            path.unlink()
+        _sync(directory)
 
 
 def _publish(
@@ -547,10 +578,13 @@ def migrate(
         receipt_raw = _read_backup(receipt_path)
         receipt = _json(receipt_raw)
         _require(
-            isinstance(receipt, dict)
-            and receipt.get("format") == "registered-reference-backup"
-            and receipt.get("version") == 1
-            and receipt.get("context") == context,
+            isinstance(receipt, dict) and receipt.get("format") == "registered-reference-backup",
+            "backup format is unsupported",
+        )
+        # Older receipts do not establish that the stricter reference audit ran.
+        _require(receipt.get("version") == 2, "backup receipt version is unsupported")
+        _require(
+            receipt.get("context") == context,
             "backup scope or inputs changed",
         )
         old, new = _read_backup(backup / "before.sqlite3"), _read_backup(backup / "after.sqlite3")
@@ -562,6 +596,7 @@ def migrate(
         _require(before in (old, new), "database changed after migration; restore refused")
         target = old if reverse else new
         _unchanged({**snapshots, database: before})
+        _recover_staged(backup, (old, new, receipt_raw), apply=apply)
         if apply:
             for name, raw in (
                 ("before.sqlite3", old),
@@ -569,6 +604,7 @@ def migrate(
                 ("receipt.json", receipt_raw),
             ):
                 _publish(backup / name, raw)
+            _unchanged({**snapshots, database: before})
         if apply and before != target:
             _publish(database, target, replace=True, original=database.stat())
         return {
@@ -585,6 +621,16 @@ def migrate(
     for name, raw in (("before.sqlite3", before), ("after.sqlite3", after)):
         if (path := backup / name).exists():
             _require(_read_backup(path) == raw, "existing backup is not from this migration")
+    receipt = {
+        "format": "registered-reference-backup",
+        "version": 2,
+        "context": context,
+        "before_sha256": _digest(before),
+        "after_sha256": _digest(after),
+        "counts": resolver.counts,
+    }
+    receipt_raw = _encode(receipt)
+    _recover_staged(backup, (before, after, receipt_raw), apply=apply)
     if apply and before != after:
         if not backup.exists():
             backup.mkdir(mode=0o700)
@@ -597,15 +643,7 @@ def migrate(
         _backup_layout(backup)
         _publish(backup / "before.sqlite3", before)
         _publish(backup / "after.sqlite3", after)
-        receipt = {
-            "format": "registered-reference-backup",
-            "version": 1,
-            "context": context,
-            "before_sha256": _digest(before),
-            "after_sha256": _digest(after),
-            "counts": resolver.counts,
-        }
-        _publish(receipt_path, _encode(receipt))
+        _publish(receipt_path, receipt_raw)
         _unchanged({**snapshots, database: before})
         _publish(database, after, replace=True, original=database.stat())
     return {

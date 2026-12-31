@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -419,3 +420,38 @@ def test_finite_metadata_numbers_remain_valid_and_unchanged(tmp_path):
     before = metadata.read_bytes()
     assert preflight.preflight(inventory) == preflight.PreflightResult(sources=1, references=2)
     assert metadata.read_bytes() == before
+
+
+@pytest.mark.parametrize("invalid", ["hard-link", "directory", "fifo"])
+def test_all_metadata_file_types_and_link_counts_are_checked_before_any_are_read(
+    tmp_path, monkeypatch, invalid
+):
+    inventory, metadata, payload = _inventory(tmp_path)
+    other = tmp_path / "other-library" / "metadata.json"
+    other.parent.mkdir()
+    if invalid == "hard-link":
+        other.write_bytes(metadata.read_bytes())
+        os.link(other, tmp_path / "metadata-alias")
+    elif invalid == "directory":
+        other.mkdir()
+    else:
+        os.mkfifo(other, mode=0o600)
+    payload["sources"].append(
+        {
+            **payload["sources"][0],
+            "source_id": "other-source",
+            "library_label": "other-label",
+            "metadata_file": str(other),
+        }
+    )
+    inventory.write_text(json.dumps(payload))
+    read_bytes = Path.read_bytes
+
+    def guarded(path):
+        if path.name == "metadata.json":
+            pytest.fail("metadata was read before validating all file types and link counts")
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded)
+    with pytest.raises(preflight.PreflightError, match="unaliased regular file"):
+        preflight.preflight(inventory)

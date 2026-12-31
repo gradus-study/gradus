@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -468,7 +469,8 @@ def test_entire_inventory_is_scoped_before_any_metadata_read(stored, monkeypatch
 
 
 @pytest.mark.parametrize("filename", ["before.sqlite3", "after.sqlite3", "receipt.json"])
-def test_process_death_after_backup_link_resumes_and_reverses_exactly(stored, filename):
+@pytest.mark.parametrize("when", ["before-link", "after-link"])
+def test_process_death_around_backup_link_resumes_and_reverses_exactly(stored, filename, when):
     original = stored["db"].read_bytes()
     code = """
 import os
@@ -477,6 +479,8 @@ from pathlib import Path
 from scripts.migrate import library_reference_migration as migration
 link = os.link
 def interrupted(source, target):
+    if target.name == sys.argv[4] and sys.argv[5] == "before-link":
+        os._exit(73)
     link(source, target)
     if target.name == sys.argv[4]:
         os._exit(73)
@@ -493,6 +497,7 @@ migration.migrate(Path(sys.argv[1]), "synthetic-owner", Path(sys.argv[2]),
             str(stored["inventory"]),
             str(stored["backup"]),
             filename,
+            when,
         ],
         capture_output=True,
         check=False,
@@ -500,7 +505,13 @@ migration.migrate(Path(sys.argv[1]), "synthetic-owner", Path(sys.argv[2]),
     assert result.returncode == 73, result.stderr.decode()
     assert stored["db"].read_bytes() == original
     linked = stored["backup"] / filename
-    assert linked.stat().st_nlink == 2
+    staged = list(stored["backup"].glob(".reference-migration-*"))
+    assert len(staged) == 1
+    if when == "after-link":
+        assert linked.stat().st_nlink == staged[0].stat().st_nlink == 2
+    else:
+        assert not linked.exists()
+        assert staged[0].stat().st_nlink == 1
     before_preview = snapshot(stored["root"].parent)
     assert run(stored)["mode"] == "dry-run"
     assert snapshot(stored["root"].parent) == before_preview
@@ -660,3 +671,109 @@ def test_parent_directory_sync_failure_never_publishes_and_can_be_retried(stored
     assert stored["db"].read_bytes() == original
     assert list(stored["backup"].iterdir()) == []
     assert run(stored, apply=True, offline=True)["database_changed"] is True
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("complete", [False, True])
+def test_unrelated_private_staging_file_refuses_without_cleaning_valid_staging(
+    stored, apply, complete
+):
+    if complete:
+        run(stored, apply=True, offline=True)
+        expected = (stored["backup"] / "before.sqlite3").read_bytes()
+    else:
+        stored["backup"].mkdir(mode=0o700)
+        expected = stored["db"].read_bytes()
+    for name, raw in (
+        (".reference-migration-valid", expected),
+        (".reference-migration-unrelated", b"Synthetic unrelated private file"),
+    ):
+        path = stored["backup"] / name
+        path.write_bytes(raw)
+        path.chmod(0o600)
+    before = snapshot(stored["root"].parent)
+    with pytest.raises(migration.MigrationError, match="unrelated"):
+        run(stored, apply=apply, offline=True)
+    assert snapshot(stored["root"].parent) == before
+
+
+def _legacy_snapshot(path, hidden):
+    """Model the old writer retaining hidden references or dropping a retired packet."""
+    with closing(sqlite3.connect(path)) as db:
+        (encoded,) = db.execute("SELECT metadata_json FROM messages").fetchone()
+        metadata = json.loads(encoded)
+        if hidden == "source":
+            metadata["sources"][0]["chunkId"] = "synthetic-legacy-passage"
+        elif hidden == "turn":
+            metadata["model_turn"]["extra"] = {"document_key": "folder/book.pdf"}
+        else:
+            for message in metadata["model_turn"]["messages"]:
+                if "_lesson_packet" in message:
+                    message["extra"] = {"attachment_id": "synthetic-retired-attachment"}
+        db.execute("UPDATE messages SET metadata_json=?", (json.dumps(metadata),))
+        db.commit()
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("hidden", ["source", "turn", "packet"])
+@pytest.mark.parametrize("database_state", ["before", "after"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_legacy_receipt_cannot_authorize_snapshots_that_bypass_current_audit(
+    stored, hidden, database_state, reverse
+):
+    run(stored, apply=True, offline=True)
+    receipt_path = stored["backup"] / "receipt.json"
+    receipt = json.loads(receipt_path.read_text())
+    states = {}
+    for state in ("before", "after"):
+        path = stored["backup"] / f"{state}.sqlite3"
+        raw = _legacy_snapshot(path, hidden)
+        states[state] = raw
+        receipt[f"{state}_sha256"] = hashlib.sha256(raw).hexdigest()
+    receipt["version"] = 1
+    receipt_path.write_text(json.dumps(receipt))
+    stored["db"].write_bytes(states[database_state])
+    before = snapshot(stored["root"].parent)
+
+    with pytest.raises(migration.MigrationError, match="receipt version"):
+        run(stored, apply=True, offline=True, reverse=reverse)
+    assert snapshot(stored["root"].parent) == before
+
+
+@pytest.mark.parametrize("invalid", ["hard-link", "directory", "fifo"])
+def test_all_metadata_files_are_checked_before_migration_reads_any_metadata(
+    stored, monkeypatch, invalid
+):
+    metadata = stored["metadata"].parent.parent / "other" / "metadata.json"
+    metadata.parent.mkdir()
+    if invalid == "hard-link":
+        metadata.write_bytes(stored["metadata"].read_bytes())
+        os.link(metadata, metadata.parent / "metadata-alias")
+    elif invalid == "directory":
+        metadata.mkdir()
+    else:
+        os.mkfifo(metadata, mode=0o600)
+    payload = json.loads(stored["inventory"].read_text())
+    payload["sources"].append(
+        {
+            **payload["sources"][0],
+            "source_id": "synthetic-owner/other",
+            "library_label": "other-synthetic-label",
+            "metadata_file": str(metadata),
+        }
+    )
+    stored["inventory"].write_text(json.dumps(payload))
+    read_bytes = Path.read_bytes
+    before = stored["db"].read_bytes()
+
+    def guarded(path):
+        if path.name == "metadata.json":
+            pytest.fail("metadata was read before all file types and link counts were checked")
+        return read_bytes(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", guarded)
+        with pytest.raises(migration.MigrationError, match="preflight refused"):
+            run(stored, apply=True, offline=True)
+    assert stored["db"].read_bytes() == before
+    assert not stored["backup"].exists()
