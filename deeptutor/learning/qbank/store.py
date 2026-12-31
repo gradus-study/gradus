@@ -146,15 +146,6 @@ def normalize_page_ranges(value: Any) -> list[list[int]]:
     return merged
 
 
-def page_ranges_of(row: Any) -> list[list[int]]:
-    """The answer page ranges stored on a source row (an unreadable value reads as none)."""
-    try:
-        raw = json.loads(row["answer_page_index_ranges_json"] or "[]")
-        return normalize_page_ranges(raw)
-    except (KeyError, IndexError, TypeError, ValueError):
-        return []
-
-
 class QuestionBankStore:
     """SQLite store; every call opens its own short-lived connection."""
 
@@ -983,11 +974,6 @@ class QuestionBankStore:
         return out
 
     # ---- admin reads --------------------------------------------------------------------------
-
-    def get_source(self, source_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM qb_sources WHERE source_id = ?", (source_id,)).fetchone()
-        return dict(row) if row else None
 
     def list_sources(self) -> list[dict[str, Any]]:
         """Every source with its item count (all statuses except retired), active item count, scorable count and
