@@ -13,7 +13,6 @@ pytestmark = pytest.mark.usefixtures("library_search")
 
 from deeptutor.services.rag.pipelines.library_search import writer_llm
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.intent import ChunkType, RetrievalIntent
 from deeptutor.services.rag.pipelines.library_search.judge import (
     JudgeResult,
@@ -114,22 +113,17 @@ class _SlowRoundWriter(_RoundWriter):
 
 
 class _CandidateExecutor:
-    def __init__(self, database) -> None:
-        self.database = database
+    def __init__(self) -> None:
         self.queries: list[str] = []
 
     async def execute(self, query: str) -> list[dict[str, Any]]:
         self.queries.append(query)
-        return storage.search_connection(self.database, query, top_k=5)
+        return []
 
 
 @pytest.fixture
 def executor():
-    database = storage.create_memory_database()
-    try:
-        yield _CandidateExecutor(database)
-    finally:
-        database.close()
+    yield _CandidateExecutor()
 
 
 class _Judge:

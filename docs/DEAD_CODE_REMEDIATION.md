@@ -509,7 +509,6 @@
 - 转为业务问题任务单的任务（让普通检索返回图）：`deeptutor/tools/builtin/__init__.py` 里 `RAGTool` 普通检索之后的 `visual_sources` 分支和 `_rag_visual_model_message`。普通检索的结果现在不带图的编号，这段走不到；项目负责人定了普通检索也要返回检索到的图，所以不按死代码删。编号 `FN-10` 空着不再用。
 
 - 随 `LSS-04`、`LSS-07`（2 项）：`deeptutor/services/rag/pipelines/library_search/pipeline.py` 的 `_concept_trace`、`deeptutor/services/rag/pipelines/library_search/pipeline.py` 的 `_generation_from_query_sources`
-- 随 `LSS-04`、`LSS-19`（1 项）：`deeptutor/services/rag/pipelines/library_search/fulltext_index/bm25_cache.py` 的 `_postings`
 - 随 `LSS-06`、`LSS-19`（1 项）：`deeptutor/services/rag/hybrid/index.py` 的 `build_index`
 - 随 `LSS-07`（3 项）：`deeptutor/services/rag/pipelines/library_search/book_catalog.py` 的 `_catalog_is_trustworthy`、`deeptutor/services/rag/pipelines/library_search/book_catalog.py` 的 `_resource_doc_weights`、`deeptutor/services/rag/pipelines/library_search/position.py` 的 `is_start`
 - 随 `PY-06`（2 项）：`deeptutor/services/session/attachment_parsing.py` 的 `parse_chat_pdf_attachments`、`deeptutor/services/session/conversation_cleanup.py` 的 `ConversationCleanup`

@@ -82,17 +82,6 @@ services:
       DEEPTUTOR_JEV_MODEL: ${DEEPTUTOR_JEV_MODEL:-typesafe/jev-1.16}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      # Hybrid textbook retrieval: query embedding and rerank go through
-      # GoModel. Embeddings use its /v1 route; GoModel has no rerank route, so
-      # rerank uses provider passthrough to the GoModel provider named
-      # "siliconflow". Without a reachable endpoint or a dense index the KB
-      # search falls back to FTS and logs kb_hybrid_degraded.
-      DEEPTUTOR_KB_EMBED_URL: ${DEEPTUTOR_KB_EMBED_URL:-http://gomodel:8080/v1/embeddings}
-      DEEPTUTOR_KB_RERANK_URL: ${DEEPTUTOR_KB_RERANK_URL:-http://gomodel:8080/p/siliconflow/v1/rerank}
-      # Must equal the dense index manifest model; GoModel resolves the ID verbatim.
-      DEEPTUTOR_KB_EMBED_MODEL: ${DEEPTUTOR_KB_EMBED_MODEL:-BAAI/bge-m3}
-      DEEPTUTOR_KB_RERANK_MODEL: ${DEEPTUTOR_KB_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
-      DEEPTUTOR_KB_API_KEY_ENV: ${DEEPTUTOR_KB_API_KEY_ENV:-GOMODEL_API_KEY}
       GOMODEL_API_KEY: ${GOMODEL_API_KEY:-}
       # Setting up Casdoor: docs/deployment.md. These values stay in the backend
       # container; the provisioning credential is never given to decision callers.
