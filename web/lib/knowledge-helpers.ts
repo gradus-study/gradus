@@ -223,7 +223,11 @@ export const formatKnowledgeTimestamp = (value?: string): string | null => {
  * only appears where it actually has an effect.
  */
 export const isDefaultShareableKb = (kb: KnowledgeBase): boolean =>
-  kb.metadata?.type !== "linked";
+  kb.metadata?.type === undefined;
+
+/** Typed libraries are external unless they use the supported linked kind. */
+export const isExternalKb = (kb: KnowledgeBase): boolean =>
+  kb.metadata?.type !== undefined && kb.metadata.type !== "linked";
 
 export const KB_DETAIL_SECTIONS = [
   "files",
@@ -240,6 +244,7 @@ export type KbDetailSection = (typeof KB_DETAIL_SECTIONS)[number];
 export const kbDetailSections = (kb: KnowledgeBase): KbDetailSection[] =>
   KB_DETAIL_SECTIONS.filter(
     (section) =>
+      (!isExternalKb(kb) || section === "settings") &&
       (section !== "folders" || !kb.metadata?.type) &&
       !(kb.read_only && ["add", "folders", "github"].includes(section)),
   );

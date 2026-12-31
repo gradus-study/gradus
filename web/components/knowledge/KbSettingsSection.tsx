@@ -12,6 +12,7 @@ import {
 import { cn } from "@/shared/ui/styles";
 import {
   formatKnowledgeTimestamp,
+  isExternalKb,
   isDefaultShareableKb,
   kbProvider,
   kbProviderMissing,
@@ -126,7 +127,7 @@ export default function KbSettingsSection({
         </dl>
       </section>
 
-      <KnowledgeBaseVectorStatusPanel kbName={kb.name} />
+      {!isExternalKb(kb) && <KnowledgeBaseVectorStatusPanel kbName={kb.name} />}
 
       {/* The default is stored with its library, so only the owner sets one. */}
       {(kb.is_default || (!kb.read_only && !kb.assigned)) && (

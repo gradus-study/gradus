@@ -119,3 +119,16 @@ it("hides the switch on connected/pointer libraries", async () => {
   }
   expect(fixtures.getVisibility).not.toHaveBeenCalled();
 });
+
+it("hides student sharing and vector status for unknown typed libraries", async () => {
+  renderSection({
+    ...sharedKb,
+    metadata: { type: "future_external" },
+  } as KnowledgeBase);
+  await screen.findByText("Danger zone");
+  await authSettled();
+
+  expect(screen.queryByRole("switch", { name: "Visible to students" })).toBeNull();
+  expect(screen.queryByText("Vector index")).toBeNull();
+  expect(fixtures.getVisibility).not.toHaveBeenCalled();
+});

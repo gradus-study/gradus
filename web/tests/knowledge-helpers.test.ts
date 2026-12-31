@@ -8,6 +8,8 @@ import {
   kbDetailSections,
   kbProvider,
   kbProviderMissing,
+  isDefaultShareableKb,
+  isExternalKb,
   providerUsesEmbeddingMetadata,
   resolveKnowledgeIndexFailure,
   taskFailureMessage,
@@ -238,5 +240,31 @@ test("connected knowledge bases do not expose local source-folder controls", () 
       metadata: { type: "linked" },
     }),
     ["files", "add", "github", "versions", "settings"],
+  );
+});
+
+test("only untyped knowledge bases are default-shareable", () => {
+  assert.equal(isDefaultShareableKb({ name: "Ordinary" }), true);
+  assert.equal(
+    isDefaultShareableKb({ name: "Linked", metadata: { type: "linked" } }),
+    false,
+  );
+  assert.equal(
+    isDefaultShareableKb({ name: "External", metadata: { type: "future" } }),
+    false,
+  );
+  assert.equal(isExternalKb({ name: "Ordinary" }), false);
+  assert.equal(isExternalKb({ name: "Linked", metadata: { type: "linked" } }), false);
+  assert.equal(isExternalKb({ name: "External", metadata: { type: "future" } }), true);
+});
+
+test("external knowledge bases expose only settings", () => {
+  assert.deepEqual(
+    kbDetailSections({
+      name: "External",
+      metadata: { type: "future" },
+      status: "error",
+    }),
+    ["settings"],
   );
 });

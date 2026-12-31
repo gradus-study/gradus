@@ -27,6 +27,7 @@ import type {
 } from "@/features/knowledge/model/types";
 import {
   formatKnowledgeTimestamp,
+  isExternalKb,
   kbProvider,
   kbProviderMissing,
   kbDetailSections,
@@ -161,7 +162,7 @@ export default function KnowledgeBaseDetail({
     (task?.kind === "reindex" || task?.kind === "retry") &&
     task.executing === true;
   const status = resolveKbStatus(kb);
-  const canRetry = status === "error" && !kb.read_only;
+  const canRetry = status === "error" && !kb.read_only && !isExternalKb(kb);
 
   const handleRetry = async () => {
     if (!canRetry || retrySubmitting || isReindexingLocally) return;

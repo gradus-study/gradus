@@ -122,6 +122,45 @@ it("KnowledgeBaseDetail shows an error instead of defaulting to library_search w
   expect(screen.queryByText(/library_search/i)).not.toBeInTheDocument();
 });
 
+it("KnowledgeBaseDetail hides external typed library entries and retry", async () => {
+  const externalKb: KnowledgeBase = {
+    ...kbMissingProvider,
+    name: "external-kb",
+    status: "error",
+    metadata: { ...kbMissingProvider.metadata, type: "future_external" },
+  };
+
+  render(
+    <KnowledgeBaseDetail
+      kb={externalKb}
+      uploadPolicy={DEFAULT_UPLOAD_POLICY}
+      history={[]}
+      onCreate={vi.fn()}
+      onUpload={vi.fn()}
+      onLinkFolder={vi.fn()}
+      onUnlinkFolder={vi.fn()}
+      onSyncFolder={vi.fn()}
+      onReindex={vi.fn()}
+      onRetry={vi.fn()}
+      onSetDefault={vi.fn()}
+      onDelete={vi.fn()}
+      onClearHistory={vi.fn()}
+    />,
+  );
+  await flushEffects();
+
+  for (const label of [
+    "Files",
+    "Add documents",
+    "GitHub",
+    "Index versions",
+    "Retry indexing",
+  ]) {
+    expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
+  }
+  expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+});
+
 it("KbSettingsSection shows an error instead of defaulting to library_search when rag_provider is missing", async () => {
   render(
     <KbSettingsSection
