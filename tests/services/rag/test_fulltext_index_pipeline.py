@@ -24,6 +24,7 @@ from deeptutor.services.rag.pipelines.library_search.chunking import (
 from deeptutor.services.rag.pipelines.library_search.document_parsing import (
     LibraryDocumentParser,
     NeedsMineruParse,
+    ParseCacheMiss,
 )
 from deeptutor.services.rag.pipelines.library_search.tokenizer import tokenize
 from deeptutor.services.rag.service import RAGService
@@ -136,6 +137,79 @@ def test_textless_pdf_keeps_the_retry_error_and_next_load_clears_it(
     assert parser._load_chunks([], kb_dir) == ([], [], [], [])
     assert parser._empty_pdf_error is None
     assert parser._textless_keys == set()
+
+
+def test_unavailable_parse_cache_engine_is_reported_as_a_cache_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deeptutor.services.rag.pipelines.library_search import document_parsing
+
+    kb_dir = tmp_path / "books"
+    source = kb_dir / "raw" / "scan.pdf"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"%PDF synthetic source")
+    parser = LibraryDocumentParser(str(tmp_path), cache_root=tmp_path / "cache")
+
+    def unavailable(_engine: str) -> object:
+        raise RuntimeError("synthetic parser dependency unavailable")
+
+    monkeypatch.setattr(document_parsing, "get_parser", unavailable)
+
+    with pytest.raises(ParseCacheMiss, match="parser is unavailable for scan.pdf"):
+        parser._load_mineru_pages(source, kb_dir)
+
+
+def test_pdf_parser_no_content_error_requests_ocr(
+    tmp_path: Path,
+) -> None:
+    from deeptutor.services.parsing import ParserError
+
+    class EmptyParser:
+        @staticmethod
+        def active_engine() -> str:
+            return "text"
+
+        @staticmethod
+        def parse(_path: Path) -> object:
+            raise ParserError("No content was extracted")
+
+    kb_dir = tmp_path / "books"
+    source = kb_dir / "raw" / "scan.pdf"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"%PDF synthetic source")
+    parser = LibraryDocumentParser(str(tmp_path), parse_service=EmptyParser())
+
+    with pytest.raises(NeedsMineruParse, match="No searchable text.*MinerU"):
+        parser._load_pdf_pages(source, kb_dir)
+
+
+def test_previously_indexed_pdf_with_lost_text_reports_parse_text_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deeptutor.services.ocr_incremental import steps
+    from deeptutor.services.rag.pipelines.library_search import document_parsing
+
+    kb_dir = tmp_path / "books"
+    source = kb_dir / "raw" / "previously-indexed.pdf"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"%PDF synthetic source")
+
+    def no_text(_path: Path, _directory: Path) -> list[SimpleNamespace]:
+        raise NeedsMineruParse("No searchable text was extracted; use MinerU.")
+
+    parser = LibraryDocumentParser(
+        str(tmp_path),
+        document_loader=no_text,
+        cache_root=tmp_path / "parse-cache",
+    )
+    monkeypatch.setattr(document_parsing, "was_indexed", lambda *_args: True)
+    monkeypatch.setattr(steps, "restore_recognized_text", lambda *_args: False)
+    monkeypatch.setattr(parser, "_read_indexed_passages", lambda *_args: [])
+
+    from deeptutor.services.rag.pipelines.library_search.document_parsing import ParseTextLost
+
+    with pytest.raises(ParseTextLost, match="previously-indexed.pdf.*could not be read"):
+        parser._read_file(source, kb_dir, "synthetic-document-key", "live")
 
 
 def test_tokenizer_uses_chinese_bigrams_and_lowercase_words() -> None:

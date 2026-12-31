@@ -19,6 +19,7 @@ from deeptutor.services.rag.pipelines.library_search.figures import (
     FigureCandidateBuilder,
     FigureCandidateSet,
 )
+from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
 from deeptutor.services.rag.pipelines.library_search.judge import (
     FigureJudgeRequestBuilder,
     FigureJudgeResult,
@@ -117,6 +118,20 @@ class TestFigures:
         state = "\n".join(value for value, _items in batches)
         assert "图2 | 页上下文：邻近图注与正文" in state
         assert "不应发送的页面上下文" not in state
+
+    def test_figure_request_marks_empty_intent_types_as_unrestricted(self) -> None:
+        candidate = SimpleNamespace(
+            caption="合成图注",
+            page_context="合成上下文",
+            visual_kind="image",
+        )
+        intent = RetrievalIntent(intent_id="general_figure", intent_text="解释配图")
+
+        batches = FigureJudgeRequestBuilder.build("解释配图", [candidate], intent)
+
+        assert len(batches) == 1
+        assert "检索意图：解释配图" in batches[0][0]
+        assert "所需片段类型：不限" in batches[0][0]
 
     def test_tm_visual_asset_identity_is_stable(self, tmp_path: Path) -> None:
         kb = tmp_path / "kb"
