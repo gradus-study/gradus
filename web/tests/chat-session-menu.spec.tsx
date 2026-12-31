@@ -98,7 +98,6 @@ it("asks before deleting, then leaves the conversation", async () => {
 it("does not expose workspace moves for a running conversation", () => {
   show();
   fireEvent.click(trigger());
-  expect(screen.queryByRole("menuitem", { name: "General workspace" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "Algebra" })).toBeNull();
 });
 

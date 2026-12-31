@@ -15,7 +15,7 @@ import ToastViewport from "@/components/common/ToastViewport";
 import ShortcutHelpDialog from "@/components/common/ShortcutHelpDialog";
 import MotionProvider from "@/components/common/MotionProvider";
 import SettingsReturnTracker from "@/components/settings/SettingsReturnTracker";
-import { WorkspaceNavigation } from "@/components/workspaces/WorkspaceNavigation";
+import { LegacyScopeCanonicalizer } from "@/components/layout/LegacyScopeCanonicalizer";
 import { AppShellProvider } from "@/context/AppShellContext";
 import { I18nClientBridge } from "@/i18n/I18nClientBridge";
 
@@ -52,7 +52,7 @@ export default function RootLayout({
       >
         <AppShellProvider>
           <SettingsReturnTracker />
-          <WorkspaceNavigation />
+          <LegacyScopeCanonicalizer />
           <MotionProvider>
             <I18nClientBridge>{children}</I18nClientBridge>
           </MotionProvider>

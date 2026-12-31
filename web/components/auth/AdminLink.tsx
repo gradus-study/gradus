@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -9,9 +10,10 @@ import Tooltip from "@/shared/ui/Tooltip";
 
 interface AdminLinkProps {
   collapsed?: boolean;
+  menuItem?: boolean;
 }
 
-export function AdminLink({ collapsed = false }: AdminLinkProps) {
+export function AdminLink({ collapsed = false, menuItem = false }: AdminLinkProps) {
   const pathname = usePathname();
   const { t } = useTranslation();
   const { enabled, isAdmin } = useAuthStatus();
@@ -32,6 +34,7 @@ export function AdminLink({ collapsed = false }: AdminLinkProps) {
                 : "text-[var(--muted-foreground)] hover:bg-[var(--background)]/50 hover:text-[var(--foreground)]"
             }`}
           aria-label={t("Admin")}
+          role={menuItem ? "menuitem" : undefined}
         >
           <ShieldCheck size={16} strokeWidth={1.5} />
         </Link>
@@ -42,6 +45,7 @@ export function AdminLink({ collapsed = false }: AdminLinkProps) {
   return (
     <Link
       href="/admin/users"
+      role={menuItem ? "menuitem" : undefined}
       className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13.5px] transition-colors
         ${
           active

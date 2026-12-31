@@ -1369,8 +1369,6 @@
 "language.japanese"
 "lists"
 "llm-only"
-"navigation.scopeAction"
-"navigation.scopeHint"
 "navigation.sortLearning"
 "needs reindex"
 "no MCP"

@@ -21,7 +21,7 @@ import {
 import { useAppShell } from "@/context/AppShellContext";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Wordmark } from "@/components/layout/Wordmark";
+import { PRODUCT_NAME, Wordmark } from "@/components/layout/Wordmark";
 import SessionList from "@/components/SessionList";
 import { useSidebarDrawer } from "@/components/layout/AppShell";
 import { useDevice } from "@/hooks/useDevice";
@@ -82,7 +82,7 @@ export interface SidebarShellProps {
    * the current ``collapsed`` state so footer items (e.g. Admin / Sign out) can
    * switch to their icon-only variant when the rail is collapsed.
    */
-  footerSlot?: ReactNode | ((collapsed: boolean) => ReactNode);
+  footerSlot?: ReactNode | ((collapsed: boolean, menuItem?: boolean) => ReactNode);
 }
 
 export function ClassicSidebarShell({
@@ -120,7 +120,7 @@ export function ClassicSidebarShell({
   };
 
   const renderedFooter =
-    typeof footerSlot === "function" ? footerSlot(collapsed) : footerSlot;
+    typeof footerSlot === "function" ? footerSlot(collapsed, false) : footerSlot;
   // The order the learner dragged the history region into — conversation ids
   // and group ids in one list, since the two are peers there. Like the
   // collapse preference above it is per-machine view state, hydrated after
@@ -181,12 +181,12 @@ export function ClassicSidebarShell({
           <Link
             href="/"
             prefetch={false}
-            aria-label="Gradus"
+            aria-label={PRODUCT_NAME}
             className="flex items-center justify-center transition-opacity duration-150 group-hover/sb:opacity-0"
           >
             <Image
               src="/brand/icon.svg"
-              alt="Gradus"
+              alt={PRODUCT_NAME}
               width={28}
               height={28}
               className="h-7 w-7"
