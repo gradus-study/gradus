@@ -1377,7 +1377,7 @@ def other_language_passages(
     The text index finds no English page for a Chinese question. A reranker reads both languages,
     so it can rank such a file without a translated question.
     """
-    from .hybrid.other_language import other_language_test
+    from deeptutor.services.rag.pipelines.library_search.other_language import other_language_test
 
     if not session_id:
         return []

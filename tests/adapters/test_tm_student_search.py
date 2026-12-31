@@ -19,8 +19,8 @@ from deeptutor.adapters.tm_service.given_passages import UNREAD_NOTE
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantSigner
 from deeptutor.adapters.tm_service.retrieval_service import RetrievalHttpError
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.rag.hybrid import own_libraries
-from deeptutor.services.rag.hybrid import search as hybrid
+from deeptutor.services.rag.pipelines.library_search import own_libraries
+from deeptutor.services.rag.pipelines.library_search import search as search_orchestration
 from tests._support.library_seed import seed_library
 from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_own_materials import (
@@ -60,7 +60,6 @@ SAVED = ("own_material", "lecture.md")
 @pytest.fixture(autouse=True)
 def use_real_library_search_for_owned_libraries(library_search, monkeypatch):
     Reranker.bind_models(library_search.models)
-    monkeypatch.setattr(hybrid, "load_index", lambda *_args, **_kwargs: None, raising=False)
     labels = {}
 
     def index(library, files, *, not_indexed=None, vector_enabled=False):
@@ -352,7 +351,9 @@ def test_what_was_not_ranked_keeps_the_question_open(chat):
 
 def test_unread_pages_in_the_language_of_the_question_were_searched(chat, monkeypatch):
     """Only the first pages are read for ranking; the words of the question search all of them."""
-    monkeypatch.setattr("deeptutor.services.rag.hybrid.own_libraries._MAX_READ", 5)
+    monkeypatch.setattr(
+        "deeptutor.services.rag.pipelines.library_search.own_libraries._MAX_READ", 5
+    )
     chat.own("bob", "notes", {f"{n:02d}.md": f"第{n}条笔记讲采样定理。" for n in range(12)})
     miss = ask(chat, query="线性代数特征值")
     assert (outcome(miss), miss["notes"]) == (("weak", "no_sources"), [])
@@ -363,7 +364,9 @@ def test_unread_pages_in_the_language_of_the_question_were_searched(chat, monkey
 
 
 def test_unread_pages_in_another_language_are_counted(chat, monkeypatch):
-    monkeypatch.setattr("deeptutor.services.rag.hybrid.own_libraries._MAX_READ", 5)
+    monkeypatch.setattr(
+        "deeptutor.services.rag.pipelines.library_search.own_libraries._MAX_READ", 5
+    )
     chinese = {f"a{n}.md": f"第{n}条笔记讲采样定理。" for n in range(6)}
     chat.own("bob", "notes", chinese | handout(8, target=2))
     chat.reranker.scores = lambda text: 0.02
@@ -371,7 +374,7 @@ def test_unread_pages_in_another_language_are_counted(chat, monkeypatch):
 
 
 def test_nothing_more_is_said_only_after_every_page_was_ranked(chat, monkeypatch):
-    from deeptutor.services.rag.hybrid import other_language
+    from deeptutor.services.rag.pipelines.library_search import other_language
 
     chat.own("bob", "notes", handout(3, target=1))
     given = ids(ask(chat, query=ASKED))
@@ -636,8 +639,10 @@ def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow, rea
         monkeypatch.setattr(chat.reranker.models, "score", slow_score)
     else:
         release = None
-        monkeypatch.setattr(hybrid, "_run_queries", hang)
-        monkeypatch.setattr(hybrid, "asyncio", _AsyncioWithControlledTimeouts(timeout_mode=True))
+        monkeypatch.setattr(search_orchestration, "_run_queries", hang)
+        monkeypatch.setattr(
+            search_orchestration, "asyncio", _AsyncioWithControlledTimeouts(timeout_mode=True)
+        )
     if kind == "reference":
         break_index(chat.textbook_library)
     try:

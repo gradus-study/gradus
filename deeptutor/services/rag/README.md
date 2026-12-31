@@ -7,7 +7,7 @@
 | 位置 | 内容 |
 |---|---|
 | `pipelines/` | 后端的检索编排、解析与切段；全文检索和排序由独立的资料库检索服务执行 |
-| `hybrid/` | 后端的检索编排，见[编排说明](../../../library_search_service/integration.md) |
+| `pipelines/library_search/search.py`、`own_libraries.py`、`recall.py`、`other_language.py` | 后端的检索编排，见[编排说明](../../../library_search_service/integration.md) |
 | `visual_assets.py`、`visual_asset_index.py`、`source_visuals.py`、`source_pages.py` | 课本里的图和原页 |
 | `attachment*.py` | 对话附件 |
 | `opening_index.py` | 让大的 PDF 很快打开的“打开索引”，和检索索引无关 |

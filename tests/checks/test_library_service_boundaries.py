@@ -152,7 +152,6 @@ def test_aliased_sqlite_connect_to_fulltext_fails(tmp_path: Path) -> None:
 def test_direct_fulltext_sqlite_exemptions_pass(tmp_path: Path) -> None:
     for rel in (
         "deeptutor/services/rag/pipelines/library_search/fulltext_index/storage.py",
-        "deeptutor/services/rag/hybrid/index.py",
         "scripts/migrate/import_library_vectors.py",
         "scripts/build_kb_dense_index.py",
     ):

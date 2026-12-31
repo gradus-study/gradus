@@ -20,7 +20,7 @@ from deeptutor.adapters.tm_service.retrieval_service import TmRetrievalService
 from deeptutor.knowledge.document_registry import register_library_document
 from deeptutor.services.path_service import PathService
 from deeptutor.services.rag import attachment_catalog, attachments
-from deeptutor.services.rag.hybrid.own_libraries import OwnSearchResult
+from deeptutor.services.rag.pipelines.library_search.own_libraries import OwnSearchResult
 from deeptutor.services.rag.pipelines.library_search.web_fallback import (
     FallbackWebSearch,
     WebResult,

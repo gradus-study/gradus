@@ -18,11 +18,10 @@ from deeptutor.services.rag.library_search_readers import (
     has_library_identity,
     read_library_statuses,
 )
+from deeptutor.services.rag.pipelines.library_search import other_language
 from deeptutor.services.rag.pipelines.library_search.coverage import indexed_and_unread_documents
 from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
-
-from . import other_language
-from .other_language import other_language_test
+from deeptutor.services.rag.pipelines.library_search.other_language import other_language_test
 
 logger = logging.getLogger(__name__)
 

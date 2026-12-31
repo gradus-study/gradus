@@ -848,17 +848,19 @@ class LibrarySearchPipeline:
 
         Literal concept/alias matches supply membership; an explicit label or legacy
         owner map is also accepted. ``qualified`` counts returned rows meeting the
-        hybrid web threshold; ``covered`` means that count is nonzero. The legacy
+        web fallback threshold; ``covered`` means that count is nonzero. The legacy
         positional arguments remain accepted without consulting JEV flags or state.
         """
-        from deeptutor.services.rag.hybrid.config import HybridConfig
+        from deeptutor.services.rag.pipelines.library_search.web_fallback_config import (
+            WebFallbackConfig,
+        )
 
         if concept_plan is None or concept_plan.status not in cls.CONCEPT_ACTIVE_STATUSES:
             return None
         concepts = list(dict.fromkeys(concept_plan.concepts))
         returned = dict.fromkeys(concepts, 0)
         qualified = dict.fromkeys(concepts, 0)
-        threshold = HybridConfig.from_env().web_threshold
+        threshold = WebFallbackConfig.from_env().web_threshold
         for row in selected:
             if "_concepts" in row:
                 owners = row["_concepts"]
@@ -1431,7 +1433,7 @@ class LibrarySearchPipeline:
         }
 
     async def _search_inner(self, query: str, kb_name: str, **kwargs: Any) -> dict[str, Any]:
-        from deeptutor.services.rag.hybrid.search import search_kb
+        from deeptutor.services.rag.pipelines.library_search.search import search_kb
 
         return await search_kb(self, query, kb_name, **kwargs)
 
@@ -1439,7 +1441,7 @@ class LibrarySearchPipeline:
         self, query: str, libraries: Mapping[str, Path], **kwargs: Any
     ) -> dict[str, Any]:
         """Search the student's own libraries without a textbook library."""
-        from deeptutor.services.rag.hybrid.search import search_own_libraries
+        from deeptutor.services.rag.pipelines.library_search.search import search_own_libraries
 
         async with asyncio.timeout(self._configure().search_timeout_seconds):
             return await search_own_libraries(self, query, libraries, **kwargs)

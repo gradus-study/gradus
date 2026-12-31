@@ -54,13 +54,18 @@ from deeptutor.services.rag.pipelines.library_search.language import (
     SpanKind,
     SpanSplitter,
 )
+from deeptutor.services.rag.pipelines.library_search.other_language import in_chinese
+from deeptutor.services.rag.pipelines.library_search.own_libraries import OwnLibraries
 from deeptutor.services.rag.pipelines.library_search.position import parse_position
 from deeptutor.services.rag.pipelines.library_search.query_expander import NEED_MORE_INTENTS
-
-from .config import HybridConfig
-from .other_language import in_chinese
-from .own_libraries import OwnLibraries
-from .recall import book_languages, concept_plan, locator_hits, matched_concepts, plan_hits
+from deeptutor.services.rag.pipelines.library_search.recall import (
+    book_languages,
+    concept_plan,
+    locator_hits,
+    matched_concepts,
+    plan_hits,
+)
+from deeptutor.services.rag.pipelines.library_search.web_fallback_config import WebFallbackConfig
 
 logger = logging.getLogger(__name__)
 
@@ -695,7 +700,7 @@ async def _search_kb_service(
     sources = [pipeline._source(row) for row in selected]
     scores = [row["score"] for row in selected if row.get("score") is not None]
     best = max(scores, default=None)
-    degraded = best is None or best < HybridConfig.from_env().web_threshold
+    degraded = best is None or best < WebFallbackConfig.from_env().web_threshold
     figure_ledger = None
     figure_route = DISCIPLINE_FIGURE_ROUTES.get(given.main) if given.decided else None
     if figure_route is None and isinstance(executor, DisciplineFtsExecutor):
@@ -782,7 +787,7 @@ async def _search_kb_service(
             "qgate": {
                 "status": "failed" if degraded else "passed",
                 "max_score": best,
-                "threshold": HybridConfig.from_env().web_threshold,
+                "threshold": WebFallbackConfig.from_env().web_threshold,
             },
             "calibration": "library_search_service",
             "degraded": degraded,

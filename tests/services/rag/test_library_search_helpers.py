@@ -1,4 +1,4 @@
-"""Unit tests for hybrid search helpers, position helpers, and service readers."""
+"""Unit tests for library search helpers, position helpers, and service readers."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from deeptutor.services.rag.hybrid import search as hybrid_search
 from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
 from deeptutor.services.rag.library_search_readers import (
     ServiceVisualBlockReader,
@@ -20,6 +19,7 @@ from deeptutor.services.rag.library_search_readers import (
     read_documents_passages,
     read_library_statuses_async,
 )
+from deeptutor.services.rag.pipelines.library_search import search as library_search
 from deeptutor.services.rag.pipelines.library_search.position import (
     PositionRef,
     attach_exercise_headers,
@@ -46,30 +46,30 @@ async def test_held_contents_reraises_non_404_during_single_fallback(monkeypatch
     monkeypatch.setattr(
         "deeptutor.services.rag.library_search_client.from_env", lambda **_kwargs: Client()
     )
-    result = await hybrid_search._held_contents({_hex_chunk("a"), _hex_chunk("b")}, ["lib-1"])
+    result = await library_search._held_contents({_hex_chunk("a"), _hex_chunk("b")}, ["lib-1"])
     assert result is None
     assert calls == 2
 
 
 @pytest.mark.asyncio
 async def test_all_held_contents_and_passage_hashes_edge_cases(tmp_path: Path, monkeypatch) -> None:
-    assert await hybrid_search._all_held_contents({_hex_chunk("a")}, []) == (frozenset(), False)
+    assert await library_search._all_held_contents({_hex_chunk("a")}, []) == (frozenset(), False)
 
     bad_dir = tmp_path / "bad"
     bad_dir.mkdir()
     (bad_dir / "metadata.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(
-        "deeptutor.services.rag.hybrid.search._held_contents",
+        "deeptutor.services.rag.pipelines.library_search.search._held_contents",
         lambda _ids, _labels: _async_value(set()),
     )
-    assert await hybrid_search._all_held_contents({_hex_chunk("a")}, [bad_dir]) == (
+    assert await library_search._all_held_contents({_hex_chunk("a")}, [bad_dir]) == (
         frozenset(),
         False,
     )
 
     unlabeled_dir = tmp_path / "unlabeled"
     unlabeled_dir.mkdir()
-    assert await hybrid_search.library_passage_hashes([unlabeled_dir], [_hex_chunk("a")]) == (
+    assert await library_search.library_passage_hashes([unlabeled_dir], [_hex_chunk("a")]) == (
         frozenset(),
         False,
     )
@@ -182,27 +182,27 @@ async def test_search_kb_service_fallback_query_and_service_failure_cancels_own(
             raise LibrarySearchServiceError("search_http_503")
 
     monkeypatch.setattr(
-        hybrid_search, "read_library_statuses", lambda dirs: {kb_dir: {"usable": True}}
+        library_search, "read_library_statuses", lambda dirs: {kb_dir: {"usable": True}}
     )
     monkeypatch.setattr(
-        hybrid_search,
+        library_search,
         "audit_kb_coverage",
         lambda _dir, **_kwargs: {"status": "complete", "stale_document_count": 0},
     )
-    monkeypatch.setattr(hybrid_search, "can_search", lambda _cov: True)
+    monkeypatch.setattr(library_search, "can_search", lambda _cov: True)
     monkeypatch.setattr(
-        hybrid_search,
+        library_search,
         "_all_held_contents",
         lambda _ids, _dirs: _async_value((frozenset(), False)),
     )
-    monkeypatch.setattr(hybrid_search, "_run_queries", noop_run_queries)
-    monkeypatch.setattr(hybrid_search, "concept_plan", fake_concept_plan)
-    monkeypatch.setattr(hybrid_search, "book_languages", fake_book_langs)
-    monkeypatch.setattr(hybrid_search, "locator_hits", fake_locator)
-    monkeypatch.setattr(hybrid_search, "search_own_libraries", slow_own)
-    monkeypatch.setattr(hybrid_search, "library_search_client", lambda: FailingClient())
+    monkeypatch.setattr(library_search, "_run_queries", noop_run_queries)
+    monkeypatch.setattr(library_search, "concept_plan", fake_concept_plan)
+    monkeypatch.setattr(library_search, "book_languages", fake_book_langs)
+    monkeypatch.setattr(library_search, "locator_hits", fake_locator)
+    monkeypatch.setattr(library_search, "search_own_libraries", slow_own)
+    monkeypatch.setattr(library_search, "library_search_client", lambda: FailingClient())
 
-    result = await hybrid_search._search_kb_service(
+    result = await library_search._search_kb_service(
         pipeline,
         "synthetic question",
         kb_name,
@@ -281,31 +281,31 @@ async def test_search_kb_service_warns_when_section_headers_fail(
             }
 
     monkeypatch.setattr(
-        hybrid_search, "read_library_statuses", lambda dirs: {kb_dir: {"usable": True}}
+        library_search, "read_library_statuses", lambda dirs: {kb_dir: {"usable": True}}
     )
     monkeypatch.setattr(
-        hybrid_search,
+        library_search,
         "audit_kb_coverage",
         lambda _dir, **_kwargs: {"status": "complete", "stale_document_count": 0},
     )
-    monkeypatch.setattr(hybrid_search, "can_search", lambda _cov: True)
+    monkeypatch.setattr(library_search, "can_search", lambda _cov: True)
     monkeypatch.setattr(
-        hybrid_search,
+        library_search,
         "_all_held_contents",
         lambda _ids, _dirs: _async_value((frozenset(), False)),
     )
-    monkeypatch.setattr(hybrid_search, "_run_queries", noop_run_queries)
-    monkeypatch.setattr(hybrid_search, "concept_plan", fake_concept_plan)
-    monkeypatch.setattr(hybrid_search, "book_languages", fake_book_langs)
-    monkeypatch.setattr(hybrid_search, "locator_hits", fake_locator)
-    monkeypatch.setattr(hybrid_search, "library_search_client", lambda: OkClient())
+    monkeypatch.setattr(library_search, "_run_queries", noop_run_queries)
+    monkeypatch.setattr(library_search, "concept_plan", fake_concept_plan)
+    monkeypatch.setattr(library_search, "book_languages", fake_book_langs)
+    monkeypatch.setattr(library_search, "locator_hits", fake_locator)
+    monkeypatch.setattr(library_search, "library_search_client", lambda: OkClient())
     monkeypatch.setattr(
-        hybrid_search,
+        library_search,
         "indexed_and_unread_documents",
         lambda _dir: (["ch1.md"], 0, 0),
     )
 
-    result = await hybrid_search._search_kb_service(
+    result = await library_search._search_kb_service(
         pipeline,
         "synthetic question",
         kb_name,
