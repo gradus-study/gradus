@@ -1,6 +1,7 @@
 """Summary sources require a current answer and unrevoked owner identities."""
 
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
@@ -147,15 +148,15 @@ async def test_summary_rejects_old_branch_before_academic_cleanup_and_keeps_othe
             SelfReport("kp-synthetic", None, f"{label} claim", session, turn, at)
         )
         records.replace_turn(
-            [record("1", session=session, turn=turn, date="2026-01-01", assessed_at=at)],
+            [
+                replace(
+                    record("1", session=session, turn=turn, date="2026-01-01", assessed_at=at),
+                    result="not_met",
+                    independent=None,
+                    misconception=f"{label} mistake",
+                )
+            ],
             conditions=("1", "2"),
-        )
-        records.record_misconception(
-            knowledge_point_id="kp-synthetic",
-            conditions_version="v1",
-            text=f"{label} mistake",
-            session_id=session,
-            turn_id=turn,
         )
         if label != "Surviving":
             traits.create(

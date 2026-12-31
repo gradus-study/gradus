@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 import json
 
 import pytest
@@ -106,12 +107,15 @@ async def test_real_course_build_conditions_claims_traits_and_all_snapshot_keys(
     snapshot = seed_points(store)
     conditions = service.condition_records
     conditions.replace_turn(
-        [record("1", session="evidence", turn="e1", date="2026-01-02", assessed_at=10)],
+        [
+            replace(
+                record("1", session="evidence", turn="e1", date="2026-01-02", assessed_at=10),
+                result="not_met",
+                independent=None,
+                misconception="Synthetic mistaken claim",
+            )
+        ],
         conditions=("1", "2"),
-    )
-    conditions.record_misconception(
-        knowledge_point_id="kp-synthetic", conditions_version="v1",
-        text="Synthetic mistaken claim", session_id="evidence", turn_id="e1",
     )
     conditions.add_self_report(
         SelfReport("kp-synthetic", None, "I can do it", "claim", "claim-turn", 1.0)
@@ -136,11 +140,11 @@ async def test_real_course_build_conditions_claims_traits_and_all_snapshot_keys(
         ("current", "Point kp-synthetic"), ("prerequisite", "Point pre"), ("previous", "Point pre")
     ]
     current = value["mastery"][0]
-    assert current["status"] == "partial"
+    assert current["status"] == "not_mastered"
     assert current["conditions"] == [
         {
             "condition_id": "1", "text": "Synthetic condition 1",
-            "attainment": "met_independently", "evidence_count": 1, "last_date": "2026-01-02",
+            "attainment": "not_met", "evidence_count": 1, "last_date": "2026-01-02",
         },
         {
             "condition_id": "2", "text": "Synthetic condition 2",

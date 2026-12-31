@@ -482,12 +482,15 @@ async def test_owner_deletion_filters_all_sources_despite_lagging_academic_clean
             SelfReport("kp-synthetic", None, f"Claim {session}", session, turn, 1.0)
         )
         records.replace_turn(
-            [record("1", session=session, turn=turn, date="2026-01-01", assessed_at=1)],
+            [
+                replace(
+                    record("1", session=session, turn=turn, date="2026-01-01", assessed_at=1),
+                    result="not_met",
+                    independent=None,
+                    misconception=f"Mistake {session}",
+                )
+            ],
             conditions=("1", "2"),
-        )
-        records.record_misconception(
-            knowledge_point_id="kp-synthetic", conditions_version="v1",
-            text=f"Mistake {session}", session_id=session, turn_id=turn,
         )
     traits = TraitStore(store._db, scope=store.scope)
     traits.create(draft(observation(
@@ -585,14 +588,16 @@ async def test_recent_claims_and_mistakes_obey_contract_caps_without_losing_whol
                 SelfReport("kp-synthetic", None, f"Claim {n}", "claims", turn, float(n))
             )
         records.replace_turn(
-            [record("1", session="claims", turn=turn, date="2026-01-01", assessed_at=n)],
+            [
+                replace(
+                    record("1", session="claims", turn=turn, date="2026-01-01", assessed_at=n),
+                    result="not_met" if n < mistake_count else "met",
+                    independent=None if n < mistake_count else "independent",
+                    misconception=f"Mistake {n}" if n < mistake_count else None,
+                )
+            ],
             conditions=("1", "2"),
         )
-        if n < mistake_count:
-            records.record_misconception(
-                knowledge_point_id="kp-synthetic", conditions_version="v1",
-                text=f"Mistake {n}", session_id="claims", turn_id=turn,
-            )
     facts = await service.build_learner_record(
         snapshot=snapshot, course_name="Target course", session_id="current"
     )

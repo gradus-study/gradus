@@ -127,26 +127,17 @@ def test_deleted_misconception_cannot_return_but_unrelated_one_survives(stores):
     _, conditions, _ = stores
     first, second = judged(conditions)
     conditions.replace_turn(
-        [replace(first, misconception="Wrong idea"), second], conditions=("1", "2")
+        [
+            replace(first, result="not_met", independent=None, misconception="Wrong idea"),
+            replace(second, result="not_met", independent=None, misconception="Unrelated idea"),
+        ],
+        conditions=("1", "2"),
     )
-    for number, text in [("1", "Wrong idea"), ("2", "Unrelated idea")]:
-        conditions.record_misconception(
-            knowledge_point_id="kp-synthetic",
-            conditions_version="v1",
-            text=text,
-            session_id="s1",
-            turn_id="t1",
-            condition_number=number,
-        )
     entry = conditions.student_evidence("kp-synthetic", "v1")[0]
     assert conditions.delete_evidence_by_student(entry["id"])
-    conditions.record_misconception(
-        knowledge_point_id="kp-synthetic",
-        conditions_version="v1",
-        text="Wrong idea",
-        session_id="s1",
-        turn_id="t1",
-        condition_number="1",
+    conditions.replace_turn(
+        [replace(first, result="not_met", independent=None, misconception="Wrong idea")],
+        conditions=("1", "2"),
     )
     assert [r["text"] for r in conditions.open_misconceptions("kp-synthetic", "v1")] == [
         "Unrelated idea",
@@ -247,16 +238,16 @@ def test_mixed_trait_sources_keep_new_observation_and_another_account(stores):
 
 def test_shared_misconception_of_another_condition_is_not_removed(stores):
     _, conditions, _ = stores
-    rows = [replace(row, misconception="Shared wrong idea") for row in judged(conditions)]
+    rows = [
+        replace(
+            row,
+            result="not_met",
+            independent=None,
+            misconception="Shared wrong idea",
+        )
+        for row in judged(conditions)
+    ]
     conditions.replace_turn(rows, conditions=("1", "2"))
-    conditions.record_misconception(
-        knowledge_point_id="kp-synthetic",
-        conditions_version="v1",
-        text="Shared wrong idea",
-        session_id="s1",
-        turn_id="t1",
-        condition_number="2",
-    )
     entry = conditions.student_evidence("kp-synthetic", "v1")[0]
     assert conditions.delete_evidence_by_student(entry["id"])
     assert [item["text"] for item in conditions.open_misconceptions("kp-synthetic", "v1")] == [

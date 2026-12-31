@@ -19,6 +19,7 @@ APPROVED = {
     "deeptutor/learning/topic_materials.py:_session_store:9663cfb8dc36cd49",
     "deeptutor/services/workspace/dependencies.py:_question_sessions:cea686ef457b7a4a",
     "deeptutor/services/workspace/dependencies.py:_with_historical_references:331cef646360a966",
+    "deeptutor/capabilities/academic/student_records.py:DeleteRecordEvidenceTool.get_definition:b5031a07bcfa6cce",
 }
 
 
@@ -40,7 +41,7 @@ def test_session_storage_baseline():
     baseline = json.loads(BASELINE.read_text())
     approved = set(baseline["sites"])
     assert baseline["reason"]
-    assert len(approved) == len(baseline["sites"]) == 6
+    assert len(approved) == len(baseline["sites"]) == 7
     assert approved <= APPROVED
     assert not sites - approved, f"New or changed storage operations: {sorted(sites - approved)}"
     assert not approved - sites, f"Remove stale storage exceptions: {sorted(approved - sites)}"

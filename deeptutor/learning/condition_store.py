@@ -848,53 +848,6 @@ class ConditionRecordStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def record_misconception(
-        self,
-        *,
-        knowledge_point_id: str,
-        conditions_version: str,
-        text: str,
-        session_id: str,
-        turn_id: str,
-        condition_number: str | None = None,
-    ) -> None:
-        with self._database.transaction() as conn:
-            self._ensure_sources_live_in(conn, session_id, turn_id)
-            text = text.strip()
-            if condition_number is not None:
-                accepted = conn.execute(
-                    """SELECT learner_quote FROM condition_records
-                       WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
-                         AND conditions_version=? AND condition_number=?
-                         AND session_id=? AND turn_id=?""",
-                    (
-                        *self._identity(),
-                        knowledge_point_id,
-                        conditions_version,
-                        condition_number,
-                        session_id,
-                        turn_id,
-                    ),
-                ).fetchall()
-                if not accepted:
-                    return
-            conn.execute(
-                """
-                INSERT INTO condition_misconceptions(
-                    user_id,workspace_id,knowledge_point_id,conditions_version,
-                    text,session_id,turn_id
-                ) VALUES(?,?,?,?,?,?,?)
-                """,
-                (
-                    *self._identity(),
-                    knowledge_point_id,
-                    conditions_version,
-                    text,
-                    session_id,
-                    turn_id,
-                ),
-            )
-
     def correct_misconception(
         self,
         *,
