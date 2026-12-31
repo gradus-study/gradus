@@ -16,6 +16,7 @@ reason = "GitHub copies the file into every pull request."
 # Files whose code came from DeepTutor and now stands at another path, with the file it came from.
 # The script adds the ones it recognises; add others by hand. Keep an entry when the file drifts away from its origin.
 [derived]
+"deeptutor/access/resources.py" = "deeptutor/services/workspace/resources.py"
 "deeptutor/capabilities/academic/outline_parsing.py" = "deeptutor/capabilities/mastery/tools.py"
 "deeptutor/learning/application.py" = "deeptutor/learning/storage.py"
 "deeptutor/learning/db.py" = "deeptutor/learning/storage.py"
@@ -31,7 +32,6 @@ reason = "GitHub copies the file into every pull request."
 "deeptutor/services/rag/tm_blocks/markdown_sections.py" = "deeptutor/reading/extract.py"
 "deeptutor/services/search/page_reader.py" = "deeptutor/tools/web_fetch.py"
 "deeptutor/services/session/transfer.py" = "deeptutor/services/workspace/session_transfer.py"
-"deeptutor/services/session/workspace_io.py" = "deeptutor/services/workspace/data_migration.py"
 "scripts/migrate/notes_blocks_to_markdown.py" = "deeptutor/notes/blocks.py"
 "tests/_support/agent_loop.py" = "tests/agents/chat/test_agent_loop.py"
 "tests/agents/chat/test_agent_loop_extensions.py" = "tests/agents/chat/test_agent_loop.py"

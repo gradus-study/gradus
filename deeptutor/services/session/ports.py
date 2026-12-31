@@ -333,14 +333,6 @@ class SessionReaderFactory(Protocol):
         """Resolve the account's authorized sync reader; reject foreign scope."""
         ...
 
-    def reset_scope(self, workspace_id: str) -> None:
-        """Invalidate owner caches idempotently after writers stop and transfer finishes.
-
-        Reject active use; do not delete persisted state or expose private caches.
-        """
-        ...
-
-
 @dataclass(frozen=True, slots=True)
 class SystemNotice:
     """Sanitized quiet course-draft transcript notice, excluded from model replay."""
