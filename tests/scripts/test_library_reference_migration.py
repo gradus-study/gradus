@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 import stat
+import subprocess
+import sys
 
 import pytest
 
@@ -334,3 +337,326 @@ def test_cli_error_is_redacted_and_has_no_stdout_or_traceback(stored, capsys, mo
     assert output.out == ""
     assert output.err == "reference migration refused: unsafe or unsupported offline inputs\n"
     assert "SECRET" not in output.err and "Traceback" not in output.err
+
+
+@pytest.mark.parametrize("identity", ["document_key", "document_id"])
+def test_registered_attachment_identity_is_still_refused(stored, identity):
+    payload = json.loads(stored["metadata"].read_text())
+    payload["library_search_documents"]["folder/book.pdf"]["document_id"] = "attachment:synthetic"
+    stored["metadata"].write_text(json.dumps(payload))
+    inventory = json.loads(stored["inventory"].read_text())
+    inventory["sources"][0]["document_keys"] = ["attachment:synthetic"]
+    stored["inventory"].write_text(json.dumps(inventory))
+    source = {key: value for key, value in stored["source"].items() if key != "document_key"}
+    change(stored, "metadata_json", {"sources": [{**source, identity: "attachment:synthetic"}]})
+    before = snapshot(stored["root"].parent)
+    with pytest.raises(migration.MigrationError, match="attachment"):
+        run(stored, apply=True, offline=True)
+    assert snapshot(stored["root"].parent) == before
+
+
+@pytest.mark.parametrize("location", ["source", "packet", "turn", "message"])
+def test_hidden_unsupported_references_are_audited_before_cleanup(stored, location):
+    turn = {
+        "version": 1,
+        "messages": [
+            {"role": "user", "content": "Synthetic retired", "_lesson_packet": True},
+            {"role": "assistant", "content": "Synthetic answer"},
+        ],
+    }
+    value = {"model_turn": turn}
+    hidden = {"nested": {"chunkId": "synthetic-passage"}}
+    if location == "source":
+        value["sources"] = [{**stored["source"], **hidden}]
+    elif location == "packet":
+        turn["messages"][0].update(hidden)
+    elif location == "turn":
+        turn.update(hidden)
+    else:
+        turn["messages"][1].update(hidden)
+    change(stored, "metadata_json", value)
+    before = snapshot(stored["root"].parent)
+    with pytest.raises(migration.MigrationError, match="unsupported reference"):
+        run(stored, apply=True, offline=True)
+    assert snapshot(stored["root"].parent) == before
+
+
+def test_retired_packet_cannot_hide_an_interrupted_tool_protocol(stored):
+    change(
+        stored,
+        "metadata_json",
+        {
+            "model_turn": {
+                "version": 1,
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "tool_calls": [{"id": "synthetic-call", "function": {"name": "lookup"}}],
+                    },
+                    {"role": "user", "content": "Retired", "_lesson_packet": True},
+                    {"role": "tool", "tool_call_id": "synthetic-call", "content": "Synthetic"},
+                ],
+            }
+        },
+    )
+    before = snapshot(stored["root"].parent)
+    with pytest.raises(migration.MigrationError, match="original model protocol"):
+        run(stored, apply=True, offline=True)
+    assert snapshot(stored["root"].parent) == before
+
+
+def test_original_validation_does_not_pass_retired_marker_to_strict_normalizer(stored, monkeypatch):
+    normalize = migration.normalize_model_turn
+
+    def strict(turn):
+        if any("_lesson_packet" in message for message in turn["messages"]):
+            return None
+        return normalize(turn)
+
+    monkeypatch.setattr(migration, "normalize_model_turn", strict)
+    assert run(stored, apply=True, offline=True)["lesson_messages_removed"] == 1
+
+
+@pytest.mark.parametrize("number", ["1e999", "-1e999", "NaN", "Infinity", "-Infinity"])
+@pytest.mark.parametrize("location", ["database", "inventory", "metadata"])
+def test_nonfinite_json_refuses_without_writing(stored, number, location):
+    if location == "database":
+        with closing(sqlite3.connect(stored["db"])) as conn, conn:
+            conn.execute("UPDATE messages SET metadata_json=?", ('{"extra":' + number + "}",))
+    else:
+        path = stored[location]
+        raw = path.read_text()
+        path.write_text('{"extra":' + number + "," + raw[1:])
+    before = snapshot(stored["root"].parent)
+    with pytest.raises(migration.MigrationError):
+        run(stored, apply=True, offline=True)
+    assert snapshot(stored["root"].parent) == before
+
+
+@pytest.mark.parametrize("number", [float("inf"), float("-inf"), float("nan")])
+def test_encoder_refuses_nonfinite_values(number):
+    with pytest.raises(ValueError, match="compliant"):
+        migration._encode({"nested": [number]})
+
+
+@pytest.mark.parametrize("bad_source", ["foreign-account", "foreign-path", "attachment-kind"])
+def test_entire_inventory_is_scoped_before_any_metadata_read(stored, monkeypatch, bad_source):
+    payload = json.loads(stored["inventory"].read_text())
+    other = {**payload["sources"][0], "source_id": "other-owner/other", "library_label": "other"}
+    other["metadata_file"] = str(stored["root"].parent / "foreign" / "metadata.json")
+    if bad_source == "foreign-account":
+        other["metadata_file"] = str(stored["metadata"].parent.parent / "other" / "metadata.json")
+    elif bad_source == "attachment-kind":
+        other["source_id"] = "synthetic-owner/other"
+        other["metadata_file"] = str(stored["metadata"].parent.parent / "other" / "metadata.json")
+        other["kind"] = "attachment"
+    payload["sources"].append(other)
+    stored["inventory"].write_text(json.dumps(payload))
+    reads = []
+    read_bytes = Path.read_bytes
+
+    def guarded(path):
+        if path.name == "metadata.json":
+            reads.append(path)
+            pytest.fail("metadata read before validating the complete inventory scope")
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded)
+    with pytest.raises(migration.MigrationError, match="storage"):
+        run(stored)
+    assert reads == []
+
+
+@pytest.mark.parametrize("filename", ["before.sqlite3", "after.sqlite3", "receipt.json"])
+def test_process_death_after_backup_link_resumes_and_reverses_exactly(stored, filename):
+    original = stored["db"].read_bytes()
+    code = """
+import os
+import sys
+from pathlib import Path
+from scripts.migrate import library_reference_migration as migration
+link = os.link
+def interrupted(source, target):
+    link(source, target)
+    if target.name == sys.argv[4]:
+        os._exit(73)
+migration.os.link = interrupted
+migration.migrate(Path(sys.argv[1]), "synthetic-owner", Path(sys.argv[2]),
+                  Path(sys.argv[3]), apply=True, offline=True)
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            code,
+            str(stored["root"]),
+            str(stored["inventory"]),
+            str(stored["backup"]),
+            filename,
+        ],
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 73, result.stderr.decode()
+    assert stored["db"].read_bytes() == original
+    linked = stored["backup"] / filename
+    assert linked.stat().st_nlink == 2
+    before_preview = snapshot(stored["root"].parent)
+    assert run(stored)["mode"] == "dry-run"
+    assert snapshot(stored["root"].parent) == before_preview
+    assert run(stored, apply=True, offline=True)["database_changed"] is True
+    assert set(path.name for path in stored["backup"].iterdir()) == {
+        "before.sqlite3",
+        "after.sqlite3",
+        "receipt.json",
+    }
+    assert all(path.stat().st_nlink == 1 for path in stored["backup"].iterdir())
+    run(stored, reverse=True, apply=True, offline=True)
+    assert stored["db"].read_bytes() == original
+
+
+def test_backup_directory_creation_is_synced_before_backup_publication(stored, monkeypatch):
+    fsync = migration.os.fsync
+    publish = migration._publish
+    synced = []
+    parent = stored["backup"].parent.stat()
+    parent_id = (parent.st_dev, parent.st_ino)
+
+    def record(descriptor):
+        fsync(descriptor)
+        info = os.fstat(descriptor)
+        if stat.S_ISDIR(info.st_mode):
+            synced.append((info.st_dev, info.st_ino))
+
+    def checked(path, *args, **kwargs):
+        if path.parent == stored["backup"]:
+            assert parent_id in synced
+        return publish(path, *args, **kwargs)
+
+    monkeypatch.setattr(migration.os, "fsync", record)
+    monkeypatch.setattr(migration, "_publish", checked)
+    assert run(stored, apply=True, offline=True)["database_changed"] is True
+    db_parent = stored["db"].parent.stat()
+    assert synced[-1] == (db_parent.st_dev, db_parent.st_ino)
+
+
+@pytest.mark.parametrize("damage", ["outside-link", "extra-link", "unrelated", "bytes", "symlink"])
+def test_unverifiable_partial_backup_is_never_reused_or_cleaned(stored, damage):
+    backup = stored["backup"]
+    backup.mkdir(mode=0o700)
+    target = backup / "before.sqlite3"
+    target.write_bytes(stored["db"].read_bytes())
+    target.chmod(0o600)
+    if damage == "outside-link":
+        os.link(target, backup.parent / "outside-backup")
+    elif damage == "extra-link":
+        os.link(target, backup / ".reference-migration-one")
+        os.link(target, backup / ".reference-migration-two")
+    elif damage == "unrelated":
+        (backup / ".reference-migration-unrelated").write_bytes(b"Synthetic unrelated file")
+    elif damage == "bytes":
+        target.write_bytes(b"Synthetic damaged backup")
+        os.link(target, backup / ".reference-migration-one")
+    else:
+        alias = backup / ".reference-migration-one"
+        alias.symlink_to(target)
+        os.link(target, backup.parent / "outside-backup")
+    before = snapshot(stored["root"].parent)
+    with pytest.raises(migration.MigrationError, match="backup|symbolic"):
+        run(stored, apply=True, offline=True)
+    assert snapshot(stored["root"].parent) == before
+
+
+@pytest.mark.parametrize("location", ["packet", "turn"])
+@pytest.mark.parametrize("field", ["document_key", "attachment_id"])
+def test_deleting_retired_packets_does_not_discard_unreviewed_references(stored, location, field):
+    packet = {"role": "user", "content": "Retired synthetic", "_lesson_packet": True}
+    turn = {
+        "version": 1,
+        "messages": [packet, {"role": "assistant", "content": "Synthetic answer"}],
+    }
+    (packet if location == "packet" else turn)["extra"] = {field: "synthetic-reference"}
+    change(stored, "metadata_json", {"model_turn": turn})
+    before = snapshot(stored["root"].parent)
+    with pytest.raises(migration.MigrationError, match="unsupported reference"):
+        run(stored, apply=True, offline=True)
+    assert snapshot(stored["root"].parent) == before
+
+
+def test_valid_tool_exchange_and_additional_turn_fields_are_preserved(stored):
+    turn = {
+        "version": 1,
+        "extra": {"finite": 1.2e100},
+        "messages": [
+            {"role": "user", "content": "Synthetic retired", "_lesson_packet": True},
+            {"role": "user", "content": "Synthetic question"},
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "synthetic-call",
+                        "type": "function",
+                        "function": {"name": "lookup", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "synthetic-call", "content": "Synthetic result"},
+            {"role": "assistant", "content": "Synthetic answer"},
+        ],
+    }
+    change(stored, "metadata_json", {"model_turn": turn})
+    assert run(stored, apply=True, offline=True)["lesson_messages_removed"] == 1
+    with closing(sqlite3.connect(stored["db"])) as conn:
+        result = json.loads(conn.execute("SELECT metadata_json FROM messages").fetchone()[0])
+    assert result["model_turn"] == {**turn, "messages": turn["messages"][1:]}
+
+
+@pytest.mark.parametrize("number", ["1e999", "-1e999"])
+def test_overflowing_json_numbers_are_rejected_directly(number):
+    with pytest.raises(migration.MigrationError, match="non-finite"):
+        migration._json('{"nested":[' + number + "]}")
+
+
+def test_inventory_replacement_cannot_redirect_preflight_to_unscoped_metadata(stored, monkeypatch):
+    payload = json.loads(stored["inventory"].read_text())
+    foreign = stored["root"].parent / "foreign" / "metadata.json"
+    payload["sources"][0]["metadata_file"] = str(foreign)
+    payload["sources"][0]["source_id"] = "foreign-owner/foreign"
+    replacement = json.dumps(payload).encode()
+    read_bytes = Path.read_bytes
+    manifest_reads = 0
+
+    def changed(path):
+        nonlocal manifest_reads
+        if path == foreign:
+            pytest.fail("changed inventory redirected preflight to foreign metadata")
+        if path == stored["inventory"]:
+            manifest_reads += 1
+            if manifest_reads > 1:
+                return replacement
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", changed)
+    with pytest.raises(migration.MigrationError, match="preflight refused"):
+        run(stored)
+    assert not stored["backup"].exists()
+
+
+def test_parent_directory_sync_failure_never_publishes_and_can_be_retried(stored, monkeypatch):
+    original = stored["db"].read_bytes()
+    fsync = migration.os.fsync
+    parent = stored["backup"].parent.stat()
+
+    def failed(descriptor):
+        info = os.fstat(descriptor)
+        if (info.st_dev, info.st_ino) == (parent.st_dev, parent.st_ino):
+            raise OSError("synthetic parent fsync failure")
+        fsync(descriptor)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migration.os, "fsync", failed)
+        with pytest.raises(OSError, match="parent fsync"):
+            run(stored, apply=True, offline=True)
+    assert stored["db"].read_bytes() == original
+    assert list(stored["backup"].iterdir()) == []
+    assert run(stored, apply=True, offline=True)["database_changed"] is True

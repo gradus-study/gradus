@@ -390,3 +390,32 @@ def test_cli_does_not_accept_write_or_adapter_options(tmp_path, option):
     with pytest.raises(SystemExit) as error:
         preflight.main(["--inventory", str(inventory), option])
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("target", ["inventory", "metadata"])
+@pytest.mark.parametrize("number", ["1e999", "-1e999"])
+def test_exponent_overflow_is_rejected_before_registry_access(
+    tmp_path, monkeypatch, target, number
+):
+    inventory, metadata, _ = _inventory(tmp_path)
+    path = inventory if target == "inventory" else metadata
+    path.write_text('{"nested":[' + number + "]}")
+    before = path.read_bytes()
+
+    def unexpected_read(_path):
+        pytest.fail("non-finite JSON reached the backend registration reader")
+
+    monkeypatch.setattr(preflight, "document_registry", unexpected_read)
+    with pytest.raises(preflight.PreflightError, match="non-finite"):
+        preflight.preflight(inventory)
+    assert path.read_bytes() == before
+
+
+def test_finite_metadata_numbers_remain_valid_and_unchanged(tmp_path):
+    inventory, metadata, _ = _inventory(tmp_path)
+    payload = json.loads(metadata.read_text())
+    payload["extra"] = {"large": 1.2e100, "small": -1.2e-100}
+    metadata.write_text(json.dumps(payload))
+    before = metadata.read_bytes()
+    assert preflight.preflight(inventory) == preflight.PreflightResult(sources=1, references=2)
+    assert metadata.read_bytes() == before

@@ -7,6 +7,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -16,7 +17,11 @@ import tempfile
 from typing import Any
 
 from deeptutor.services.session.model_history import normalize_model_turn
-from scripts.migrate.library_reference_preflight import PreflightError, preflight
+from scripts.migrate.library_reference_preflight import (
+    PreflightError,
+    _preflight_sources,
+    _sources,
+)
 
 
 class MigrationError(ValueError):
@@ -55,7 +60,9 @@ def _constant(_value: str) -> None:
 
 def _json(raw: str | bytes) -> Any:
     try:
-        return json.loads(raw, object_pairs_hook=_unique, parse_constant=_constant)
+        return json.loads(
+            raw, object_pairs_hook=_unique, parse_constant=_constant, parse_float=_finite
+        )
     except (UnicodeError, ValueError) as error:
         if isinstance(error, MigrationError):
             raise
@@ -67,7 +74,13 @@ def _digest(raw: bytes) -> str:
 
 
 def _encode(value: Any) -> bytes:
-    return (json.dumps(value, ensure_ascii=False, sort_keys=True) + "\n").encode()
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n").encode()
+
+
+def _finite(raw: str) -> float:
+    value = float(raw)
+    _require(math.isfinite(value), "non-finite JSON is not supported")
+    return value
 
 
 @dataclass
@@ -96,7 +109,8 @@ class Resolver:
         _require(row.get("type") == "rag", "unsupported source kind")
         _require(
             not (
-                {"attachment", "attachment_id", "chunk_id", "chunk_ids", "passage_id"} & row.keys()
+                {"attachment", "attachment_id", "chunk_id", "chunkId", "chunk_ids", "passage_id"}
+                & row.keys()
             ),
             "attachments and passage references need a separately approved migration",
         )
@@ -109,6 +123,13 @@ class Resolver:
             "shared and foreign library scopes are unsupported",
         )
         old, current = row.get("document_key"), row.get("document_id")
+        _require(
+            not any(
+                isinstance(identity, str) and identity.startswith("attachment:")
+                for identity in (old, current)
+            ),
+            "attachment identities need a separately approved migration",
+        )
         _require(
             ("document_key" in row) != ("document_id" in row),
             "source must have exactly one document identity",
@@ -130,6 +151,10 @@ class Resolver:
                 "current document ID is not registered in its library",
             )
             document_id = current
+        _require(
+            not document_id.startswith("attachment:"),
+            "attachment identities need a separately approved migration",
+        )
         rewritten = {key: item for key, item in row.items() if key != "document_key"}
         rewritten["document_id"] = document_id
         self.audit(rewritten, allow_document=True)
@@ -144,6 +169,7 @@ class Resolver:
                 "document_key",
                 "source_document_key",
                 "chunk_id",
+                "chunkId",
                 "chunk_ids",
                 "passage_id",
                 "attachment_id",
@@ -177,9 +203,14 @@ class Resolver:
             _require(turn.get("version") == 1, "unknown model turn version")
             messages = turn.get("messages")
             _require(isinstance(messages, list), "model turn has no messages")
+            self.audit({key: item for key, item in turn.items() if key != "messages"})
             kept = []
+            original_messages = []
             for message in messages:
                 _require(isinstance(message, dict), "model message must be an object")
+                unmarked = {key: item for key, item in message.items() if key != "_lesson_packet"}
+                self.audit(unmarked)
+                original_messages.append(unmarked)
                 if "_lesson_packet" in message:
                     _require(
                         message["_lesson_packet"] is True
@@ -189,8 +220,13 @@ class Resolver:
                     )
                     self.counts["lesson_messages_removed"] += 1
                 else:
-                    self.audit(message)
                     kept.append(message)
+            # Strict replay readers reject the retired marker; retain its message
+            # when validating the original protocol so deletion cannot repair it.
+            _require(
+                normalize_model_turn({**turn, "messages": original_messages}) is not None,
+                "original model protocol is incomplete",
+            )
             turn = {**turn, "messages": kept}
             _require(normalize_model_turn(turn) is not None, "model protocol would be incomplete")
             value["model_turn"] = turn
@@ -223,32 +259,37 @@ def _inputs(
         )
     raw = _read(inventory)
     try:
-        preflight(inventory)
+        manifest = _json(raw)
+        sources = _sources(manifest)
+        # Check the entire inventory's scope before preflight can read any metadata.
+        for source, row in zip(sources, manifest["sources"], strict=True):
+            metadata = source.metadata_file
+            _canonical(metadata)
+            _require(
+                metadata.parent.parent == account / "knowledge_bases"
+                and metadata.name == "metadata.json"
+                and row["kind"] == "library"
+                and source.source_id == f"{account_id}/{metadata.parent.name}",
+                "inventory identity does not match account and library storage",
+            )
+        _preflight_sources(inventory, sources, raw)
     except PreflightError:
         raise MigrationError("registered-reference preflight refused the inventory") from None
     snapshots = {inventory: raw}
     documents: dict[str, dict[str, str]] = {}
     allowed: dict[str, set[str]] = {}
-    for source in _json(raw)["sources"]:
-        metadata = Path(source["metadata_file"])
-        _canonical(metadata)
-        _require(
-            metadata.parent.parent == account / "knowledge_bases"
-            and metadata.name == "metadata.json"
-            and source["kind"] == "library"
-            and source["source_id"] == f"{account_id}/{metadata.parent.name}",
-            "inventory identity does not match account and library storage",
-        )
+    for source in sources:
+        metadata = source.metadata_file
         metadata_raw = _read(metadata)
         snapshots[metadata] = metadata_raw
         value = _json(metadata_raw)
-        _require(value["library_search_label"] == source["library_label"], "library label changed")
+        _require(value["library_search_label"] == source.library_label, "library label changed")
         documents[metadata.parent.name] = {
             path: entry["document_id"] for path, entry in value["library_search_documents"].items()
         }
-        allowed[metadata.parent.name] = set(source["document_keys"])
+        allowed[metadata.parent.name] = set(source.document_keys)
     prefix = "admin:kb:" if account_id == "local-admin" else "user:kb:"
-    preflight(inventory)
+    _preflight_sources(inventory, sources, raw)
     _unchanged(snapshots)
     return database, Resolver(prefix, documents, allowed), snapshots
 
@@ -385,6 +426,48 @@ def _sync(directory: Path) -> None:
         os.close(descriptor)
 
 
+def _backup_alias(path: Path) -> Path | None:
+    """Recognize only an interrupted publication's one private, same-inode link."""
+    _canonical(path)
+    info = path.stat()
+    _require(
+        stat.S_ISREG(info.st_mode)
+        and stat.S_IMODE(info.st_mode) == 0o600
+        and info.st_uid == os.geteuid()
+        and info.st_nlink in {1, 2},
+        "backup must be a private file with no unexplained aliases",
+    )
+    if info.st_nlink == 1:
+        return None
+    aliases = []
+    for candidate in path.parent.glob(".reference-migration-*"):
+        _canonical(candidate)
+        other = candidate.stat()
+        if (info.st_dev, info.st_ino) == (other.st_dev, other.st_ino):
+            aliases.append(candidate)
+    _require(len(aliases) == 1, "backup has an unexplained hard link")
+    return aliases[0]
+
+
+def _read_backup(path: Path) -> bytes:
+    _backup_alias(path)
+    return path.read_bytes()
+
+
+def _backup_layout(directory: Path) -> None:
+    names = {"before.sqlite3", "after.sqlite3", "receipt.json"}
+    aliases = {
+        alias
+        for name in names
+        if (path := directory / name).exists()
+        if (alias := _backup_alias(path)) is not None
+    }
+    _require(
+        all(path.name in names or path in aliases for path in directory.iterdir()),
+        "backup directory contains unrelated files",
+    )
+
+
 def _publish(
     path: Path,
     raw: bytes,
@@ -392,6 +475,13 @@ def _publish(
     replace: bool = False,
     original: os.stat_result | None = None,
 ) -> None:
+    if not replace and path.exists():
+        _require(_read_backup(path) == raw, "existing backup is not from this migration")
+        alias = _backup_alias(path)
+        if alias is not None:
+            alias.unlink()
+        _sync(path.parent)
+        return
     descriptor, name = tempfile.mkstemp(prefix=".reference-migration-", dir=path.parent)
     temporary = Path(name)
     try:
@@ -406,13 +496,12 @@ def _publish(
             os.fsync(stream.fileno())
         if replace:
             os.replace(temporary, path)
-        elif path.exists():
-            _require(_read(path) == raw, "existing backup is not from this migration")
         else:
             os.link(temporary, path)
         _sync(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
+        _sync(path.parent)
 
 
 def migrate(
@@ -448,13 +537,15 @@ def migrate(
             backup.is_dir() and stat.S_IMODE(backup.stat().st_mode) & 0o077 == 0,
             "backup directory must be private",
         )
+        _backup_layout(backup)
     database, resolver, snapshots = _inputs(data_root, account_id, inventory)
     before = _read(database)
     inputs = {str(path): _digest(raw) for path, raw in snapshots.items()}
     context = {"database": str(database), "account_id": account_id, "inputs": inputs}
     receipt_path = backup / "receipt.json"
     if receipt_path.exists():
-        receipt = _json(_read(receipt_path))
+        receipt_raw = _read_backup(receipt_path)
+        receipt = _json(receipt_raw)
         _require(
             isinstance(receipt, dict)
             and receipt.get("format") == "registered-reference-backup"
@@ -462,7 +553,7 @@ def migrate(
             and receipt.get("context") == context,
             "backup scope or inputs changed",
         )
-        old, new = _read(backup / "before.sqlite3"), _read(backup / "after.sqlite3")
+        old, new = _read_backup(backup / "before.sqlite3"), _read_backup(backup / "after.sqlite3")
         _require(
             receipt.get("before_sha256") == _digest(old)
             and receipt.get("after_sha256") == _digest(new),
@@ -471,6 +562,13 @@ def migrate(
         _require(before in (old, new), "database changed after migration; restore refused")
         target = old if reverse else new
         _unchanged({**snapshots, database: before})
+        if apply:
+            for name, raw in (
+                ("before.sqlite3", old),
+                ("after.sqlite3", new),
+                ("receipt.json", receipt_raw),
+            ):
+                _publish(backup / name, raw)
         if apply and before != target:
             _publish(database, target, replace=True, original=database.stat())
         return {
@@ -484,17 +582,19 @@ def migrate(
     _require(not reverse, "reverse requires a complete backup receipt")
     after = _plan(database, before, resolver)
     _unchanged({**snapshots, database: before})
+    for name, raw in (("before.sqlite3", before), ("after.sqlite3", after)):
+        if (path := backup / name).exists():
+            _require(_read_backup(path) == raw, "existing backup is not from this migration")
     if apply and before != after:
         if not backup.exists():
             backup.mkdir(mode=0o700)
+        # Also retry the parent sync if an earlier run died just after mkdir.
+        _sync(backup.parent)
         _require(
             backup.is_dir() and stat.S_IMODE(backup.stat().st_mode) & 0o077 == 0,
             "backup directory must be private",
         )
-        _require(
-            {path.name for path in backup.iterdir()} <= {"before.sqlite3", "after.sqlite3"},
-            "backup directory contains unrelated files",
-        )
+        _backup_layout(backup)
         _publish(backup / "before.sqlite3", before)
         _publish(backup / "after.sqlite3", after)
         receipt = {

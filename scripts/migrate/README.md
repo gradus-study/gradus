@@ -89,8 +89,10 @@ Supported changes, all in the same account database publication:
 - Remove independent `role="user"` packets marked `_lesson_packet=true` from
   `metadata_json.model_turn.messages` (version 1). **Do not delete the containing
   SQL message or its displayed answer.** Other marker values/locations, packets
-  participating in a tool exchange, or an invalid resulting model protocol
-  refuse the run.
+  participating in a tool exchange, unsupported references inside removed packets
+  or turn-level fields, or an invalid original or resulting model protocol refuse
+  the run. Original-protocol validation removes only the retired marker, not its
+  message, so strict replay validation can still check the complete exchange.
 
 An unqualified library name means the selected account's library only; a user's
 `user:kb:NAME` and the explicit admin store's `admin:kb:NAME` have the same
@@ -106,8 +108,12 @@ It does not checkpoint or repair inputs. It counts actual target reference rows
 again after rewriting, separately from the source count. Counts are **stored
 occurrences**, including separate preview/full-trace copies, not unique documents.
 Unsupported references in the scanned JSON abort rather than being silently
-passed through. String contents, including model tool arguments, are not parsed
-as additional JSON or rewritten as free text.
+passed through, including `chunkId` and `attachment:` document identities even
+when registered. The complete inventory's account, library kind and path ownership
+are checked before reading any metadata. Non-finite numbers, including exponent
+overflow, are refused on input and cannot be serialized. String contents,
+including model tool arguments, are not parsed as additional JSON or rewritten as
+free text.
 
 After reviewing a preview, `--apply --offline` acknowledges that **all** backend,
 service and migration writers remain stopped. Before publishing, a new private
@@ -116,6 +122,7 @@ The mode-0700 directory must be outside the backend input tree. The receipt
 binds the explicit account/database path, inventory and metadata digests, both
 database digests and counts. Complete backup files are fsynced and hard-linked
 without replacement; filesystems without hard links fail closed.
+The backup directory's parent is fsynced before publishing backup files.
 The target database is staged in its own directory, fsynced, atomically replaced
 and its directory fsynced; permission bits and ownership are preserved. Original
 files, metadata, service stores, other accounts and unrelated SQL rows are not
@@ -124,6 +131,11 @@ and the staged output.
 
 Repeat the same command and backup directory to resume an interrupted run.
 Existing backup files must match byte-for-byte and are never overwritten.
+An interrupted hard-link publication may leave one private temporary alias
+of a backup file. Preview verifies its inode/link relationship without changing
+it; apply removes that alias only after verifying the expected snapshot bytes
+or the complete receipt and its bound snapshots, then fsyncs the directory.
+Unexplained links, unrelated temporary files and damaged snapshots refuse recovery.
 An interruption before a complete receipt leaves the original DB untouched;
 after a receipt, the current DB must exactly equal its before or after state.
 Repeating at the target state does nothing. Reuse neither this directory for
