@@ -104,11 +104,11 @@ def test_claiming_a_connected_name_repairs_its_old_publication_first(publication
 
     def connect():
         assert publication_row not in server.permissions
-        return manager.register_obsidian_vault("book", str(vault))
+        return manager.register_linked_kb("book", str(vault), "library_search")
 
     connected = provisioning.claim_library_name(manager, "book", connect)
 
-    assert connected["type"] == "obsidian"
+    assert connected["type"] == "linked"
     assert publication_row not in server.permissions
     assert student_access() == (False, False, False, False)
 

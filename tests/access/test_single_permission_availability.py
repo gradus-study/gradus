@@ -22,7 +22,7 @@ from tests.access.test_undecided_lists import outage as outage
 @pytest.mark.parametrize("count", [1, 50])
 def test_measure_single_library_check(casdoor, owner_files, monkeypatch, count):
     root = owner_files / "users" / "d" / "knowledge_bases"
-    write_libraries(root, {f"library-{i}": {"type": "book"} for i in range(count)})
+    write_libraries(root, {f"library-{i}": {} for i in range(count)})
     with account_context("d"):
         entry.check(
             Principal("d", ""),
@@ -77,7 +77,7 @@ def test_default_library_alias_uses_the_only_available_library(casdoor, owner_fi
 
 def test_fifty_libraries_allow_one_check_within_the_deadline(casdoor, owner_files, monkeypatch):
     root = owner_files / "users" / "d" / "knowledge_bases"
-    write_libraries(root, {f"library-{i}": {"type": "book"} for i in range(50)})
+    write_libraries(root, {f"library-{i}": {} for i in range(50)})
     clock = [100.0]
     original = Path.resolve
 

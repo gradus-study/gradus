@@ -7,9 +7,7 @@ import { knowledgeEngineGroup } from "../lib/knowledge-engine-group";
 test("knowledge engines: built-in providers stay in their expected deployment group", () => {
   assert.equal(knowledgeEngineGroup({ id: "library_search" }), "local");
 
-  assert.equal(knowledgeEngineGroup({ id: "lightrag-server" }), "server");
 
-  assert.equal(knowledgeEngineGroup({ id: "ima" }), "cloud");
 });
 
 test("knowledge engines: unknown providers fall back to their credential requirement", () => {

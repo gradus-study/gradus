@@ -143,9 +143,7 @@ class KnowledgeCapability:
         """Selected KB refs this capability consumes through its own tools.
 
         Returned refs are excluded from the ``rag`` surface so that co-selected
-        KBs the capability does NOT own (e.g. plain library_search KBs alongside an
-        Obsidian vault) stay reachable via ``rag`` instead of being silently
-        dropped when the capability owns the turn (issue #650). Default: none.
+        KBs the capability does not own stay reachable via ``rag``. Default: none.
         """
         _ = context
         return set()

@@ -156,9 +156,7 @@ def compose_enabled_tools(
     runs on ``capability_owned`` plus the ``ask_user`` floor — no other
     built-ins, no composer toggles. The one exception is ``rag`` when
     ``mount_flags.has_kb`` is set: it serves co-selected KBs the capability does
-    not own (e.g. library_search KBs alongside an Obsidian vault), so it coexists
-    with the owned surface instead of being dropped (issue #650). The capability
-    otherwise owns the surface.
+    not own, so they remain reachable through the shared retrieval surface.
 
     ``builtin_whitelist`` gates the *built-in* auto-mounts (steps 2 and 4 —
     the :data:`AUTO_MOUNTED_TOOLS` members). ``None`` (the product-chat default)
@@ -179,11 +177,8 @@ def compose_enabled_tools(
     """
     if exclusive:
         owned = [str(name) for name in capability_owned if str(name).strip()]
-        # The KB built-ins are the ones that coexist with an exclusive knowledge
-        # capability: they serve co-selected KBs the capability's own tools don't
-        # touch (e.g. library_search KBs alongside an Obsidian vault). The caller
-        # sets ``has_kb`` only for those coexisting KBs, so a pure-capability
-        # turn still mounts nothing but ``owned`` + the ``ask_user`` floor (#650).
+        # The KB built-ins serve co-selected KBs the capability's own tools
+        # don't touch. The caller sets ``has_kb`` only for those KBs.
         extra = (
             [
                 name

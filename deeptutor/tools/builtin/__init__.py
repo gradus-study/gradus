@@ -78,8 +78,8 @@ def _rag_sources(result: dict[str, Any], *, query: str, kb_name: str) -> list[di
     """Citations for one ``rag`` call, from the retrieval's own provenance.
 
     Every pipeline normalises what it retrieved into ``result["sources"]``
-    (``{title, content, source, page, chunk_id, score}`` — see the
-    LightRAG-server pipeline). Forward those so a grounded claim is traceable
+    (``{title, content, source, page, chunk_id, score}``). Forward those so a
+    grounded claim is traceable
     to the chunk / entity / report behind it; without this the tool reported
     only an echo of its own query (issue #694). ``type``/``kb_name`` are kept on
     every entry so consumers that key on them still work. Only a successful
@@ -1178,7 +1178,6 @@ class WebFetchTool(_PromptHintsMixin, BaseTool):
         )
 
 
-
 class GithubTool(_PromptHintsMixin, BaseTool):
     """Read-only GitHub queries via `gh`. Always auto-mounted; the
     underlying call gracefully reports "gh unavailable" when the CLI
@@ -1581,7 +1580,7 @@ USER_TOGGLEABLE_TOOL_NAMES: tuple[str, ...] = (
 # ``tool_composition.AUTO_MOUNTED_TOOLS`` is derived from this tuple, so the
 # two stay in lockstep; this ordering is the canonical display order for the
 # tool configuration UI. Capability-owned tools (the mastery *tutoring* tools,
-# solve/obsidian) are intentionally absent — they are gated by
+# solve) are intentionally absent — they are gated by
 # capability activation, never by this surface. The four ``mastery_*``
 # navigation tools listed here are the exception that proves the rule: they
 # only read the atlas and propose a hand-off card, so they are ordinary

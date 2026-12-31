@@ -108,27 +108,6 @@ DEFAULT_QUERY_REWRITE_SETTINGS: dict[str, Any] = {
 #: Strategies the query-rewrite layer accepts.
 QUERY_REWRITE_STRATEGIES = ("off", "standalone")
 
-# Tencent IMA. The credential pair (``client_id`` + ``api_key``, issued at
-# https://ima.qq.com/agent-interface) identifies one IMA account, and every
-# library in that account is reachable with it — so it belongs here, beside the
-# other engine credentials, rather than being retyped for each connected KB.
-# A KB may still carry its own pair to reach a *different* IMA account; that
-# per-KB binding wins (see ``pipelines/ima/config.py``).
-DEFAULT_IMA_SETTINGS: dict[str, Any] = {
-    "version": 1,
-    "client_id": "",
-    "api_key": "",
-}
-
-# LightRAG Server connection defaults. Individual knowledge bases remain free
-# to override the URL/key when they are connected; this account-level slice is
-# the reusable starting point shown on the engine page and in the create flow.
-DEFAULT_LIGHTRAG_SERVER_SETTINGS: dict[str, Any] = {
-    "version": 1,
-    "server_url": "",
-    "api_key": "",
-}
-
 IGNORE_PROCESS_OVERRIDES_ENV = "DEEPTUTOR_IGNORE_PROCESS_ENV_OVERRIDES"
 
 # Names of the variables a parent DeepTutor process rendered out of the settings
@@ -289,37 +268,12 @@ class RuntimeSettingsService:
             payload = self._apply_query_rewrite_process_overrides(payload)
         return payload
 
-    def load_ima(self, *, include_process_overrides: bool = True) -> dict[str, Any]:
-        payload = self._load_or_create("ima", DEFAULT_IMA_SETTINGS, self._normalize_ima)
-        if include_process_overrides:
-            payload = self._apply_ima_process_overrides(payload)
-        return payload
-
-    def save_ima(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = self._normalize_ima({**DEFAULT_IMA_SETTINGS, **settings})
-        _atomic_write_json(self.path_for("ima"), payload)
-        return payload
-
-    def load_lightrag_server(self) -> dict[str, Any]:
-        return self._load_or_create(
-            "lightrag_server",
-            DEFAULT_LIGHTRAG_SERVER_SETTINGS,
-            self._normalize_lightrag_server,
-        )
-
-    def save_lightrag_server(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = self._normalize_lightrag_server({**DEFAULT_LIGHTRAG_SERVER_SETTINGS, **settings})
-        _atomic_write_json(self.path_for("lightrag_server"), payload)
-        return payload
-
     def ensure_defaults(self) -> None:
         self._reject_unmigrated_document_parsing_settings()
         self.load_system(include_process_overrides=False)
         self.load_auth(include_process_overrides=False)
         self.load_integrations(include_process_overrides=False)
-        self.load_ima(include_process_overrides=False)
         self.load_query_rewrite(include_process_overrides=False)
-        self.load_lightrag_server()
 
     def _reject_unmigrated_document_parsing_settings(self) -> None:
         for name in ("document_parsing.json", "mineru.json"):
@@ -532,28 +486,6 @@ class RuntimeSettingsService:
             "model": str(settings.get("model") or "").strip(),
             "timeout_seconds": timeout,
             "min_query_chars": min_chars,
-        }
-
-    def _apply_ima_process_overrides(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = dict(settings)
-        if value := self._process_env_value("IMA_CLIENT_ID"):
-            payload["client_id"] = value
-        if value := self._process_env_value("IMA_API_KEY"):
-            payload["api_key"] = value
-        return self._normalize_ima(payload)
-
-    def _normalize_ima(self, settings: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "version": 1,
-            "client_id": _string(settings.get("client_id")),
-            "api_key": _string(settings.get("api_key")),
-        }
-
-    def _normalize_lightrag_server(self, settings: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "version": 1,
-            "server_url": _string(settings.get("server_url")).rstrip("/"),
-            "api_key": _string(settings.get("api_key")),
         }
 
     def _normalize_system(self, settings: dict[str, Any]) -> dict[str, Any]:
@@ -778,11 +710,6 @@ def load_query_rewrite_settings() -> dict[str, Any]:
     return get_runtime_settings_service().load_query_rewrite()
 
 
-def load_lightrag_server_settings() -> dict[str, Any]:
-    return get_runtime_settings_service().load_lightrag_server()
-
-
-
 def export_runtime_settings_to_env(*, overwrite: bool = True) -> dict[str, str]:
     return get_runtime_settings_service().export_environment(overwrite=overwrite)
 
@@ -792,9 +719,7 @@ __all__ = [
     "CHAT_ATTACHMENT_MAX_FILE_MB_RANGE",
     "CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE",
     "DEFAULT_AUTH_SETTINGS",
-    "DEFAULT_IMA_SETTINGS",
     "DEFAULT_INTEGRATIONS_SETTINGS",
-    "DEFAULT_LIGHTRAG_SERVER_SETTINGS",
     "DEFAULT_QUERY_REWRITE_SETTINGS",
     "DEFAULT_SYSTEM_SETTINGS",
     "QUERY_REWRITE_STRATEGIES",
@@ -808,7 +733,6 @@ __all__ = [
     "get_runtime_settings_service",
     "load_auth_settings",
     "load_integrations_settings",
-    "load_lightrag_server_settings",
     "load_query_rewrite_settings",
     "load_system_settings",
 ]

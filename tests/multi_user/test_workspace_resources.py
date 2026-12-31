@@ -27,6 +27,7 @@ from deeptutor.services.workspace.resources import (
     turn_resource_selection,
 )
 from deeptutor.tools.builtin import ReadSkillTool
+from tests._support.libraries import create_library
 
 
 @pytest.fixture(autouse=True)
@@ -72,7 +73,7 @@ async def test_account_skills_and_per_turn_selection(as_user):
 def test_default_word_never_replaces_an_unselected_library(as_user):
     with as_user("alice"):
         for name in ("Algebra", "默认"):
-            current_kb_manager().register_obsidian_vault(name, str(current_kb_manager().base_dir))
+            create_library(current_kb_manager(), name)
         with workspace_context():
             for reference in ("默认", "user:kb:默认", "account:kb:默认"):
                 assert resolve_kb(reference, require_write=True).name == "默认"
@@ -83,16 +84,14 @@ def test_default_word_never_replaces_an_unselected_library(as_user):
 
 def test_name_catalog_lists_only_the_default_account_library(as_user):
     with as_user("alice"):
-        current_kb_manager().register_obsidian_vault(
-            "account-notes", str(current_kb_manager().base_dir)
-        )
+        create_library(current_kb_manager(), "account-notes")
 
         assert knowledge_catalog_names() == ["account-notes"]
 
 
 def test_an_id_that_ends_in_a_default_word_opens_nothing_else(as_user):
     with as_user("alice"):
-        current_kb_manager().register_obsidian_vault("Algebra", str(current_kb_manager().base_dir))
+        create_library(current_kb_manager(), "Algebra")
         references = ("account:kb:默认", "user:kb:默认")
         for reference in references:
             with pytest.raises(AccessError):
@@ -107,7 +106,7 @@ def test_an_id_that_ends_in_a_default_word_opens_nothing_else(as_user):
 
 def test_knowledge_origins_selection_and_grants(as_user):
     with as_user("alice"):
-        current_kb_manager().register_obsidian_vault("same", str(current_kb_manager().base_dir))
+        create_library(current_kb_manager(), "same")
         global_id = qualified_kb_id("same")
         local_id = "workspace:retired:kb:same"
         assert global_id == "account:kb:same"
@@ -141,7 +140,7 @@ def test_inherited_workspace_does_not_share_account_kbs(as_user):
 
     with as_user("alice"):
         account_manager = current_kb_manager()
-        account_manager.register_obsidian_vault("notes", str(account_manager.base_dir))
+        create_library(account_manager, "notes")
         # Persist a retired account-level subagent entry directly to verify that
         # inherited workspaces no longer surface it from account storage.
         config_path = account_manager.base_dir / "kb_config.json"
@@ -156,12 +155,48 @@ def test_inherited_workspace_does_not_share_account_kbs(as_user):
             assert [r["name"] for r in list_visible_knowledge_bases()] == ["notes"]
 
 
+@pytest.mark.parametrize("kind", ["subagent", "unknown_external", "book", None])
+def test_visible_catalog_hides_unsupported_pointers_without_blocking_owner_removal(as_user, kind):
+    with as_user("alice"):
+        manager = current_kb_manager()
+        create_library(manager, "notes")
+        manager.register_linked_kb(
+            "linked-notes", str(manager.base_dir / "notes"), "library_search"
+        )
+        local = manager.base_dir / "retired" / "raw"
+        local.mkdir(parents=True)
+        document = local / "unrelated.txt"
+        document.write_text("Synthetic local document.", encoding="utf-8")
+        entry = {"external_path": str(manager.base_dir / "notes")}
+        if kind is not None:
+            entry["type"] = kind
+        manager.config["knowledge_bases"]["retired"] = entry
+        manager._save_config()
+
+        with workspace_context():
+            assert [r["name"] for r in list_visible_knowledge_bases()] == [
+                "linked-notes",
+                "notes",
+            ]
+            assert [r["name"] for r in knowledge_catalog()] == ["linked-notes", "notes"]
+
+        assert manager.list_knowledge_bases() == ["linked-notes", "notes", "retired"]
+        resource = resolve_kb("user:kb:retired", require_write=True)
+        assert resource.name == "retired"
+        with pytest.raises(ValueError, match="Unsupported knowledge base type"):
+            manager.get_knowledge_base_path(resource.name)
+        assert manager.delete_knowledge_base(resource.name, confirm=True)
+        assert manager.get_kb_entry("retired") is None
+        assert document.read_text(encoding="utf-8") == "Synthetic local document."
+        assert (manager.base_dir / "notes").is_dir()
+
+
 def test_explicit_learning_sources_allow_reads_without_changing_workspace_or_write_access(as_user):
     from deeptutor.services.workspace.context import current_workspace_id
     from deeptutor.services.workspace.knowledge import learning_source_access
 
     with as_user("alice"):
-        current_kb_manager().register_obsidian_vault("notes", str(current_kb_manager().base_dir))
+        create_library(current_kb_manager(), "notes")
         source = qualified_kb_id("notes")
         with workspace_context():
             assert resolve_kb(source).name == "notes"

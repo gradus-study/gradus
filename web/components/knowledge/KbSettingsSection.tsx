@@ -12,8 +12,8 @@ import {
 import { cn } from "@/shared/ui/styles";
 import {
   formatKnowledgeTimestamp,
+  isExternalKb,
   isDefaultShareableKb,
-  isMarginNoteKb,
   kbProvider,
   kbProviderMissing,
   providerUsesEmbeddingMetadata,
@@ -76,14 +76,9 @@ export default function KbSettingsSection({
   };
 
   const meta = kb.metadata || {};
-  // A MarginNote library runs no engine and no embedding, and its `path` is
-  // a name rather than a folder that exists — reporting the ordinary fields
-  // described a pipeline and a directory it never has.
-  const isMarginNote = isMarginNoteKb(kb);
   const resolvedProvider = kbProvider(kb);
-  const providerLabel = isMarginNote ? t("MarginNote 4") : resolvedProvider;
-  const modelIndependentProvider =
-    isMarginNote || !providerUsesEmbeddingMetadata(resolvedProvider);
+  const providerLabel = resolvedProvider;
+  const modelIndependentProvider = !providerUsesEmbeddingMetadata(resolvedProvider);
   const embeddingLabel = meta.embedding_model
     ? typeof meta.embedding_dim === "number"
       ? `${meta.embedding_model} · ${meta.embedding_dim}${t("d")}`
@@ -121,10 +116,8 @@ export default function KbSettingsSection({
           )}
           <Field label={t("Created")}>{created || "—"}</Field>
           <Field label={t("Updated")}>{updated || "—"}</Field>
-          {!isMarginNote && (
-            <Field label={t("Last indexed")}>{lastIndexed || "—"}</Field>
-          )}
-          {!isMarginNote && kb.path && (
+          <Field label={t("Last indexed")}>{lastIndexed || "—"}</Field>
+          {kb.path && (
             <Field label={t("On-disk path")} className="sm:col-span-2">
               <span className="font-mono text-[10.5px] text-[var(--muted-foreground)]">
                 {kb.path}
@@ -134,9 +127,7 @@ export default function KbSettingsSection({
         </dl>
       </section>
 
-      {!isMarginNote && kb.metadata?.type !== "kiwix" && (
-        <KnowledgeBaseVectorStatusPanel kbName={kb.name} />
-      )}
+      {!isExternalKb(kb) && <KnowledgeBaseVectorStatusPanel kbName={kb.name} />}
 
       {/* The default is stored with its library, so only the owner sets one. */}
       {(kb.is_default || (!kb.read_only && !kb.assigned)) && (
@@ -220,11 +211,7 @@ export default function KbSettingsSection({
               {t("Danger zone")}
             </div>
             <p className="mt-0.5 text-[11.5px] text-destructive-surface-foreground">
-              {isMarginNote
-                ? t(
-                    "Deleting this library removes its synced objects and unpairs every device. Nothing in MarginNote 4 itself is touched.",
-                  )
-                : t(
+              {t(
                     "Deleting a knowledge base permanently removes its raw documents and index versions.",
                   )}
             </p>

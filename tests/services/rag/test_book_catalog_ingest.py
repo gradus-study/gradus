@@ -156,31 +156,6 @@ def test_an_ingest_build_waits_for_a_slot_and_then_persists(
     asyncio.run(run())
 
 
-def test_the_ingest_enqueue_path_skips_a_library_without_a_catalog_provider(libraries) -> None:
-    made = {
-        name: libraries.site(name, {"a.md": "# 第一章\n\n合成正文。\n"})
-        for name in ("server", "cheap")
-    }
-    for name, provider in (("server", "lightrag-server"), ("cheap", "library_search")):
-        made[name].index()
-        made[name].configure(rag_provider=provider)
-
-    async def run() -> None:
-        prebuild = _installed_scheduler()
-        prebuild.schedule(resource(made["server"]), "a.md")
-        assert prebuild._pending == set()
-        doc_id = document_id(made["cheap"], "a.md")
-        prebuild.schedule(resource(made["cheap"]), doc_id)
-        assert prebuild._pending == {(str(made["cheap"].base), "cheap", doc_id)}
-        await eventually(lambda: not prebuild._pending)
-        await prebuild.stop()
-
-    asyncio.run(run())
-
-    assert list(catalogs(made["cheap"])) == ["a.md"]
-    assert catalogs(made["server"]) == {}
-
-
 def test_unindex_forgets_the_persisted_reader_catalog(library, tmp_path) -> None:
     job = _uploaded(library, tmp_path)
     ProductionSteps().add_documents(job)

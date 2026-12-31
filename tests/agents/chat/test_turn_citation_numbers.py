@@ -20,7 +20,6 @@ from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter
 from deeptutor.runtime.agentic.tool_dispatch import dispatch_tool_calls
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 from deeptutor.runtime.stream_bus import StreamBus
-from deeptutor.services.rag.pipelines.ima.sources import render_context
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from tests._support.answering_sources import number_shown_for
 
@@ -245,7 +244,7 @@ def test_library_search_rag_rows_take_a_local_number_per_call() -> None:
     )
 
 
-@pytest.mark.parametrize("provider", ["library_search", "weknora"])
+@pytest.mark.parametrize("provider", ["library_search"])
 def test_construction_pipeline_rows_are_rewritten_at_collect_time(provider: str) -> None:
     ledger = TurnCitationLedger()
     # An earlier call owns [1,2], so the local [1,2] below must become [3,4].
@@ -367,24 +366,6 @@ def test_section_with_page_keeps_references_and_the_next_source_number(preamble:
         + references
         + "\n\n[3] [Second · page 8]\nSECOND-BODY"
     )
-    assert [row["n"] for row in rows] == [2, 3]
-
-
-def test_ima_trimmed_whitespace_does_not_hide_the_next_source() -> None:
-    ledger = TurnCitationLedger()
-    ledger.number_marked_rows("[1] Earlier", [{"title": "Earlier"}])
-    sources = [
-        {"title": "First", "content": "FIRST-BODY" + " \t\n" * 20},
-        {"title": "Second", "content": "SECOND-BODY"},
-    ]
-    text = render_context(sources)
-
-    assert ledger.rows_shown_in(text, sources) == sources
-    rewritten, rows = ledger.number_tool_result(
-        tool_name="rag", text=text, sources=sources, metadata={"provider": "ima"}
-    )
-
-    assert rewritten == "[2] First\nFIRST-BODY\n\n[3] Second\nSECOND-BODY"
     assert [row["n"] for row in rows] == [2, 3]
 
 

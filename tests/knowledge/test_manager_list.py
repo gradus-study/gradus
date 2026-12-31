@@ -28,13 +28,16 @@ from tests._support.library_seed import seed_library
 def test_metadata_preserves_listing_discovery_without_writing(tmp_path, library_search):
     manager = KnowledgeBaseManager(base_dir=tmp_path)
     _seed_kb(manager, "registered", library_search)
-    manager.config["knowledge_bases"].update({
-        "missing": {"path": "missing"},
-        "initializing": {"updated_at": datetime(2030, 1, 1).isoformat()},
-        "connected": {"type": "obsidian", "external_path": "/unused-fixture"},
-    })
+    manager.config["knowledge_bases"].update(
+        {
+            "missing": {"path": "missing"},
+            "initializing": {"updated_at": datetime(2030, 1, 1).isoformat()},
+            "connected": {"type": "unknown_external", "external_path": "/unused-fixture"},
+        }
+    )
     manager._save_config()
     _seed_kb(manager, "discovered", library_search)
+
     def snapshot():
         return {
             p: p.read_bytes()

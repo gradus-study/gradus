@@ -54,6 +54,20 @@ def servers(monkeypatch: pytest.MonkeyPatch) -> Iterator[OutsideServers]:
     assert servers.unserved == []
 
 
+@pytest.fixture
+def retrieval(monkeypatch):
+    from types import SimpleNamespace
+
+    state = SimpleNamespace(result={}, calls=[])
+
+    async def search(**kwargs):
+        state.calls.append(kwargs)
+        return state.result
+
+    monkeypatch.setattr("deeptutor.tools.rag_tool.rag_search", search)
+    return state
+
+
 @pytest.mark.asyncio
 async def test_exec_tool_reports_generated_public_artifacts(
     monkeypatch: pytest.MonkeyPatch,
@@ -253,8 +267,8 @@ async def test_brainstorm_tool_passes_llm_arguments(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_forwards_query_and_extra_kwargs(servers: OutsideServers) -> None:
-    servers.lightrag_server("demo-kb", "grounded answer", "book.pdf", search_mode="naive")
+async def test_rag_tool_forwards_query_and_extra_kwargs(retrieval) -> None:
+    retrieval.result = {"answer": "grounded answer", "provider": "library_search"}
 
     result = await RAGTool().execute(
         query="what is a tensor",
@@ -264,31 +278,37 @@ async def test_rag_tool_forwards_query_and_extra_kwargs(servers: OutsideServers)
     )
 
     assert result.content == "grounded answer"
-    assert result.metadata["provider"] == "lightrag-server"
-    assert servers.lightrag_server_requests == [
-        {"query": "what is a tensor", "mode": "hybrid", "only_need_context": True}
-    ]
+    assert result.metadata["provider"] == "library_search"
+    [request] = retrieval.calls
+    assert request["query"] == "what is a tensor"
+    assert request["kb_name"] == "demo-kb"
+    assert request["mode"] == "hybrid"
+    assert request["only_need_context"] is True
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_forwards_the_number_of_passages(servers: OutsideServers) -> None:
-    servers.ima("ima-kb", ("Chapter 3", "tensors"), ("tensor", "rank"))
+async def test_rag_tool_forwards_the_number_of_passages(libraries, library_search) -> None:
+    library = libraries.site("notes-kb")
+    library.add({"Chapter 3.md": "tensor tensors", "tensor.md": "tensor rank"})
+    await asyncio.to_thread(library.index)
 
-    result = await RAGTool().execute(query="what is a tensor", kb_name="ima-kb", top_k=1)
+    result = await RAGTool().execute(query="tensor", kb_name="notes-kb", top_k=1)
 
-    assert [row["title"] for row in result.sources] == ["Chapter 3"]
+    assert [row["title"] for row in result.sources] == ["Chapter 3.md"]
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_cites_retrieved_sources(servers: OutsideServers) -> None:
+async def test_rag_tool_cites_retrieved_sources(libraries, library_search) -> None:
     """The retrieval's own provenance must reach the citation stream — echoing
     the query back was all a grounded answer used to carry (issue #694)."""
-    servers.ima("demo-kb", ("Chapter 3", "…tensors…"), ("tensor", "…rank…"))
+    library = libraries.site("demo-kb")
+    library.add({"Chapter 3.md": "tensor …tensors…", "tensor.md": "tensor …rank…"})
+    await asyncio.to_thread(library.index)
 
-    result = await RAGTool().execute(query="what is a tensor", kb_name="demo-kb")
+    result = await RAGTool().execute(query="tensor", kb_name="demo-kb")
 
-    assert [s["chunk_id"] for s in result.sources] == ["demo-kb-0", "demo-kb-1"]
-    assert [s["title"] for s in result.sources] == ["Chapter 3", "tensor"]
+    assert len({row["chunk_id"] for row in result.sources}) == 2
+    assert [s["title"] for s in result.sources] == ["Chapter 3.md", "tensor.md"]
     assert all(s["type"] == "rag" and s["kb_name"] == "demo-kb" for s in result.sources)
     assert "…tensors…" in result.sources[0]["content"]
     assert "…rank…" in result.sources[1]["content"]
@@ -296,9 +316,9 @@ async def test_rag_tool_cites_retrieved_sources(servers: OutsideServers) -> None
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_falls_back_to_query_echo(servers: OutsideServers) -> None:
+async def test_rag_tool_falls_back_to_query_echo(retrieval) -> None:
     """An engine that surfaces no provenance still names the KB it consulted."""
-    servers.lightrag_server("demo-kb", "grounded answer")
+    retrieval.result = {"answer": "grounded answer"}
 
     result = await RAGTool().execute(query="what is a tensor", kb_name="demo-kb")
 
@@ -307,13 +327,13 @@ async def test_rag_tool_falls_back_to_query_echo(servers: OutsideServers) -> Non
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_reports_successful_empty_retrieval(servers: OutsideServers) -> None:
+async def test_rag_tool_reports_successful_empty_retrieval(retrieval) -> None:
     """A no-hit search must remain visible instead of becoming empty tool output."""
-    servers.lightrag_server("demo-kb", "")
+    retrieval.result = {"answer": "", "sources": []}
 
     result = await RAGTool().execute(query="what is a tensor", kb_name="demo-kb")
 
-    assert len(servers.lightrag_server_requests) == 1
+    assert len(retrieval.calls) == 1
     assert result.content == (
         "No matching content was found in knowledge base 'demo-kb'. "
         "The search completed successfully."
@@ -324,10 +344,9 @@ async def test_rag_tool_reports_successful_empty_retrieval(servers: OutsideServe
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_does_not_disguise_errors_as_empty_results(servers: OutsideServers) -> None:
-    servers.lightrag_server("demo-kb", "")
-    # httpx gives a time-out no text, so the engine has none to pass on.
-    servers.failure = httpx.ReadTimeout("")
+async def test_rag_tool_does_not_disguise_errors_as_empty_results(retrieval) -> None:
+    retrieval.result = {"answer": "", "sources": []}
+    retrieval.result["error_type"] = "retrieval_error"
 
     result = await RAGTool().execute(query="what is a tensor", kb_name="demo-kb")
 
@@ -335,21 +354,6 @@ async def test_rag_tool_does_not_disguise_errors_as_empty_results(servers: Outsi
     assert result.sources == []
     assert result.success is False
     assert result.metadata["error_type"] == "retrieval_error"
-
-
-@pytest.mark.asyncio
-async def test_rag_tool_preserves_ima_failure_message_without_claiming_a_source(
-    servers: OutsideServers,
-) -> None:
-    """A failed remote search is not a completed retrieval or a citable match."""
-    servers.ima("demo-kb", ("Chapter 3", "…tensors…"))
-    servers.failure = httpx.ConnectError("connection refused")
-
-    result = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
-
-    assert result.content == ("Tencent IMA could not be reached. Check the connection and retry.")
-    assert result.sources == []
-    assert result.success is False
 
 
 @pytest.mark.asyncio
@@ -401,13 +405,12 @@ async def test_rag_tool_says_itself_that_a_library_needs_reindexing(
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_rejects_empty_query(servers: OutsideServers) -> None:
-    servers.lightrag_server("demo-kb", "should not run")
+async def test_rag_tool_rejects_empty_query(retrieval) -> None:
 
     with pytest.raises(ValueError, match="RAG query must be a non-empty string"):
         await RAGTool().execute(query="  ", kb_name="demo-kb")
 
-    assert servers.lightrag_server_requests == []
+    assert retrieval.calls == []
 
 
 @pytest.mark.real_llm_resolver

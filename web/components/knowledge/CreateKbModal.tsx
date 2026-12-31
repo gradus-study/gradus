@@ -4,42 +4,25 @@
 import Tooltip from "@/shared/ui/Tooltip";
 import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   Check,
   ChevronRight,
   Database,
-  ExternalLink,
   FolderSearch,
   Link2,
   Loader2,
   Plus,
-  Server,
 } from "lucide-react";
 import Modal from "@/components/common/Modal";
-import { useImaConnection } from "@/hooks/useImaConnection";
-import {
-  getLightRagServerConfig,
-  probeLightRagServer,
-  type LightRagServerProbe,
-} from "@/features/knowledge/api/engines";
 import {
   probeLinkedFolder,
-  probeWeKnora,
   type KnowledgeUploadPolicy,
   type LinkedFolderProbe,
   type RagProviderSummary,
-  type WeKnoraProbe,
 } from "@/features/knowledge/api/catalog";
-import {
-  createProviders,
-  defaultCreateProvider,
-  IMA_PROVIDER,
-  linkSourceEnabled,
-  NEW_KB_DEFAULT_PROVIDER,
-} from "@/lib/ima-connection";
 import {
   uploadPolicyForProvider,
   validateFiles,
@@ -47,16 +30,9 @@ import {
 import { forbiddenKbNameChars, isValidKbName } from "@/lib/kb-name";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
 import FileDropZone from "./FileDropZone";
-import ImaConnectionFields from "./ImaConnectionFields";
 import KnowledgeEngineIcon from "./KnowledgeEngineIcon";
 
-const OBSIDIAN_SOURCE = "obsidian";
-const MARGINNOTE4_SOURCE = "marginnote4";
-const LIGHTRAG_SERVER_PROVIDER = "lightrag-server";
-const WEKNORA_PROVIDER = "weknora";
 const EXAMPLE_INDEX_PATH = "/Users/you/knowledge_bases/my-kb";
-const EXAMPLE_VAULT_PATH = "/Users/you/Documents/MyVault";
-const EXAMPLE_SERVER_URL = "http://localhost:9621";
 
 type Mode = "new" | "link";
 
@@ -78,40 +54,8 @@ interface CreateKbModalProps {
     folderPath: string;
     provider: string;
   }) => Promise<void>;
-  /** Connect a live Obsidian vault (no index). */
-  onConnectObsidian: (params: {
-    name: string;
-    vaultPath: string;
-  }) => Promise<void>;
-  /** Connect an external LightRAG server (retrieval only, no local index). */
-  onConnectLightRagServer: (params: {
-    name: string;
-    serverUrl: string;
-    apiKey?: string;
-    mode?: string;
-  }) => Promise<void>;
-  /** Connect a self-hosted WeKnora knowledge base (retrieval only). */
-  onConnectWeKnora: (params: {
-    name: string;
-    serverUrl: string;
-    apiKey: string;
-    knowledgeBaseId: string;
-  }) => Promise<void>;
-  /** Connect a MarginNote 4 library (its Add-on pushes objects in; no index). */
-  onConnectMarginNote4: (params: { name: string }) => Promise<void>;
-  /** Connect a Tencent IMA knowledge base (retrieval only, no local index). */
-  onConnectIma: (params: {
-    name: string;
-    clientId: string;
-    apiKey: string;
-    knowledgeBaseId: string;
-  }) => Promise<void>;
   /** Open the RAG pipeline settings (to add a missing API key). */
   onConfigureProvider?: (providerId: string) => void;
-  /** Open straight into a given mode (e.g. "link" from the Obsidian card). */
-  initialMode?: Mode;
-  /** Pre-select a link source (engine id or "obsidian") when opening in link mode. */
-  initialSource?: string;
 }
 
 export default function CreateKbModal({
@@ -121,88 +65,24 @@ export default function CreateKbModal({
   uploadPolicy,
   onCreate,
   onConnectLinkedFolder,
-  onConnectObsidian,
-  onConnectLightRagServer,
-  onConnectWeKnora,
-  onConnectMarginNote4,
-  onConnectIma,
   onConfigureProvider,
-  initialMode = "new",
-  initialSource,
 }: CreateKbModalProps) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<Mode>("new");
   const [name, setName] = useState("");
-  const [provider, setProvider] = useState(NEW_KB_DEFAULT_PROVIDER);
+  const [provider, setProvider] = useState("library_search");
   const [files, setFiles] = useState<File[]>([]);
-  // Link mode: the source is either an engine id or the Obsidian sentinel.
-  const [linkSource, setLinkSource] = useState(OBSIDIAN_SOURCE);
+  const [linkSource, setLinkSource] = useState("");
   const [folderPath, setFolderPath] = useState("");
   const [probe, setProbe] = useState<LinkedFolderProbe | null>(null);
   const [probing, setProbing] = useState(false);
-  // LightRAG Server engine (new mode): a connection instead of an upload.
-  const [serverUrl, setServerUrl] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [retrievalMode, setRetrievalMode] = useState("");
-  const [serverDefault, setServerDefault] = useState<{
-    server_url: string;
-    api_key_set: boolean;
-  } | null>(null);
-  const [engineDefaultSummary, setEngineDefaultSummary] = useState<string[]>(
-    [],
-  );
-  const [serverProbe, setServerProbe] = useState<LightRagServerProbe | null>(
-    null,
-  );
-  const [serverProbing, setServerProbing] = useState(false);
-  const [weKnoraKnowledgeBaseId, setWeKnoraKnowledgeBaseId] = useState("");
-  const [weKnoraProbe, setWeKnoraProbe] = useState<WeKnoraProbe | null>(null);
-  const [weKnoraProbing, setWeKnoraProbing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const linkIsObsidian = linkSource === OBSIDIAN_SOURCE;
-  const linkIsMarginNote = linkSource === MARGINNOTE4_SOURCE;
-  const linkIsIma = linkSource === IMA_PROVIDER;
-  const imaConnection = useImaConnection({
-    name,
-    onNameChange: setName,
-    onError: setError,
-    active: linkIsIma,
-  });
-  const [defaultsRevision, setDefaultsRevision] = useState(0);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const refresh = () => setDefaultsRevision((value) => value + 1);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") refresh();
-    };
-    window.addEventListener("focus", refresh);
-    window.addEventListener("pageshow", refresh);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("pageshow", refresh);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [isOpen]);
-
   const firstLinkable = providers.find((p) => p.linkable)?.id;
 
-  const handleClose = () => {
-    imaConnection.reset();
-    onClose();
-  };
-
-  const handleModeChange = (nextMode: Mode) => {
-    if (nextMode !== "link") imaConnection.reset();
-    setMode(nextMode);
-  };
-
-  const handleLinkSourceChange = (source: string) => {
-    if (source !== IMA_PROVIDER) imaConnection.reset();
-    setLinkSource(source);
-  };
+  const handleClose = onClose;
+  const handleModeChange = setMode;
+  const handleLinkSourceChange = setLinkSource;
 
   // Reset the form only on the closed → open transition. While the modal is
   // open, background indexing polls replace `providers` (and friends) every
@@ -212,82 +92,31 @@ export default function CreateKbModal({
     const justOpened = isOpen && !wasOpenRef.current;
     wasOpenRef.current = isOpen;
     if (!justOpened) return;
-    setMode(initialMode);
+    setMode("new");
     setName("");
     setFiles([]);
     setError(null);
-    setProvider(defaultCreateProvider(providers, initialSource));
-    setLinkSource(initialSource || firstLinkable || OBSIDIAN_SOURCE);
+    setProvider(
+      providers.find((p) => p.id === "library_search")?.id ??
+        providers[0]?.id ??
+        "library_search",
+    );
+    setLinkSource(firstLinkable || "");
     setFolderPath("");
     setProbe(null);
     setProbing(false);
-    setServerUrl("");
-    setApiKey("");
-    setRetrievalMode("");
-    setServerDefault(null);
-    setServerProbe(null);
-    setServerProbing(false);
-    setWeKnoraKnowledgeBaseId("");
-    setWeKnoraProbe(null);
-    setWeKnoraProbing(false);
-  }, [isOpen, providers, firstLinkable, initialMode, initialSource]);
-
-  useEffect(() => {
-    if (!isOpen || mode !== "new") return;
-    let cancelled = false;
-
-    const load = async () => {
-      try {
-        let summary: string[] = [];
-        if (provider === LIGHTRAG_SERVER_PROVIDER) {
-          const config = await getLightRagServerConfig();
-          if (!cancelled) {
-            setServerDefault(config);
-            setServerUrl(config.server_url);
-          }
-          summary = [
-            config.server_url || t("No default server URL"),
-            config.api_key_set ? t("API key configured") : t("No API key"),
-          ];
-        }
-        if (!cancelled) setEngineDefaultSummary(summary);
-      } catch {
-        if (!cancelled) {
-          setEngineDefaultSummary([]);
-        }
-      }
-    };
-
-    setEngineDefaultSummary([]);
-    if (provider !== LIGHTRAG_SERVER_PROVIDER) setServerDefault(null);
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, mode, provider, t, defaultsRevision]);
+  }, [isOpen, providers, firstLinkable]);
 
   // A fresh path / source invalidates a stale probe verdict.
   useEffect(() => {
     setProbe(null);
   }, [folderPath, linkSource]);
 
-  // A fresh URL / key invalidates a stale server connection test.
-  useEffect(() => {
-    setServerProbe(null);
-  }, [serverUrl, apiKey]);
-
-  // A fresh URL, key, or remote KB id invalidates a stale WeKnora verdict.
-  useEffect(() => {
-    setWeKnoraProbe(null);
-  }, [serverUrl, apiKey, weKnoraKnowledgeBaseId]);
-
   // ---- New mode (build a fresh index) ----------------------------------
   const activeProvider = providers.find((p) => p.id === provider);
   const providerNeedsKey =
     !!activeProvider?.requires_api_key && activeProvider?.configured === false;
   const providerUnavailable = activeProvider?.configured === false;
-  const isLightRagServer = provider === LIGHTRAG_SERVER_PROVIDER;
-  const isWeKnora = provider === WEKNORA_PROVIDER;
   const modeOptions = activeProvider?.modes ?? [];
 
   const policyForProvider = uploadPolicyForProvider(uploadPolicy, provider);
@@ -298,7 +127,6 @@ export default function CreateKbModal({
   const trimmed = name.trim();
   const trimmedPath = folderPath.trim();
 
-  const trimmedServerUrl = serverUrl.trim();
 
   // Mirrors the backend rule so the name is rejected under the field rather
   // than as an English 400 after Create. The connect-* paths give no error at
@@ -310,30 +138,14 @@ export default function CreateKbModal({
     if (!trimmed) return false;
     if (!isValidKbName(trimmed)) return false;
     if (mode === "new") {
-      if (isLightRagServer) {
-        // The connection must pass the test before a KB is bound to it.
-        return !!trimmedServerUrl && !!serverProbe?.ok;
-      }
-      if (isWeKnora) {
-        return (
-          !!trimmedServerUrl &&
-          !!apiKey.trim() &&
-          !!weKnoraKnowledgeBaseId.trim() &&
-          !!weKnoraProbe?.ok
-        );
-      }
       return !providerUnavailable;
     }
-    if (linkIsIma) return imaConnection.canSubmit;
-    if (linkIsMarginNote) return true;
-    if (!trimmedPath) return false;
-    if (linkIsObsidian) return true;
     // An engine index must pass the probe before it can be linked.
-    return !!probe?.ok;
+    return !!trimmedPath && !!linkSource && !!probe?.ok;
   })();
 
   const handleProbe = async () => {
-    if (!trimmedPath || linkIsObsidian || probing) return;
+    if (!trimmedPath || !linkSource || probing) return;
     setProbing(true);
     setError(null);
     try {
@@ -349,73 +161,12 @@ export default function CreateKbModal({
     }
   };
 
-  const handleTestServer = async () => {
-    if (!trimmedServerUrl || serverProbing) return;
-    setServerProbing(true);
-    setError(null);
-    try {
-      const result = await probeLightRagServer({
-        serverUrl: trimmedServerUrl,
-        apiKey: apiKey.trim(),
-        useSavedApiKey:
-          !apiKey.trim() &&
-          !!serverDefault?.api_key_set &&
-          trimmedServerUrl.replace(/\/+$/, "") === serverDefault.server_url,
-      });
-      setServerProbe(result);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setServerProbing(false);
-    }
-  };
-
-  const handleTestWeKnora = async () => {
-    if (
-      !trimmedServerUrl ||
-      !apiKey.trim() ||
-      !weKnoraKnowledgeBaseId.trim() ||
-      weKnoraProbing
-    ) {
-      return;
-    }
-    setWeKnoraProbing(true);
-    setError(null);
-    try {
-      const result = await probeWeKnora({
-        serverUrl: trimmedServerUrl,
-        apiKey: apiKey.trim(),
-        knowledgeBaseId: weKnoraKnowledgeBaseId.trim(),
-      });
-      setWeKnoraProbe(result);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setWeKnoraProbing(false);
-    }
-  };
-
   const handleSubmit = async () => {
     if (!canSubmit) return;
     setSubmitting(true);
     setError(null);
     try {
       if (mode === "new") {
-        if (isLightRagServer) {
-          await onConnectLightRagServer({
-            name: trimmed,
-            serverUrl: trimmedServerUrl,
-            apiKey: apiKey.trim(),
-            mode: retrievalMode,
-          });
-        } else if (isWeKnora) {
-          await onConnectWeKnora({
-            name: trimmed,
-            serverUrl: trimmedServerUrl,
-            apiKey: apiKey.trim(),
-            knowledgeBaseId: weKnoraKnowledgeBaseId.trim(),
-          });
-        } else {
           await onCreate({
             name: trimmed,
             provider,
@@ -423,20 +174,6 @@ export default function CreateKbModal({
             // A new base is stored in the workspace the library is opened in.
             storageWorkspaceId: activeWorkspaceId(),
           });
-        }
-      } else if (linkIsIma) {
-        await onConnectIma({
-          name: trimmed,
-          // Empty when the engine's account credentials are used — the server
-          // resolves them and the KB stores no copy.
-          clientId: imaConnection.submittedClientId,
-          apiKey: imaConnection.submittedApiKey,
-          knowledgeBaseId: imaConnection.knowledgeBaseId,
-        });
-      } else if (linkIsMarginNote) {
-        await onConnectMarginNote4({ name: trimmed });
-      } else if (linkIsObsidian) {
-        await onConnectObsidian({ name: trimmed, vaultPath: trimmedPath });
       } else {
         await onConnectLinkedFolder({
           name: trimmed,
@@ -452,14 +189,7 @@ export default function CreateKbModal({
     }
   };
 
-  const submitLabel =
-    mode === "new"
-      ? isLightRagServer || isWeKnora
-        ? t("Connect")
-        : t("Create")
-      : linkIsObsidian || linkIsIma || linkIsMarginNote
-        ? t("Connect")
-        : t("Link");
+  const submitLabel = mode === "new" ? t("Create") : t("Link");
 
   return (
     <Modal
@@ -488,7 +218,7 @@ export default function CreateKbModal({
           >
             {submitting ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : mode === "new" && !isLightRagServer && !isWeKnora ? (
+            ) : mode === "new" ? (
               <Plus size={14} />
             ) : (
               <Link2 size={14} />
@@ -532,7 +262,7 @@ export default function CreateKbModal({
 
         {mode === "new" ? (
           <NewModeFields
-            providers={createProviders(providers)}
+            providers={providers}
             provider={provider}
             setProvider={setProvider}
             submitting={submitting}
@@ -540,48 +270,10 @@ export default function CreateKbModal({
             providerNeedsKey={providerNeedsKey}
             onConfigureProvider={onConfigureProvider}
             activeProvider={activeProvider}
-            engineDefaultSummary={engineDefaultSummary}
             modeOptions={modeOptions}
-            retrievalMode={retrievalMode}
-            setRetrievalMode={setRetrievalMode}
             files={files}
             setFiles={setFiles}
             policyForProvider={policyForProvider}
-            connectionForm={
-              isLightRagServer ? (
-                <LightRagServerFields
-                  serverUrl={serverUrl}
-                  setServerUrl={setServerUrl}
-                  apiKey={apiKey}
-                  setApiKey={setApiKey}
-                  hasSavedApiKey={!!serverDefault?.api_key_set}
-                  usingSavedDefault={
-                    !!serverDefault?.server_url &&
-                    serverUrl.trim().replace(/\/+$/, "") ===
-                      serverDefault.server_url
-                  }
-                  submitting={submitting}
-                  probing={serverProbing}
-                  probe={serverProbe}
-                  onTest={handleTestServer}
-                  t={t}
-                />
-              ) : isWeKnora ? (
-                <WeKnoraFields
-                  serverUrl={serverUrl}
-                  setServerUrl={setServerUrl}
-                  apiKey={apiKey}
-                  setApiKey={setApiKey}
-                  knowledgeBaseId={weKnoraKnowledgeBaseId}
-                  setKnowledgeBaseId={setWeKnoraKnowledgeBaseId}
-                  submitting={submitting}
-                  probing={weKnoraProbing}
-                  probe={weKnoraProbe}
-                  onTest={handleTestWeKnora}
-                  t={t}
-                />
-              ) : null
-            }
             t={t}
           />
         ) : (
@@ -589,23 +281,12 @@ export default function CreateKbModal({
             providers={providers}
             linkSource={linkSource}
             setLinkSource={handleLinkSourceChange}
-            linkIsObsidian={linkIsObsidian}
-            linkIsIma={linkIsIma}
-            linkIsMarginNote={linkIsMarginNote}
             folderPath={folderPath}
             setFolderPath={setFolderPath}
             submitting={submitting}
             probing={probing}
             probe={probe}
             onProbe={handleProbe}
-            connectionForm={
-              linkIsIma ? (
-                <ImaConnectionFields
-                  connection={imaConnection}
-                  submitting={submitting}
-                />
-              ) : null
-            }
             t={t}
           />
         )}
@@ -692,10 +373,7 @@ function NewModeFields({
   provider,
   setProvider,
   activeProvider,
-  engineDefaultSummary,
   modeOptions,
-  retrievalMode,
-  setRetrievalMode,
   submitting,
   providerUnavailable,
   providerNeedsKey,
@@ -703,17 +381,13 @@ function NewModeFields({
   files,
   setFiles,
   policyForProvider,
-  connectionForm,
   t,
 }: {
   providers: RagProviderSummary[];
   provider: string;
   setProvider: (id: string) => void;
   activeProvider?: RagProviderSummary;
-  engineDefaultSummary: string[];
   modeOptions: string[];
-  retrievalMode: string;
-  setRetrievalMode: (mode: string) => void;
   submitting: boolean;
   providerUnavailable: boolean;
   providerNeedsKey: boolean;
@@ -721,8 +395,6 @@ function NewModeFields({
   files: File[];
   setFiles: (files: File[]) => void;
   policyForProvider: KnowledgeUploadPolicy;
-  /** When set, replaces the upload step (e.g. a server connection form). */
-  connectionForm?: ReactNode;
   t: TFn;
 }) {
   const readinessReason = providers.find(
@@ -746,7 +418,6 @@ function NewModeFields({
                   disabled={submitting}
                   onClick={() => {
                     setProvider(p.id);
-                    setRetrievalMode("");
                   }}
                   className={`group flex w-full flex-1 flex-col gap-1 rounded-2xl border p-3 text-left transition-colors disabled:opacity-50 ${
                     selected
@@ -805,364 +476,26 @@ function NewModeFields({
         )}
       </div>
 
-      {activeProvider && (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 p-3">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="text-[12px] font-medium text-[var(--foreground)]">
-                {t("Engine defaults")}
-              </div>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
-                {t(
-                  "This knowledge base starts with the saved engine configuration.",
-                )}
-              </p>
-            </div>
-            {onConfigureProvider && (
-              <button
-                type="button"
-                onClick={() => onConfigureProvider(provider)}
-                className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-[var(--primary)] hover:underline"
-              >
-                {t("Edit defaults")}
-                <ChevronRight className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-          {engineDefaultSummary.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {engineDefaultSummary.map((item) => (
-                <span
-                  key={item}
-                  className="rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-[10.5px] text-[var(--muted-foreground)]"
-                >
-                  {item}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-
-      {modeOptions.length > 0 && (
-        <div>
-          <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-            {t("Retrieval mode")}
-          </label>
-          <select
-            value={retrievalMode}
-            onChange={(event) => setRetrievalMode(event.target.value)}
-            disabled={submitting}
-            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[12.5px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
-          >
-            <option value="">
-              {t("Use engine default: {{mode}}", {
-                mode: activeProvider?.default_mode || modeOptions[0],
-              })}
-            </option>
-            {modeOptions.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-          <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">
-            {t(
-              "This override applies only to this knowledge base; the engine default stays unchanged.",
-            )}
-          </p>
-        </div>
-      )}
-
-      {connectionForm ?? (
-        <div>
-          <label className="mb-2 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-            {t("Initial documents")}
-            <span className="ml-1 normal-case tracking-normal text-[var(--muted-foreground)]">
-              ({t("optional")})
-            </span>
-          </label>
-          <FileDropZone
-            files={files}
-            onChange={setFiles}
-            uploadPolicy={policyForProvider}
-            disabled={submitting}
-          />
-          <p className="mt-1.5 text-[11px] text-[var(--muted-foreground)]">
-            {t(
-              "Skip for now — you can add GitHub sources or upload documents after creation.",
-            )}
-          </p>
-        </div>
-      )}
-    </>
-  );
-}
-
-function LightRagServerFields({
-  serverUrl,
-  setServerUrl,
-  apiKey,
-  setApiKey,
-  hasSavedApiKey,
-  usingSavedDefault,
-  submitting,
-  probing,
-  probe,
-  onTest,
-  t,
-}: {
-  serverUrl: string;
-  setServerUrl: (value: string) => void;
-  apiKey: string;
-  setApiKey: (value: string) => void;
-  hasSavedApiKey: boolean;
-  usingSavedDefault: boolean;
-  submitting: boolean;
-  probing: boolean;
-  probe: LightRagServerProbe | null;
-  onTest: () => void;
-  t: TFn;
-}) {
-  return (
-    <div className="space-y-3">
       <div>
-        <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-          {t("Server URL")}
-        </label>
-        <div className="flex gap-2">
-          <input
-            value={serverUrl}
-            onChange={(event) => setServerUrl(event.target.value)}
-            disabled={submitting}
-            placeholder={EXAMPLE_SERVER_URL}
-            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12.5px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
-          />
-          <button
-            type="button"
-            onClick={onTest}
-            disabled={submitting || probing || serverUrl.trim().length === 0}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:border-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {probing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Server className="h-3.5 w-3.5" />
-            )}
-            {t("Test connection")}
-          </button>
-        </div>
-        <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">
-          {t(
-            "The base URL of your running LightRAG server. Documents are indexed there — nothing is uploaded or copied.",
-          )}
-        </p>
-        {usingSavedDefault && (
-          <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-success-foreground">
-            <Check className="h-3 w-3" />
-            {t("Using saved engine default · editable for this KB")}
-          </p>
-        )}
-      </div>
-
-      <div>
-        <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-          {t("API key")}
-          <span className="ml-2 normal-case tracking-normal text-[var(--muted-foreground)]">
-            · {t("optional")}
+        <label className="mb-2 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+          {t("Initial documents")}
+          <span className="ml-1 normal-case tracking-normal text-[var(--muted-foreground)]">
+            ({t("optional")})
           </span>
         </label>
-        <input
-          value={apiKey}
-          onChange={(event) => setApiKey(event.target.value)}
+        <FileDropZone
+          files={files}
+          onChange={setFiles}
+          uploadPolicy={policyForProvider}
           disabled={submitting}
-          type="password"
-          autoComplete="off"
-          placeholder={t("Only if your server requires one")}
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[12.5px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
         />
-      </div>
-
-      {hasSavedApiKey && !apiKey && usingSavedDefault && (
-        <p className="-mt-2 text-[11px] text-[var(--muted-foreground)]">
+        <p className="mt-1.5 text-[11px] text-[var(--muted-foreground)]">
           {t(
-            "The saved API key will be used. Enter a value only to override it.",
-          )}
-        </p>
-      )}
-
-      {probe && <ServerProbeVerdict probe={probe} t={t} />}
-    </div>
-  );
-}
-
-function ServerProbeVerdict({
-  probe,
-  t,
-}: {
-  probe: LightRagServerProbe;
-  t: TFn;
-}) {
-  if (!probe.ok) {
-    return (
-      <div className="rounded-lg border border-destructive/30 bg-destructive-surface px-3 py-2 text-[12px] text-destructive-surface-foreground">
-        <span className="flex items-center gap-1.5 font-medium">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          {t("Could not connect")}
-        </span>
-        {probe.error && <p className="mt-1 leading-relaxed">{probe.error}</p>}
-      </div>
-    );
-  }
-  return (
-    <div className="space-y-1 rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 px-3 py-2.5 text-[12px]">
-      <div className="flex items-center gap-1.5 font-medium text-success-foreground">
-        <Check className="h-3.5 w-3.5 shrink-0" />
-        {t("Connected to LightRAG server")}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[var(--muted-foreground)]">
-        {probe.core_version && (
-          <span>{t("Core {{version}}", { version: probe.core_version })}</span>
-        )}
-        <span>
-          {probe.auth_required ? t("API key accepted") : t("Open access")}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function WeKnoraFields({
-  serverUrl,
-  setServerUrl,
-  apiKey,
-  setApiKey,
-  knowledgeBaseId,
-  setKnowledgeBaseId,
-  submitting,
-  probing,
-  probe,
-  onTest,
-  t,
-}: {
-  serverUrl: string;
-  setServerUrl: (value: string) => void;
-  apiKey: string;
-  setApiKey: (value: string) => void;
-  knowledgeBaseId: string;
-  setKnowledgeBaseId: (value: string) => void;
-  submitting: boolean;
-  probing: boolean;
-  probe: WeKnoraProbe | null;
-  onTest: () => void;
-  t: TFn;
-}) {
-  const testDisabled =
-    submitting ||
-    probing ||
-    serverUrl.trim().length === 0 ||
-    apiKey.trim().length === 0 ||
-    knowledgeBaseId.trim().length === 0;
-
-  return (
-    <div className="space-y-3">
-      <div>
-        <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-          {t("Server URL")}
-        </label>
-        <div className="flex gap-2">
-          <input
-            value={serverUrl}
-            onChange={(event) => setServerUrl(event.target.value)}
-            disabled={submitting}
-            placeholder={EXAMPLE_SERVER_URL}
-            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12.5px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
-          />
-          <button
-            type="button"
-            onClick={onTest}
-            disabled={testDisabled}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:border-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {probing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Server className="h-3.5 w-3.5" />
-            )}
-            {t("Test connection")}
-          </button>
-        </div>
-        <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">
-          {t(
-            "The base URL of your self-hosted WeKnora deployment. Documents remain there; Gradus only runs retrieval searches.",
+            "Skip for now — you can add GitHub sources or upload documents after creation.",
           )}
         </p>
       </div>
-
-      <div>
-        <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-          {t("WeKnora API key")}
-        </label>
-        <input
-          value={apiKey}
-          onChange={(event) => setApiKey(event.target.value)}
-          disabled={submitting}
-          type="password"
-          autoComplete="off"
-          placeholder={t("Required to access your WeKnora knowledge base")}
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[12.5px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
-        />
-      </div>
-
-      <div>
-        <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-          {t("WeKnora knowledge base ID")}
-        </label>
-        <div className="relative">
-          <Database className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted-foreground)]" />
-          <input
-            value={knowledgeBaseId}
-            onChange={(event) => setKnowledgeBaseId(event.target.value)}
-            disabled={submitting}
-            placeholder={t("WeKnora knowledge base ID")}
-            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] py-2 pl-9 pr-3 font-mono text-[12.5px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
-          />
-        </div>
-      </div>
-
-      {probe && <WeKnoraProbeVerdict probe={probe} t={t} />}
-    </div>
-  );
-}
-
-function WeKnoraProbeVerdict({ probe, t }: { probe: WeKnoraProbe; t: TFn }) {
-  if (!probe.ok) {
-    return (
-      <div className="rounded-lg border border-destructive/30 bg-destructive-surface px-3 py-2 text-[12px] text-destructive-surface-foreground">
-        <span className="flex items-center gap-1.5 font-medium">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          {t("Could not connect")}
-        </span>
-        {probe.error && <p className="mt-1 leading-relaxed">{probe.error}</p>}
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-1 rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 px-3 py-2.5 text-[12px]">
-      <div className="flex items-center gap-1.5 font-medium text-success-foreground">
-        <Check className="h-3.5 w-3.5 shrink-0" />
-        {t("Connected to WeKnora")}
-      </div>
-      <div className="text-[11.5px] text-[var(--muted-foreground)]">
-        {probe.knowledge_base_name
-          ? t("Knowledge base {{name}}", {
-              name: probe.knowledge_base_name,
-            })
-          : probe.knowledge_base_id}
-      </div>
-    </div>
+    </>
   );
 }
 
@@ -1170,31 +503,23 @@ function LinkModeFields({
   providers,
   linkSource,
   setLinkSource,
-  linkIsObsidian,
-  linkIsIma,
-  linkIsMarginNote,
   folderPath,
   setFolderPath,
   submitting,
   probing,
   probe,
   onProbe,
-  connectionForm,
   t,
 }: {
   providers: RagProviderSummary[];
   linkSource: string;
   setLinkSource: (id: string) => void;
-  linkIsObsidian: boolean;
-  linkIsIma: boolean;
-  linkIsMarginNote: boolean;
   folderPath: string;
   setFolderPath: (value: string) => void;
   submitting: boolean;
   probing: boolean;
   probe: LinkedFolderProbe | null;
   onProbe: () => void;
-  connectionForm?: ReactNode;
   t: TFn;
 }) {
   return (
@@ -1206,8 +531,8 @@ function LinkModeFields({
         <div className="grid gap-2 sm:grid-cols-2">
           {providers.map((p) => {
             const selected =
-              !linkIsObsidian && !linkIsMarginNote && linkSource === p.id;
-            const enabled = linkSourceEnabled(p);
+              linkSource === p.id;
+            const enabled = Boolean(p.linkable);
             const disabled = submitting || !enabled;
             return (
               <Tooltip
@@ -1238,10 +563,6 @@ function LinkModeFields({
                       <span className="inline-flex items-center gap-1 rounded-full bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)]">
                         {t("Cloud index")}
                       </span>
-                    ) : p.id === IMA_PROVIDER ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-info-surface px-1.5 py-0.5 text-[10px] font-medium text-info-foreground">
-                        {t("Read only")}
-                      </span>
                     ) : null}
                   </div>
                   <span className="text-[11.5px] leading-snug text-[var(--muted-foreground)]">
@@ -1252,116 +573,47 @@ function LinkModeFields({
             );
           })}
 
-          {/* Obsidian — a live vault, no index. */}
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={() => setLinkSource(OBSIDIAN_SOURCE)}
-            className={`group flex flex-col gap-1 rounded-2xl border p-3 text-left transition-colors disabled:opacity-50 ${
-              linkIsObsidian
-                ? "border-[var(--primary)] bg-[var(--primary)]/5"
-                : "border-[var(--border)] hover:border-[var(--ring)]"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 text-[13px] font-medium text-[var(--foreground)]">
-                <KnowledgeEngineIcon engine="obsidian" size={24} />
-                {t("Obsidian")}
-              </span>
-              {linkIsObsidian && (
-                <Check className="h-3.5 w-3.5 text-[var(--primary)]" />
-              )}
-            </div>
-            <span className="text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-              {t(
-                "A live Obsidian vault — browsed and edited in place, no index.",
-              )}
-            </span>
-          </button>
-
-          {/* MarginNote 4 — filled by its Add-on, not by a path on this disk. */}
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={() => setLinkSource(MARGINNOTE4_SOURCE)}
-            className={`group flex flex-col gap-1 rounded-2xl border p-3 text-left transition-colors disabled:opacity-50 ${
-              linkIsMarginNote
-                ? "border-[var(--primary)] bg-[var(--primary)]/5"
-                : "border-[var(--border)] hover:border-[var(--ring)]"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 text-[13px] font-medium text-[var(--foreground)]">
-                <KnowledgeEngineIcon engine="marginnote4" size={24} />
-                {t("MarginNote 4")}
-              </span>
-              {linkIsMarginNote && (
-                <Check className="h-3.5 w-3.5 text-[var(--primary)]" />
-              )}
-            </div>
-            <span className="text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-              {t(
-                "Notes, excerpts and cards pushed in by the MarginNote 4 add-on.",
-              )}
-            </span>
-          </button>
         </div>
       </div>
 
-      {linkIsIma ? (
-        connectionForm
-      ) : linkIsMarginNote ? (
-        <p className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 px-3 py-2 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
-          {t(
-            "The library starts empty. Pair a device from its Devices tab, then enter the token in the MarginNote 4 add-on to start syncing.",
-          )}
-        </p>
-      ) : (
         <>
           <div>
             <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-              {linkIsObsidian ? t("Vault path") : t("Folder path")}
+              {t("Folder path")}
             </label>
             <div className="flex gap-2">
               <input
                 value={folderPath}
                 onChange={(event) => setFolderPath(event.target.value)}
                 disabled={submitting}
-                placeholder={
-                  linkIsObsidian ? EXAMPLE_VAULT_PATH : EXAMPLE_INDEX_PATH
-                }
+                placeholder={EXAMPLE_INDEX_PATH}
                 className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12.5px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
               />
-              {!linkIsObsidian && (
-                <button
-                  type="button"
-                  onClick={onProbe}
-                  disabled={
-                    submitting || probing || folderPath.trim().length === 0
-                  }
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:border-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {probing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <FolderSearch className="h-3.5 w-3.5" />
-                  )}
-                  {t("Check folder")}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={onProbe}
+                disabled={
+                  submitting || probing || folderPath.trim().length === 0
+                }
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:border-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {probing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FolderSearch className="h-3.5 w-3.5" />
+                )}
+                {t("Check folder")}
+              </button>
             </div>
             <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">
-              {linkIsObsidian
-                ? t("The absolute path to the vault folder on this machine.")
-                : t(
-                    "The absolute path to a knowledge base folder on this machine — nothing is copied.",
-                  )}
+              {t(
+                "The absolute path to a knowledge base folder on this machine — nothing is copied.",
+              )}
             </p>
           </div>
 
-          {!linkIsObsidian && probe && <ProbeVerdict probe={probe} t={t} />}
-        </>
-      )}
+          {probe && <ProbeVerdict probe={probe} t={t} />}
+      </>
     </>
   );
 }

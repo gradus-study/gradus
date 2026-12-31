@@ -92,6 +92,17 @@ def book(*pages: str) -> bytes:
     return pdf.to_bytes()
 
 
+@pytest.fixture
+def indexed_rows(libraries, library_search):
+    async def create(name, *rows, private=False):
+        library = libraries.site(name, visible_to_students=not private)
+        library.add({f"{title}.txt": body for title, body in rows})
+        await asyncio.to_thread(library.index)
+        return library
+
+    return create
+
+
 def tool_call(call_id: str, name: str, arguments: str) -> SimpleNamespace:
     function = SimpleNamespace(name=name, arguments=arguments)
     return SimpleNamespace(id=call_id, extra_content=None, function=function)
@@ -193,45 +204,30 @@ async def test_indexed_pages_are_numbered_as_the_text_is_built(libraries, provid
 
 
 @pytest.mark.asyncio
-async def test_weknora_chunks_are_numbered_as_the_text_is_built(servers: OutsideServers) -> None:
-    servers.weknora("kb", ("a", "W-ONE"), ("b", "W-TWO"))
-    numberer = TurnCitationLedger().local_numberer()
-
-    result = await RAGTool().execute(query="q", kb_name="kb", _citation_numberer=numberer)
-
-    assert result.content == "[1] W-ONE\n\n---\n\n[2] W-TWO"
-    assert [(row["n"], row["id"]) for row in result.sources] == [(1, "a"), (2, "b")]
-    plain = await RAGTool().execute(query="q", kb_name="kb")
-    assert plain.content == "W-ONE\n\n---\n\nW-TWO"
-    assert [row["id"] for row in plain.sources] == ["a", "b"]
-    assert all("n" not in row for row in plain.sources)
-
-
-@pytest.mark.asyncio
 async def test_agent_loop_numbers_seed_web_and_rag_from_one_counter(
-    servers: OutsideServers, libraries, monkeypatch
+    indexed_rows, libraries, monkeypatch
 ) -> None:
-    servers.kiwix("seed-a", ("Seed A1", "SEED-A1"), ("Seed A2", "SEED-A2"))
-    servers.ima("ima-kb", ("IMA one", "IMA-1"), ("IMA two", "IMA-2"))
-    pages = book("sources TM-1", "sources TM-2\nand\nmore")
-    await asyncio.to_thread(
-        libraries.site("tm-kb", {"book.pdf": pages}, rag_provider="library_search").index
+    await indexed_rows("seed-a", ("Seed A1", "sources SEED-A1"), ("Seed A2", "sources SEED-A2"))
+    await indexed_rows(
+        "extra-kb", ("Extra one", "sources EXTRA-1"), ("Extra two", "sources EXTRA-2")
     )
+    pages = book("sources TM-1", "sources TM-2\nand\nmore")
+    await asyncio.to_thread(libraries.site("tm-kb", {"book.pdf": pages}).index)
     model = ScriptedModel(
         [tool_call("c1", "web_search", '{"query": "web"}')],
         [
             tool_call("c2", "rag", '{"query": "sources", "kb_name": "tm-kb"}'),
-            tool_call("c3", "rag", '{"query": "ima", "kb_name": "ima-kb"}'),
+            tool_call("c3", "rag", '{"query": "sources", "kb_name": "extra-kb"}'),
         ],
     )
 
     rows = await ask(model, monkeypatch, "seed-a")
 
     web_text = model.tool_text(1)
-    [_web, tm_text, ima_text] = [m["content"] for m in model.requests[2] if m["role"] == "tool"]
-    assert [row["n"] for row in rows] == [1, 2, 3, 4, 5, 6, 7, 8]
+    [_web, tm_text, extra_text] = [m["content"] for m in model.requests[2] if m["role"] == "tool"]
+    assert [row["n"] for row in rows] == list(range(1, 9))
     assert [
-        (row.get("title") or row["file_name"], number_shown_for(text, passage))
+        (row["title"], number_shown_for(text, passage))
         for row, (text, passage) in zip(
             rows,
             [
@@ -241,27 +237,27 @@ async def test_agent_loop_numbers_seed_web_and_rag_from_one_counter(
                 (web_text, "Web two"),
                 (tm_text, "TM-1"),
                 (tm_text, "TM-2"),
-                (ima_text, "IMA-1"),
-                (ima_text, "IMA-2"),
+                (extra_text, "EXTRA-1"),
+                (extra_text, "EXTRA-2"),
             ],
             strict=True,
         )
     ] == [
-        ("Seed A1", 1),
-        ("Seed A2", 2),
+        ("Seed A1.txt", 1),
+        ("Seed A2.txt", 2),
         ("Web one", 3),
         ("Web two", 4),
         ("book.pdf", 5),
         ("book.pdf", 6),
-        ("IMA one", 7),
-        ("IMA two", 8),
+        ("Extra one.txt", 7),
+        ("Extra two.txt", 8),
     ]
     shown = ROW_NUMBER.findall(model.seed() + "\n\n" + model.tool_text(2))
     assert shown == [str(number) for number in range(1, 9)]
 
 
 class OrderedRag(RAGTool):
-    """The product's search, whose answers arrive in the given order of libraries."""
+    """Run real searches, then release their results in a controlled order."""
 
     def __init__(self, *order: str) -> None:
         self._arrived = {name: asyncio.Event() for name in order}
@@ -284,55 +280,58 @@ class OrderedRag(RAGTool):
 def reversed_rag() -> Iterator[OrderedRag]:
     registry = get_tool_registry()
     product = registry.get("rag")
-    tool = OrderedRag("seed-b", "seed-a", "ima-kb", "tm-kb")
+    tool = OrderedRag("seed-b", "seed-a", "extra-kb", "tm-kb")
     registry.register(tool)
-    yield tool
-    registry.register(product)
+    try:
+        yield tool
+    finally:
+        registry.register(product)
 
 
 @pytest.mark.asyncio
 async def test_agent_loop_parallel_completion_order_does_not_change_citation_numbers(
-    servers: OutsideServers, libraries, reversed_rag: OrderedRag, monkeypatch
+    indexed_rows, libraries, reversed_rag: OrderedRag, monkeypatch
 ) -> None:
-    """Two libraries searched with the question and two parallel tools finish reversed."""
-    servers.kiwix("seed-a", ("Seed A1", "SEED-A1"), ("Seed A2", "SEED-A2"))
-    servers.kiwix("seed-b", ("Seed B1", "SEED-B1"), ("Seed B2", "SEED-B2"))
-    servers.ima("ima-kb", ("IMA one", "IMA-1"), ("IMA two", "IMA-2"))
-    pages = book("sources TM-1", "sources TM-2\nand\nmore")
+    """Both pre-retrieval and parallel tools finish in reverse of collection order."""
+    await indexed_rows("seed-a", ("Seed A1", "sources SEED-A1"), ("Seed A2", "sources SEED-A2"))
+    await indexed_rows("seed-b", ("Seed B1", "sources SEED-B1"), ("Seed B2", "sources SEED-B2"))
+    await indexed_rows(
+        "extra-kb", ("Extra one", "sources EXTRA-1"), ("Extra two", "sources EXTRA-2")
+    )
     await asyncio.to_thread(
-        libraries.site("tm-kb", {"book.pdf": pages}, rag_provider="library_search").index
+        libraries.site("tm-kb", {"book.pdf": book("sources TM-1", "sources TM-2")}).index
     )
     model = ScriptedModel(
         [
             tool_call("c1", "rag", '{"query": "sources", "kb_name": "tm-kb"}'),
-            tool_call("c2", "rag", '{"query": "ima", "kb_name": "ima-kb"}'),
+            tool_call("c2", "rag", '{"query": "sources", "kb_name": "extra-kb"}'),
         ]
     )
 
     rows = await ask(model, monkeypatch, "seed-a", "seed-b")
 
-    assert reversed_rag.finished == ["seed-b", "seed-a", "ima-kb", "tm-kb"]
-    assert [(row["n"], row["kb_name"], row.get("title") or row["file_name"]) for row in rows] == [
-        (1, "seed-a", "Seed A1"),
-        (2, "seed-a", "Seed A2"),
-        (3, "seed-b", "Seed B1"),
-        (4, "seed-b", "Seed B2"),
+    assert reversed_rag.finished == ["seed-b", "seed-a", "extra-kb", "tm-kb"]
+    assert [(row["n"], row["kb_name"], row["title"]) for row in rows] == [
+        (1, "seed-a", "Seed A1.txt"),
+        (2, "seed-a", "Seed A2.txt"),
+        (3, "seed-b", "Seed B1.txt"),
+        (4, "seed-b", "Seed B2.txt"),
         (5, "tm-kb", "book.pdf"),
         (6, "tm-kb", "book.pdf"),
-        (7, "ima-kb", "IMA one"),
-        (8, "ima-kb", "IMA two"),
+        (7, "extra-kb", "Extra one.txt"),
+        (8, "extra-kb", "Extra two.txt"),
     ]
     visible = model.seed() + "\n\n" + model.tool_text(1)
-    passages = ["SEED-A1", "SEED-A2", "SEED-B1", "SEED-B2", "TM-1", "TM-2", "IMA-1", "IMA-2"]
+    passages = ["SEED-A1", "SEED-A2", "SEED-B1", "SEED-B2", "TM-1", "TM-2", "EXTRA-1", "EXTRA-2"]
     assert [number_shown_for(visible, passage) for passage in passages] == list(range(1, 9))
     assert ROW_NUMBER.findall(visible) == [str(number) for number in range(1, 9)]
 
 
 @pytest.mark.asyncio
 async def test_a_later_library_keeps_the_footnotes_of_its_source_text(
-    servers: OutsideServers, libraries, monkeypatch
+    indexed_rows, libraries, monkeypatch
 ) -> None:
-    servers.kiwix("seed-a", ("Seed A1", "SEED-A1"), ("Seed A2", "SEED-A2"))
+    await indexed_rows("seed-a", ("Seed A1", "sources SEED-A1"), ("Seed A2", "sources SEED-A2"))
     pages = book("compare the sources, see [1] and [2] in the body", "sources see [2] again")
     await asyncio.to_thread(libraries.site("seed-cite", {"book.pdf": pages}).index)
     model = ScriptedModel()
@@ -343,75 +342,83 @@ async def test_a_later_library_keeps_the_footnotes_of_its_source_text(
         "[3] [book.pdf · page 1]\ncompare the sources, see [1] and [2] in the body" in model.seed()
     )
     assert "[4] [book.pdf · page 2]\nsources see [2] again" in model.seed()
-    assert [row["n"] for row in rows] == [1, 2, 3, 4]
-
-
-@pytest.mark.parametrize("provider", ["kiwix", "ima", "weknora"])
-@pytest.mark.asyncio
-async def test_a_page_of_references_does_not_take_the_number_of_the_next_row(
-    servers: OutsideServers, monkeypatch, provider: str
-) -> None:
-    servers.kiwix("seed-a", ("Seed A1", "SEED-A1"), ("Seed A2", "SEED-A2"))
-    references = "References\n[1] Horn, Matrix Analysis\n[2] Strang, Linear Algebra"
-    references += "\n[2] Archive / Seed B2\n[2] Seed B2"
-    getattr(servers, provider)("seed-b", ("Seed B1", references), ("Seed B2", "SEED-B2"))
-    model = ScriptedModel()
-
-    rows = await ask(model, monkeypatch, "seed-a", "seed-b")
-
-    assert [row["n"] for row in rows] == [1, 2, 3, 4]
-    seed = model.seed()
-    number = number_shown_for(seed, "SEED-B2")
-    if number != 4 or "[2] Strang, Linear Algebra" not in seed:
-        pytest.fail(f"the model reads [{number}] for the row that the learner sees as 4")
-    assert references in seed
+    assert [(row["n"], row["kb_name"], row.get("page")) for row in rows] == [
+        (1, "seed-a", None),
+        (2, "seed-a", None),
+        (3, "seed-cite", 1),
+        (4, "seed-cite", 2),
+    ]
 
 
 @pytest.mark.parametrize("body_number", [2, 3])
 @pytest.mark.asyncio
 async def test_rows_cut_away_by_the_budget_are_not_listed(
-    servers: OutsideServers, monkeypatch, body_number: int
+    indexed_rows, monkeypatch, body_number: int
 ) -> None:
-    """A numbered line of the first passage is source text, not another row."""
-    servers.kiwix(
+    """A numbered body line must not keep rows that the seed budget cut away."""
+    await indexed_rows(
         "seed-long",
-        ("LONG-FIRST", f"opening\n[{body_number}] " + "x" * (KB_SEED_CHARS_PER_KB + 200)),
-        ("SECOND-ROW", "SECOND-BODY"),
-        ("THIRD-ROW", "THIRD-BODY"),
+        (
+            "LONG-FIRST",
+            f"Compare the sources opening\n[{body_number}] " + "x" * (KB_SEED_CHARS_PER_KB + 200),
+        ),
+        ("SECOND-ROW", "sources SECOND-BODY " + "y" * 1200),
+        ("THIRD-ROW", "sources THIRD-BODY " + "z" * 1200),
+        ("FOURTH-ROW", "sources FOURTH-BODY " + "w" * 1200),
+        ("FIFTH-ROW", "sources FIFTH-BODY " + "v" * 1200),
+        ("SIXTH-ROW", "sources SIXTH-BODY " + "u" * 1200),
+        ("SEVENTH-ROW", "sources SEVENTH-BODY " + "t" * 1200),
+        ("EIGHTH-ROW", "sources EIGHTH-BODY " + "s" * 1200),
+        ("NINTH-ROW", "sources NINTH-BODY " + "r" * 1200),
+        ("TENTH-ROW", "sources TENTH-BODY " + "q" * 1200),
     )
-    servers.kiwix("seed-b", ("Seed B1", "SEED-B1"))
+    await indexed_rows("seed-b", ("Seed B1", "sources SEED-B1"))
     model = ScriptedModel()
 
     rows = await ask(model, monkeypatch, "seed-long", "seed-b")
 
-    # The numbers of the rows that were cut away are not left out.
-    assert [(row["title"], row["n"]) for row in rows] == [("LONG-FIRST", 1), ("Seed B1", 2)]
+    assert len(model.seed()) >= KB_SEED_CHARS_PER_KB
     seed = model.seed()
-    assert number_shown_for(seed, "LONG-FIRST") == 1 and number_shown_for(seed, "SEED-B1") == 2
-    assert f"\n[{body_number}] xxx" in seed and "xxx\n...[truncated]" in seed
-    assert "SECOND-BODY" not in seed and "THIRD-BODY" not in seed
+    visible = [row for row in rows if f"[{row['n']}] [{row['title']} ·" in seed]
+    assert visible == rows
+    assert len(visible) < 11
+    assert number_shown_for(seed, "LONG-FIRST") == 1
+    assert number_shown_for(seed, "SEED-B1") == rows[-1]["n"]
+    assert f"\n[{body_number}] " in seed and "\n...[truncated]" in seed
 
 
 @pytest.mark.asyncio
 async def test_a_library_the_student_may_not_read_is_not_searched(
-    servers: OutsideServers, libraries, make_user, monkeypatch
+    indexed_rows, libraries, make_user, monkeypatch
 ) -> None:
-    servers.kiwix("hidden", ("Hidden", "HIDDEN-TEXT"))
-    servers.kiwix("open", ("Open", "OPEN-TEXT"))
+    await indexed_rows("hidden", ("Hidden", "sources again HIDDEN-TEXT"), private=True)
+    await indexed_rows("open", ("Open", "sources again OPEN-TEXT"), private=True)
     student = make_user("student-1")
     libraries.grant(student.id, "admin:kb:open")
-    calls = [
-        tool_call(kb, "rag", f'{{"query": "again", "kb_name": "admin:kb:{kb}"}}')
-        for kb in ("hidden", "open")
-    ]
-    model = ScriptedModel(calls)
+    searched: list[dict[str, Any]] = []
+    from deeptutor.services.rag.library_search_client import LibrarySearchClient
+
+    search = LibrarySearchClient.search
+
+    async def record_search(client, payload):
+        searched.append(payload)
+        return await search(client, payload)
+
+    monkeypatch.setattr(LibrarySearchClient, "search", record_search)
+    model = ScriptedModel(
+        [
+            tool_call(kb, "rag", f'{{"query": "again", "kb_name": "admin:kb:{kb}"}}')
+            for kb in ("hidden", "open")
+        ]
+    )
 
     with account_context(student.id):
         mark_intro_shown()
         rows = await ask(model, monkeypatch, "admin:kb:hidden", "admin:kb:open")
 
-    assert servers.asked == [("open", QUESTION), ("open", "again")]
-    assert [(row["title"], row["n"]) for row in rows] == [("Open", 1), ("Open", 2)]
+    assert len(searched) == 2
+    assert all(payload["library_ids"] == [searched[0]["library_ids"][0]] for payload in searched)
+    assert [(row["title"], row["n"]) for row in rows] == [("Open.txt", 1), ("Open.txt", 2)]
     assert number_shown_for(model.seed(), "OPEN-TEXT") == 1
     assert number_shown_for(model.tool_text(1), "OPEN-TEXT") == 2
     assert "HIDDEN-TEXT" not in str(model.requests)

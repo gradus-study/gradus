@@ -76,6 +76,12 @@ VERSION_PREFIX = "version-"
 
 NEW_PROVIDER = "library_search"
 NEW_INDEX_FILENAME = "fulltext_index.sqlite3"
+# These names remain recognized here solely so the one-time migration can
+# leave already-normalized historical records byte-for-byte stable. They are
+# not runtime providers and must not be added back to the provider factory.
+MIGRATION_KNOWN_PROVIDERS = KNOWN_PROVIDERS | frozenset(
+    {"lightrag-server", "weknora", "kiwix", "ima", "marginnote4", "obsidian"}
+)
 # Names written by earlier releases. ``--reverse`` writes the first of each.
 OLD_PROVIDERS = ("cheap_first", "tm_fts")
 OLD_VERSION_PROVIDER = "tm_fts"
@@ -445,7 +451,7 @@ def _rename_defaults(
         replacement = direction.provider(_provider_text(value))
         if replacement is not None:
             changes.append(Change("set", "set", f"the default engine {value} -> {replacement}"))
-        elif not direction.reverse and _provider_text(value) not in KNOWN_PROVIDERS:
+        elif not direction.reverse and _provider_text(value) not in MIGRATION_KNOWN_PROVIDERS:
             replacement = NEW_PROVIDER
             changes.append(
                 Change(
@@ -471,7 +477,7 @@ def _rename_defaults(
                 changes.append(
                     Change("set", "set", f"the provider_modes key {key} -> {replacement}")
                 )
-            elif not direction.reverse and key not in KNOWN_PROVIDERS:
+            elif not direction.reverse and key not in MIGRATION_KNOWN_PROVIDERS:
                 mode = modes.pop(key)
                 changes.append(
                     Change(

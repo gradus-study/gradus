@@ -151,7 +151,7 @@ def give_credentials(*user_ids: str) -> None:
             expires_at=int(FIXED_NOW.timestamp()) + 3600,
             encrypted_id_token=b"provider token",
         )
-        library_of(user_id, "server", type="lightrag_server", api_key="key", server_url="http://x")
+        library_of(user_id, "server", type="unknown_external", api_key="key", server_url="http://x")
     write(
         paths.SYSTEM_ROOT / "auth" / "device_credentials.json",
         json.dumps([device(user_id) for user_id in user_ids]),
@@ -192,7 +192,7 @@ def test_a_deletion_removes_the_credentials_and_keeps_the_rest(ids):
     assert credentials(ids["alice-b"]) == credentials(ids["near"]) == ALL
     after = tree(home(ids["alice"]))
     entry = json.loads(after.pop("knowledge_bases/kb_config.json"))["knowledge_bases"]["server"]
-    assert entry == {"path": "server", "type": "lightrag_server", "server_url": "http://x"}
+    assert entry == {"path": "server", "type": "unknown_external", "server_url": "http://x"}
     del before["knowledge_bases/kb_config.json"]
     assert after == before
 

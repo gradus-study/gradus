@@ -101,7 +101,11 @@ def test_a_legacy_name_with_a_slash_leaves_the_other_libraries_available() -> No
     _store_entry(
         manager,
         "数学/物理",
-        {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
+        {
+            "type": "unknown_external",
+            "server_url": "http://localhost:8080",
+            "knowledge_base_id": "kb-1",
+        },
     )
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
@@ -128,7 +132,7 @@ def test_delete_by_body_reaches_a_name_the_path_route_cannot(monkeypatch, tmp_pa
     # that guard.
     manager.config.setdefault("knowledge_bases", {})["数学/物理"] = {
         "path": "数学/物理",
-        "type": "weknora",
+        "type": "unknown_external",
         "server_url": "http://localhost:8080",
         "knowledge_base_id": "kb-1",
     }
@@ -159,7 +163,11 @@ def test_delete_slash_library_under_symlinked_workspace_parent(monkeypatch, tmp_
     _store_entry(
         manager,
         "数学/物理",
-        {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
+        {
+            "type": "unknown_external",
+            "server_url": "http://localhost:8080",
+            "knowledge_base_id": "kb-1",
+        },
     )
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
@@ -257,7 +265,11 @@ def test_slash_deletion_context_refuses_a_library_outside_the_current_catalog(
     _store_entry(
         manager,
         "Algebra/notes",
-        {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
+        {
+            "type": "unknown_external",
+            "server_url": "http://localhost:8080",
+            "knowledge_base_id": "kb-1",
+        },
     )
     material = manager.base_dir / "Algebra" / "notes" / "keep.txt"
     material.parent.mkdir(parents=True)
@@ -285,7 +297,11 @@ def test_delete_slash_library_refuses_an_unavailable_account_directory(monkeypat
     _store_entry(
         manager,
         "Algebra/notes",
-        {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
+        {
+            "type": "unknown_external",
+            "server_url": "http://localhost:8080",
+            "knowledge_base_id": "kb-1",
+        },
     )
     material = manager.base_dir / "Algebra" / "notes" / "keep.txt"
     material.parent.mkdir(parents=True)

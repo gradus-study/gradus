@@ -87,7 +87,7 @@ def resolve_search_provider(kb_base_dir: str | Path, kb_name: str) -> str:
     error. A successfully resolved unsupported provider keeps its existing 409.
     This search-only interface leaves other RAG consumers unchanged.
     """
-    from deeptutor.services.rag.factory import DEFAULT_PROVIDER, normalize_provider_name
+    from deeptutor.services.rag.factory import DEFAULT_PROVIDER
     from deeptutor.services.rag.provider_binding import load_metadata_provider
 
     entry = _config_entry(Path(kb_base_dir) / "kb_config.json", kb_name)
@@ -95,7 +95,7 @@ def resolve_search_provider(kb_base_dir: str | Path, kb_name: str) -> str:
     if provider is not None and not isinstance(provider, str):
         raise ValueError("invalid rag_provider")
     if provider:
-        return normalize_provider_name(provider)
+        return provider.strip().lower() or DEFAULT_PROVIDER
     return load_metadata_provider(kb_base_dir, kb_name) or DEFAULT_PROVIDER
 
 

@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
 from deeptutor.core.errors import AccessError
+from deeptutor.knowledge.kb_types import is_connected_kb
 from deeptutor.knowledge.manifest import (
     MANIFEST_NOTE_LIMIT,
     KbManifest,
@@ -170,6 +171,12 @@ def resolve_for_rag(kb_ref: str | None) -> KnowledgeResource | None:
     if not kb_ref:
         return None
     resource = resolve_kb(kb_ref, require_write=False)
+    entry = manager_for_resource(resource).get_kb_entry(resource.name) or {}
+    if is_connected_kb(entry) and entry.get("type") != "linked":
+        raise AccessError(
+            status_code=403,
+            detail=f"Knowledge base '{resource.name}' is unavailable",
+        )
     if resource.assigned:
         from .audit import log_usage
 
@@ -191,7 +198,20 @@ def resolve_kb_metadata(kb_ref: str | None) -> dict[str, Any] | None:
     except AccessError:
         return None
     manager = _manager_for(str(resource.base_dir.resolve()))
-    return manager.get_metadata(resource.name)
+    metadata = manager.get_metadata(resource.name)
+    if metadata and (
+        is_connected_kb(metadata)
+        or any(key in metadata for key in ("external_path", "vault_path", "db_path", "server_url"))
+    ):
+        # Never expose a pointer's filesystem or database location to a caller.
+        # The external integration is retired; the record remains only to
+        # prevent treating its name as a managed local library.
+        metadata = {
+            key: value
+            for key, value in metadata.items()
+            if not any(fragment in key.lower() for fragment in ("path", "db", "server", "url"))
+        }
+    return metadata
 
 
 def resolve_kb_manifest(

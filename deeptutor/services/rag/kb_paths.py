@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from deeptutor.knowledge.kb_types import external_root_of
+from deeptutor.knowledge.kb_types import LINKED_KB_TYPE, external_root_of, is_connected_kb
 
 KB_CONFIG_FILENAME = "kb_config.json"
 
@@ -56,6 +56,10 @@ def _external_path(base: Path, kb_name: str) -> str | None:
             entry = json.load(handle).get("knowledge_bases", {}).get(kb_name, {})
     except Exception:
         return None
+    if is_connected_kb(entry) and entry.get("type") != LINKED_KB_TYPE:
+        from deeptutor.core.errors import AccessError
+
+        raise AccessError(status_code=403, detail="Knowledge base is unavailable.")
     return external_root_of(entry)
 
 

@@ -1,70 +1,25 @@
 # Modified by the Gradus project, 2026.
-"""RAG pipeline factory.
-
-Selects a KB's index/retrieve engine by provider name. Available pipelines:
-
-* ``lightrag-server``     — retrieval offloaded to an external, standalone
-                            LightRAG server the user runs. No local index: each
-                            KB is a connection pointer queried over HTTP.
-* ``ima``                 — retrieval offloaded to a Tencent IMA knowledge base
-                            the user curates in IMA. No local index: each KB is
-                            a connection pointer queried over IMA's OpenAPI.
-* ``weknora``             — retrieval offloaded to a knowledge base in a
-                            self-hosted Tencent WeKnora deployment. No local
-                            index or document copy; each KB is a connection
-                            pointer queried over WeKnora's REST API.
-* ``kiwix``               — retrieval from one ZIM already served by
-                            kiwix-serve. Only matched articles are fetched;
-                            no local archive or index copy is made.
-* ``library_search``      — the library search over the KB's own page-located
-                            full-text index: rewritten keyword recall, optional
-                            bge-m3 recall and bge-reranker ranking, then the judge.
-
-A KB is bound to one provider at creation time; later adds and retrieval always
-go through that same pipeline (enforced upstream in the knowledge router).
-"""
+"""Factory for the supported library-search retrieval pipeline."""
 
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-LIGHTRAG_SERVER_PROVIDER = "lightrag-server"
-IMA_PROVIDER = "ima"
-WEKNORA_PROVIDER = "weknora"
-KIWIX_PROVIDER = "kiwix"
 LIBRARY_SEARCH_PROVIDER = "library_search"
 DEFAULT_PROVIDER = LIBRARY_SEARCH_PROVIDER
-
-# Provider a newly created user KB gets when the caller names none.
 NEW_KB_DEFAULT_PROVIDER = LIBRARY_SEARCH_PROVIDER
-
-# Providers the factory can instantiate.
-KNOWN_PROVIDERS = frozenset(
-    {
-        LIGHTRAG_SERVER_PROVIDER,
-        IMA_PROVIDER,
-        WEKNORA_PROVIDER,
-        KIWIX_PROVIDER,
-        LIBRARY_SEARCH_PROVIDER,
-    }
-)
-
-# Cached pipeline instances keyed by (kb_base_dir, provider).
+KNOWN_PROVIDERS = frozenset({LIBRARY_SEARCH_PROVIDER})
 _PIPELINE_CACHE: Dict[Tuple[Optional[str], str], Any] = {}
 
 
 def normalize_provider_name(name: Optional[str] = None) -> str:
-    """Return a known provider name for persisted config reads, defaulting when unknown."""
+    """Return the core provider, defaulting unknown persisted values."""
     candidate = (name or "").strip().lower()
     return candidate if candidate in KNOWN_PROVIDERS else DEFAULT_PROVIDER
 
 
 def resolve_provider_name(name: Optional[str]) -> str:
-    """Normalize a requested provider name and reject unknown or empty values.
-
-    Only trims whitespace and lowercases; unknown names raise ``ValueError``
-    listing the available providers.
-    """
+    """Normalize a requested provider and reject unknown names."""
     candidate = (name or "").strip().lower()
     if candidate in KNOWN_PROVIDERS:
         return candidate
@@ -73,51 +28,21 @@ def resolve_provider_name(name: Optional[str]) -> str:
 
 
 def version_matches_provider(entry: dict[str, Any], provider: Optional[str]) -> bool:
-    """Return True when a version-list entry belongs to ``provider``."""
+    """Return whether a version entry belongs to the core provider."""
     resolved = normalize_provider_name(provider)
     entry_provider = str(entry.get("provider") or "").strip().lower()
     signature = str(entry.get("signature") or "").strip().lower()
-
     return entry_provider == resolved or signature == resolved
 
 
 def _build_pipeline(provider: str, kb_base_dir: Optional[str], **kwargs: Any):
-    if provider == LIGHTRAG_SERVER_PROVIDER:
-        from .pipelines.lightrag_server.pipeline import LightRagServerPipeline
+    if provider != LIBRARY_SEARCH_PROVIDER:
+        raise ValueError(f"Unknown RAG provider: {provider}")
+    from .pipelines.library_search.pipeline import LibrarySearchPipeline
 
-        if kb_base_dir is not None:
-            kwargs.setdefault("kb_base_dir", kb_base_dir)
-        return LightRagServerPipeline(**kwargs)
-
-    if provider == IMA_PROVIDER:
-        from .pipelines.ima.pipeline import ImaPipeline
-
-        if kb_base_dir is not None:
-            kwargs.setdefault("kb_base_dir", kb_base_dir)
-        return ImaPipeline(**kwargs)
-
-    if provider == WEKNORA_PROVIDER:
-        from .pipelines.weknora.pipeline import WeKnoraPipeline
-
-        if kb_base_dir is not None:
-            kwargs.setdefault("kb_base_dir", kb_base_dir)
-        return WeKnoraPipeline(**kwargs)
-
-    if provider == KIWIX_PROVIDER:
-        from .pipelines.kiwix.pipeline import KiwixPipeline
-
-        if kb_base_dir is not None:
-            kwargs.setdefault("kb_base_dir", kb_base_dir)
-        return KiwixPipeline(**kwargs)
-
-    if provider == LIBRARY_SEARCH_PROVIDER:
-        from .pipelines.library_search.pipeline import LibrarySearchPipeline
-
-        if kb_base_dir is not None:
-            kwargs.setdefault("kb_base_dir", kb_base_dir)
-        return LibrarySearchPipeline(**kwargs)
-
-    raise ValueError(f"Unknown RAG provider: {provider}")
+    if kb_base_dir is not None:
+        kwargs.setdefault("kb_base_dir", kb_base_dir)
+    return LibrarySearchPipeline(**kwargs)
 
 
 def get_pipeline(
@@ -125,14 +50,10 @@ def get_pipeline(
     kb_base_dir: Optional[str] = None,
     **kwargs: Any,
 ):
-    """Return a pipeline instance for ``name`` (cached when no custom kwargs)."""
+    """Return a cached core library-search pipeline."""
     provider = resolve_provider_name(name)
-
     if kwargs:
-        # Custom kwargs (e.g. an injected client/loader): build a fresh instance
-        # and skip the cache so overrides are honoured.
         return _build_pipeline(provider, kb_base_dir, **kwargs)
-
     cache_key = (kb_base_dir, provider)
     if cache_key not in _PIPELINE_CACHE:
         _PIPELINE_CACHE[cache_key] = _build_pipeline(provider, kb_base_dir)
@@ -140,70 +61,10 @@ def get_pipeline(
 
 
 def list_pipelines() -> List[Dict[str, Any]]:
-    """Describe the available pipelines for the UI provider picker."""
-    try:
-        from .pipelines.ima.config import is_ima_configured
-
-        ima_ready = is_ima_configured()
-    except Exception:
-        ima_ready = False
-
-    try:
-        from deeptutor.services.config import load_lightrag_server_settings
-
-        from .pipelines.lightrag_server import config as lightrag_server_config
-
-        lightrag_server_modes = list(lightrag_server_config.SUPPORTED_MODES)
-        lightrag_server_default_mode = lightrag_server_config.DEFAULT_MODE
-        lightrag_server_defaults_ready = bool(load_lightrag_server_settings().get("server_url"))
-    except Exception:
-        lightrag_server_modes, lightrag_server_default_mode = [], ""
-        lightrag_server_defaults_ready = False
-
+    """Describe the supported retrieval pipeline for the UI."""
     return [
         {
-            "id": LIGHTRAG_SERVER_PROVIDER,
-            "name": "LightRAG Server",
-            "description": "Retrieval offloaded to an external, standalone LightRAG server you run. No local index — connect a KB to its URL and query it over HTTP (naive/local/global/hybrid/mix).",
-            # Always available: it's a thin HTTP client with no install or global
-            # credential. The endpoint is configured per-KB at connect time.
-            "configured": True,
-            "requires_api_key": False,
-            "setup_required": not lightrag_server_defaults_ready,
-            "modes": lightrag_server_modes,
-            "default_mode": lightrag_server_default_mode,
-        },
-        {
-            "id": IMA_PROVIDER,
-            "name": "Tencent IMA",
-            "description": (
-                "Retrieval offloaded to a knowledge base you keep in Tencent IMA. "
-                "No local index and no copy — connect a KB to its IMA library and "
-                "query it over IMA's OpenAPI. Chat can also browse the library's "
-                "documents, read a full source, search your IMA notes, and (when "
-                "you ask) collect a web page or save a note. Uploading files still "
-                "happens in IMA itself. Requires an IMA Client ID and API key."
-            ),
-            # A thin HTTPS client with no install; readiness is only about the
-            # account credentials. The library id stays per-KB, set at connect
-            # time, and a KB may pin its own credentials to reach another account.
-            "configured": ima_ready,
-            "requires_api_key": True,
-        },
-        {
-            "id": WEKNORA_PROVIDER,
-            "name": "WeKnora",
-            "description": (
-                "Retrieval offloaded to a knowledge base in your self-hosted "
-                "WeKnora deployment. No local index or document copy; connect "
-                "to its API URL, API key, and knowledge-base ID."
-            ),
-            "configured": True,
-            "requires_api_key": True,
-        },
-        {
             "id": LIBRARY_SEARCH_PROVIDER,
-            # English source text doubles as the web's i18n key.
             "name": "Library search",
             "description": (
                 "Finds material in your books and documents: every page goes into a full-text "
@@ -211,19 +72,14 @@ def list_pipelines() -> List[Dict[str, Any]]:
                 "and checks that it fits the question. Each source points to its page. "
                 "Needs no other service."
             ),
-            # Needs no remote model credential: without the judge or the dense
-            # index it still answers from keyword recall and marks itself degraded.
             "configured": True,
             "requires_api_key": False,
-        },
+        }
     ]
 
 
 __all__ = [
     "DEFAULT_PROVIDER",
-    "LIGHTRAG_SERVER_PROVIDER",
-    "IMA_PROVIDER",
-    "WEKNORA_PROVIDER",
     "LIBRARY_SEARCH_PROVIDER",
     "KNOWN_PROVIDERS",
     "get_pipeline",

@@ -73,35 +73,12 @@ def test_update_config_normalizes_provider_case_and_whitespace(monkeypatch, tmp_
     assert entry["description"] == "changed"
 
 
-def test_update_config_rejects_provider_change_for_ready_index(
-    monkeypatch, tmp_path: Path, library_search
-) -> None:
-    catalog = _config_library(monkeypatch, tmp_path)
-    seed_library(
-        catalog.parent / "demo",
-        library_search.fresh_label(),
-        {"book.txt": "Synthetic ready library content."},
-    )
-    with TestClient(_build_app(), headers=auth_headers()) as client:
-        response = client.put(
-            "/api/knowledge-bases/demo/config",
-            json={"rag_provider": "lightrag-server"},
-        )
-
-    assert response.status_code == 409
-    assert "ready library_search index" in response.json()["detail"]
-    entry = json.loads(catalog.read_text())["knowledge_bases"]["demo"]
-    assert entry["rag_provider"] == "library_search"
-
-
 def test_rag_providers_marks_linkable() -> None:
     with TestClient(_build_app(), headers=auth_headers()) as client:
         providers = client.get("/api/knowledge-bases/rag-providers").json()["providers"]
     by_id = {p["id"]: p for p in providers}
-    # Self-contained local indexes can be linked in place; remote engines and
-    # LightRAG Server (remote, no local folder) can't.
+    # The core index can be linked in place.
     assert by_id["library_search"]["linkable"] is True
-    assert by_id["lightrag-server"]["linkable"] is False
 
 
 def test_probe_folder_endpoint_finds_ready_index(tmp_path: Path, library_search) -> None:
@@ -171,50 +148,3 @@ def test_an_admin_connects_a_folder_with_a_ready_index(tmp_path: Path, library_s
     assert entry["type"] == "linked"
     assert entry["external_path"] == str(folder.resolve())
     assert entry["last_indexed_count"] == 1  # The seeded index holds one document.
-
-
-def test_lightrag_server_defaults_are_redacted_and_reused_for_probe(
-    monkeypatch, tmp_path: Path
-) -> None:
-    requests = []
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        if request.url.path == "/auth-status":
-            return httpx.Response(
-                200,
-                json={"auth_configured": True, "core_version": "1.0", "api_version": "1"},
-            )
-        assert request.url.path == "/documents/pipeline_status"
-        return httpx.Response(200, json={"status": "ok"})
-
-    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
-
-    with TestClient(_build_app(), headers=auth_headers()) as client:
-        saved = client.put(
-            "/api/knowledge-bases/rag-pipelines/lightrag-server/config",
-            json={"server_url": "http://localhost:9621/", "api_key": "private-key"},
-        )
-        assert saved.status_code == 200
-        assert saved.json() == {
-            "server_url": "http://localhost:9621",
-            "api_key_set": True,
-            "configured": True,
-        }
-        assert "private-key" not in saved.text
-
-        probed = client.post(
-            "/api/knowledge-bases/probe-lightrag-server",
-            json={
-                "server_url": "http://localhost:9621",
-                "use_saved_api_key": True,
-            },
-        )
-
-    assert probed.status_code == 200
-    assert probed.json()["ok"] is True
-    assert [request.url.path for request in requests] == [
-        "/auth-status",
-        "/documents/pipeline_status",
-    ]
-    assert requests[1].headers["X-API-Key"] == "private-key"

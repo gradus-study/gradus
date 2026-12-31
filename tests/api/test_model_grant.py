@@ -13,8 +13,8 @@ import pytest
 from deeptutor.api.routers import courses, mastery_path
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from tests._support.auth import signed_session_token
 from tests._knowledge_router_import import import_knowledge_router
+from tests._support.auth import signed_session_token
 
 pytestmark = pytest.mark.real_llm_resolver
 PATHS = "/api/mastery-paths"
@@ -179,67 +179,3 @@ def test_course_names_are_suggested_only_with_a_grant(site, name, models):
     with account_context(site.users[name].id):
         asyncio.run(CourseNameSuggester().suggest("I want to learn algebra"))
     assert site.used == models
-
-
-@pytest.fixture
-def articles(site, monkeypatch):
-    """Search a Kiwix library with query rewriting on; return the query the library received."""
-    from deeptutor.access.account import account_context
-    from deeptutor.access.knowledge import current_kb_manager
-    from deeptutor.services import llm
-    from deeptutor.services.config import get_runtime_settings_service
-    from deeptutor.services.llm.config import get_llm_config
-    from deeptutor.services.rag.pipelines.kiwix.client import KiwixClient
-
-    queries = []
-
-    async def complete(prompt, *, model=None, **kwargs):
-        site.used.append(model or get_llm_config().model)
-        return "rewritten"
-
-    async def search(self, query, **kwargs):
-        queries.append(query)
-        return []
-
-    monkeypatch.setattr(llm, "complete", complete)
-    monkeypatch.setattr(KiwixClient, "search", search)
-    service = type(get_runtime_settings_service())
-
-    def run(name, **settings):
-        monkeypatch.setattr(
-            service, "load_query_rewrite", lambda self, **_: {"enabled": True, **settings}
-        )
-        with account_context(site.users[name].id):
-            manager = current_kb_manager()
-            (manager.base_dir / "wiki").mkdir(parents=True, exist_ok=True)
-            manager.config.setdefault("knowledge_bases", {})["wiki"] = {
-                "type": "kiwix",
-                "rag_provider": "kiwix",
-                "server_url": "http://wiki.example.com",
-                "zim_name": "wiki",
-            }
-            manager._save_config()
-        response = site.clients[name].get(
-            "/api/knowledge-bases/kiwix-articles", params={"kb_ref": "wiki", "q": "a basis"}
-        )
-        assert response.status_code == 200, response.text
-        return queries
-
-    return run
-
-
-def test_article_search_without_a_grant_keeps_the_query(site, articles):
-    assert articles("alice") == ["a basis"]
-    assert site.used == []
-
-
-@pytest.mark.parametrize(("name", "models"), EXPECTED)
-def test_article_search_is_rewritten_by_the_granted_model(site, articles, name, models):
-    assert articles(name) == ["rewritten"]
-    assert site.used == models
-
-
-@pytest.mark.parametrize(("name", "used"), [("alice", []), ("bob", ["two"]), ("operator", ["r"])])
-def test_the_configured_rewrite_model_is_not_a_grant(site, articles, name, used):
-    articles(name, model="r")
-    assert site.used == used

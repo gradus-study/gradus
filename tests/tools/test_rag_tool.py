@@ -46,8 +46,6 @@ class TestResolveProviderName:
         [
             ("library_search", "library_search"),
             ("  LIBRARY_SEARCH  ", "library_search"),
-            ("LightRAG-Server", "lightrag-server"),
-            ("WeKnora", "weknora"),
         ],
     )
     def test_normalizes_known_provider(self, raw: str, expected: str) -> None:
@@ -58,7 +56,7 @@ class TestResolveProviderName:
         with pytest.raises(ValueError, match="Unknown RAG provider") as exc_info:
             resolve_provider_name(raw)
         message = str(exc_info.value)
-        for expected in ("ima", "kiwix", "library_search", "lightrag-server", "weknora"):
+        for expected in ("library_search",):
             assert expected in message
 
 
@@ -68,9 +66,6 @@ class TestPipelineFactory:
         assert isinstance(pipelines, list)
         assert {p["id"] for p in pipelines} == {
             DEFAULT_PROVIDER,
-            "lightrag-server",
-            "ima",
-            "weknora",
         }
 
     def test_get_pipeline_returns_singleton(self) -> None:
@@ -87,20 +82,12 @@ class TestPipelineFactory:
             get_pipeline("no_such_engine")
         assert "library_search" in str(exc_info.value)
 
-    def test_get_pipeline_dispatches_known_provider(self) -> None:
-        """A real provider name builds its own pipeline (not the default)."""
-        pipe = get_pipeline("lightrag-server", kb_base_dir="/tmp/kb-test")
-        assert type(pipe).__name__ == "LightRagServerPipeline"
-
 
 class TestRAGServiceClassHelpers:
     def test_list_providers_contains_only_registered_providers(self) -> None:
         providers = RAGService.list_providers()
         assert {p["id"] for p in providers} == {
             DEFAULT_PROVIDER,
-            "lightrag-server",
-            "ima",
-            "weknora",
         }
 
     def test_get_current_provider_rejects_unknown_env(
@@ -110,7 +97,7 @@ class TestRAGServiceClassHelpers:
         with pytest.raises(ValueError, match="Unknown RAG provider") as exc_info:
             get_current_provider()
         message = str(exc_info.value)
-        for expected in ("library_search", "lightrag-server", "weknora"):
+        for expected in ("library_search",):
             assert expected in message
 
     @pytest.mark.asyncio
@@ -129,8 +116,8 @@ class TestRAGServiceClassHelpers:
     def test_get_current_provider_normalizes_env_and_defaults_when_unset(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("RAG_PROVIDER", "  LightRAG-Server  ")
-        assert get_current_provider() == "lightrag-server"
+        monkeypatch.setenv("RAG_PROVIDER", "  LIBRARY_SEARCH  ")
+        assert get_current_provider() == "library_search"
         monkeypatch.setenv("RAG_PROVIDER", "   ")
         assert get_current_provider() == DEFAULT_PROVIDER
         monkeypatch.delenv("RAG_PROVIDER", raising=False)

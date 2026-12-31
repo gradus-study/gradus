@@ -11,29 +11,8 @@ from deeptutor.services.config.runtime_settings import RuntimeSettingsService
 from deeptutor.services.rag.preflight import engine_preflight
 
 
-def test_lightrag_server_defaults_round_trip_without_exposing_shape_drift(
-    tmp_path: Path,
-) -> None:
-    svc = RuntimeSettingsService(tmp_path, process_env={})
-    assert svc.load_lightrag_server() == {
-        "version": 1,
-        "server_url": "",
-        "api_key": "",
-    }
-
-    saved = svc.save_lightrag_server(
-        {"server_url": " http://localhost:9621/ ", "api_key": " secret "}
-    )
-    assert saved == {
-        "version": 1,
-        "server_url": "http://localhost:9621",
-        "api_key": "secret",
-    }
-    assert (tmp_path / "lightrag_server.json").exists()
-
-
 def test_preflight_shape_for_all_engines() -> None:
-    for provider in ("library_search", "lightrag-server", "ima"):
+    for provider in ("library_search",):
         report = engine_preflight(provider)
         assert set(report) == {"ok", "checks"}
         assert isinstance(report["ok"], bool)
@@ -45,7 +24,14 @@ def test_preflight_shape_for_all_engines() -> None:
         assert report["ok"] == required_ok
 
 
-def test_preflight_unknown_provider_falls_back_to_default() -> None:
-    # Unknown providers normalize to the default (library_search) engine.
-    report = engine_preflight("does-not-exist")
-    assert report == engine_preflight("library_search")
+def test_preflight_unknown_provider_is_rejected() -> None:
+    with pytest.raises(ValueError, match="Unknown RAG provider"):
+        engine_preflight("does-not-exist")
+
+
+def test_preflight_rejects_provider_returned_by_a_changed_resolver(monkeypatch) -> None:
+    import deeptutor.services.rag.preflight as preflight
+
+    monkeypatch.setattr(preflight, "resolve_provider_name", lambda _provider: "retired")
+    with pytest.raises(ValueError, match="Unknown RAG provider: legacy-alias"):
+        preflight.engine_preflight("legacy-alias")

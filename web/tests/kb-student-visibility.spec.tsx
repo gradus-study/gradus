@@ -107,7 +107,7 @@ it("hides the switch on a student's own library", async () => {
 it("hides the switch on connected/pointer libraries", async () => {
   // These kinds are never default-shared (DefaultSharedLibraries excludes them),
   // so the flag would have no effect and the switch must not appear.
-  for (const type of ["obsidian", "linked", "kiwix", "marginnote4"]) {
+  for (const type of ["linked"]) {
     const { unmount } = renderSection({
       ...sharedKb,
       metadata: { type },
@@ -117,5 +117,18 @@ it("hides the switch on connected/pointer libraries", async () => {
     expect(screen.queryByRole("switch", { name: "Visible to students" })).toBeNull();
     unmount();
   }
+  expect(fixtures.getVisibility).not.toHaveBeenCalled();
+});
+
+it("hides student sharing and vector status for unknown typed libraries", async () => {
+  renderSection({
+    ...sharedKb,
+    metadata: { type: "future_external" },
+  } as KnowledgeBase);
+  await screen.findByText("Danger zone");
+  await authSettled();
+
+  expect(screen.queryByRole("switch", { name: "Visible to students" })).toBeNull();
+  expect(screen.queryByText("Vector index")).toBeNull();
   expect(fixtures.getVisibility).not.toHaveBeenCalled();
 });

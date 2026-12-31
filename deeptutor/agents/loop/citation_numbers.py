@@ -44,7 +44,7 @@ class TurnCitationLedger:
     #: Tools whose own formatter already writes per-row ``[i]`` markers.
     MARKER_TOOLS = frozenset({"web_search"})
     #: ``rag`` pipelines whose formatter writes one explicit ``[i]`` per row.
-    MARKER_RAG_PROVIDERS = frozenset({"kiwix", "ima", "library_search", "weknora"})
+    MARKER_RAG_PROVIDERS = frozenset({"library_search"})
     #: Results whose markers may come from an LLM merge rather than a row
     #: formatter. Their markers must be exactly ``1..k`` in first-appearance
     #: order before they are trusted as a clean row-indexed document.
@@ -241,7 +241,7 @@ class TurnCitationLedger:
     def _local_row_numbers(rows: Sequence[Mapping[str, Any]]) -> list[int]:
         """The per-call marker value of each row, in row order.
 
-        Markerless pipelines (Kiwix, IMA) enumerate their rows from 1, which is
+        Markerless results enumerate their rows from 1, which is
         the same sequence the turn numberer hands out. A row that carries
         ``n`` keeps that local value.
         """

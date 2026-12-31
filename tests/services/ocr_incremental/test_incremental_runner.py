@@ -759,7 +759,11 @@ def test_production_add_documents_refuses_a_library_of_another_engine(tmp_path):
     (base / "kb1" / "raw").mkdir(parents=True)
     (base / "kb_config.json").write_text(
         json.dumps(
-            {"knowledge_bases": {"kb1": {"rag_provider": "kiwix", "parse_policy": "cache_only"}}}
+            {
+                "knowledge_bases": {
+                    "kb1": {"rag_provider": "unsupported_provider", "parse_policy": "cache_only"}
+                }
+            }
         )
     )
     job = ingest.IngestJob(
@@ -776,7 +780,8 @@ def test_production_add_documents_refuses_a_library_of_another_engine(tmp_path):
         owner="test-admin",
     )
     with pytest.raises(
-        RuntimeError, match="uses kiwix provider; incremental OCR needs library_search"
+        RuntimeError,
+        match="uses unsupported_provider provider; incremental OCR needs library_search",
     ):
         ProductionSteps().add_documents(job)
     assert not (base / "kb1" / "raw" / "a.pdf").exists()

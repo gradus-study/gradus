@@ -32,7 +32,7 @@ def store_course(owner_files, *, owner_id="d"):
     private = content / ".deeptutor" / "data"
     (private / "knowledge_bases" / "own").mkdir(parents=True)
     (private / "knowledge_bases" / "kb_config.json").write_text(
-        json.dumps({"knowledge_bases": {"own": {"type": "book"}}})
+        json.dumps({"knowledge_bases": {"own": {}}})
     )
     runtime = root / "user" / ".runtime"
     runtime.mkdir(parents=True, exist_ok=True)

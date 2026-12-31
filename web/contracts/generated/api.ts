@@ -2103,145 +2103,6 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
-  readonly "/api/knowledge-bases/connect-ima": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Connect Ima Route
-     * @description Connect a Tencent IMA knowledge base as a retrieval-only knowledge base.
-     *
-     *     Re-probes server-side (never trusts the client's verdict), then registers a
-     *     pointer (``type: ima``). Retrieval is offloaded to IMA's ``search_knowledge``
-     *     OpenAPI — no copy, no local index.
-     *
-     *     Credentials the request omits come from the account-level settings and are
-     *     *not* copied onto the KB, so rotating them there keeps this KB working.
-     */
-    readonly post: operations["connect_ima_route_api_knowledge_bases_connect_ima_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/connect-kiwix": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Connect Kiwix Route
-     * @description Bind a KB to a kiwix-serve archive; no ingest or index is created.
-     */
-    readonly post: operations["connect_kiwix_route_api_knowledge_bases_connect_kiwix_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/connect-lightrag-server": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Connect Lightrag Server Route
-     * @description Connect an external LightRAG server as a retrieval-only knowledge base.
-     *
-     *     Re-probes server-side (never trusts the client's verdict), then registers a
-     *     pointer (``type: lightrag_server``). Retrieval is offloaded to the server's
-     *     ``/query`` endpoint — no copy, no local index.
-     */
-    readonly post: operations["connect_lightrag_server_route_api_knowledge_bases_connect_lightrag_server_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/connect-marginnote4": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Connect Marginnote4
-     * @description Register a connected MarginNote 4 library as a knowledge base.
-     *
-     *     Creates a ``type: marginnote4`` pointer so the MarginNote capability can
-     *     bind to it on turns where the user selects this KB. Its SQLite store is
-     *     always derived from the KB name.
-     */
-    readonly post: operations["connect_marginnote4_api_knowledge_bases_connect_marginnote4_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/connect-obsidian": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Connect Obsidian Vault
-     * @description Connect an existing Obsidian vault as a knowledge base.
-     *
-     *     Registers a pointer to the user's vault directory (``type: obsidian``) — no
-     *     upload, no index. The vault must be a directory the server can reach (i.e. a
-     *     local/self-hosted deployment); the Obsidian capability reads it live.
-     */
-    readonly post: operations["connect_obsidian_vault_api_knowledge_bases_connect_obsidian_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/connect-weknora": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Connect Weknora Route
-     * @description Connect a self-hosted WeKnora knowledge base for retrieval only.
-     */
-    readonly post: operations["connect_weknora_route_api_knowledge_bases_connect_weknora_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
   readonly "/api/knowledge-bases/default": {
     readonly parameters: {
       readonly query?: never;
@@ -2354,66 +2215,6 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
-  readonly "/api/knowledge-bases/kiwix-articles": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * Search Kiwix Articles
-     * @description List bounded article matches for Knowledge Center and KB import.
-     */
-    readonly get: operations["search_kiwix_articles_api_knowledge_bases_kiwix_articles_get"];
-    readonly put?: never;
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/kiwix-catalog": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * List Kiwix Catalog
-     * @description List exact ZIM names from legacy OPDS; v2 can omit loaded archives.
-     */
-    readonly get: operations["list_kiwix_catalog_api_knowledge_bases_kiwix_catalog_get"];
-    readonly put?: never;
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/list-ima": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * List Ima Route
-     * @description List IMA knowledge bases without storing or echoing credentials.
-     */
-    readonly post: operations["list_ima_route_api_knowledge_bases_list_ima_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
   readonly "/api/knowledge-bases/probe-folder": {
     readonly parameters: {
       readonly query?: never;
@@ -2432,93 +2233,6 @@ export interface paths {
      *     create a knowledge base.
      */
     readonly post: operations["probe_linked_folder_route_api_knowledge_bases_probe_folder_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/probe-ima": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Probe Ima Route
-     * @description Test-connect to a Tencent IMA knowledge base before binding a KB to it.
-     *
-     *     Returns the verdict (credentials accepted? does the library id resolve, and
-     *     what is it called?) so the UI can confirm before any registration happens.
-     *     Creates nothing.
-     */
-    readonly post: operations["probe_ima_route_api_knowledge_bases_probe_ima_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/probe-kiwix": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Probe Kiwix Route
-     * @description Verify that one archive is readable without copying its ZIM file.
-     */
-    readonly post: operations["probe_kiwix_route_api_knowledge_bases_probe_kiwix_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/probe-lightrag-server": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Probe Lightrag Server Route
-     * @description Test-connect to an external LightRAG server before binding a KB to it.
-     *
-     *     Returns the verdict (reachable? is it a LightRAG server? API key accepted?)
-     *     so the UI can confirm before any registration happens. Creates nothing.
-     */
-    readonly post: operations["probe_lightrag_server_route_api_knowledge_bases_probe_lightrag_server_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/probe-weknora": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Probe Weknora Route
-     * @description Validate a WeKnora server and knowledge-base binding without registering.
-     */
-    readonly post: operations["probe_weknora_route_api_knowledge_bases_probe_weknora_post"];
     readonly delete?: never;
     readonly options?: never;
     readonly head?: never;
@@ -2564,54 +2278,6 @@ export interface paths {
      *     here affects every engine that uses that kind (the active model is global).
      */
     readonly put: operations["set_rag_active_model_api_knowledge_bases_rag_pipelines_active_model_put"];
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/rag-pipelines/ima/config": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * Get Ima Pipeline Config
-     * @description Read the account-level IMA credentials (key redacted to a boolean).
-     */
-    readonly get: operations["get_ima_pipeline_config_api_knowledge_bases_rag_pipelines_ima_config_get"];
-    /**
-     * Update Ima Pipeline Config
-     * @description Persist the account-level IMA Client ID / API key.
-     */
-    readonly put: operations["update_ima_pipeline_config_api_knowledge_bases_rag_pipelines_ima_config_put"];
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/rag-pipelines/lightrag-server/config": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * Get Lightrag Server Pipeline Config
-     * @description Read reusable server defaults with the API key redacted.
-     */
-    readonly get: operations["get_lightrag_server_pipeline_config_api_knowledge_bases_rag_pipelines_lightrag_server_config_get"];
-    /**
-     * Update Lightrag Server Pipeline Config
-     * @description Persist reusable defaults without changing existing KB bindings.
-     */
-    readonly put: operations["update_lightrag_server_pipeline_config_api_knowledge_bases_rag_pipelines_lightrag_server_config_put"];
     readonly post?: never;
     readonly delete?: never;
     readonly options?: never;
@@ -2716,128 +2382,6 @@ export interface paths {
     readonly get: operations["stream_task_logs_api_knowledge_bases_tasks__task_id__stream_get"];
     readonly put?: never;
     readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/marginnote4/devices": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * List Devices
-     * @description List all paired devices.
-     */
-    readonly get: operations["list_devices_api_marginnote4_devices_get"];
-    readonly put?: never;
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/marginnote4/devices/{device_id}": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    readonly post?: never;
-    /**
-     * Revoke Device
-     * @description Revoke a paired device.
-     */
-    readonly delete: operations["revoke_device_api_marginnote4_devices__device_id__delete"];
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/marginnote4/heartbeat": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Heartbeat
-     * @description Lightweight liveness check. Updates last_seen for the device.
-     */
-    readonly post: operations["heartbeat_api_marginnote4_heartbeat_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/marginnote4/pair": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Pair Device
-     * @description Pair a new MN4 device. Requires a DeepTutor session.
-     *
-     *     Returns a one-time token the Add-on stores and presents on every sync.
-     */
-    readonly post: operations["pair_device_api_marginnote4_pair_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/marginnote4/status": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * Status
-     * @description Health check and summary stats.
-     */
-    readonly get: operations["status_api_marginnote4_status_get"];
-    readonly put?: never;
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/marginnote4/sync": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Sync Objects
-     * @description Receive an incremental sync batch from a paired MN4 device.
-     */
-    readonly post: operations["sync_objects_api_marginnote4_sync_post"];
     readonly delete?: never;
     readonly options?: never;
     readonly head?: never;
@@ -6575,77 +6119,6 @@ export interface components {
        */
       readonly rag_provider: string;
     };
-    /** ConnectImaRequest */
-    readonly ConnectImaRequest: {
-      /**
-       * Api Key
-       * @default
-       */
-      readonly api_key: string;
-      /**
-       * Client Id
-       * @default
-       */
-      readonly client_id: string;
-      /** Knowledge Base Id */
-      readonly knowledge_base_id: string;
-      /** Name */
-      readonly name: string;
-    };
-    /** ConnectKiwixRequest */
-    readonly ConnectKiwixRequest: {
-      /** Name */
-      readonly name: string;
-      /** Server Url */
-      readonly server_url: string;
-      /** Zim Name */
-      readonly zim_name: string;
-    };
-    /** ConnectLightRagServerRequest */
-    readonly ConnectLightRagServerRequest: {
-      /**
-       * Api Key
-       * @default
-       */
-      readonly api_key: string;
-      /** Name */
-      readonly name: string;
-      /**
-       * Search Mode
-       * @default
-       */
-      readonly search_mode: string;
-      /** Server Url */
-      readonly server_url: string;
-    };
-    /** ConnectMarginNote4Request */
-    readonly ConnectMarginNote4Request: {
-      /**
-       * Description
-       * @default
-       */
-      readonly description: string;
-      /** Name */
-      readonly name: string;
-    };
-    /** ConnectObsidianRequest */
-    readonly ConnectObsidianRequest: {
-      /** Name */
-      readonly name: string;
-      /** Vault Path */
-      readonly vault_path: string;
-    };
-    /** ConnectWeKnoraRequest */
-    readonly ConnectWeKnoraRequest: {
-      /** Api Key */
-      readonly api_key: string;
-      /** Knowledge Base Id */
-      readonly knowledge_base_id: string;
-      /** Name */
-      readonly name: string;
-      /** Server Url */
-      readonly server_url: string;
-    };
     /** CourseBook */
     readonly CourseBook: {
       /** Available */
@@ -6829,21 +6302,6 @@ export interface components {
     readonly DeleteKnowledgeBaseRequest: {
       /** Name */
       readonly name: string;
-    };
-    /** DeviceInfo */
-    readonly DeviceInfo: {
-      /** Active */
-      readonly active: boolean;
-      /** Device Id */
-      readonly device_id: string;
-      /** Device Kind */
-      readonly device_kind: string;
-      /** Device Name */
-      readonly device_name: string;
-      /** Last Seen */
-      readonly last_seen: string;
-      /** Paired At */
-      readonly paired_at: string;
     };
     /**
      * DisciplineFacetModel
@@ -7179,22 +6637,6 @@ export interface components {
       /** Detail */
       readonly detail?: readonly components["schemas"]["ValidationError"][];
     };
-    /** ImaConfigUpdate */
-    readonly ImaConfigUpdate: {
-      /** Api Key */
-      readonly api_key?: string | null;
-      /** Client Id */
-      readonly client_id?: string | null;
-    };
-    /** ImaKnowledgeBaseSummary */
-    readonly ImaKnowledgeBaseSummary: {
-      /** Description */
-      readonly description?: string | null;
-      /** Id */
-      readonly id: string;
-      /** Name */
-      readonly name: string;
-    };
     /** ImportedMessage */
     readonly ImportedMessage: {
       /**
@@ -7269,13 +6711,6 @@ export interface components {
        * @default latest
        */
       readonly version: string;
-    };
-    /** KiwixConnectionRequest */
-    readonly KiwixConnectionRequest: {
-      /** Server Url */
-      readonly server_url: string;
-      /** Zim Name */
-      readonly zim_name: string;
     };
     /** KnowledgeBaseInfo */
     readonly KnowledgeBaseInfo: {
@@ -7533,16 +6968,6 @@ export interface components {
       readonly source: "admin" | "user";
     };
     /**
-     * LightRagServerConfigUpdate
-     * @description Reusable LightRAG Server defaults (individual KBs may override them).
-     */
-    readonly LightRagServerConfigUpdate: {
-      /** Api Key */
-      readonly api_key?: string | null;
-      /** Server Url */
-      readonly server_url?: string | null;
-    };
-    /**
      * LinkedFolderInfo
      * @description Response model for linked folder information.
      */
@@ -7565,38 +6990,6 @@ export interface components {
     readonly LinkFolderRequest: {
       /** Folder Path */
       readonly folder_path: string;
-    };
-    /** ListImaRequest */
-    readonly ListImaRequest: {
-      /**
-       * Api Key
-       * @default
-       */
-      readonly api_key: string;
-      /**
-       * Client Id
-       * @default
-       */
-      readonly client_id: string;
-      /**
-       * Cursor
-       * @default
-       */
-      readonly cursor: string;
-      /**
-       * Limit
-       * @default 20
-       */
-      readonly limit: number;
-    };
-    /** ListImaResponse */
-    readonly ListImaResponse: {
-      /** Is End */
-      readonly is_end: boolean;
-      /** Knowledge Bases */
-      readonly knowledge_bases: readonly components["schemas"]["ImaKnowledgeBaseSummary"][];
-      /** Next Cursor */
-      readonly next_cursor: string;
     };
     /** LLMSelection */
     readonly LLMSelection: {
@@ -7882,30 +7275,6 @@ export interface components {
       /** Updated At */
       readonly updated_at?: number | null;
     };
-    /** PairRequest */
-    readonly PairRequest: {
-      /**
-       * Device Kind
-       * @default macos
-       */
-      readonly device_kind: string;
-      /**
-       * Device Name
-       * @default
-       */
-      readonly device_name: string;
-    };
-    /** PairResponse */
-    readonly PairResponse: {
-      /** Device Id */
-      readonly device_id: string;
-      /** Device Kind */
-      readonly device_kind: string;
-      /** Device Name */
-      readonly device_name: string;
-      /** Token */
-      readonly token: string;
-    };
     /**
      * PathReviewStrategyRequest
      * @description Bind a path to a strategy; an empty template_id restores the default.
@@ -7942,45 +7311,6 @@ export interface components {
        * @default library_search
        */
       readonly rag_provider: string;
-    };
-    /** ProbeImaRequest */
-    readonly ProbeImaRequest: {
-      /**
-       * Api Key
-       * @default
-       */
-      readonly api_key: string;
-      /**
-       * Client Id
-       * @default
-       */
-      readonly client_id: string;
-      /** Knowledge Base Id */
-      readonly knowledge_base_id: string;
-    };
-    /** ProbeLightRagServerRequest */
-    readonly ProbeLightRagServerRequest: {
-      /**
-       * Api Key
-       * @default
-       */
-      readonly api_key: string;
-      /** Server Url */
-      readonly server_url: string;
-      /**
-       * Use Saved Api Key
-       * @default false
-       */
-      readonly use_saved_api_key: boolean;
-    };
-    /** ProbeWeKnoraRequest */
-    readonly ProbeWeKnoraRequest: {
-      /** Api Key */
-      readonly api_key: string;
-      /** Knowledge Base Id */
-      readonly knowledge_base_id: string;
-      /** Server Url */
-      readonly server_url: string;
     };
     /** ProviderEditPayload */
     readonly ProviderEditPayload: {
@@ -8598,74 +7928,6 @@ export interface components {
       readonly new_files: number;
       /** Task Id */
       readonly task_id: string | null;
-    };
-    /** SyncObjectIn */
-    readonly SyncObjectIn: {
-      /** Color */
-      readonly color?: string | null;
-      /**
-       * Content
-       * @default
-       */
-      readonly content: string;
-      /**
-       * Created At
-       * @default
-       */
-      readonly created_at: string;
-      /** Document Id */
-      readonly document_id?: string | null;
-      /** Document Title */
-      readonly document_title?: string | null;
-      /** Excerpt */
-      readonly excerpt?: string | null;
-      /** Links */
-      readonly links?: readonly string[];
-      /** Object Id */
-      readonly object_id: string;
-      /** Object Type */
-      readonly object_type: string;
-      /** Page */
-      readonly page?: number | null;
-      /** Raw */
-      readonly raw?: {
-        readonly [key: string]: unknown;
-      };
-      /** Tags */
-      readonly tags?: readonly string[];
-      /**
-       * Title
-       * @default
-       */
-      readonly title: string;
-      /**
-       * Updated At
-       * @default
-       */
-      readonly updated_at: string;
-    };
-    /** SyncRequest */
-    readonly SyncRequest: {
-      /**
-       * Cursor
-       * @default
-       */
-      readonly cursor: string;
-      /** Deleted Ids */
-      readonly deleted_ids?: readonly string[];
-      /** Objects */
-      readonly objects?: readonly components["schemas"]["SyncObjectIn"][];
-    };
-    /** SyncResponse */
-    readonly SyncResponse: {
-      /** Deleted */
-      readonly deleted: number;
-      /** New Cursor */
-      readonly new_cursor: string;
-      /** Stored */
-      readonly stored: number;
-      /** Updated */
-      readonly updated: number;
     };
     /** TestResponse */
     readonly TestResponse: {
@@ -9499,18 +8761,6 @@ export type SchemaConfirmTopicRequest =
   components["schemas"]["ConfirmTopicRequest"];
 export type SchemaConnectFolderRequest =
   components["schemas"]["ConnectFolderRequest"];
-export type SchemaConnectImaRequest =
-  components["schemas"]["ConnectImaRequest"];
-export type SchemaConnectKiwixRequest =
-  components["schemas"]["ConnectKiwixRequest"];
-export type SchemaConnectLightRagServerRequest =
-  components["schemas"]["ConnectLightRagServerRequest"];
-export type SchemaConnectMarginNote4Request =
-  components["schemas"]["ConnectMarginNote4Request"];
-export type SchemaConnectObsidianRequest =
-  components["schemas"]["ConnectObsidianRequest"];
-export type SchemaConnectWeKnoraRequest =
-  components["schemas"]["ConnectWeKnoraRequest"];
 export type SchemaCourseBook = components["schemas"]["CourseBook"];
 export type SchemaCourseCreateBody = components["schemas"]["CourseCreateBody"];
 export type SchemaCourseDraftResponse =
@@ -9530,7 +8780,6 @@ export type SchemaDailyUsage = components["schemas"]["DailyUsage"];
 export type SchemaDeclineBody = components["schemas"]["DeclineBody"];
 export type SchemaDeleteKnowledgeBaseRequest =
   components["schemas"]["DeleteKnowledgeBaseRequest"];
-export type SchemaDeviceInfo = components["schemas"]["DeviceInfo"];
 export type SchemaDisciplineFacetModel =
   components["schemas"]["DisciplineFacetModel"];
 export type SchemaDisplayNameRequest =
@@ -9569,9 +8818,6 @@ export type SchemaGitHubSourceInfo = components["schemas"]["GitHubSourceInfo"];
 export type SchemaGrantPayload = components["schemas"]["GrantPayload"];
 export type SchemaHttpValidationError =
   components["schemas"]["HTTPValidationError"];
-export type SchemaImaConfigUpdate = components["schemas"]["ImaConfigUpdate"];
-export type SchemaImaKnowledgeBaseSummary =
-  components["schemas"]["ImaKnowledgeBaseSummary"];
 export type SchemaImportedMessage = components["schemas"]["ImportedMessage"];
 export type SchemaImportedSession = components["schemas"]["ImportedSession"];
 export type SchemaImportFromBookRequest =
@@ -9580,8 +8826,6 @@ export type SchemaInitModulesRequest =
   components["schemas"]["InitModulesRequest"];
 export type SchemaInstallPayload = components["schemas"]["InstallPayload"];
 export type SchemaInstallRequest = components["schemas"]["InstallRequest"];
-export type SchemaKiwixConnectionRequest =
-  components["schemas"]["KiwixConnectionRequest"];
 export type SchemaKnowledgeBaseInfo =
   components["schemas"]["KnowledgeBaseInfo"];
 export type SchemaKnowledgeBaseVectorRebuildResponse =
@@ -9606,13 +8850,9 @@ export type SchemaLibraryOcrCountsModel =
   components["schemas"]["LibraryOcrCountsModel"];
 export type SchemaLibrarySummaryModel =
   components["schemas"]["LibrarySummaryModel"];
-export type SchemaLightRagServerConfigUpdate =
-  components["schemas"]["LightRagServerConfigUpdate"];
 export type SchemaLinkedFolderInfo = components["schemas"]["LinkedFolderInfo"];
 export type SchemaLinkFolderRequest =
   components["schemas"]["LinkFolderRequest"];
-export type SchemaListImaRequest = components["schemas"]["ListImaRequest"];
-export type SchemaListImaResponse = components["schemas"]["ListImaResponse"];
 export type SchemaLlmSelection = components["schemas"]["LLMSelection"];
 export type SchemaLogoutResponse = components["schemas"]["LogoutResponse"];
 export type SchemaMasteryDisplayThresholds =
@@ -9631,19 +8871,12 @@ export type SchemaNewAttachment = components["schemas"]["NewAttachment"];
 export type SchemaOcrApiError = components["schemas"]["OcrApiError"];
 export type SchemaOcrChainUpdate = components["schemas"]["OcrChainUpdate"];
 export type SchemaOcrStatusModel = components["schemas"]["OcrStatusModel"];
-export type SchemaPairRequest = components["schemas"]["PairRequest"];
-export type SchemaPairResponse = components["schemas"]["PairResponse"];
 export type SchemaPathReviewStrategyRequest =
   components["schemas"]["PathReviewStrategyRequest"];
 export type SchemaPersonaDefaultUpdate =
   components["schemas"]["PersonaDefaultUpdate"];
 export type SchemaProbeFolderRequest =
   components["schemas"]["ProbeFolderRequest"];
-export type SchemaProbeImaRequest = components["schemas"]["ProbeImaRequest"];
-export type SchemaProbeLightRagServerRequest =
-  components["schemas"]["ProbeLightRagServerRequest"];
-export type SchemaProbeWeKnoraRequest =
-  components["schemas"]["ProbeWeKnoraRequest"];
 export type SchemaProviderEditPayload =
   components["schemas"]["ProviderEditPayload"];
 export type SchemaProviderModeUpdate =
@@ -9713,9 +8946,6 @@ export type SchemaSupportedFileTypesInfo =
   components["schemas"]["SupportedFileTypesInfo"];
 export type SchemaSyncFolderResponse =
   components["schemas"]["SyncFolderResponse"];
-export type SchemaSyncObjectIn = components["schemas"]["SyncObjectIn"];
-export type SchemaSyncRequest = components["schemas"]["SyncRequest"];
-export type SchemaSyncResponse = components["schemas"]["SyncResponse"];
 export type SchemaTestResponse = components["schemas"]["TestResponse"];
 export type SchemaThemeUpdate = components["schemas"]["ThemeUpdate"];
 export type SchemaToolAliasPayload = components["schemas"]["ToolAliasPayload"];
@@ -14239,230 +13469,6 @@ export interface operations {
       };
     };
   };
-  readonly connect_ima_route_api_knowledge_bases_connect_ima_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ConnectImaRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly connect_kiwix_route_api_knowledge_bases_connect_kiwix_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ConnectKiwixRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly connect_lightrag_server_route_api_knowledge_bases_connect_lightrag_server_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ConnectLightRagServerRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly connect_marginnote4_api_knowledge_bases_connect_marginnote4_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ConnectMarginNote4Request"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly connect_obsidian_vault_api_knowledge_bases_connect_obsidian_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ConnectObsidianRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly connect_weknora_route_api_knowledge_bases_connect_weknora_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ConnectWeKnoraRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   readonly get_default_kb_api_knowledge_bases_default_get: {
     readonly parameters: {
       readonly query?: never;
@@ -14634,119 +13640,6 @@ export interface operations {
       };
     };
   };
-  readonly search_kiwix_articles_api_knowledge_bases_kiwix_articles_get: {
-    readonly parameters: {
-      readonly query: {
-        readonly kb_ref: string;
-        readonly q: string;
-      };
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly list_kiwix_catalog_api_knowledge_bases_kiwix_catalog_get: {
-    readonly parameters: {
-      readonly query: {
-        readonly q?: string;
-        readonly server_url: string;
-      };
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly list_ima_route_api_knowledge_bases_list_ima_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ListImaRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["ListImaResponse"];
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   readonly probe_linked_folder_route_api_knowledge_bases_probe_folder_post: {
     readonly parameters: {
       readonly query?: never;
@@ -14761,156 +13654,6 @@ export interface operations {
     readonly requestBody: {
       readonly content: {
         readonly "application/json": components["schemas"]["ProbeFolderRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly probe_ima_route_api_knowledge_bases_probe_ima_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ProbeImaRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly probe_kiwix_route_api_knowledge_bases_probe_kiwix_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["KiwixConnectionRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly probe_lightrag_server_route_api_knowledge_bases_probe_lightrag_server_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ProbeLightRagServerRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly probe_weknora_route_api_knowledge_bases_probe_weknora_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ProbeWeKnoraRequest"];
       };
     };
     readonly responses: {
@@ -14983,146 +13726,6 @@ export interface operations {
     readonly requestBody: {
       readonly content: {
         readonly "application/json": components["schemas"]["ActiveModelUpdate"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly get_ima_pipeline_config_api_knowledge_bases_rag_pipelines_ima_config_get: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly update_ima_pipeline_config_api_knowledge_bases_rag_pipelines_ima_config_put: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["ImaConfigUpdate"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly get_lightrag_server_pipeline_config_api_knowledge_bases_rag_pipelines_lightrag_server_config_get: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly update_lightrag_server_pipeline_config_api_knowledge_bases_rag_pipelines_lightrag_server_config_put: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["LightRagServerConfigUpdate"];
       };
     };
     readonly responses: {
@@ -15308,216 +13911,6 @@ export interface operations {
         };
         content: {
           readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly list_devices_api_marginnote4_devices_get: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": readonly components["schemas"]["DeviceInfo"][];
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly revoke_device_api_marginnote4_devices__device_id__delete: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path: {
-        readonly device_id: string;
-      };
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": {
-            readonly [key: string]: string;
-          };
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly heartbeat_api_marginnote4_heartbeat_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly pair_device_api_marginnote4_pair_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["PairRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["PairResponse"];
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly status_api_marginnote4_status_get: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly sync_objects_api_marginnote4_sync_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["SyncRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["SyncResponse"];
         };
       };
       /** @description Validation Error */

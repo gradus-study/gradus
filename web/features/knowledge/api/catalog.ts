@@ -1,38 +1,24 @@
 // Modified by the Gradus project, 2026.
 export {
-  connectImaKnowledgeBase,
-  connectKiwix,
   connectLinkedFolder,
-  connectMarginNote4Library,
-  connectObsidianVault,
-  connectWeKnora,
   createKnowledgeBase,
   deleteKnowledgeBase,
   getKnowledgeUploadPolicy,
   invalidateKnowledgeCaches,
   isKnowledgeBaseGone,
-  listImaKnowledgeBases,
   listKnowledgeBases,
   listRagProviders,
-  probeImaKnowledgeBase,
-  probeKiwix,
   probeLinkedFolder,
-  probeWeKnora,
   readErrorDetail,
   reindexKnowledgeBase,
   retryKnowledgeBase,
-  searchKiwixArticles,
-  listKiwixArchives,
   setDefaultKnowledgeBase,
 } from "./client";
 
 export type {
-  ImaKnowledgeBasePage,
-  ImaProbe,
   KnowledgeBaseSummary,
   KnowledgeTaskResponse,
   KnowledgeUploadPolicy,
   LinkedFolderProbe,
   RagProviderSummary,
-  WeKnoraProbe,
 } from "../model/types";

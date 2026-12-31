@@ -313,7 +313,7 @@ async def test_production_figure_searcher_rejects_non_library_search(
     monkeypatch.setattr(
         retrieval_service_module.RAGService,
         "_resolve_provider",
-        lambda self, _name: "kiwix",
+        lambda self, _name: "unsupported_provider",
     )
     with pytest.raises(KbProviderUnsupported):
         await LibrarySearchFigureSearcher().select(

@@ -197,26 +197,6 @@ def test_startup_sweep_rebuilds_a_catalog_made_stale_by_a_rule_bump(books, monke
     assert json.loads(path.read_text(encoding="utf-8"))["rule_version"] == version + 1
 
 
-def test_the_sweep_schedules_only_libraries_whose_provider_builds_catalogs(libraries) -> None:
-    providers = {
-        "cheap": "library_search",
-        "server": "lightrag-server",
-        # A library rebound to another provider can still own a stale
-        # legacy library_search version directory. The config wins.
-        "legacy-cheap": "lightrag-server",
-    }
-    made = {name: libraries.site(name, {"book.md": _guide(name)}) for name in providers}
-    for name, library in made.items():
-        library.index()
-        library.configure(rag_provider=providers[name])
-    sweep = BookCatalogPrebuild(BookCatalogBuilds()).sweep(
-        resources=[resource(library) for library in made.values()]
-    )
-    asyncio.run(sweep)
-
-    assert [name for name, library in made.items() if catalogs(library)] == ["cheap"]
-
-
 def test_the_sweep_walk_runs_on_a_worker_thread(books, monkeypatch) -> None:
     walked: list[tuple[int, str]] = []
     iterdir = Path.iterdir

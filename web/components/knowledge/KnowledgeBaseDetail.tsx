@@ -17,7 +17,6 @@ import {
   Loader2,
   RefreshCw,
   Settings as SettingsIcon,
-  Smartphone,
   Star,
   Upload,
 } from "lucide-react";
@@ -28,7 +27,7 @@ import type {
 } from "@/features/knowledge/model/types";
 import {
   formatKnowledgeTimestamp,
-  isMarginNoteKb,
+  isExternalKb,
   kbProvider,
   kbProviderMissing,
   kbDetailSections,
@@ -48,8 +47,6 @@ import KbIndexVersionsSection from "./KbIndexVersionsSection";
 import KbSettingsSection from "./KbSettingsSection";
 import KbGitHubSourcesSection from "./KbGitHubSourcesSection";
 import KbLinkedFoldersSection from "./KbLinkedFoldersSection";
-import KbMarginNoteDevicesSection from "./KbMarginNoteDevicesSection";
-import KbKiwixArticlesSection from "./KbKiwixArticlesSection";
 import KnowledgeEngineIcon, {
   knowledgeSourceIconId,
 } from "./KnowledgeEngineIcon";
@@ -91,8 +88,6 @@ const SECTION_CHROME: Record<
   folders: { label: "Linked folders", Icon: FolderSync },
   github: { label: "GitHub", Icon: Github },
   versions: { label: "Index versions", Icon: Layers },
-  devices: { label: "Devices", Icon: Smartphone },
-  kiwix: { label: "Articles", Icon: FileText },
   settings: { label: "Settings", Icon: SettingsIcon },
 };
 
@@ -151,17 +146,9 @@ export default function KnowledgeBaseDetail({
   // display name is a label; the qualified id is the identity React needs.
   const kbIdentity = kb.id ?? knowledgeBaseRef(kb);
   const meta = kb.metadata || {};
-  const isMarginNote = isMarginNoteKb(kb);
-  // A MarginNote library records no engine and no embedding: defaulting to
-  // engine metadata here would describe a pipeline it never runs.
   const resolvedProvider = kbProvider(kb);
-  const providerLabel = kb.metadata?.type === "kiwix"
-    ? t("Kiwix / ZIM")
-    : isMarginNote
-      ? t("MarginNote 4")
-      : resolvedProvider;
-  const modelIndependentProvider =
-    isMarginNote || kb.metadata?.type === "kiwix" || !providerUsesEmbeddingMetadata(resolvedProvider);
+  const providerLabel = resolvedProvider;
+  const modelIndependentProvider = !providerUsesEmbeddingMetadata(resolvedProvider);
   const embeddingLabel = meta.embedding_model
     ? typeof meta.embedding_dim === "number"
       ? `${meta.embedding_model} · ${meta.embedding_dim}${t("d")}`
@@ -175,8 +162,7 @@ export default function KnowledgeBaseDetail({
     (task?.kind === "reindex" || task?.kind === "retry") &&
     task.executing === true;
   const status = resolveKbStatus(kb);
-  // Nothing to re-run: its content arrives from the add-on, not an index.
-  const canRetry = status === "error" && !kb.read_only && !isMarginNote && kb.metadata?.type !== "kiwix";
+  const canRetry = status === "error" && !kb.read_only && !isExternalKb(kb);
 
   const handleRetry = async () => {
     if (!canRetry || retrySubmitting || isReindexingLocally) return;
@@ -189,8 +175,7 @@ export default function KnowledgeBaseDetail({
   };
 
   const sections = kbDetailSections(kb);
-  // Switching to a KB without the selected section (a MarginNote library has
-  // no Files tab) falls back to its first, instead of rendering nothing.
+  // Fall back when the selected section is unavailable for this library.
   const activeSection = sections.includes(section) ? section : sections[0];
   const fullBleed = FULL_BLEED_SECTIONS.has(activeSection);
 
@@ -355,15 +340,6 @@ export default function KnowledgeBaseDetail({
               )}
               {activeSection === "github" && (
                 <KbGitHubSourcesSection kbName={knowledgeBaseRef(kb)} />
-              )}
-              {activeSection === "devices" && (
-                <KbMarginNoteDevicesSection
-                  key={kbIdentity}
-                  kb={kb}
-                />
-              )}
-              {activeSection === "kiwix" && (
-                <KbKiwixArticlesSection key={kbIdentity} kb={kb} />
               )}
               {activeSection === "settings" && (
                 <KbSettingsSection

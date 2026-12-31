@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 
-from deeptutor.services.config.runtime_settings import RuntimeSettingsService
 from tests._knowledge_router_import import import_knowledge_router
 
 try:
@@ -29,11 +28,3 @@ else:  # pragma: no cover - optional dependency in lightweight envs
 def _isolated_knowledge_account(explicit_account):
     """Use the stored account and its real, isolated workspace."""
     yield explicit_account
-
-
-@pytest.fixture
-def ima_account() -> RuntimeSettingsService:
-    """Use the real account scoped settings service in the isolated test home."""
-    from deeptutor.services.config import get_runtime_settings_service
-
-    return get_runtime_settings_service()

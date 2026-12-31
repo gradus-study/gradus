@@ -472,7 +472,7 @@ def test_required_binding_and_optional_metadata(harness, monkeypatch):
 def test_http_failures_remain_errors(harness, kind, status, code, monkeypatch):
     if kind == "provider":
         harness.config.write_text(
-            '{"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "kiwix"}}}'
+            '{"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "unsupported_provider"}}}'
         )
     elif kind == "ambiguity":
         monkeypatch.setattr(

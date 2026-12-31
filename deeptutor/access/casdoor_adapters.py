@@ -129,9 +129,19 @@ def knowledge_scope_rows_with_status(backend):
 
 
 def _knowledge_scope_rows(scope):
+    from deeptutor.knowledge.kb_types import LINKED_KB_TYPE, is_connected_kb
     from deeptutor.multi_user.knowledge_access import _manager_for
 
     admin = scope.administrative
+    manager = _manager_for(str(scope.root.resolve()))
+    names = manager.list_knowledge_bases()
+    entries = manager.config.get("knowledge_bases", {})
+    # Keep unsupported pointers in the owner catalog for safe removal, not selection.
+    names = [
+        name
+        for name in names
+        if not is_connected_kb(entries.get(name)) or entries[name].get("type") == LINKED_KB_TYPE
+    ]
     items = [
         {
             "id": f"admin:kb:{name}" if admin else f"user:kb:{name}",
@@ -141,7 +151,7 @@ def _knowledge_scope_rows(scope):
             "read_only": False,
             "provenance_label": "Admin workspace" if admin else "Created by you",
         }
-        for name in _manager_for(str(scope.root.resolve())).list_knowledge_bases()
+        for name in names
     ]
     items += [
         {

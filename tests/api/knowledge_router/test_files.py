@@ -165,13 +165,13 @@ def test_remote_kb_file_listing_is_empty_without_creating_local_storage(
     monkeypatch, tmp_path: Path
 ) -> None:
     manager = knowledge_router_module.current_kb_manager()
-    manager.register_lightrag_server_kb("remote", "http://localhost:9621")
+    manager.config.setdefault("knowledge_bases", {})["remote"] = {"type": "unknown_external"}
+    manager._save_config()
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.get("/api/knowledge-bases/remote/files")
 
-    assert response.status_code == 200
-    assert response.json() == {"files": []}
+    assert response.status_code == 403
     assert not (manager.base_dir / "remote").exists()
 
 
@@ -194,13 +194,14 @@ def test_remote_kb_rejects_local_file_operations_without_creating_storage(
     monkeypatch, tmp_path: Path, method: str, url: str, kwargs: dict
 ) -> None:
     manager = knowledge_router_module.current_kb_manager()
-    manager.register_lightrag_server_kb("remote", "http://localhost:9621")
+    manager.config.setdefault("knowledge_bases", {})["remote"] = {"type": "unknown_external"}
+    manager._save_config()
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = getattr(client, method)(url, **kwargs)
 
-    assert response.status_code == 409
-    assert "external resource" in response.json()["detail"]
+    assert response.status_code == 403
+    assert "unavailable" in response.json()["detail"].lower()
     assert not (manager.base_dir / "remote").exists()
 
 
@@ -342,23 +343,6 @@ async def test_raw_file_range_request_missing_file_is_404(monkeypatch, tmp_path:
     )
 
     assert response.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_remote_kb_rejects_ranged_file_read_without_creating_storage(
-    monkeypatch, tmp_path: Path
-) -> None:
-    manager = knowledge_router_module.current_kb_manager()
-    manager.register_lightrag_server_kb("remote", "http://localhost:9621")
-
-    response = await _get_with_asgi_client(
-        _build_app(),
-        "/api/knowledge-bases/remote/documents/demo-id/file",
-        {"Range": "bytes=0-1023"},
-    )
-
-    assert response.status_code == 409
-    assert not (manager.base_dir / "remote").exists()
 
 
 def test_upload_preserves_folder_structure(tmp_path: Path) -> None:

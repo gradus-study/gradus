@@ -152,7 +152,7 @@ def test_failed_delete_revocation_leaves_a_retry_hint(publication):
 
 def test_connected_library_toggle_never_publishes(publication):
     manager, service, server = publication
-    connected = {"type": "obsidian", "vault_path": "/unused", "visible_to_students": True}
+    connected = {"type": "linked", "external_path": "/unused", "visible_to_students": True}
     with library_publication(manager, "book", connected):
         service.set_kb_config("book", connected)
     assert not server.published
@@ -574,7 +574,7 @@ def test_connected_library_reusing_a_deleted_books_name_stays_private(publicatio
     vault.mkdir()
 
     def connect():
-        return manager.register_obsidian_vault("book", str(vault))
+        return manager.register_linked_kb("book", str(vault), "library_search")
 
     # The connection routes refuse while the orphan grant cannot be revoked.
     with pytest.raises(ProvisioningError):
@@ -595,7 +595,7 @@ def test_connected_library_reusing_a_deleted_books_name_stays_private(publicatio
     manager.delete_knowledge_base("book", confirm=True)
     server.unavailable.clear()
     connected = provisioning.claim_library_name(manager, "book", connect)
-    assert connected["type"] == "obsidian"
+    assert connected["type"] == "linked"
     assert not server.published
     assert not provisioning.library_repair_path(manager.base_dir, "book").exists()
 

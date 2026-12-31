@@ -26,7 +26,6 @@ from tests._support.library_seed import seed_library
 def test_provider_is_linkable_for_local_engines() -> None:
     assert provider_is_linkable("library_search")
     assert provider_is_linkable("pageindex")  # Unknown names resolve to library_search.
-    assert not provider_is_linkable("lightrag-server")
 
 
 def test_resolve_kb_dir_points_at_external_for_linked(tmp_path: Path) -> None:
@@ -68,12 +67,6 @@ def test_probe_finds_ready_index(tmp_path: Path, library_search) -> None:
     assert result.version is None
     assert result.doc_count == 1  # The seeded index holds one document.
     assert result.warnings == []
-
-
-def test_probe_rejects_engines_that_cannot_link(tmp_path: Path) -> None:
-    result = probe_linked_folder(str(tmp_path), "lightrag-server")
-    assert not result.ok
-    assert "does not support linking" in result.error
 
 
 def test_assert_path_allowed_default_permissive(tmp_path: Path) -> None:

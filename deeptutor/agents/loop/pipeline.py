@@ -705,9 +705,7 @@ class AgenticLoopPipeline:
             optional_whitelist=LOOP_OPTIONAL_TOOLS,
             mount_flags=ToolMountFlags(
                 has_scientific_research=scientific,
-                # Excludes KBs owned by an exclusive capability (an Obsidian vault
-                # is read via its own tools, never rag) so a pure-vault turn still
-                # doesn't mount rag, while co-selected library_search KBs do (#650).
+                # Only libraries served by rag mount its tools.
                 has_kb=bool(self._coexisting_rag_kbs(context)),
                 # read_source is owned by the explore_context pre-pass (it runs
                 # the investigation over attached sources), not the answer loop.
@@ -1670,9 +1668,7 @@ class AgenticLoopPipeline:
     def _capability_owned_kbs(self, context: UnifiedContext) -> set[str]:
         """Selected KBs consumed by an active capability's own tools (not rag).
 
-        An exclusive knowledge capability (Obsidian) reads its vault through its
-        own tools; those KB refs must be excluded from the rag surface. Read via
-        ``getattr`` so plain capabilities without the seam are unaffected.
+        Read via ``getattr`` so capabilities without the hook are unaffected.
         """
         owned: set[str] = set()
         for cap in self._active_loop_capabilities(context):
@@ -1684,10 +1680,7 @@ class AgenticLoopPipeline:
     def _coexisting_rag_kbs(self, context: UnifiedContext) -> list[str]:
         """rag-served KBs that coexist with an exclusive knowledge capability.
 
-        When an Obsidian vault owns the turn, co-selected library_search KBs would
-        otherwise be silently dropped (issue #650). These stay reachable via
-        rag; vault KBs (which have no rag index) are excluded. Equals
-        ``_rag_kbs`` for a plain chat turn (no capability owns any KB).
+        Equals ``_rag_kbs`` for a plain chat turn (no capability owns any KB).
         """
         owned = self._capability_owned_kbs(context)
         return [kb for kb in self._rag_kbs(context) if kb not in owned]
@@ -1707,10 +1700,7 @@ class AgenticLoopPipeline:
         if not self._selected_kbs(context):
             return ""
         rag_note = ""
-        # Coexisting rag KBs only: when an Obsidian vault owns the turn, its own
-        # system block covers the vault, and this note tells the model the
-        # co-selected library_search KBs are reachable via rag (issue #650). A
-        # pure-vault turn yields no coexisting KBs, so the note stays empty.
+        # Only advertise libraries that are reachable through rag.
         rag_kbs = self._coexisting_rag_kbs(context)
         if rag_kbs:
             joined = ", ".join(rag_kbs)
