@@ -155,6 +155,42 @@ def test_inherited_workspace_does_not_share_account_kbs(as_user):
             assert [r["name"] for r in list_visible_knowledge_bases()] == ["notes"]
 
 
+@pytest.mark.parametrize("kind", ["subagent", "unknown_external", "book", None])
+def test_visible_catalog_hides_unsupported_pointers_without_blocking_owner_removal(as_user, kind):
+    with as_user("alice"):
+        manager = current_kb_manager()
+        create_library(manager, "notes")
+        manager.register_linked_kb(
+            "linked-notes", str(manager.base_dir / "notes"), "library_search"
+        )
+        local = manager.base_dir / "retired" / "raw"
+        local.mkdir(parents=True)
+        document = local / "unrelated.txt"
+        document.write_text("Synthetic local document.", encoding="utf-8")
+        entry = {"external_path": str(manager.base_dir / "notes")}
+        if kind is not None:
+            entry["type"] = kind
+        manager.config["knowledge_bases"]["retired"] = entry
+        manager._save_config()
+
+        with workspace_context():
+            assert [r["name"] for r in list_visible_knowledge_bases()] == [
+                "linked-notes",
+                "notes",
+            ]
+            assert [r["name"] for r in knowledge_catalog()] == ["linked-notes", "notes"]
+
+        assert manager.list_knowledge_bases() == ["linked-notes", "notes", "retired"]
+        resource = resolve_kb("user:kb:retired", require_write=True)
+        assert resource.name == "retired"
+        with pytest.raises(ValueError, match="Unsupported knowledge base type"):
+            manager.get_knowledge_base_path(resource.name)
+        assert manager.delete_knowledge_base(resource.name, confirm=True)
+        assert manager.get_kb_entry("retired") is None
+        assert document.read_text(encoding="utf-8") == "Synthetic local document."
+        assert (manager.base_dir / "notes").is_dir()
+
+
 def test_explicit_learning_sources_allow_reads_without_changing_workspace_or_write_access(as_user):
     from deeptutor.services.workspace.context import current_workspace_id
     from deeptutor.services.workspace.knowledge import learning_source_access
