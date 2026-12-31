@@ -13,6 +13,11 @@
 # `python scripts/checks/entrypoints.py` checks this file.
 
 [[entry]]
+path = "scripts/migrate/conversation_attachment_migration.py"
+kind = "运维时手动执行"
+caller = "`scripts/migrate/README.md` documents conversation_attachment_migration for offline selected-account attachment migration and file restoration with new-path deletion."
+
+[[entry]]
 path = "scripts/migrate/document_identity.py"
 kind = "运维时手动执行"
 caller = "`scripts/migrate/README.md` documents the offline `document_identity` preview and apply commands."
