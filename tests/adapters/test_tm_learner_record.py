@@ -185,6 +185,37 @@ async def test_unbound_and_unavailable_include_all_traits_without_mastery(learni
         assert len([row for row in built.entries if row.kind == "trait"]) == 21
 
 
+@pytest.mark.asyncio
+async def test_long_trait_text_is_clipped_in_the_summary_not_dropped(learning, caplog):
+    """A trait is never cut from the summary; only an over-long line is clipped for the wire."""
+    store, service = learning
+    add_trait(store, situation="情" * 1200, how="用" * 1001, n=1)
+    add_trait(store, situation="Short situation", how="Short use", n=2)
+    built = await build_learner_record(
+        service, snapshot=None, course_name=None, session_id="current"
+    )
+    traits = built.summary["traits"]
+    assert [row["ref"] for row in traits] == ["t1", "t2"]
+    assert len(traits[0]["situation"]) == 1000 and traits[0]["situation"].endswith("…")
+    assert traits[0]["situation"].startswith("情" * 999)
+    assert len(traits[0]["how_to_use"]) == 1000 and traits[0]["how_to_use"].endswith("…")
+    assert traits[1]["situation"] == "Short situation"
+    assert {row.ref for row in built.entries if row.kind == "trait"} == {"t1", "t2"}
+    assert "learner summary clipped a long trait line" in caplog.text
+    assert "情" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_trait_text_at_the_wire_limit_is_sent_unchanged(learning):
+    store, service = learning
+    add_trait(store, situation="情" * 1000, how="用" * 1000, n=1)
+    built = await build_learner_record(
+        service, snapshot=None, course_name=None, session_id="current"
+    )
+    assert built.summary["traits"][0]["situation"] == "情" * 1000
+    assert built.summary["traits"][0]["how_to_use"] == "用" * 1000
+
+
 def size(value):
     return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
 
