@@ -372,7 +372,8 @@ export function ReaderScreen({
   // and phones overlay it so a narrow column loses no height while reading.
   const autoHide = compact || isMobile;
   const [book, setBook] = useState<ReaderBook | null>(null);
-  const presentsFiles = dataSource.presentsFiles === true;
+  const fileName = dataSource.fileName?.(bookId);
+  const presentsFiles = dataSource.presentsFiles === true || Boolean(fileName || book?.fileView);
   const [toc, setToc] = useState<ReaderToc | null>(null);
   const [activePageId, setActivePageId] = useState<string | null>(
     initialPageId?.trim() || null,
@@ -401,6 +402,10 @@ export function ReaderScreen({
   const [loadingBook, setLoadingBook] = useState(true);
   const [error, setError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const openLifecycle = useMemo(
+    () => ({ bookId, dataSource, reloadKey, token: Symbol("reader-open") }),
+    [bookId, dataSource, reloadKey],
+  );
   // A PDF that failed to open or timed out is remembered per book so the
   // original view settles on the page images instead of retrying forever.
   const [pdfFailedBookId, setPdfFailedBookId] = useState<string | null>(null);
@@ -868,6 +873,10 @@ export function ReaderScreen({
       setPageDraft(null);
     }
     /* eslint-enable react-hooks/set-state-in-effect */
+    // Sources are module singletons; mark this effect as a new open so settled
+    // book metadata is refreshed while a StrictMode replay with this same
+    // lifecycle token can still join its request.
+    dataSource.beginOpen?.(bookId, openLifecycle.token);
     const pendingToc = dataSource.getToc(bookId);
     pendingToc.catch(() => undefined);
     dataSource
@@ -914,6 +923,7 @@ export function ReaderScreen({
   }, [
     bookId,
     dataSource,
+    openLifecycle,
     reloadKey,
     requestPdfPage,
     requestScroll,
@@ -1894,7 +1904,7 @@ export function ReaderScreen({
   const pageTotal =
     presentsFiles && !toc?.complete && pdfCountedBookId !== bookId ? null : pages.length;
   const labelledPage = currentIndex >= 0 ? currentIndex + 1 : 0;
-  const title = book?.title ?? dataSource.fileName?.(bookId) ?? "";
+  const title = book?.title ?? fileName ?? "";
   const pageLabel =
     labelledPage === 0
       ? ""

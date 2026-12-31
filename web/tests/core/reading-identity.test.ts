@@ -28,7 +28,7 @@ test('reader ids preserve Unicode and URL-significant characters as one route se
   assert.equal(decodeIdParts('test1.YQ', 'test1', 2), null)
 
   const bookId = encodeReaderBookId(parts[0], parts[1])
-  assert.deepEqual(decodeReaderBookId(bookId), { kbName: parts[0], documentKey: parts[1] })
+  assert.deepEqual(decodeReaderBookId(bookId), { kbName: parts[0], documentId: parts[1] })
   assert.equal(decodeReaderBookId(`${bookId}.extra`), null)
   assert.throws(() => encodeReaderBookId('  ', 'unit.pdf'), /needs a knowledge base/)
 

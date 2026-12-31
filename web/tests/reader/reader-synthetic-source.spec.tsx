@@ -52,16 +52,16 @@ describe("synth availability gate", () => {
   });
 
   it("addresses a Chinese-named library's book through the native source page", async () => {
-    const bookId = encodeReaderBookId("我的资料", "题库/错题.pdf");
+    const bookId = encodeReaderBookId("我的资料", "doc-zh-1");
     expect(decodeReaderBookId(bookId)).toEqual({
       kbName: "我的资料",
-      documentKey: "题库/错题.pdf",
+      documentId: "doc-zh-1",
     });
 
     const load = vi.fn(
-      async (ref: { kbName: string; documentKey: string }) => ({
+      async (ref: { kbName: string; documentId: string }) => ({
         kbName: ref.kbName,
-        documentKey: ref.documentKey,
+        documentKey: "题库/错题.pdf",
         documentId: "doc-zh-1",
         title: "错题精讲",
         authors: ["王老师"],

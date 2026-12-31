@@ -145,7 +145,7 @@ it('finds a book by title and opens its reader route', async () => {
 
   expect(close.onClose).toHaveBeenCalledTimes(1)
   expect(nav.push).toHaveBeenCalledWith(
-    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf', LINEAR_DOCUMENT_ID)}`,
+    `/learning/reader/${encodeReaderBookId('Textbooks', LINEAR_DOCUMENT_ID)}`,
   )
 })
 
@@ -282,7 +282,7 @@ it('keeps the active row by identity when the Books group arrives above it', asy
   fireEvent.keyDown(input, { key: 'Enter' })
   expect(nav.push).toHaveBeenCalledWith('/chat/s2')
   expect(nav.push).not.toHaveBeenCalledWith(
-    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf', LINEAR_DOCUMENT_ID)}`,
+    `/learning/reader/${encodeReaderBookId('Textbooks', LINEAR_DOCUMENT_ID)}`,
   )
 })
 

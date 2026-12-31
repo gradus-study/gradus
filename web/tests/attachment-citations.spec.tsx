@@ -23,7 +23,7 @@ import {
   writeSidebarReaderState,
   type ReaderTabTarget,
 } from "@/lib/reader";
-import { AttachmentReaderDataSource } from "@/core/reading/attachment-file";
+import { ExistingApiReaderDataSource } from "@/core/reading/library-book";
 import { signedIn } from "./helpers/auth-status";
 import { jsonResponse } from "./helpers/boundary";
 import { readerTest } from "./helpers/reader";
@@ -150,6 +150,27 @@ beforeEach(() => {
     if (url.pathname === "/api/auth/status") {
       return jsonResponse(signedIn({ user_id: "learner-1" }));
     }
+    if (url.pathname === "/api/kb-catalog/books") {
+      const slides = [
+        ["doc-training-pptx", "第一章/培训.pptx"],
+        ["doc-large-pptx", "大/培训.pptx"],
+        ["doc-slow-pptx", "慢/培训.pptx"],
+      ];
+      return Response.json({
+        total: slides.length,
+        items: slides.map(([documentId, path]) => ({
+          kb_name: "我的资料",
+          kb_id: "account:kb:我的资料",
+          kb_source: "user",
+          path,
+          document_id: documentId,
+          title: "培训",
+        })),
+      });
+    }
+    if (url.pathname.endsWith("/book-catalog")) {
+      return Response.json({ source: "none", sections: [] });
+    }
     requests.push({ url, range: new Headers(init?.headers).get("range") });
     return respond(url);
   });
@@ -214,7 +235,7 @@ describe("a citation of a sent file", () => {
     const { attachment: _mark, ...bare } = row();
     expect(CitationResolver.fromEvents(eventsOf(bare)).resolve("1")).toBeNull();
     const stale = { ...row("指导书.pdf", { missing: true }), kb_name: "kb_textbooks" };
-    expect(targetOf(stale).bookId.startsWith("kb1.")).toBe(false);
+    expect(targetOf(stale).bookId.startsWith("kb2.")).toBe(false);
   });
 
   it("survives the preview a finished turn is reduced to", () => {
@@ -424,40 +445,13 @@ describe("the reader showing a sent file", () => {
     );
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("3"));
     expect(screen.getByRole("heading", { name: "培训.pptx" })).toBeInTheDocument();
-    expect(requests.some(({ url }) => /source-page|book-catalog/.test(url.pathname))).toBe(false);
+    expect(requests.some(({ url }) => /source-page/.test(url.pathname))).toBe(false);
   });
 
-  readerTest("resolves library slides without document_id via book-catalog", async () => {
-    respond = (url) => {
-      if (url.pathname === "/api/kb-catalog/books") {
-        return Response.json({
-          items: [
-            {
-              kb_name: "我的资料",
-              path: "第一章/培训.pptx",
-              document_id: "doc-from-catalog",
-            },
-          ],
-          total: 1,
-        });
-      }
-      if (url.pathname === "/api/file-preview/pdf") {
-        return new Response("%PDF", { headers: { "content-type": "application/pdf" } });
-      }
-      return new Response("x", { status: 206 });
-    };
+  readerTest("does not open library slides without a document id", async () => {
     const { document_id: _omitted, ...legacyLecture } = lecture;
-    openReader(targetOf(legacyLecture));
-    await waitFor(() => expect(pdf.documents[0]?.url).toBe("blob:converted"));
-    const source = requests.at(-1)!.url.searchParams.get("source")!;
-    expect(decodeURIComponent(new URL(source, "http://x").pathname)).toBe(
-      "/api/knowledge-bases/我的资料/documents/doc-from-catalog/file",
-    );
-    expect(
-      requests.some(({ url }) =>
-        decodeURIComponent(url.pathname).includes("/documents/第一章/培训.pptx/file"),
-      ),
-    ).toBe(false);
+    expect(CitationResolver.fromEvents(eventsOf(legacyLecture)).resolve("1")).toBeNull();
+    expect(requests).toHaveLength(0);
   });
 
   readerTest("shows the new slides after a file was replaced under its name", async () => {
@@ -468,7 +462,7 @@ describe("the reader showing a sent file", () => {
       url.pathname === "/api/file-preview/pdf"
         ? new Response("%PDF", { headers: { "content-type": "application/pdf" } })
         : new Response("x", { status: 206, headers: { etag: version } });
-    const source = new AttachmentReaderDataSource();
+    const source = new ExistingApiReaderDataSource();
     const { bookId } = targetOf(lecture);
     const shown = async () => (await source.getBook(bookId)).originalPdfUrl;
     expect([await shown(), await shown()]).toEqual(["blob:converted-1", "blob:converted-1"]);
@@ -483,15 +477,20 @@ describe("the reader showing a sent file", () => {
       url.pathname === "/api/file-preview/pdf"
         ? new Response("", { status: 413 })
         : new Response("x", { status: 206 });
-    openReader(targetOf({ ...lecture, file_name: "大/培训.pptx" }));
+    openReader(targetOf({
+      ...lecture,
+      document_id: "doc-large-pptx",
+      file_name: "大/培训.pptx",
+    }));
     expect(
       await screen.findByText("文件太大，不能在这里预览。请下载后查看。"),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "下载" })).toHaveAttribute(
       "href",
-      expect.stringContaining("/api/knowledge-bases/"),
+      "/api/knowledge-bases/%E6%88%91%E7%9A%84%E8%B5%84%E6%96%99/documents/doc-large-pptx/file",
     );
     expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(pdf.documents).toHaveLength(0);
   });
 
   readerTest("names the file, and no page, while slides are converted", async () => {
@@ -501,10 +500,19 @@ describe("the reader showing a sent file", () => {
       url.pathname === "/api/file-preview/pdf"
         ? (converting as unknown as Response)
         : new Response("x", { status: 206 });
-    openReader(targetOf({ ...lecture, file_name: "慢/培训.pptx" }));
-    expect(screen.getByRole("heading", { name: "培训.pptx" })).toBeInTheDocument();
+    openReader(targetOf({
+      ...lecture,
+      document_id: "doc-slow-pptx",
+      file_name: "慢/培训.pptx",
+    }));
+    expect(await screen.findByRole("heading", { name: "培训.pptx" })).toBeInTheDocument();
     expect(screen.getByRole("textbox")).toHaveValue("");
     expect(screen.queryByText(/第 0 页/)).toBeNull();
+    expect(pdf.documents).toHaveLength(0);
+    expect(requests.find(({ url }) => url.pathname === "/api/file-preview/pdf")
+      ?.url.searchParams.get("source")).toBe(
+      "/api/knowledge-bases/%E6%88%91%E7%9A%84%E8%B5%84%E6%96%99/documents/doc-slow-pptx/file",
+    );
     convert(new Response("%PDF", { headers: { "content-type": "application/pdf" } }));
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("3"));
   });

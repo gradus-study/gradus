@@ -678,7 +678,9 @@ class TestKbRecordVisibility:
             assert failed.status_code == 422, failed.text
             assert "/srv/secret" not in failed.text
 
-    async def test_book_catalog_uses_the_same_library_gate_as_source_page(self, client):
+    async def test_book_catalog_uses_the_same_library_gate_as_source_page(
+        self, client, libraries
+    ):
         for who, library, expected in (
             ("plain", LINKED, 404),
             ("plain", OWN, 404),
@@ -688,7 +690,7 @@ class TestKbRecordVisibility:
                 client,
                 who,
                 f"/api/knowledge-bases/{library}/book-catalog",
-                params={"document_key": "book.pdf"},
+                params={"document_id": libraries.shared_id},
             )
             source = await self.get(
                 client,
@@ -699,7 +701,7 @@ class TestKbRecordVisibility:
             assert catalog.status_code == expected == source.status_code, catalog.text
             assert "/srv/secret" not in catalog.text
 
-    async def test_book_catalog_build_errors_are_generic(self, client, monkeypatch):
+    async def test_book_catalog_build_errors_are_generic(self, client, libraries, monkeypatch):
         from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
@@ -713,13 +715,15 @@ class TestKbRecordVisibility:
                 client,
                 who,
                 f"/api/knowledge-bases/{SHARED}/book-catalog",
-                params={"document_key": "book.pdf"},
+                params={"document_id": libraries.shared_id},
             )
             assert failed.status_code == 422, failed.text
             assert failed.json()["detail"] == KbRecordView.GENERIC_CATALOG_ERROR
             assert "/srv/secret" not in failed.text
 
-    async def test_book_catalog_reads_a_shared_library_for_learners(self, client, monkeypatch):
+    async def test_book_catalog_reads_a_shared_library_for_learners(
+        self, client, libraries, monkeypatch
+    ):
         """A reader with library access gets the catalog under the same gate as source-page."""
         from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             DocumentSectionCatalog,
@@ -739,7 +743,7 @@ class TestKbRecordVisibility:
         )
 
         def sections(cls, _resource, document_key):
-            assert document_key == "book.pdf"
+            assert document_key == libraries.shared_id
             return DocumentSectionCatalog(
                 document,
                 (
@@ -756,7 +760,7 @@ class TestKbRecordVisibility:
 
         def page_count(cls, resource, document_key, source_digest):
             assert resource.name == SHARED
-            assert document_key == "book.pdf"
+            assert document_key == libraries.shared_id
             assert source_digest == document.source_digest
             return 2
 
@@ -767,7 +771,7 @@ class TestKbRecordVisibility:
                 client,
                 who,
                 f"/api/knowledge-bases/{SHARED}/book-catalog",
-                params={"document_key": "book.pdf"},
+                params={"document_id": libraries.shared_id},
             )
             assert catalog.status_code == 200, catalog.text
             body = catalog.json()
@@ -780,6 +784,16 @@ class TestKbRecordVisibility:
             assert catalog.headers["x-content-type-options"] == "nosniff"
             for leaked in LEAKS:
                 assert leaked not in catalog.text
+
+    async def test_book_catalog_requires_a_registered_document_id(self, client, libraries):
+        response = await self.get(
+            client,
+            "admin",
+            f"/api/knowledge-bases/{SHARED}/book-catalog",
+            params={"document_id": "not-registered"},
+        )
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Document not found"
 
     async def test_detail_internal_errors_are_generic(self, client, kb_router, monkeypatch):
         def explode(_resource):

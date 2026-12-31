@@ -1287,8 +1287,9 @@ export interface paths {
      *
      *     The catalog is the same one JEV searches by chapter
      *     (``TreeCatalogBuilder``); this route reads it without the 80-section
-     *     sample so the reader lists every chapter and section. ``document_key`` is
-     *     only matched against indexed keys, never joined to a path. Pages are
+     *     sample so the reader lists every chapter and section. ``document_id`` is
+     *     resolved through the access-checked library registry before the builder
+     *     receives the registered document id. Pages are
      *     returned 1-based; section-located (Markdown) documents have no real page
      *     and report ``None`` instead. ``truncated`` marks a partial list: either the
      *     uncapped page map could not be rebuilt and the sampled catalog stood in,
@@ -11914,7 +11915,7 @@ export interface operations {
   readonly kb_book_catalog_api_knowledge_bases__kb_name__book_catalog_get: {
     readonly parameters: {
       readonly query: {
-        readonly document_key: string;
+        readonly document_id: string;
       };
       readonly header?: {
         readonly Authorization?: string | null;

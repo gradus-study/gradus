@@ -3,7 +3,7 @@
 import { onPageAccountLeft } from "../account/recovery-principal";
 import type { Source } from "../answer/sources";
 import { createStore, type Readable, type Store } from "../store";
-import { AttachmentReaderDataSource, decodeLibrarySlidesId, failureOf } from "./attachment-file";
+import { AttachmentReaderDataSource, failureOf } from "./attachment-file";
 import { decodeReaderAttachmentId, encodeReaderAttachmentId } from "./attachment-id";
 import { decodeReaderBookId, encodeReaderBookId } from "./book-id";
 import { ExistingApiReaderDataSource } from "./library-book";
@@ -82,14 +82,14 @@ function placeOf(at: BookPlace): { bookId: string; page?: number; title: string 
   if ("bookId" in at) return { ...at, title: null };
   const { page, title } = at;
   const bookId = at.kind === "file" ? encodeReaderAttachmentId(at.attachment)
-    : encodeReaderBookId(at.library, at.document, at.documentId);
+    : encodeReaderBookId(at.library, at.documentId);
   return { bookId, page, title };
 }
 
 /** The one that knows this kind of book. Each reading has its own, so that nothing of it is left for
  *  another account and a book that was just read out is asked for again. */
 function sourceOf(bookId: string): ReaderDataSource {
-  return decodeReaderAttachmentId(bookId) || decodeLibrarySlidesId(bookId)
+  return decodeReaderAttachmentId(bookId)
     ? new AttachmentReaderDataSource() : new ExistingApiReaderDataSource();
 }
 
@@ -120,7 +120,7 @@ export function openBook(at: BookPlace): Reading {
   const source = sourceOf(bookId);
   let cache = new ReaderPageCache(source, bookId);
   const position = positionOf(bookId);
-  const documentKey = decodeReaderBookId(bookId)?.documentKey;
+  const documentId = decodeReaderBookId(bookId)?.documentId;
   const closing = new AbortController();
   const { signal: closed } = closing;
 
@@ -141,12 +141,11 @@ export function openBook(at: BookPlace): Reading {
     try {
       book = await source.getBook(bookId, closed);
     } catch (error) {
-      const isBook = decodeReaderAttachmentId(bookId) || documentKey;
+      const isBook = decodeReaderAttachmentId(bookId) || documentId;
       book = { id: bookId, title: "", ...isBook ? { failure: failureOf(error) } : { unavailable: "unreadable" } };
     }
     if (closed.aborted) return;
-    // A document without a title of its own is named by its path in the library.
-    const title = (book.title === documentKey ? documentKey.split("/").pop() : book.title) || knownTitle;
+    const title = book.title || knownTitle;
     const why = whyNot(book);
     if (why) {
       if (why === "deleted" || why === "deletedOrNotAllowed") forgetRead(bookId);
@@ -165,8 +164,9 @@ export function openBook(at: BookPlace): Reading {
     isRecognizing = book.isRecognizing === true;
     lookedAt = Date.now();
     // The server draws the pages of a PDF only.
-    hasPageImages = Boolean(source.presentsFiles || book.originalPdfUrl);
-    const hasText = !source.presentsFiles || book.fileView === "text";
+    const presentsFiles = Boolean(source.presentsFiles || book.fileView);
+    hasPageImages = Boolean(presentsFiles || book.originalPdfUrl);
+    const hasText = !presentsFiles || book.fileView === "text";
     state.set({
       is: "open", title: title ?? "", page,
       pageCount: known && Math.max(known, page),
@@ -176,7 +176,7 @@ export function openBook(at: BookPlace): Reading {
         : book.fileView === "image" && book.fileUrl ? { url: book.fileUrl, kind: "image" } : null,
     });
     if (hasMoved) position.save(page);
-    if (documentKey) rememberRead(bookId, title ?? "");
+    if (documentId) rememberRead(bookId, title ?? "");
     for (const one of pages.values()) one.load();
   }
 

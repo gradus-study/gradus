@@ -3108,14 +3108,15 @@ async def kb_book_catalog(
     kb_name: str,
     request: Request,
     response: Response,
-    document_key: str = Query(..., min_length=1, max_length=1024),
+    document_id: str = Query(..., min_length=1, max_length=1024),
 ):
     """The reader's chapter/section tree for one indexed book.
 
     The catalog is the same one JEV searches by chapter
     (``TreeCatalogBuilder``); this route reads it without the 80-section
-    sample so the reader lists every chapter and section. ``document_key`` is
-    only matched against indexed keys, never joined to a path. Pages are
+    sample so the reader lists every chapter and section. ``document_id`` is
+    resolved through the access-checked library registry before the builder
+    receives the registered document id. Pages are
     returned 1-based; section-located (Markdown) documents have no real page
     and report ``None`` instead. ``truncated`` marks a partial list: either the
     uncapped page map could not be rebuilt and the sampled catalog stood in,
@@ -3145,6 +3146,9 @@ async def kb_book_catalog(
             status_code=409,
             detail=f"Knowledge base '{kb_name}' has no local files.",
         )
+    await asyncio.to_thread(
+        _resolve_document_path_or_404, raw_dir.parent, document_id
+    )
     if (await asyncio.to_thread(_overridden_kb_manager)) is None:
         # The multi-user resource is the authority the catalog build expects.
         resource = await asyncio.to_thread(resolve_kb, kb_name)
@@ -3158,7 +3162,7 @@ async def kb_book_catalog(
     try:
         catalog = await BookCatalogBuilds.of(request.app).build(
             resource,
-            document_key,
+            document_id,
             timeout=TreeCatalogBuilder.BUILD_TIMEOUT_SECONDS,
         )
     except TimeoutError as exc:
@@ -3197,7 +3201,7 @@ async def kb_book_catalog(
         try:
             page_count = await BookCatalogBuilds.of(request.app).page_count(
                 resource,
-                document_key,
+                document_id,
                 document.source_digest,
                 timeout=TreeCatalogBuilder.PAGE_COUNT_TIMEOUT_SECONDS,
             )
@@ -3205,7 +3209,7 @@ async def kb_book_catalog(
             logger.debug(
                 "Page count for '%s' in KB '%s' timed out; falling back to the "
                 "last searchable page: %s",
-                document_key,
+                document_id,
                 resolved_name,
                 exc,
             )
@@ -3225,7 +3229,7 @@ async def kb_book_catalog(
     )
     return {
         "kb_name": resolved_name,
-        "document_key": document_key,
+        "document_id": document_id,
         "page_count": page_count,
         "source": catalog_source if sections else "none",
         "truncated": truncated,

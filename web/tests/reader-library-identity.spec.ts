@@ -89,7 +89,6 @@ describe("a granted library beside an own library of the same name", () => {
     const id = readerId("Granted");
     expect(decodeReaderBookId(id)).toEqual({
       kbName: GRANTED,
-      documentKey: KEY,
       documentId: "doc-granted",
     });
     const { title, image } = await opened(id);
@@ -103,7 +102,7 @@ describe("a granted library beside an own library of the same name", () => {
   ])("keeps the bare name of the library that holds %s", async (title, name) => {
     const id = readerId(title);
     const documentId = `doc-${title.toLowerCase().replace(/\s+/g, "-")}`;
-    expect(id).toBe(encodeReaderBookId(name, KEY, documentId));
+    expect(id).toBe(encodeReaderBookId(name, documentId));
     const book = await opened(id);
     expect(book.title).toBe(title);
     expect(book.image).toContain(`/${name}/source-page?`);
@@ -124,7 +123,6 @@ describe("a granted library beside an own library of the same name", () => {
   it("opens the cited own document by its stable document id", () => {
     expect(decodeReaderBookId(citedBookId("account:kb:Notes"))).toEqual({
       kbName: "Notes",
-      documentKey: "doc-mine",
       documentId: "doc-mine",
     });
   });

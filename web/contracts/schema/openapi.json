@@ -14171,7 +14171,7 @@
     },
     "/api/knowledge-bases/{kb_name}/book-catalog": {
       "get": {
-        "description": "The reader's chapter/section tree for one indexed book.\n\nThe catalog is the same one JEV searches by chapter\n(``TreeCatalogBuilder``); this route reads it without the 80-section\nsample so the reader lists every chapter and section. ``document_key`` is\nonly matched against indexed keys, never joined to a path. Pages are\nreturned 1-based; section-located (Markdown) documents have no real page\nand report ``None`` instead. ``truncated`` marks a partial list: either the\nuncapped page map could not be rebuilt and the sampled catalog stood in,\nor the hard entry bound clipped the list.\n\nThe build is bounded and shared: a timeout answers 503 with ``Retry-After``\nso the reader may ask again, and a second request while the build is still\nrunning joins that build instead of parsing the same book twice. Only the\nrequested document is read, so another book in the library is not scanned.\nA timed-out build keeps its worker slot until its thread returns, which\nkeeps retries from stacking extra builds on top of it; a build wedged past\nthe registry's hard deadline is abandoned so the slot cannot leak forever.\nThe best-effort page count reads through the same registry on its own\nsmall bound, so a burst cannot spawn unbounded threads. A fresh persisted\nper-document TOC answers before any build worker starts.",
+        "description": "The reader's chapter/section tree for one indexed book.\n\nThe catalog is the same one JEV searches by chapter\n(``TreeCatalogBuilder``); this route reads it without the 80-section\nsample so the reader lists every chapter and section. ``document_id`` is\nresolved through the access-checked library registry before the builder\nreceives the registered document id. Pages are\nreturned 1-based; section-located (Markdown) documents have no real page\nand report ``None`` instead. ``truncated`` marks a partial list: either the\nuncapped page map could not be rebuilt and the sampled catalog stood in,\nor the hard entry bound clipped the list.\n\nThe build is bounded and shared: a timeout answers 503 with ``Retry-After``\nso the reader may ask again, and a second request while the build is still\nrunning joins that build instead of parsing the same book twice. Only the\nrequested document is read, so another book in the library is not scanned.\nA timed-out build keeps its worker slot until its thread returns, which\nkeeps retries from stacking extra builds on top of it; a build wedged past\nthe registry's hard deadline is abandoned so the slot cannot leak forever.\nThe best-effort page count reads through the same registry on its own\nsmall bound, so a burst cannot spawn unbounded threads. A fresh persisted\nper-document TOC answers before any build worker starts.",
         "operationId": "kb_book_catalog_api_knowledge_bases__kb_name__book_catalog_get",
         "parameters": [
           {
@@ -14185,12 +14185,12 @@
           },
           {
             "in": "query",
-            "name": "document_key",
+            "name": "document_id",
             "required": true,
             "schema": {
               "maxLength": 1024,
               "minLength": 1,
-              "title": "Document Key",
+              "title": "Document Id",
               "type": "string"
             }
           },

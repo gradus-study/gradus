@@ -40,7 +40,7 @@ describe("reader adapters", () => {
       pageCount: 24,
     }));
     const source = new ExistingApiReaderDataSource(load);
-    const bookId = encodeReaderBookId("math kb", "unit/source.pdf", "doc-linear-1");
+    const bookId = encodeReaderBookId("math kb", "doc-linear-1");
 
     const book = await source.getBook(bookId);
     const toc = await source.getToc(bookId);
@@ -48,7 +48,6 @@ describe("reader adapters", () => {
 
     expect(decodeReaderBookId(bookId)).toEqual({
       kbName: "math kb",
-      documentKey: "unit/source.pdf",
       documentId: "doc-linear-1",
     });
     expect(book.title).toBe("线性代数");
@@ -66,6 +65,386 @@ describe("reader adapters", () => {
     expect(page.imageUrl).toContain("document_id=doc-linear-1");
     expect(page.imageUrl).toContain("page=5");
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes metadata at a new open on the shared source and caches within that open", async () => {
+    let resolveFirst!: (record: {
+      kbName: string;
+      documentKey: string;
+      documentId: string;
+      title: string;
+      authors: string[];
+      language: string | null;
+      pageCount: number | null;
+    }) => void;
+    const load = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        kbName: "math kb",
+        documentKey: "unit/renamed.pdf",
+        documentId: "doc-refresh-1",
+        title: "Renamed PDF",
+        authors: [],
+        language: null,
+        pageCount: 8,
+      })
+      .mockResolvedValueOnce({
+        kbName: "math kb",
+        documentKey: "unit/renamed.docx",
+        documentId: "doc-refresh-1",
+        title: "Renamed presentation",
+        authors: [],
+        language: null,
+        pageCount: 3,
+      });
+    const availability = vi.fn().mockResolvedValue({
+      isPdf: true,
+      openingIndex: "latest",
+    });
+    const source = new ExistingApiReaderDataSource(
+      load,
+      undefined,
+      undefined,
+      availability,
+    );
+    const bookId = encodeReaderBookId("math kb", "doc-refresh-1");
+    const firstLifecycle = Symbol("first-open");
+    source.beginOpen(bookId, firstLifecycle);
+    // React StrictMode replays effect setup with the same lifecycle identity.
+    source.beginOpen(bookId, firstLifecycle);
+
+    const first = source.getBook(bookId);
+    const concurrent = source.getBook(bookId);
+    resolveFirst({
+      kbName: "math kb",
+      documentKey: "unit/original.pdf",
+      documentId: "doc-refresh-1",
+      title: "Original",
+      authors: [],
+      language: null,
+      pageCount: 12,
+    });
+    expect((await first).title).toBe("Original");
+    expect((await concurrent).title).toBe("Original");
+    expect(load).toHaveBeenCalledTimes(1);
+
+    const sameOpen = await source.getBook(bookId);
+    expect(sameOpen.title).toBe("Original");
+    expect(load).toHaveBeenCalledTimes(1);
+
+    const secondLifecycle = Symbol("second-open");
+    source.beginOpen(bookId, secondLifecycle);
+    const [renamed, concurrentReopen] = await Promise.all([
+      source.getBook(bookId),
+      source.getBook(bookId),
+    ]);
+    expect(renamed.title).toBe("Renamed PDF");
+    expect(concurrentReopen.title).toBe("Renamed PDF");
+    expect(renamed.originalPdfUrl).toContain("doc-refresh-1");
+    expect(load).toHaveBeenCalledTimes(2);
+
+    const stillRenamed = await source.getBook(bookId);
+    expect(stillRenamed.title).toBe("Renamed PDF");
+    expect(load).toHaveBeenCalledTimes(2);
+
+    availability.mockResolvedValue({ isPdf: false });
+    source.beginOpen(bookId, Symbol("third-open"));
+    const changedType = await source.getBook(bookId);
+    expect(changedType.title).toBe("Renamed presentation");
+    expect(changedType.originalPdfUrl).toBeNull();
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("starts a new request for a new open while the prior request is pending", async () => {
+    type Record = {
+      kbName: string;
+      documentKey: string;
+      documentId: string;
+      title: string;
+      authors: string[];
+      language: string | null;
+      pageCount: number | null;
+    };
+    const deferred = () => {
+      let resolve!: (record: Record) => void;
+      const promise = new Promise<Record>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    const oldRequest = deferred();
+    const newRequest = deferred();
+    const load = vi
+      .fn()
+      .mockReturnValueOnce(oldRequest.promise)
+      .mockReturnValueOnce(newRequest.promise);
+    const source = new ExistingApiReaderDataSource(
+      load,
+      undefined,
+      undefined,
+      vi.fn().mockResolvedValue({ isPdf: true, openingIndex: "latest" }),
+    );
+    const bookId = encodeReaderBookId("math kb", "doc-race-1");
+    const record = (title: string): Record => ({
+      kbName: "math kb",
+      documentKey: `unit/${title}.pdf`,
+      documentId: "doc-race-1",
+      title,
+      authors: [],
+      language: null,
+      pageCount: 1,
+    });
+
+    source.beginOpen(bookId, Symbol("old-open"));
+    const oldRead = source.getBook(bookId);
+    source.beginOpen(bookId, Symbol("new-open"));
+    const [newRead, concurrentNewRead] = [
+      source.getBook(bookId),
+      source.getBook(bookId),
+    ];
+    expect(load).toHaveBeenCalledTimes(2);
+    newRequest.resolve(record("New"));
+    expect((await newRead).title).toBe("New");
+    expect((await concurrentNewRead).title).toBe("New");
+    oldRequest.resolve(record("Old"));
+    expect((await oldRead).title).toBe("Old");
+
+    const cachedNewRead = await source.getBook(bookId);
+    expect(cachedNewRead.title).toBe("New");
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a pending TOC in the same open across StrictMode effect replay", async () => {
+    type Record = {
+      kbName: string;
+      documentKey: string;
+      documentId: string;
+      title: string;
+      authors: string[];
+      language: string | null;
+      pageCount: number | null;
+    };
+    let resolveRecord!: (record: Record) => void;
+    const load = vi.fn(
+      () =>
+        new Promise<Record>((resolve) => {
+          resolveRecord = resolve;
+        }),
+    );
+    const source = new ExistingApiReaderDataSource(load);
+    const bookId = encodeReaderBookId("math kb", "doc-replay");
+    const lifecycle = Symbol("reader-open");
+    source.beginOpen(bookId, lifecycle);
+    const pendingToc = source.getToc(bookId);
+
+    // React replays this effect setup without starting a new logical open.
+    source.beginOpen(bookId, lifecycle);
+    resolveRecord({
+      kbName: "math kb",
+      documentKey: "unit/replay.pdf",
+      documentId: "doc-replay",
+      title: "Replay PDF",
+      authors: [],
+      language: null,
+      pageCount: 4,
+    });
+
+    await expect(pendingToc).resolves.toMatchObject({
+      bookId,
+      pages: [{ id: "1" }, { id: "2" }, { id: "3" }, { id: "4" }],
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the new PPT slide source when old lifecycle metadata arrives late", async () => {
+    type Record = {
+      kbName: string;
+      documentId: string;
+      documentKey: string;
+      title: string;
+      authors: string[];
+      language: string | null;
+      pageCount: number | null;
+    };
+    let resolveOld!: (record: Record) => void;
+    const oldRecord = new Promise<Record>((resolve) => {
+      resolveOld = resolve;
+    });
+    const newRecord: Record = {
+      kbName: "math kb",
+      documentId: "doc-new",
+      documentKey: "unit/new.pptx",
+      title: "New slides",
+      authors: [],
+      language: null,
+      pageCount: 1,
+    };
+    const load = vi
+      .fn()
+      .mockReturnValueOnce(oldRecord)
+      .mockResolvedValueOnce(newRecord);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 206,
+        headers: new Headers({
+          "content-type":
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          etag: '"slides-v1"',
+        }),
+      })),
+    );
+    const source = new ExistingApiReaderDataSource(load);
+    const bookId = encodeReaderBookId("math kb", "doc-new");
+    try {
+      source.beginOpen(bookId, Symbol("old"));
+      const oldBook = source.getBook(bookId);
+      const oldToc = source.getToc(bookId);
+      const oldPage = source.getPage(bookId, "1");
+
+      source.beginOpen(bookId, Symbol("new"));
+      expect((await source.getBook(bookId)).title).toBe("new.pptx");
+      expect(source.fileName(bookId)).toBe("new.pptx");
+
+      resolveOld({
+        ...newRecord,
+        documentId: "doc-old",
+        documentKey: "unit/old.pptx",
+        title: "Old slides",
+      });
+      await Promise.all([oldBook, oldToc, oldPage]);
+
+      expect(source.fileName(bookId)).toBe("new.pptx");
+      expect((await source.getBook(bookId)).title).toBe("new.pptx");
+      expect(source.fileName(bookId)).toBe("new.pptx");
+    } finally {
+      source.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rebuilds slide sources after a renamed or moved record, but reuses them within one open", async () => {
+    const scenarios = [
+      {
+        refreshed: {
+          kbName: "math kb",
+          documentId: "doc-slides-1",
+          documentKey: "unit/renamed.pptx",
+          title: "Renamed slides",
+          authors: [],
+          language: null,
+          pageCount: 1,
+        },
+      },
+      {
+        refreshed: {
+          kbName: "physics kb",
+          documentId: "doc-slides-moved",
+          documentKey: "unit/original.pptx",
+          title: "Moved slides",
+          authors: [],
+          language: null,
+          pageCount: 1,
+        },
+      },
+    ];
+    for (const { refreshed } of scenarios) {
+      const load = vi
+        .fn()
+        .mockResolvedValueOnce({
+          kbName: "math kb",
+          documentId: "doc-slides-1",
+          documentKey: "unit/original.pptx",
+          title: "Original slides",
+          authors: [],
+          language: null,
+          pageCount: 1,
+        })
+        .mockResolvedValueOnce(refreshed);
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/api/file-preview/pdf?")) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ "content-type": "application/pdf" }),
+            blob: async () => new Blob(["preview"]),
+          };
+        }
+        return {
+          ok: true,
+          status: 206,
+          headers: new Headers({
+            "content-type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            etag: '"slides-v1"',
+          }),
+        };
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const createObjectURL = vi
+        .spyOn(URL, "createObjectURL")
+        .mockReturnValue("blob:slides-preview");
+      const source = new ExistingApiReaderDataSource(load);
+      try {
+        const bookId = encodeReaderBookId("math kb", "doc-slides-1");
+        source.beginOpen(bookId, Symbol("slides-first-open"));
+
+        const first = await source.getBook(bookId);
+        const sameLifecycleRead = await source.getBook(bookId);
+        expect(first.title).toBe("original.pptx");
+        expect(sameLifecycleRead.originalPdfUrl).toBe("blob:slides-preview");
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(
+          fetchMock.mock.calls.filter(([url]) =>
+            (url instanceof Request ? url.url : String(url)).includes(
+              "/api/file-preview/pdf?",
+            ),
+          ),
+        ).toHaveLength(1);
+
+        source.beginOpen(bookId, Symbol("slides-reopen"));
+        const reopened = await source.getBook(bookId);
+        expect(reopened.title).toBe(refreshed.documentKey.split("/").pop());
+        expect(reopened.originalPdfUrl).toBe("blob:slides-preview");
+        expect(source.fileName(bookId)).toBe(refreshed.documentKey.split("/").pop());
+        expect(load).toHaveBeenCalledTimes(2);
+
+        const fileRequests = fetchMock.mock.calls
+          .map(([url]) => (url instanceof Request ? url.url : String(url)))
+          .filter((url) => url.includes("/documents/") && url.endsWith("/file"));
+        expect(
+          fileRequests.some((url) =>
+            url.includes(
+              "/api/knowledge-bases/math%20kb/documents/doc-slides-1/file",
+            ),
+          ),
+        ).toBe(true);
+        const refreshedFileUrl =
+          `/api/knowledge-bases/${encodeURIComponent(refreshed.kbName)}` +
+          `/documents/${encodeURIComponent(refreshed.documentId)}/file`;
+        expect(fileRequests.some((url) => url.includes(refreshedFileUrl))).toBe(true);
+        const previewRequests = fetchMock.mock.calls
+          .map(([url]) => (url instanceof Request ? url.url : String(url)))
+          .filter((url) => url.includes("/api/file-preview/pdf?"));
+        expect(previewRequests).toHaveLength(2);
+        expect(
+          new URL(previewRequests[1], "http://reader.test").searchParams.get(
+            "source",
+          ),
+        ).toBe(refreshedFileUrl);
+      } finally {
+        source.dispose();
+        createObjectURL.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    }
   });
 
   it("finds a catalogue row in the backend's response shape", async () => {
@@ -101,7 +480,7 @@ describe("reader adapters", () => {
     vi.stubGlobal("fetch", fetchMock);
     try {
       const source = new ExistingApiReaderDataSource();
-      const bookId = encodeReaderBookId("math kb", "unit/source.pdf", "doc-linear-1");
+      const bookId = encodeReaderBookId("math kb", "doc-linear-1");
       const book = await source.getBook(bookId);
       expect(book.title).toBe("线性代数");
       const lists = fetchMock.mock.calls
@@ -152,7 +531,7 @@ describe("reader adapters", () => {
     try {
       const source = new ExistingApiReaderDataSource();
       const book = await source.getBook(
-        encodeReaderBookId("math kb", "unit/main.pdf", "doc-main-1"),
+        encodeReaderBookId("math kb", "doc-main-1"),
       );
       expect(book.title).toBe("Main: Subtitle");
     } finally {

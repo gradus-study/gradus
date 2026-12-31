@@ -35,6 +35,7 @@ const MARK = "The AI cannot read this file";
 const scan = (extra: Parameters<typeof rawBook>[0] = {}) =>
   rawBook({
     book_id: "scan",
+    document_id: "doc-scan",
     kb_id: MINE,
     kb_name: "Mine",
     kb_source: "user",
@@ -76,7 +77,7 @@ beforeEach(() => {
 
 it("marks the student's own files without text in the library, asking only about their own", async () => {
   serve(
-    [scan(), scan({ book_id: "notes", path: "notes.pdf", file_name: "notes.pdf", title: "Notes" })],
+    [scan(), scan({ book_id: "notes", document_id: "doc-notes", path: "notes.pdf", file_name: "notes.pdf", title: "Notes" })],
     [],
   );
   render(<TmKnowledgePage />);
@@ -107,10 +108,10 @@ it("lets the student open a stored file whose text was not recognized", () => {
   );
   const permissions = new LibraryPermissions(null, false);
   expect(permissions.canReadBook(catalog.items[0])).toBe(false);
-  const marked = catalog.withTextless(new Map([[MINE, new Set(["scan.pdf"])]]));
+  const marked = catalog.withTextless(new Map([[MINE, new Set(["doc-scan"])]]));
   expect(permissions.canReadBook(marked.items[0])).toBe(true);
   // A file of the same name in another library is another file.
-  expect(catalog.withTextless(new Map([[SHARED, new Set(["scan.pdf"])]]))).toBe(catalog);
+  expect(catalog.withTextless(new Map([[SHARED, new Set(["doc-scan"])]]))).toBe(catalog);
 });
 
 it.each([

@@ -13,7 +13,7 @@ import type { KnowledgeCatalog } from "./catalog-model";
  */
 const ASK_AGAIN_MS = 60_000;
 
-/** Document keys by library id. */
+/** Persistent document ids by library id. */
 type NamesByLibrary = ReadonlyMap<string, ReadonlySet<string>>;
 
 /**
@@ -65,7 +65,7 @@ export function useTextlessFiles(
           if (!alive.current || (answered.current.get(id) ?? 0) > request) return;
           answered.current.set(id, request);
           const namesOf = (mark: "textless" | "processing") =>
-            new Set(files.filter((file) => file[mark]).map((file) => file.name));
+            new Set(files.flatMap((file) => file.type === "file" && file[mark] ? [file.document_id] : []));
           const unread = namesOf("processing");
           asking.busy = unread.size > 0;
           setTextless((previous) => new Map(previous).set(id, namesOf("textless")));

@@ -14,7 +14,7 @@ import { settleReaderPages } from "./reader";
 
 initI18n("en");
 
-export const BOOK_ID = encodeReaderBookId("books", "unit/source.pdf");
+export const BOOK_ID = encodeReaderBookId("books", "doc-source-1");
 
 export const RECORD: CatalogBookRecord = {
   kbName: "books",

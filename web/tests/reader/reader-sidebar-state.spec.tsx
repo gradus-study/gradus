@@ -85,17 +85,15 @@ describe("citation targets", () => {
     expect(targets.has("1")).toBe(false);
     expect(targets.get("2")).toMatchObject({ pageId: "12", citedPageId: "12" });
     expect(targets.get("rag-2")?.bookId).toBe(
-      encodeReaderBookId("math kb", "source.pdf", "doc-synthetic-source"),
+      encodeReaderBookId("math kb", "doc-synthetic-source"),
     );
     expect(targets.get("src-3")).toMatchObject({ pageId: "3", citedPageId: "3" });
     expect(decodeReaderBookId(targets.get("3")!.bookId)).toEqual({
       kbName: "physics kb",
-      documentKey: "book.pdf",
       documentId: "doc-physics-book",
     });
     expect(decodeReaderBookId(targets.get("4")!.bookId)).toEqual({
       kbName: "visual kb",
-      documentKey: "figures/plate.pdf",
       documentId: "doc-visual-plate",
     });
   });
@@ -134,7 +132,7 @@ describe("citation targets", () => {
     fireEvent.click(await screen.findByRole("link", { name: "2" }));
     expect(open).toHaveBeenCalledWith(
       expect.objectContaining({
-      bookId: encodeReaderBookId("math kb", "source.pdf", "doc-synthetic-source"),
+      bookId: encodeReaderBookId("math kb", "doc-synthetic-source"),
         pageId: "12",
         citedPageId: "12",
       }),
@@ -171,10 +169,9 @@ describe("citation targets", () => {
       </ReaderTabProvider>,
     );
 
-    const bookId = encodeReaderBookId("我的资料", "题库/错题.pdf", "doc-wrong-answers");
+    const bookId = encodeReaderBookId("我的资料", "doc-wrong-answers");
     expect(decodeReaderBookId(bookId)).toEqual({
       kbName: "我的资料",
-      documentKey: "题库/错题.pdf",
       documentId: "doc-wrong-answers",
     });
 

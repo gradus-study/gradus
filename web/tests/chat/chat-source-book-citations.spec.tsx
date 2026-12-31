@@ -29,7 +29,6 @@ describe('ReaderTabBridge book citations', () => {
   const target = {
     bookId: encodeReaderBookId(
       'math kb',
-      'source.pdf',
       'doc-synthetic-source',
     ),
     pageId: '12',

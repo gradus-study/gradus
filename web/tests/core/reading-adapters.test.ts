@@ -5,7 +5,6 @@ import { afterEach, test } from 'node:test'
 
 import {
   AttachmentReaderDataSource,
-  decodeLibrarySlidesId,
   failureOf,
 } from '../../core/reading/attachment-file'
 import { encodeReaderAttachmentId } from '../../core/reading/attachment-id'
@@ -14,12 +13,11 @@ import {
   catalogRecord,
   ExistingApiReaderDataSource,
   isPdfDocumentKey,
-  rawFileUrl,
   ReaderBookCatalogHttpError,
   reflowPagesUrl,
   sourcePageUrl,
 } from '../../core/reading/library-book'
-import { originalState } from '../../core/reading/original-status'
+import { originalState, rawFileUrl } from '../../core/reading/original-status'
 
 const realFetch = globalThis.fetch
 const realCreate = URL.createObjectURL
@@ -135,39 +133,12 @@ test('attachment conversion cache is replaced when the original version changes'
   assert.equal(failureOf(new Error('server')), 'failed')
 })
 
-test('sent attachments and library slides expose the correct file shape', async () => {
-  const bookId = encodeReaderBookId('知识库', '材料/课件.pptx')
-  assert.deepEqual(decodeLibrarySlidesId(bookId), {
-    kind: 'library',
-    kbName: '知识库',
-    documentKey: '材料/课件.pptx',
-    filename: '课件.pptx',
-  })
-  assert.equal(decodeLibrarySlidesId(encodeReaderBookId('kb', 'book.pdf')), null)
+test('deleted sent attachments have no readable pages', async () => {
   const source = new AttachmentReaderDataSource()
   const deletedId = encodeReaderAttachmentId({ kind: 'deleted', filename: 'missing.txt' })
   const deleted = await source.getBook(deletedId)
   assert.equal(deleted.unavailable, 'deleted')
   assert.equal((await source.getToc(deletedId)).pages.length, 0)
-})
-
-test('a legacy library slide reference reports hidden when its document id is unavailable', async () => {
-  globalThis.fetch = (async (input) => {
-    if (String(input).includes('/api/kb-catalog/books?')) return new Response(null, { status: 404 })
-    return new Response(null, { status: 403 })
-  }) as typeof fetch
-  const source = new AttachmentReaderDataSource()
-  const book = await source.getBook(encodeReaderBookId('books', 'legacy/notes.pptx'))
-  assert.equal(book.unavailable, 'deletedOrHidden')
-})
-
-test('a legacy library slide reference surfaces catalogue lookup failures', async () => {
-  globalThis.fetch = (async () => new Response(null, { status: 500 })) as typeof fetch
-  const source = new AttachmentReaderDataSource()
-  await assert.rejects(
-    source.getBook(encodeReaderBookId('books', 'legacy/notes.pptx')),
-    /Catalog lookup failed \(500\)/,
-  )
 })
 
 test('an opaque id can open directly when the catalogue has no row', async () => {

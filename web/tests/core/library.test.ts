@@ -363,16 +363,16 @@ test("a book on the shelf has what a student is shown, and opens with its docume
   const { mine: own, shared: others } = library.shelf.get();
   assert.deepEqual(own, [
     {
-      id: encodeReaderBookId("Mine", "unit/4G.pdf", "doc-4G"), title: "4G: The Road", authors: ["Ada"],
+      id: encodeReaderBookId("Mine", "doc-4G"), title: "4G: The Road", authors: ["Ada"],
       pageCount: null, isMine: true, reading: "recognizing",
     },
     {
-      id: encodeReaderBookId("Mine", "week 1/lecture.pptx", "doc-"), title: "lecture.pptx", authors: [],
+      id: encodeReaderBookId("Mine", "doc-"), title: "lecture.pptx", authors: [],
       pageCount: 30, isMine: true, reading: "failed",
     },
   ]);
   assert.deepEqual(others.map(({ id, isMine, reading }) => [id, isMine, reading]), [
-    [encodeReaderBookId("account:u2:kb:Public", "unit/Granted.pdf", "doc-Granted"), false, "ready"],
+    [encodeReaderBookId("account:u2:kb:Public", "doc-Granted"), false, "ready"],
   ]);
   assert.equal(decodeReaderBookId(own[0].id)?.documentId, "doc-4G");
   const reading = openBook({ bookId: own[0].id });

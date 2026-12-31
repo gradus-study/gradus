@@ -1475,7 +1475,7 @@ function SessionViewerPanelInner(
                     window.location.assign(
                       knowledgeBookRoute(
                         activeReaderLibraryRef.kbName,
-                        activeReaderLibraryRef.documentKey,
+                        activeReaderLibraryRef.documentId,
                       ),
                     )
                 : undefined

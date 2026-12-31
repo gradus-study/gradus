@@ -550,8 +550,8 @@ export class LibraryPermissions {
     );
   }
 
-  canDeleteBook(book: Pick<CatalogBook, "documentKey">): boolean {
-    return this.canManageLibrary && book.documentKey !== null;
+  canDeleteBook(book: Pick<CatalogBook, "documentId">): boolean {
+    return this.canManageLibrary && Boolean(book.documentId);
   }
 
   /**
@@ -562,16 +562,16 @@ export class LibraryPermissions {
    * count (the count lived only in that pipeline's work directory), so an
    * unknown count must not hide a book whose recognition is done; the reader
    * derives the count itself. Only an explicit zero means there is nothing to
-   * open. A book that is not in the library yet (`document_key` null), whose
+   * open. A book that is not in the library yet (`document_id` null), whose
    * recognition failed, or that is still queued/running has nothing readable,
    * unless the library stored the file itself before that.
    * The rule lives here so the list, the detail and any future entry point
    * cannot disagree about it.
    */
   canReadBook(
-    book: Pick<CatalogBook, "documentKey" | "ocr" | "pageCount" | "textless">,
+    book: Pick<CatalogBook, "documentId" | "ocr" | "pageCount" | "textless">,
   ): boolean {
-    if (!book.documentKey) return false;
+    if (!book.documentId) return false;
     if (book.textless) return true;
     if (
       book.ocr.state === "failed" ||
@@ -583,11 +583,10 @@ export class LibraryPermissions {
     return book.pageCount === null || book.pageCount > 0;
   }
 
-  /** The reader route id (`kb1.…`) for a readable book, or null. */
+  /** The stable reader route id for a readable book, or null. */
   readerBookId(
     book: Pick<
       CatalogBook,
-      | "documentKey"
       | "documentId"
       | "ocr"
       | "pageCount"
@@ -597,13 +596,13 @@ export class LibraryPermissions {
       | "kbSource"
     >,
   ): string | null {
-    if (!this.canReadBook(book) || !book.documentKey) return null;
+    if (!this.canReadBook(book)) return null;
     const kbName =
       readerLibraryName(book).trim() || this.library?.name.trim() || "";
     if (!kbName) return null;
     try {
       if (!book.documentId) return null;
-      return encodeReaderBookId(kbName, book.documentKey, book.documentId);
+      return encodeReaderBookId(kbName, book.documentId);
     } catch {
       return null;
     }
@@ -708,7 +707,7 @@ export class KnowledgeCatalog {
     return this.marked(names, { textless: true });
   }
 
-  /** The books among `names` (document keys by library) marked as still being read. */
+  /** The books among `names` (document ids by library) marked as still being read. */
   withProcessing(
     names: ReadonlyMap<string, ReadonlySet<string>>,
   ): KnowledgeCatalog {
@@ -725,8 +724,8 @@ export class KnowledgeCatalog {
     mark: Pick<CatalogBook, "textless" | "processing">,
   ): KnowledgeCatalog {
     const named = (book: CatalogBook) =>
-      book.documentKey !== null &&
-      names.get(book.kbId)?.has(book.documentKey) === true;
+      !!book.documentId &&
+      names.get(book.kbId)?.has(book.documentId) === true;
     if (!this.items.some(named)) return this;
     return new KnowledgeCatalog(
       this.items.map((book) => (named(book) ? { ...book, ...mark } : book)),

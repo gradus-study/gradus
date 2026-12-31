@@ -80,7 +80,7 @@ def test_catalog_route_returns_a_private_no_store_response(
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "private, no-store"
     assert response.headers["x-content-type-options"] == "nosniff"
-    assert response.json()["document_key"] == ids["guide.md"]
+    assert response.json()["document_id"] == ids["guide.md"]
     assert response.json()["source"] == "tree_catalog"
     assert response.json()["truncated"] is False
     assert [item["title"] for item in response.json()["sections"]] == ["安装", "配置"]
