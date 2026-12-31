@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 import multiprocessing
@@ -2131,6 +2132,367 @@ def _catalog_locations(service_root: Path) -> list[tuple[str, str]]:
         return [
             tuple(row) for row in connection.execute("SELECT label, path FROM library_locations")
         ]
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_id_map_export_uses_persisted_ids_and_leaves_inputs_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    if legacy:
+        with closing(sqlite3.connect(version / FULLTEXT_DATABASE)) as connection, connection:
+            for table in (
+                "library_vectors",
+                "library_vector_parameters",
+                "library_passages",
+                "library_documents",
+            ):
+                connection.execute(f"DROP TABLE {table}")
+            connection.execute("PRAGMA user_version=0")
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+
+    def forbidden(*args):
+        pytest.fail("Export must not derive new ids")
+
+    monkeypatch.setattr(importer, "deterministic_import_id", forbidden)
+    before = (_tree_bytes(version), _tree_bytes(root))
+    output = tmp_path / "private.json"
+    importer.export_id_map(version, root, "library", output)
+    payload = json.loads(output.read_text())
+    assert payload["format"] == "gradus-private-library-id-map"
+    assert payload["version"] == 1
+    assert payload["library_label"] == "library"
+    assert payload["full_migration_ready"] is False
+    with closing(sqlite3.connect(root / importer.SERVICE_CATALOG)) as connection:
+        stored = connection.execute(
+            "SELECT entity_kind, old_id, new_id FROM library_id_map ORDER BY entity_kind, old_id"
+        ).fetchall()
+    assert payload["mappings"] == [
+        {"entity_kind": kind, "old_id": old, "new_id": new} for kind, old, new in stored
+    ]
+    assert {row["entity_kind"] for row in payload["mappings"]} == {"document", "passage"}
+    for role, path in (
+        ("source", version / FULLTEXT_DATABASE),
+        ("target", root / "library.sqlite3"),
+        ("catalog", root / importer.SERVICE_CATALOG),
+    ):
+        assert payload["snapshots_sha256"][role] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert output.stat().st_mode & 0o777 == 0o600
+    repeat = tmp_path / "repeat.json"
+    importer.export_id_map(version, root, "library", repeat)
+    assert output.read_bytes() == repeat.read_bytes()
+    assert (_tree_bytes(version), _tree_bytes(root)) == before
+    with pytest.raises(ValueError, match="already exists"):
+        importer.export_id_map(version, root, "library", output)
+    assert output.read_bytes() == repeat.read_bytes()
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_id_map_export_cli_reports_only_success_and_preserves_empty_imports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], empty: bool
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    if empty:
+        (version / importer.DENSE_MANIFEST).unlink()
+        with closing(sqlite3.connect(version / FULLTEXT_DATABASE)) as connection, connection:
+            for table in ("chunks", "chunks_fts", "library_passages", "library_documents"):
+                connection.execute(f"DELETE FROM {table}")
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+    before = (_tree_bytes(version), _tree_bytes(root))
+    output = tmp_path / "private.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "import_library_vectors.py",
+            "--version-dir",
+            str(version),
+            "--store-root",
+            str(root),
+            "--library-id",
+            "library",
+            "--export-id-map",
+            str(output),
+        ],
+    )
+    assert import_main() == 0
+    captured = capsys.readouterr()
+    assert captured.out == '{"exported": true, "full_migration_ready": false}\n'
+    assert captured.err == ""
+    payload = json.loads(output.read_text())
+    assert payload["full_migration_ready"] is False
+    assert len(payload["mappings"]) == (0 if empty else 2)
+    assert (_tree_bytes(version), _tree_bytes(root)) == before
+
+
+def test_id_map_export_cli_redacts_filesystem_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "import_library_vectors.py",
+            "--version-dir",
+            str(version),
+            "--store-root",
+            str(root),
+            "--library-id",
+            "library",
+            "--export-id-map",
+            str(tmp_path / "private.json"),
+        ],
+    )
+
+    def fail(_path):
+        raise OSError("/synthetic/private/path must not be disclosed")
+
+    monkeypatch.setattr(Path, "is_symlink", fail)
+    assert import_main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "ID map export refused: inputs or publication could not be verified.\n"
+
+
+@pytest.mark.parametrize("destination", ["source", "target", "dangling"])
+def test_id_map_export_never_publishes_in_inputs_or_over_symlinks(
+    tmp_path: Path, destination: str
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+    output = {
+        "source": version / "private.json",
+        "target": root / "private.json",
+        "dangling": tmp_path / "private.json",
+    }[destination]
+    if destination == "dangling":
+        output.symlink_to(tmp_path / "absent")
+    before = (_tree_bytes(version), _tree_bytes(root))
+    with pytest.raises(ValueError, match="outside input|already exists"):
+        importer.export_id_map(version, root, "library", output)
+    assert not output.is_file()
+    assert (_tree_bytes(version), _tree_bytes(root)) == before
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "marker",
+        "missing-map",
+        "extra-map",
+        "wrong-target-id",
+        "source-change",
+        "target-change",
+        "source-version",
+        "target-version",
+        "catalog-version",
+        "partial",
+        "journal",
+        "wal",
+        "missing-target",
+        "location",
+        "move",
+        "corrupt",
+        "ambiguous-map",
+        "invalid-map",
+        "symlink",
+        "target-document",
+        "source-document",
+        "source-passage-metadata",
+        "source-passage-key",
+        "source-extra-passage",
+        "missing-document-map",
+        "empty-source-passage-id",
+    ],
+)
+def test_id_map_export_refuses_unverifiable_inputs_without_disclosure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fault: str
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+    catalog = root / importer.SERVICE_CATALOG
+    target = root / "library.sqlite3"
+    source = version / FULLTEXT_DATABASE
+    database, statement = {
+        "marker": (catalog, "DELETE FROM library_import_done"),
+        "missing-map": (catalog, "DELETE FROM library_id_map WHERE entity_kind='passage'"),
+        "extra-map": (
+            catalog,
+            "INSERT INTO library_id_map VALUES ('library', 'passage', 'extra-old', 'extra-new')",
+        ),
+        "wrong-target-id": (target, "UPDATE library_passages SET chunk_id='not-authoritative'"),
+        "source-change": (source, "UPDATE chunks SET content='changed source'"),
+        "target-change": (target, "UPDATE chunks SET content='changed target'"),
+        "source-version": (source, "PRAGMA user_version=987"),
+        "target-version": (target, "PRAGMA user_version=987"),
+        "catalog-version": (catalog, "PRAGMA user_version=987"),
+        "location": (
+            catalog,
+            "INSERT INTO library_locations VALUES ('library', '/synthetic/private/location')",
+        ),
+        "move": (
+            catalog,
+            "INSERT INTO move_targets VALUES ('/synthetic/source', '/synthetic/target')",
+        ),
+        "target-document": (target, "INSERT INTO library_documents VALUES ('extra', 0)"),
+        "source-document": (source, "INSERT INTO library_documents VALUES ('extra', 0)"),
+        "source-passage-metadata": (
+            source,
+            "UPDATE library_passages SET content_fingerprint='wrong'",
+        ),
+        "source-passage-key": (source, "UPDATE library_passages SET chunk_id='unmapped'"),
+        "empty-source-passage-id": (source, "UPDATE library_passages SET chunk_id=''"),
+        "source-extra-passage": (
+            source,
+            "INSERT INTO library_passages VALUES ('extra', 999, 'doc-a', 999, 'wrong', 0)",
+        ),
+        "missing-document-map": (
+            catalog,
+            "DELETE FROM library_id_map WHERE entity_kind='document'",
+        ),
+    }.get(fault, (None, None))
+    if database is not None:
+        with closing(sqlite3.connect(database)) as connection, connection:
+            if fault == "location":
+                connection.execute(
+                    "CREATE TABLE library_locations (label TEXT PRIMARY KEY, path TEXT NOT NULL)"
+                )
+            if fault == "move":
+                connection.execute(
+                    "CREATE TABLE move_targets (source_path TEXT NOT NULL, target_path TEXT PRIMARY KEY)"
+                )
+            connection.execute(statement)
+    elif fault in {"ambiguous-map", "invalid-map"}:
+        with closing(sqlite3.connect(catalog)) as connection, connection:
+            connection.execute("ALTER TABLE library_id_map RENAME TO saved_map")
+            connection.execute("CREATE TABLE library_id_map AS SELECT * FROM saved_map")
+            if fault == "ambiguous-map":
+                connection.execute("INSERT INTO library_id_map SELECT * FROM saved_map")
+            else:
+                connection.execute("UPDATE library_id_map SET entity_kind='unsupported'")
+    elif fault == "partial":
+        target.with_suffix(".sqlite3.partial").touch()
+    elif fault == "journal":
+        Path(f"{target}-journal").touch()
+    elif fault == "wal":
+        with closing(sqlite3.connect(target)) as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
+    elif fault == "missing-target":
+        target.unlink()
+    elif fault == "corrupt":
+        target.write_bytes(b"not a database")
+    elif fault == "symlink":
+        saved = tmp_path / "saved.sqlite3"
+        target.rename(saved)
+        target.symlink_to(saved)
+    before = (_tree_bytes(version), _tree_bytes(root))
+    output = tmp_path / "private.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "import_library_vectors.py",
+            "--version-dir",
+            str(version),
+            "--store-root",
+            str(root),
+            "--library-id",
+            "library",
+            "--export-id-map",
+            str(output),
+        ],
+    )
+    assert import_main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "ID map export refused: inputs or publication could not be verified.\n"
+    assert not output.exists()
+    assert (_tree_bytes(version), _tree_bytes(root)) == before
+
+
+def test_id_map_export_refuses_source_deduplication(tmp_path: Path) -> None:
+    version = _identical_export(tmp_path / "backend", dense=False)
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+    with pytest.raises(ValueError, match="Source and target passages differ"):
+        importer.export_id_map(version, root, "library", tmp_path / "private.json")
+    assert not (tmp_path / "private.json").exists()
+
+
+def test_id_map_export_rejects_invalid_label_without_creating_inputs(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Invalid library label"):
+        importer.export_id_map(
+            tmp_path / "absent-source", tmp_path / "absent-target", "../escape",
+            tmp_path / "private.json",
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("race", ["input", "output"])
+def test_id_map_export_refuses_changes_or_publication_races(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, race: str
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+    output = tmp_path / "private.json"
+    snapshot = importer._export_snapshot
+    calls = 0
+
+    def change(paths):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            if race == "input":
+                with closing(sqlite3.connect(paths[2])) as connection, connection:
+                    connection.execute("DELETE FROM library_import_done")
+            else:
+                output.write_text("existing private output")
+        return snapshot(paths)
+
+    monkeypatch.setattr(importer, "_export_snapshot", change)
+    with pytest.raises((ValueError, FileExistsError), match="changed|exists"):
+        importer.export_id_map(version, root, "library", output)
+    if race == "output":
+        assert output.read_text() == "existing private output"
+    else:
+        assert not output.exists()
+    assert {p.name for p in tmp_path.iterdir()} == (
+        {"backend", "service", "private.json"} if race == "output" else {"backend", "service"}
+    )
+
+
+@pytest.mark.parametrize("option", ["--dry-run", "--refresh-search-terms"])
+def test_id_map_export_cli_rejects_mutating_or_preview_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "import_library_vectors.py",
+            "--version-dir",
+            str(tmp_path),
+            "--store-root",
+            str(tmp_path),
+            "--library-id",
+            "library",
+            "--export-id-map",
+            str(tmp_path / "private.json"),
+            option,
+        ],
+    )
+    with pytest.raises(SystemExit) as exc:
+        import_main()
+    assert exc.value.code == 2
+    assert not (tmp_path / "private.json").exists()
 
 
 def test_import_library_serves_a_copy_and_never_writes_the_backend_version(
