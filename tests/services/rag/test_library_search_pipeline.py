@@ -685,9 +685,9 @@ def test_search_wires_a_decided_discipline_into_the_scope_board(
             super().__init__(*args, **kwargs)
             recorded["given"] = self.given
 
-    from deeptutor.services.rag.hybrid import search as hybrid_search
+    from deeptutor.services.rag.pipelines.library_search import search as library_search
 
-    monkeypatch.setattr(hybrid_search, "ScopeBoard", RecordingBoard)
+    monkeypatch.setattr(library_search, "ScopeBoard", RecordingBoard)
 
     async def run(discipline: dict[str, Any]) -> None:
         await pipeline.search("eigenvalue", "books", discipline=discipline)

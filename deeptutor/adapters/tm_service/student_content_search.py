@@ -133,7 +133,7 @@ async def _find_own_materials(
     service: TmRetrievalService,
 ) -> _Libraries:
     """Resolve only the student's libraries, without inspecting textbook routing."""
-    from deeptutor.services.rag.hybrid.own_libraries import WAIT_SECONDS
+    from deeptutor.services.rag.pipelines.library_search.own_libraries import WAIT_SECONDS
 
     return _Libraries(await look_up_own_materials(service, WAIT_SECONDS))
 
@@ -286,8 +286,8 @@ async def _candidates(
     hashes: Collection[str] = (),
 ) -> tuple[list[Mapping[str, Any]], int, list[str]]:
     from deeptutor.services.rag import other_language_passages, search_attachment_chunks
-    from deeptutor.services.rag.hybrid.other_language import MAX_RANKED_PASSAGES
-    from deeptutor.services.rag.hybrid.search import RERANK_POOL
+    from deeptutor.services.rag.pipelines.library_search.other_language import MAX_RANKED_PASSAGES
+    from deeptutor.services.rag.pipelines.library_search.search import RERANK_POOL
 
     others = await asyncio.to_thread(
         other_language_passages,

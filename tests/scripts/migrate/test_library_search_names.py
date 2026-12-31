@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 import json
@@ -15,13 +14,12 @@ import stat
 import subprocess
 import sys
 
-import numpy as np
 import pytest
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
-from deeptutor.services.rag.hybrid import index as dense
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from scripts.migrate import library_search_names as migration
+from tests._support.legacy_dense_export import write_dense_export
 
 # What an earlier release wrote, spelled out rather than read from the script.
 OLD_ENGINE = "cheap_first"
@@ -29,20 +27,6 @@ OLD_INDEX_NAME = "tm_fts"
 OLD_FILE = OLD_INDEX_NAME + ".sqlite3"
 NEW_FILE = "fulltext_index.sqlite3"
 NEW_ENGINE = "library_search"
-
-
-class Embedder:
-    """Embeds ``synthetic vector <i>`` as the i-th unit vector and counts the calls."""
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    async def embed(self, texts, **_kwargs):
-        self.calls += 1
-        values = np.zeros((len(texts), 1024), dtype="float32")
-        for row, text in enumerate(texts):
-            values[row, int(text.rsplit(" ", 1)[1])] = 1
-        return values
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -89,15 +73,7 @@ def _old_library(
     connection.commit()
     connection.close()
     storage.LocatorSchema.write_metadata(version)
-    asyncio.run(
-        dense.build_index(
-            version,
-            Embedder(),
-            batch_size=8,
-            embed_url="http://embedder.invalid/embeddings",
-            key_env="SYNTHETIC_EMBED_KEY",
-        )
-    )
+    write_dense_export(version)
     # Read-only readers leave the -wal and -shm behind; they carry the file's name.
     for suffix in ("", "-wal", "-shm"):
         if (version / f"{NEW_FILE}{suffix}").exists():
@@ -207,13 +183,6 @@ def data(tmp_path: Path) -> Path:
     return data
 
 
-@pytest.fixture(autouse=True)
-def fresh_dense_caches():
-    dense._fingerprint.cache_clear()
-    yield
-    dense._fingerprint.cache_clear()
-
-
 def test_forward_run_renames_every_library_so_the_current_code_finds_its_index(data: Path) -> None:
     assert migration.main([str(data)]) == 0
 
@@ -264,24 +233,17 @@ def test_a_library_already_on_the_new_engine_name_loses_the_old_names_it_still_h
     assert f"set update_history in {library / 'metadata.json'}" in printed
 
 
-def test_the_dense_index_is_used_after_the_rename_without_embedding_again(data: Path) -> None:
+def test_dense_artifacts_are_preserved_byte_for_byte_after_the_rename(data: Path) -> None:
     version = data / "knowledge_bases" / "books" / "version-1"
-    manifest_before = (version / dense.NUMPY_MANIFEST).read_bytes()
+    artifacts = {
+        path.name: path.read_bytes()
+        for path in version.iterdir()
+        if path.suffix == ".npy" or path.name == "bge_m3.numpy.manifest.json"
+    }
 
     assert migration.main([str(data)]) == 0
 
-    assert (version / dense.NUMPY_MANIFEST).read_bytes() == manifest_before
-    embedder = Embedder()
-    asyncio.run(
-        dense.build_index(
-            version,
-            embedder,
-            batch_size=8,
-            embed_url="http://embedder.invalid/embeddings",
-            key_env="SYNTHETIC_EMBED_KEY",
-        )
-    )
-    assert embedder.calls == 0
+    assert {name: (version / name).read_bytes() for name in artifacts} == artifacts
 
 
 def test_dry_run_lists_the_changes_and_leaves_every_file_alone(data: Path, capsys) -> None:

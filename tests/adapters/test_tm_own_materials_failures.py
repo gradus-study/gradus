@@ -19,8 +19,7 @@ from deeptutor.access import entry
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import LOCAL_READS, Denied
 from deeptutor.adapters.tm_service import retrieval_search_v6_runtime as runtime
-from deeptutor.services.rag.hybrid import own_libraries
-from deeptutor.services.rag.hybrid import search as hybrid
+from deeptutor.services.rag.pipelines.library_search import own_libraries
 from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_own_materials import (
     FAILED,

@@ -6,7 +6,6 @@ the registry and parse steps in the backend's, as the two passes run in their tw
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 import json
@@ -16,15 +15,13 @@ import sqlite3
 import subprocess
 
 import httpx
-import numpy as np
 import pytest
 
 from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.services.rag import source_pages
-from deeptutor.services.rag.hybrid import index as dense
-from deeptutor.services.rag.hybrid.numpy_dense import encode_sq8, train_sq8
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from scripts.migrate import migrate_all_libraries as migration
+from tests._support.legacy_dense_export import write_dense_export
 from tests._support.library_search_service import ModelServer, SearchService
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -64,16 +61,6 @@ PRIVATE_WORDS = (
     "student-b",
     "knowledge_bases",
 )
-
-
-class Embedder:
-    """Embeds a passage ending in ``vector <i>`` as the i-th unit vector."""
-
-    async def embed(self, texts, **_kwargs):
-        values = np.zeros((len(texts), 1024), dtype="float32")
-        for row, text in enumerate(texts):
-            values[row, int(text.rsplit(" ", 1)[1])] = 1
-        return values
 
 
 def _legacy_library(data_dir: Path, name: str, offset: int, *, identical: bool = False) -> Path:
@@ -130,44 +117,8 @@ def _legacy_library(data_dir: Path, name: str, offset: int, *, identical: bool =
     storage.LocatorSchema.write_metadata(version)
     storage.write_parse_signatures(version, signatures)
     source_pages.persist_page_catalog(pages, version)
-    if dense_export and identical:
-        # These fixtures need a format-2 snapshot, not the asynchronous build lifecycle.
-        with sqlite3.connect(storage.database_path(version)) as snapshot:
-            rows = snapshot.execute("SELECT id, content FROM chunks ORDER BY id").fetchall()
-            fingerprint = dense.fingerprint(snapshot)
-        vectors = np.zeros((len(rows), 1024), dtype=np.float32)
-        for index, (_, text) in enumerate(rows):
-            vectors[index, int(text.rsplit(" ", 1)[1])] = 1
-        centroid, parameters = train_sq8(vectors)
-        manifest = {
-            "format": 2,
-            "quantizer": "QT_8bit",
-            "by_residual": True,
-            "dimensions": 1024,
-            "model": "synthetic",
-            "count": len(rows),
-            "fingerprint": fingerprint,
-        }
-        for key, array in {
-            "codes": encode_sq8(vectors, centroid, parameters),
-            "ids": np.array([row[0] for row in rows], dtype=np.int64),
-            "parameters": parameters,
-            "centroid": centroid,
-        }.items():
-            manifest[key] = f"{key}.npy"
-            np.save(version / manifest[key], array, allow_pickle=False)
-        (version / "bge_m3.numpy.manifest.json").write_text(json.dumps(manifest))
-    elif dense_export:
-        asyncio.run(
-            dense.build_index(
-                version,
-                Embedder(),
-                batch_size=8,
-                embed_url="http://embedder.invalid/embeddings",
-                key_env="SYNTHETIC_EMBED_KEY",
-                embed_model="synthetic",
-            )
-        )
+    if dense_export:
+        write_dense_export(version)
     (directory / "metadata.json").write_text(json.dumps({"name": name}), encoding="utf-8")
     return directory
 

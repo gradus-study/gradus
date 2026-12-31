@@ -60,7 +60,7 @@ def _returned_by_material(result: dict[str, Any]) -> dict[str, int]:
 
 
 def _fake_rerank(monkeypatch, scores):
-    from deeptutor.services.rag.hybrid import search
+    from deeptutor.services.rag.pipelines.library_search import search
 
     original = search.library_search_client
 
@@ -140,8 +140,8 @@ def test_inactive_plan_has_no_public_coverage(tmp_path: Path) -> None:
 
 
 def test_dense_material_aliases_and_multiple_concepts_are_counted_once():
-    from deeptutor.services.rag.hybrid.recall import matched_concepts
     from deeptutor.services.rag.pipelines.library_search.query_expander import ConceptPlan
+    from deeptutor.services.rag.pipelines.library_search.recall import matched_concepts
 
     plan = ConceptPlan("used", ("线性相关", "维数"), {"线性相关": ("linear dependence",)})
     row = {"content": "LINEAR   dependence 与维数", "score": 0.8}

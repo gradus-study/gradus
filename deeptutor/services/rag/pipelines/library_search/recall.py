@@ -1,4 +1,4 @@
-"""Existing query-plan and locator inputs to KB FTS recall, without JEV evaluation."""
+"""Query-plan and locator inputs to KB FTS recall, without JEV evaluation."""
 
 import asyncio
 from pathlib import Path

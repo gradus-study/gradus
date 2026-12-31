@@ -1,3 +1,5 @@
+"""Service-backed recall reads and per-call caching."""
+
 from __future__ import annotations
 
 import asyncio
@@ -5,7 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 
-from deeptutor.services.rag.hybrid import recall
+from deeptutor.services.rag.pipelines.library_search import recall
 from deeptutor.services.rag.pipelines.library_search.document_language import (
     document_language,
 )

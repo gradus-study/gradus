@@ -1,5 +1,5 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""Passages that a question's own words cannot find, because they are in another language.
+"""Passages that query words cannot find because they are in another language.
 
 A reranker reads both languages, so these passages are ranked without being matched first:
 the files of a conversation and the libraries a student owns.

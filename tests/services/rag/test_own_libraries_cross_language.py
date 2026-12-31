@@ -13,7 +13,7 @@ import socket
 
 import pytest
 
-from deeptutor.services.rag.hybrid.own_libraries import OwnLibraries
+from deeptutor.services.rag.pipelines.library_search.own_libraries import OwnLibraries
 
 
 def test_own_library_search_reports_service_outage(tmp_path, library_search, monkeypatch):

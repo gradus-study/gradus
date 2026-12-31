@@ -1,4 +1,4 @@
-"""Web fallback settings and the model identity used by dense-index migration."""
+"""Web fallback match-score threshold."""
 
 from dataclasses import dataclass
 import os
@@ -7,16 +7,13 @@ from deeptutor.services.rag.pipelines.library_search.config import (
     _float_in_range_or_default,
 )
 
-EMBED_MODEL = "BAAI/bge-m3"
-
 
 @dataclass(frozen=True)
-class HybridConfig:
-    embed_model: str = EMBED_MODEL
+class WebFallbackConfig:
     web_threshold: float = 0.5
 
     @classmethod
-    def from_env(cls) -> "HybridConfig":
+    def from_env(cls) -> "WebFallbackConfig":
         env = os.environ
         prefix = "DEEPTUTOR_KB_HYBRID_"
         return cls(
