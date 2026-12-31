@@ -10,14 +10,16 @@ import { cn } from "@/shared/ui/styles";
 export interface PickerBook {
   kb_id?: string;
   kb_name: string;
-  document_key: string;
+  document_id: string;
+  /** Display/search metadata only; never used to select or exclude a book. */
+  path?: string;
   title: string;
   edition: string;
   authors?: string[];
   authors_et_al?: boolean;
   /** Pages of the book file when its record says; used to bound page ranges where the book is bound. */
   page_count?: number | null;
-  /** Short state label when the row has no stable `document_key` yet and cannot be selected. */
+  /** Short state label when the row has no stable `document_id` yet and cannot be selected. */
   status?: string;
 }
 
@@ -45,23 +47,23 @@ export const stripKbPrefix = (value: string) => {
   return value;
 };
 
-export const bookKey = (b: Pick<PickerBook, "kb_id" | "kb_name" | "document_key">) =>
-  `${b.kb_id || b.kb_name}\u0000${b.document_key}`;
+export const bookKey = (b: Pick<PickerBook, "kb_id" | "kb_name" | "document_id">) =>
+  `${b.kb_id || b.kb_name}\u0000${b.document_id}`;
 
 const bookLibraryKey = (b: Pick<PickerBook, "kb_id" | "kb_name">) => b.kb_id || b.kb_name;
 
-const isBookDisabled = (b: Pick<PickerBook, "document_key">) => !b.document_key;
+const isBookDisabled = (b: Pick<PickerBook, "document_id">) => !b.document_id;
 
 const isBookExcluded = (
-  b: Pick<PickerBook, "kb_id" | "kb_name" | "document_key">,
+  b: Pick<PickerBook, "kb_id" | "kb_name" | "document_id">,
   excludedSet: Set<string>,
 ) => {
-  if (!b.document_key) return false;
+  if (!b.document_id) return false;
   if (excludedSet.has(bookKey(b))) return true;
   // Admin / single-user drafts and legacy attached sources may carry an unprefixed kb_id,
   // while /api/kb-catalog/books always returns a prefixed kb_id (e.g. "admin:kb:<name>").
   if (b.kb_id && hasKbPrefix(b.kb_id)) {
-    return excludedSet.has(`${stripKbPrefix(b.kb_id)}\u0000${b.document_key}`);
+    return excludedSet.has(`${stripKbPrefix(b.kb_id)}\u0000${b.document_id}`);
   }
   return false;
 };
@@ -172,7 +174,7 @@ export function BookPicker({
     (b) =>
       (activeKb === ALL || bookLibraryKey(b) === activeKb) &&
       (!q ||
-        `${b.title} ${b.document_key} ${b.kb_name} ${(b.authors ?? []).join(" ")}`
+        `${b.title} ${b.path ?? ""} ${b.kb_name} ${(b.authors ?? []).join(" ")}`
           .toLowerCase()
           .includes(q)),
   );
@@ -352,7 +354,7 @@ export function BookPicker({
                 .join(" · ");
               return (
                 <li
-                  key={b.document_key ? bookKey(b) : `${bookKey(b)}${b.title}\u0000${i}`}
+                  key={b.document_id ? bookKey(b) : `${bookKey(b)}${b.title}\u0000${i}`}
                   id={optionId(i)}
                   role="option"
                   aria-selected={i === current}

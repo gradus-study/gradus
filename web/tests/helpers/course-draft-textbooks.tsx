@@ -44,7 +44,7 @@ export function candidate(
     kb_name: "synth-kb",
     title,
     source_kind: "file",
-    source_id: `${id}.pdf`,
+  source_id: `doc-${id}`,
     recommended,
     checked,
   };
@@ -81,7 +81,7 @@ export const NOTE_UNCHECKED: CourseDraftCandidate = {
   kb_name: "synth-kb",
   title: "SYNTH Lecture (笔记)",
   source_kind: "file",
-  source_id: "lecture-1.pdf",
+  source_id: "doc-lecture-1",
   document_kind: "note",
   recommended: false,
   checked: false,
@@ -140,10 +140,10 @@ export function resetCourseDraftTextbookApi() {
   api.saveOutline.mockReset().mockResolvedValue(draft);
   api.fetchVersion.mockReset().mockResolvedValue({});
   api.listReadableLibraryBooks.mockReset().mockResolvedValue([
-    { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_key: "cand_selected.pdf", title: "SYNTH Selected Reference", edition: "" },
-    { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_key: "cand_second.pdf", title: "SYNTH Selected Second", edition: "" },
-    { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_key: "cand_hidden.pdf", title: "SYNTH Unselected Reference", edition: "" },
-    { kb_id: "admin:kb:synth-other-kb", kb_name: "synth-other-kb", document_key: "extra.pdf", title: "SYNTH Extra Library Book", edition: "2" },
-    { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_key: "lecture-1.pdf", title: "SYNTH Lecture (笔记)", edition: "" },
+    { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_id: "doc-cand_selected", title: "SYNTH Selected Reference", edition: "" },
+    { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_id: "doc-cand_second", title: "SYNTH Selected Second", edition: "" },
+    { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_id: "doc-cand_hidden", title: "SYNTH Unselected Reference", edition: "" },
+    { kb_id: "admin:kb:synth-other-kb", kb_name: "synth-other-kb", document_id: "doc-extra", title: "SYNTH Extra Library Book", edition: "2" },
+    { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_id: "doc-lecture-1", title: "SYNTH Lecture (笔记)", edition: "" },
   ]);
 }

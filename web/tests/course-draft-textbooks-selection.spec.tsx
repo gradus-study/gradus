@@ -89,7 +89,7 @@ describe('course draft reference textbooks', () => {
     expect(api.setCandidate).toHaveBeenNthCalledWith(2, 'draft_books', 'cand_hidden', true)
     expect(api.addSource).toHaveBeenCalledWith('draft_books', {
       kb_id: 'admin:kb:synth-other-kb',
-      document_key: 'extra.pdf',
+      document_id: 'doc-extra',
       title: 'SYNTH Extra Library Book',
     })
   })
@@ -133,7 +133,7 @@ describe('course draft reference textbooks', () => {
         {
           id: 'src_extra',
           kind: 'file',
-          source_id: 'extra.pdf',
+          source_id: 'doc-extra',
           kb_id: 'admin:kb:synth-other-kb',
           kb_name: 'synth-other-kb',
           label: 'SYNTH Extra Library Book',

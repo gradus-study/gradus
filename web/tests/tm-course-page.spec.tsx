@@ -20,18 +20,18 @@ beforeEach(() => setupMyLearningTest());
 afterEach(() => cleanupMyLearningTest());
 
 describe("course page", () => {
-  it("matches course book availability by library when document keys collide", async () => {
+  it("matches course book availability by stable document id and library", async () => {
     api.courses[0].books = [
       {
         kb_name: "revoked-library",
-        document_key: "same.pdf",
+        document_id: "doc-same",
         unavailable_reason: "revoked",
         unresolved: false,
         available: false,
       },
       {
         kb_name: "available-library",
-        document_key: "same.pdf",
+        document_id: "doc-same",
         unavailable_reason: null,
         unresolved: false,
         available: true,
@@ -44,7 +44,7 @@ describe("course page", () => {
           {
             ...api.topics[0].sources[0],
             id: "src_revoked",
-            source_id: "same.pdf",
+            source_id: "doc-same",
             label: "SYNTH Revoked Library Book",
             available: true,
             metadata: { kb_name: "revoked-library" },
@@ -52,7 +52,7 @@ describe("course page", () => {
           {
             ...api.topics[0].sources[0],
             id: "src_available",
-            source_id: "same.pdf",
+            source_id: "doc-same",
             label: "SYNTH Available Library Book",
             available: true,
             metadata: { kb_name: "available-library" },

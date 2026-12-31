@@ -24,7 +24,7 @@ const course: Course = {
   path_id: "path_1",
   path_status: "draft",
   kind: "single_book",
-  books: [{ kb_name: "admin:kb:math", document_key: "book_1", unresolved: false }],
+  books: [{ kb_name: "admin:kb:math", document_id: "book_1", unresolved: false }],
   status: "active",
   origin: "user",
   revision: 1,

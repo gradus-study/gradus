@@ -222,21 +222,21 @@ export function CourseDraftPanel({
       bookKey({
         kb_id: candidate.kb_id,
         kb_name: candidate.kb_name,
-        document_key: candidate.source_id,
+        document_id: candidate.source_id,
       }),
     ),
     ...listedUploads.map((candidate) =>
       bookKey({
         kb_id: candidate.kb_id,
         kb_name: candidate.kb_name,
-        document_key: candidate.source_id,
+        document_id: candidate.source_id,
       }),
     ),
     ...attachedBooks.map((source) =>
       bookKey({
         kb_id: source.kb_id,
         kb_name: source.kb_name ?? "",
-        document_key: source.source_id,
+        document_id: source.source_id,
       }),
     ),
     ...addedBooks.map((book) => bookKey(book)),
@@ -481,7 +481,7 @@ export function CourseDraftPanel({
         revision = (
           await addCourseDraftSource(draft.path_id, {
             kb_id: kbId,
-            document_key: book.document_key,
+            document_id: book.document_id,
             title: book.title,
           })
         ).path_revision;
@@ -888,12 +888,12 @@ export function CourseDraftPanel({
   const findLibraryBook = (
     kbId: string | undefined,
     kbName: string | undefined,
-    documentKey: string,
+    documentId: string,
   ) =>
-    documentKey
+    documentId
       ? libraryBooks.find(
           (book) =>
-            book.document_key === documentKey &&
+            book.document_id === documentId &&
             sameBookLibrary(book.kb_id, book.kb_name, kbId, kbName),
         )
       : undefined;
@@ -901,19 +901,19 @@ export function CourseDraftPanel({
   const textbookAuthorsLabel = (source: {
     kb_id?: string;
     kb_name?: string;
-    document_key: string;
+    document_id: string;
     authors?: string[];
     authors_et_al?: boolean;
   }) => {
     const own = formatAuthors(source.authors, source.authors_et_al, t);
     if (own) return own;
-    const match = findLibraryBook(source.kb_id, source.kb_name, source.document_key);
+    const match = findLibraryBook(source.kb_id, source.kb_name, source.document_id);
     return match ? formatAuthors(match.authors, match.authors_et_al, t) : "";
   };
 
-  const courseBookReason = (kbName: string | undefined, documentKey: string) =>
+  const courseBookReason = (kbName: string | undefined, documentId: string) =>
     courseBookUnavailableLabel(
-      findCourseBook(draft.course?.books ?? [], { kb_name: kbName, document_key: documentKey })
+      findCourseBook(draft.course?.books ?? [], { kb_name: kbName, document_id: documentId })
         ?.unavailable_reason,
       t,
     );
@@ -922,7 +922,7 @@ export function CourseDraftPanel({
     const candidate = [...textbooks, ...uploads].find(
       (item) =>
         item.source_kind === "file" &&
-        item.source_id === book.document_key &&
+        item.source_id === book.document_id &&
         sameBookLibrary(item.kb_id, item.kb_name, book.kb_id, book.kb_name),
     );
     if (candidate) {
@@ -932,7 +932,7 @@ export function CourseDraftPanel({
     if (
       attachedBooks.some(
         (source) =>
-          source.source_id === book.document_key &&
+          source.source_id === book.document_id &&
           sameBookLibrary(source.kb_id, source.kb_name, book.kb_id, book.kb_name),
       )
     ) {
@@ -941,7 +941,7 @@ export function CourseDraftPanel({
     setAddedBooks((current) =>
       current.some(
         (item) =>
-          item.document_key === book.document_key &&
+          item.document_id === book.document_id &&
           sameBookLibrary(item.kb_id, item.kb_name, book.kb_id, book.kb_name),
       )
         ? current
@@ -1197,7 +1197,7 @@ export function CourseDraftPanel({
                                 textbookAuthorsLabel({
                                   kb_id: candidate.kb_id,
                                   kb_name: candidate.kb_name,
-                                  document_key: candidate.source_id,
+                                  document_id: candidate.source_id,
                                   authors: candidate.authors,
                                   authors_et_al: candidate.authors_et_al,
                                 }) || undefined,
@@ -1223,7 +1223,7 @@ export function CourseDraftPanel({
                                 textbookAuthorsLabel({
                                   kb_id: source.kb_id,
                                   kb_name: source.kb_name,
-                                  document_key: source.source_id,
+                                  document_id: source.source_id,
                                   authors: source.authors,
                                   authors_et_al: source.authors_et_al,
                                 }) || undefined,

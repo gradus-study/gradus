@@ -310,7 +310,7 @@ function CourseBooks({
       {books.map((book) => {
         const libraryName = typeof book.metadata?.kb_name === "string" ? book.metadata.kb_name : null;
         const courseBook = findCourseBook(courseBookRecords, {
-          document_key: book.source_id,
+          document_id: book.source_id,
           kb_name: libraryName,
         });
         const unavailable = book.available === false || courseBook?.available === false;

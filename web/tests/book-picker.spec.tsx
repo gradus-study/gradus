@@ -15,13 +15,34 @@ vi.mock("react-i18next", () => ({ useTranslation: () => i18nStub }));
 
 // Synthetic data only.
 const BOOKS: PickerBook[] = [
-  { kb_name: "synth-math", document_key: "a.pdf", title: "SYNTH Algebra", edition: "4" },
-  { kb_name: "synth-math", document_key: "b.pdf", title: "SYNTH Calculus", edition: "" },
-  { kb_name: "synth-cs", document_key: "c.pdf", title: "SYNTH Algorithms", edition: "3" },
+  { kb_name: "synth-math", document_id: "doc-algebra", title: "SYNTH Algebra", edition: "4" },
+  { kb_name: "synth-math", document_id: "doc-calculus", title: "SYNTH Calculus", edition: "" },
+  { kb_name: "synth-cs", document_id: "doc-algorithms", title: "SYNTH Algorithms", edition: "3" },
 ];
 const results = () => within(screen.getByTestId("book-picker-results"));
 
 describe("book picker", () => {
+  it("keeps identity after a rename or move, while using paths only for search", () => {
+    const onPick = vi.fn();
+    const moved: PickerBook = {
+      kb_name: "synthetic",
+      document_id: "doc-stable",
+      title: "SYNTH Renamed Book",
+      path: "moved/renamed.pdf",
+      edition: "",
+    };
+    const { rerender } = render(
+      <BookPicker books={[{ ...moved, path: "original/book.pdf" }]} label="Choose a book" exclude={["synthetic\u0000doc-stable"]} onPick={onPick} />,
+    );
+    expect(results().queryByText(moved.title)).toBeNull();
+    rerender(<BookPicker books={[moved]} label="Choose a book" exclude={["synthetic\u0000doc-stable"]} onPick={onPick} />);
+    expect(results().queryByText(moved.title)).toBeNull();
+    rerender(<BookPicker books={[moved]} label="Choose a book" onPick={onPick} />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "moved/renamed.pdf" } });
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    expect(onPick).toHaveBeenCalledWith(moved);
+  });
+
   it("hides the knowledge-base chips when all books are in one knowledge base", () => {
     render(<BookPicker books={BOOKS.slice(0, 2)} label="Choose a book" onPick={vi.fn()} />);
     expect(screen.queryByRole("button", { name: /^All\b/ })).toBeNull();
@@ -80,7 +101,7 @@ describe("book picker", () => {
   });
 
   it("leaves out excluded books and says when there are none", () => {
-    const { rerender } = render(<BookPicker books={BOOKS} label="Choose a book" exclude={["synth-math\u0000a.pdf"]} onPick={vi.fn()} />);
+    const { rerender } = render(<BookPicker books={BOOKS} label="Choose a book" exclude={["synth-math\u0000doc-algebra"]} onPick={vi.fn()} />);
     expect(results().queryByText("SYNTH Algebra")).toBeNull();
     rerender(<BookPicker books={[]} label="Choose a book" onPick={vi.fn()} />);
     expect(screen.getByText("No books in the knowledge bases yet")).toBeTruthy();
@@ -124,7 +145,7 @@ describe("book picker", () => {
   it("shows disabled-at-ends scroll arrows when chips overflow and always scrolls back to the leftmost chip", () => {
     const manyBooks: PickerBook[] = Array.from({ length: 6 }, (_, i) => ({
       kb_name: `synth-kb-${i + 1}`,
-      document_key: `doc-${i + 1}.pdf`,
+      document_id: `stable-${i + 1}`,
       title: `SYNTH Book ${i + 1}`,
       edition: "",
     }));
@@ -164,7 +185,7 @@ describe("book picker", () => {
   it("updates arrow disabled state immediately from target when scrollBy smooth-scrolls asynchronously", () => {
     const manyBooks: PickerBook[] = Array.from({ length: 6 }, (_, i) => ({
       kb_name: `synth-kb-${i + 1}`,
-      document_key: `doc-${i + 1}.pdf`,
+      document_id: `stable-${i + 1}`,
       title: `SYNTH Book ${i + 1}`,
       edition: "",
     }));
@@ -193,8 +214,8 @@ describe("book picker", () => {
 
   it("keeps same-name admin and user libraries separate in chips and filtering", () => {
     const clashBooks: PickerBook[] = [
-      { kb_id: "admin:kb:notes", kb_name: "notes", document_key: "adm.pdf", title: "SYNTH Admin Notes", edition: "" },
-      { kb_id: "user:kb:notes", kb_name: "notes", document_key: "usr.pdf", title: "SYNTH User Notes", edition: "" },
+      { kb_id: "admin:kb:notes", kb_name: "notes", document_id: "adm.pdf", title: "SYNTH Admin Notes", edition: "" },
+      { kb_id: "user:kb:notes", kb_name: "notes", document_id: "usr.pdf", title: "SYNTH User Notes", edition: "" },
     ];
     render(<BookPicker books={clashBooks} label="Choose a book" onPick={vi.fn()} />);
     const chips = within(screen.getByTestId("book-picker-kb-chips")).getAllByRole("button");
@@ -208,12 +229,12 @@ describe("book picker", () => {
     expect(results().getByText("SYNTH User Notes")).toBeTruthy();
   });
 
-  it("shows rows without a document_key as disabled with status text and ignores selection", () => {
+  it("shows rows without a document_id as disabled with status text and ignores selection", () => {
     const onPick = vi.fn();
     const mixedBooks: PickerBook[] = [
-      { kb_name: "synth-math", document_key: "", title: "SYNTH Queued Draft", edition: "", status: "Queued" },
-      { kb_name: "synth-math", document_key: "", title: "SYNTH Pending Draft", edition: "" },
-      { kb_name: "synth-math", document_key: "ready.pdf", title: "SYNTH Ready Book", edition: "" },
+      { kb_name: "synth-math", document_id: "", path: "queued/queued.pdf", title: "SYNTH Queued Draft", edition: "", status: "Queued" },
+      { kb_name: "synth-math", document_id: "", path: "pending/pending.pdf", title: "SYNTH Pending Draft", edition: "" },
+      { kb_name: "synth-math", document_id: "doc-ready", path: "ready/book.pdf", title: "SYNTH Ready Book", edition: "" },
     ];
     render(<BookPicker books={mixedBooks} label="Choose a book" onPick={onPick} />);
 
@@ -239,7 +260,7 @@ describe("book picker", () => {
       {
         kb_id: "admin:kb:kb-a",
         kb_name: "kb-a",
-        document_key: "one.pdf",
+        document_id: "one.pdf",
         title: "SYNTH Same Title",
         edition: "2",
         authors: ["Alice Smith", "Bob Jones"],
@@ -247,7 +268,7 @@ describe("book picker", () => {
       {
         kb_id: "admin:kb:kb-b",
         kb_name: "kb-b",
-        document_key: "two.pdf",
+        document_id: "two.pdf",
         title: "SYNTH Same Title",
         edition: "",
         authors: ["Carol White", "Dave Brown", "Eve Black"],
@@ -255,7 +276,7 @@ describe("book picker", () => {
       {
         kb_id: "admin:kb:kb-a",
         kb_name: "kb-a",
-        document_key: "three.pdf",
+        document_id: "three.pdf",
         title: "SYNTH Et Al Book",
         edition: "",
         authors: ["Frank Miller"],
@@ -264,7 +285,7 @@ describe("book picker", () => {
       {
         kb_id: "admin:kb:kb-b",
         kb_name: "kb-b",
-        document_key: "four.pdf",
+        document_id: "four.pdf",
         title: "SYNTH No Author Book",
         edition: "",
       },

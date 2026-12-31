@@ -61,7 +61,7 @@ describe("course draft reference textbooks", () => {
         {
           id: "src_admin_same",
           kind: "file",
-          source_id: "shared.pdf",
+          source_id: "doc-shared",
           kb_id: "admin:kb:synth-kb",
           kb_name: "synth-kb",
           label: "SYNTH Admin Shared",
@@ -71,8 +71,8 @@ describe("course draft reference textbooks", () => {
       ],
     };
     api.listReadableLibraryBooks.mockResolvedValue([
-      { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_key: "shared.pdf", title: "SYNTH Admin Shared", edition: "" },
-      { kb_id: "user:kb:synth-kb", kb_name: "synth-kb", document_key: "shared.pdf", title: "SYNTH User Shared", edition: "" },
+      { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_id: "doc-shared", path: "moved/admin.pdf", title: "SYNTH Admin Shared", edition: "" },
+      { kb_id: "user:kb:synth-kb", kb_name: "synth-kb", document_id: "doc-shared", path: "renamed/user.pdf", title: "SYNTH User Shared", edition: "" },
     ]);
 
     render(
@@ -98,7 +98,7 @@ describe("course draft reference textbooks", () => {
     await waitFor(() => expect(api.saveOutline).toHaveBeenCalled());
     expect(api.addSource).toHaveBeenCalledWith("draft_books", {
       kb_id: "user:kb:synth-kb",
-      document_key: "shared.pdf",
+      document_id: "doc-shared",
       title: "SYNTH User Shared",
     });
     expect(api.saveOutline).toHaveBeenCalledWith(
@@ -109,7 +109,7 @@ describe("course draft reference textbooks", () => {
     );
   });
 
-  it("checks matching upload candidates instead of duplicate-attaching via addCourseDraftSource", async () => {
+  it("checks the same upload candidate after a move instead of attaching a duplicate", async () => {
     const uploadCandidate: CourseDraftCandidate = {
       id: "cand_upload_1",
       group: "upload",
@@ -117,7 +117,7 @@ describe("course draft reference textbooks", () => {
       kb_name: "uploads",
       title: "SYNTH Uploaded Book",
       source_kind: "file",
-      source_id: "uploaded.pdf",
+      source_id: "doc-upload",
       recommended: false,
       checked: false,
     };
@@ -126,7 +126,7 @@ describe("course draft reference textbooks", () => {
       groups: [...draftFixture().groups, { group: "upload", candidates: [uploadCandidate] }],
     };
     api.listReadableLibraryBooks.mockResolvedValue([
-      { kb_id: "user:kb:uploads", kb_name: "uploads", document_key: "uploaded.pdf", title: "SYNTH Uploaded Book", edition: "" },
+      { kb_id: "user:kb:uploads", kb_name: "uploads", document_id: "doc-upload", path: "moved/renamed.pdf", title: "SYNTH Uploaded Book", edition: "" },
     ]);
 
     render(
@@ -171,7 +171,7 @@ describe("course draft reference textbooks", () => {
     expect(kinds).toEqual(expect.arrayContaining(["book", "manual", "note", "paper", "other", "unknown"]));
   });
 
-  it("keeps catalog rows without a path yet and maps their ocr state to status", async () => {
+  it("keeps catalog rows without a document id disabled even when they have a path", async () => {
     const actual = await vi.importActual<typeof import("@/lib/course-api")>("@/lib/course-api");
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
@@ -181,7 +181,7 @@ describe("course draft reference textbooks", () => {
               book_id: "b1",
               kb_id: "admin:kb:synth-kb",
               kb_name: "synth-kb",
-              path: null,
+              path: "already/queued.pdf",
               file_name: "queued.pdf",
               title: "SYNTH Queued Book",
               edition: "",
@@ -211,12 +211,12 @@ describe("course draft reference textbooks", () => {
       const books = await actual.listReadableLibraryBooks();
       expect(books).toEqual([
         expect.objectContaining({
-          document_key: "",
+          document_id: "",
           title: "SYNTH Queued Book",
           status: "Queued",
         }),
         expect.objectContaining({
-          document_key: "",
+          document_id: "",
           title: "SYNTH Pending Book",
           status: "Processing",
         }),
@@ -232,6 +232,7 @@ describe("course draft reference textbooks", () => {
       Array.from({ length: count }, (_, idx) => ({
         kb_id: "admin:kb:synth-kb",
         kb_name: "synth-kb",
+        document_id: `doc-${start + idx}`,
         path: `doc_${start + idx}.pdf`,
         title: `Book ${start + idx}`,
         edition: "",
@@ -338,9 +339,9 @@ describe("course draft reference textbooks", () => {
       ],
     };
     api.listReadableLibraryBooks.mockResolvedValue([
-      { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_key: "checked.pdf", title: "SYNTH Checked Candidate", edition: "" },
-      { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_key: "attached.pdf", title: "SYNTH Attached Unprefixed", edition: "" },
-      { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_key: "cand.pdf", title: "SYNTH Unchecked Candidate", edition: "" },
+      { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_id: "checked.pdf", title: "SYNTH Checked Candidate", edition: "" },
+      { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_id: "attached.pdf", title: "SYNTH Attached Unprefixed", edition: "" },
+      { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_id: "cand.pdf", title: "SYNTH Unchecked Candidate", edition: "" },
     ]);
 
     render(
