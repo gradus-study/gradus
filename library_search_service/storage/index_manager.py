@@ -10,7 +10,7 @@ from typing import Any, Callable
 import numpy as np
 
 from library_search_service.contracts import LibraryStatus
-from library_search_service.storage.library import LibraryRegistry, content_fingerprint
+from library_search_service.storage.library import LibraryRegistry
 from library_search_service.storage.vectors import (
     apply_faiss_codes,
     load_faiss_index,
@@ -299,6 +299,29 @@ class VectorIndexManager:
             return _status_row(label, "missing", "vector_index_missing", operation_id=operation_id)
         try:
             connection = store.connection
+            tables = {
+                str(row[0])
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            if not {
+                "chunks",
+                "library_documents",
+                "library_passages",
+                "library_vectors",
+            }.issubset(tables):
+                return _status_row(
+                    label, "corrupt", "vector_index_corrupt", operation_id=operation_id
+                )
+            # Scan passage IDs and probe chunk primary keys, not large text values,
+            # so integrity checks stay cheap for libraries with hundreds of thousands of passages.
+            if connection.execute(
+                """SELECT 1 FROM library_passages AS p
+                   LEFT JOIN chunks AS c ON c.id=p.internal_chunk_id
+                   WHERE c.id IS NULL LIMIT 1"""
+            ).fetchone():
+                return _status_row(
+                    label, "corrupt", "vector_index_corrupt", operation_id=operation_id
+                )
             document_count = int(
                 connection.execute("SELECT count(*) FROM library_documents").fetchone()[0]
             )
@@ -307,32 +330,26 @@ class VectorIndexManager:
                     "SELECT count(*) FROM library_documents WHERE vector_enabled=1"
                 ).fetchone()[0]
             )
-            enabled_documents = {
-                str(row[0])
-                for row in connection.execute(
-                    "SELECT document_key FROM library_documents WHERE vector_enabled=1"
-                )
-            }
-            incomplete: set[str] = set()
-            for (
-                document_key,
-                stored_fingerprint,
-                vector_fingerprint,
-                content,
-                vector_pending,
-            ) in connection.execute(
-                """SELECT p.document_key, p.content_fingerprint, v.content_fingerprint, c.content,
-                          p.vector_pending
-                   FROM library_passages AS p
-                   JOIN chunks AS c ON c.id=p.internal_chunk_id
-                   LEFT JOIN library_vectors AS v ON v.row_id=p.row_id AND v.chunk_id=p.chunk_id
-                   WHERE p.document_key IN
-                     (SELECT document_key FROM library_documents WHERE vector_enabled=1)"""
-            ):
-                current = content_fingerprint(str(content))
-                if vector_pending or stored_fingerprint != current or vector_fingerprint != current:
-                    incomplete.add(str(document_key))
-            complete = len(enabled_documents - incomplete)
+            incomplete = int(
+                connection.execute(
+                    """SELECT count(*)
+                       FROM library_documents AS d
+                       WHERE d.vector_enabled=1
+                         AND EXISTS (
+                           SELECT 1
+                           FROM library_passages AS p
+                           LEFT JOIN library_vectors AS v
+                             ON v.row_id=p.row_id AND v.chunk_id=p.chunk_id
+                           WHERE p.document_key=d.document_key
+                             AND (
+                               p.vector_pending=1
+                               OR v.row_id IS NULL
+                               OR v.content_fingerprint != p.content_fingerprint
+                             )
+                         )"""
+                ).fetchone()[0]
+            )
+            complete = enabled - incomplete
             stored_model_id: str | None = None
             clipped_ratio: float | None = None
             param_columns = {
@@ -374,9 +391,6 @@ class VectorIndexManager:
             else:
                 vector_state, reason = "missing", "vector_index_missing"
             schema = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            has_chunks = connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chunks'"
-            ).fetchone()
             return LibraryStatus(
                 library_id=label,
                 vector_state=vector_state,
@@ -384,13 +398,13 @@ class VectorIndexManager:
                 last_updated_at=None,
                 clipped_ratio=clipped_ratio,
                 operation_id=operation_id,
-                fulltext_available=has_chunks is not None,
+                fulltext_available=True,
                 fulltext_version=None,
-                fulltext_schema_version=schema if has_chunks else None,
+                fulltext_schema_version=schema,
                 document_count=document_count,
                 vector_documents_disabled=document_count - enabled,
                 vector_documents_complete=complete,
-                vector_documents_backfilling=max(0, enabled - complete),
+                vector_documents_backfilling=incomplete,
             )
         except (sqlite3.Error, ValueError, TypeError):
             return _status_row(label, "corrupt", "vector_index_corrupt", operation_id=operation_id)
