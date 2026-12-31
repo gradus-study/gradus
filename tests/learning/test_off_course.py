@@ -317,6 +317,7 @@ async def test_recognition_creates_a_hidden_point_and_judges_its_source_turn(
     assert record["course_id"] == course.course_id
     assert record["path_id"] == hidden_id and record["relation"] == "qa"
     assert condition_calls, "temporary-point conditions were not requested"
+    assert "<point_scope>\n解释二阶行列式的意义\n</point_scope>" in condition_calls[0][1]["prompt"]
     assert point.objective_conditions == CONDITIONS
     assert len(extraction_calls) == 1 and judge_calls
     assert rows(store, "mastery_judgement_queue")[0]["path_id"] == hidden_id
