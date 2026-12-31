@@ -17,6 +17,7 @@ import {
   ExistingApiReaderDataSource,
   type CatalogBookRecord,
   type ReaderDataSource,
+  type ReaderAvailability,
 } from "@/lib/reader";
 import type { PdfTestState } from "./reader-pdf-mock";
 
@@ -65,10 +66,17 @@ export function createPdfReaderHelpers(pdf: PdfTestState) {
   function sourceFor(
     record: CatalogBookRecord,
     catalog: unknown = CATALOG,
+    availability?: ReaderAvailability,
   ): ExistingApiReaderDataSource {
     return new ExistingApiReaderDataSource(
       async () => record,
       async () => catalog,
+      undefined,
+      async () =>
+        availability ??
+        (record.documentKey.toLowerCase().endsWith(".pdf")
+          ? { isPdf: true }
+          : {}),
     );
   }
 

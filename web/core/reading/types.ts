@@ -130,12 +130,20 @@ export interface ReaderPage extends ReaderPageRef {
   reflowPending?: boolean;
 }
 
+/** Identity of one user-visible open; effect replays must reuse the same token. */
+export type ReaderOpenLifecycleToken = symbol;
+
 export interface ReaderDataSource {
   /**
    * Shows files as they are, not library books: no reflow, chapter tree or
    * catalogue entry, so the reader offers none of them.
    */
   readonly presentsFiles?: boolean;
+  /**
+   * Marks a reader open lifecycle. Repeated setup with the same token joins
+   * its request; a new token invalidates metadata from the prior open.
+   */
+  beginOpen?(bookId: string, lifecycle: ReaderOpenLifecycleToken): void;
   /** A file's name, known before `getBook` answers. */
   fileName?(bookId: string): string;
   getBook(bookId: string, signal?: AbortSignal): Promise<ReaderBook>;

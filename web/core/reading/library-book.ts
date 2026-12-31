@@ -14,6 +14,7 @@ import type {
   ReaderBook,
   ReaderCatalogToc,
   ReaderDataSource,
+  ReaderOpenLifecycleToken,
   ReaderPage,
   ReaderPageRef,
   ReaderToc,
@@ -419,9 +420,15 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
   private static readonly REFLOW_BUSY_WAIT_MS = 1_000;
 
   private readonly catalog = new Map<string, Promise<CatalogBookRecord | null>>();
-  /** Settled catalogue rows are reused during one open, then refreshed on reopen. */
-  private readonly settledCatalog = new Set<string>();
-  private readonly slides = new Map<string, AttachmentReaderDataSource>();
+  /** StrictMode effect replay carries the same token and is still one open. */
+  private readonly openLifecycles = new Map<string, ReaderOpenLifecycleToken>();
+  private readonly slides = new Map<
+    string,
+    {
+      identity: readonly [kbName: string, documentId: string, documentKey: string];
+      source: AttachmentReaderDataSource;
+    }
+  >();
   private readonly bookCatalogs = new Map<string, Promise<ReaderCatalogToc | null>>();
   /** Books whose last catalog attempt failed in a way a retry can fix. */
   private readonly retryableBookCatalogFailures = new Set<string>();
@@ -449,18 +456,10 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
   ): Promise<CatalogBookRecord | null> {
     let pending = this.catalog.get(bookId);
     if (!pending) {
-      const request = this.loadCatalog(ref, signal);
-      pending = request
-        .then((record) => {
-          if (this.catalog.get(bookId) === pending) {
-            this.settledCatalog.add(bookId);
-          }
-          return record;
-        })
+      pending = this.loadCatalog(ref, signal)
         .catch((error: unknown) => {
           if (this.catalog.get(bookId) === pending) {
             this.catalog.delete(bookId);
-            this.settledCatalog.delete(bookId);
           }
           throw error;
         });
@@ -589,13 +588,13 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
 
   async getBook(bookId: string, signal?: AbortSignal): Promise<ReaderBook> {
     const ref = this.bookRef(bookId);
-    // Refresh metadata on reopen, while retaining one in-flight request for
-    // callers that enter the same source concurrently.
-    if (this.settledCatalog.has(bookId)) {
-      this.catalog.delete(bookId);
-      this.settledCatalog.delete(bookId);
-    }
+    const lifecycle = this.openLifecycles.get(bookId);
     const book = await this.record(bookId, ref, signal);
+    // A catalogue request can outlive its open. Its result may still satisfy
+    // that caller, but must not select or replace the shared slides source.
+    if (lifecycle && this.openLifecycles.get(bookId) !== lifecycle) {
+      return { id: bookId, title: book?.title ?? ref.documentId };
+    }
     if (!book) {
         const probe = await this.loadAvailability(ref, ref.documentId);
         if (!probe.unavailable) {
@@ -637,15 +636,27 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
     };
   }
 
+  beginOpen(bookId: string, lifecycle: ReaderOpenLifecycleToken): void {
+    // A genuinely new open must not reuse a request from the prior open,
+    // even while it is pending. StrictMode effect replay supplies the same
+    // token, so it leaves that request available to the replayed setup.
+    if (this.openLifecycles.get(bookId) === lifecycle) return;
+    this.openLifecycles.set(bookId, lifecycle);
+    this.catalog.delete(bookId);
+  }
+
   async isStillRecognizing(bookId: string, signal?: AbortSignal): Promise<boolean> {
     this.catalog.delete(bookId);
-    this.settledCatalog.delete(bookId);
     return (await this.record(bookId, this.bookRef(bookId), signal))?.isRecognizing === true;
   }
 
   async getToc(bookId: string): Promise<ReaderToc> {
     const ref = this.bookRef(bookId);
+    const lifecycle = this.openLifecycles.get(bookId);
     const book = await this.record(bookId, ref);
+    if (lifecycle && this.openLifecycles.get(bookId) !== lifecycle) {
+      return this.pageToc(bookId, book?.pageCount);
+    }
     const slides = this.slidesFor(bookId, book);
     if (slides) return slides.getToc(bookId);
     return this.pageToc(bookId, book?.pageCount);
@@ -668,27 +679,30 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
   /** Slides are selected by current display metadata, never by the route identity. */
   private slidesFor(bookId: string, book: CatalogBookRecord | null): AttachmentReaderDataSource | null {
     if (!book || !/\.pptx?$/i.test(book.documentKey)) return null;
+    const identity = [book.kbName, book.documentId, book.documentKey] as const;
     let slides = this.slides.get(bookId);
-    if (!slides) {
-      slides = new AttachmentReaderDataSource({
+    if (!slides || slides.identity.some((part, index) => part !== identity[index])) {
+      slides?.source.dispose();
+      const source = new AttachmentReaderDataSource({
         kind: "library",
         kbName: book.kbName,
         documentId: book.documentId,
         filename: book.documentKey.split("/").pop()!,
       });
+      slides = { identity, source };
       this.slides.set(bookId, slides);
     }
-    return slides;
+    return slides.source;
   }
 
   dispose(): void {
-    for (const slides of this.slides.values()) slides.dispose();
+    for (const slides of this.slides.values()) slides.source.dispose();
     this.slides.clear();
   }
 
   /** The current catalogue filename can label slides while conversion is pending. */
   fileName(bookId: string): string {
-    return this.slides.get(bookId)?.fileName(bookId) ?? "";
+    return this.slides.get(bookId)?.source.fileName(bookId) ?? "";
   }
 
   /**
@@ -750,7 +764,10 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
 
   async getPage(bookId: string, pageId: string): Promise<ReaderPage> {
     const ref = this.bookRef(bookId);
-    const slides = this.slidesFor(bookId, await this.record(bookId, ref).catch(() => null));
+    const lifecycle = this.openLifecycles.get(bookId);
+    const book = await this.record(bookId, ref).catch(() => null);
+    const isStale = lifecycle && this.openLifecycles.get(bookId) !== lifecycle;
+    const slides = isStale ? null : this.slidesFor(bookId, book);
     if (slides) return slides.getPage(bookId, pageId);
     const pageNumber = pageNumberFromId(pageId);
     if (!pageNumber) throw new Error(`Page ${pageId} not found`);
