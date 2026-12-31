@@ -1132,27 +1132,32 @@ class TurnRequestPreparer:
         if isinstance(metadata, dict):
             candidate = metadata.get("request_snapshot") or metadata.get("requestSnapshot")
             if isinstance(candidate, dict):
-                # Keep historical inputs readable without rewriting their
-                # stored row, but do not replay retired partner options.
+                # Preserve the saved request exactly so retired or unknown
+                # fields fail validation before replacing the visible answer.
                 snapshot = dict(candidate)
-                raw_saved_config = snapshot.get("config")
-                saved_config = dict(raw_saved_config) if isinstance(raw_saved_config, dict) else {}
-                for key in (
-                    "consult_partner_id",
-                    "partner_discussion_group_id",
-                    "partner_group_references",
-                    "answer_by",
-                    "subagent_consult_budget",
-                ):
-                    saved_config.pop(key, None)
-                snapshot["config"] = saved_config
-                snapshot.pop("answerBy", None)
-                if isinstance(snapshot.get("historyReferences"), list):
-                    snapshot["historyReferences"] = [
-                        reference
-                        for reference in snapshot["historyReferences"]
-                        if not str(reference).startswith("partner:")
-                    ]
+                from deeptutor.runtime.unsupported_options import (
+                    validate_config_options,
+                    validate_supported_options,
+                )
+
+                validate_supported_options(
+                    snapshot,
+                    allowed={
+                        *_REPLAY_SNAPSHOT_FIELDS.values(),
+                        "content",
+                        "language",
+                        "attachments",
+                        "capabilityOnce",
+                        "capabilityRoute",
+                        "bookReferences",
+                        "masteryAnswer",
+                        "masterySkip",
+                    },
+                )
+                validate_config_options(
+                    snapshot.get("capability") or last_user.get("capability") or "chat",
+                    snapshot.get("config", {}),
+                )
 
         capability = str(
             overrides.get("capability")
@@ -1213,11 +1218,7 @@ class TurnRequestPreparer:
             "history_references": list(
                 overrides.get("history_references")
                 if overrides.get("history_references") is not None
-                else [
-                    reference
-                    for reference in preferences.get("history_references") or []
-                    if not str(reference).startswith("partner:")
-                ]
+                else preferences.get("history_references") or []
             ),
             "mastery_path_id": mastery_path_id,
             # A regenerate must run as the same kind of conversation the turn

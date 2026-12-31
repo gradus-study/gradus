@@ -122,11 +122,13 @@ async def test_execute_runs_an_authorised_overlay_tool() -> None:
 
 
 @pytest.mark.asyncio
-async def test_execute_preserves_base_alias_resolution() -> None:
+async def test_execute_rejects_old_names_without_calling_the_base_tool() -> None:
     rag = _Tool("rag")
     scoped = ScopedToolRegistry(base=_base(rag))
-    # ``rag_hybrid`` is a registered alias that injects mode="hybrid".
-    result = await scoped.execute("rag_hybrid", query="q")
+    with pytest.raises(KeyError, match="Unknown tool"):
+        await scoped.execute("rag_hybrid", query="q")
+    assert rag.calls == []
+    result = await scoped.execute("rag", mode="hybrid", query="q")
     assert result.content == "ran rag"
     assert rag.calls == [{"mode": "hybrid", "query": "q"}]
 

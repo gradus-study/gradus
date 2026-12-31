@@ -18,9 +18,6 @@ const RUNTIME_ONLY_CONFIG_KEYS = new Set([
   "auto_route",
   "followup_question_context",
   "selection_tutor_context",
-  "consult_partner_id",
-  "partner_discussion_group_id",
-  "partner_group_references",
 ]);
 
 function invalid(message: string): never {
@@ -32,11 +29,23 @@ function invalid(message: string): never {
   });
 }
 
-function capabilityConfig(input: StartTurnInput): Record<string, unknown> {
+export function capabilityConfig(
+  input: Pick<StartTurnInput, "capability" | "capabilityConfig" | "allowedCapabilityConfigKeys">,
+): Record<string, unknown> {
   const config = input.capabilityConfig ?? {};
   const allowed = input.allowedCapabilityConfigKeys
     ? new Set(input.allowedCapabilityConfigKeys)
-    : null;
+    : !input.capability || ["chat", "tm_mastery", "mastery_path"].includes(input.capability)
+      ? new Set<string>(["_resource_reuse", "_persistent_knowledge_bases"])
+      : input.capability === "deep_research"
+        ? new Set<string>([
+            "mode",
+            "depth",
+            "manual_subtopics",
+            "manual_max_iterations",
+            "confirmed_outline",
+          ])
+        : new Set<string>();
   for (const key of Object.keys(config)) {
     if (key === "note_document_id" || key === "note_generation") {
       invalid(`Retired note field ${key} is not supported`);

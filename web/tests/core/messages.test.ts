@@ -17,6 +17,44 @@ import type { SessionMessage } from "../../core/turn/session-message";
 
 type Json = Record<string, unknown>;
 
+test("saved empty partner config fails instead of being silently stripped", () => {
+  assert.throws(
+    () => hydrateMessages([
+      saved(1, "user", "Question", null, {
+        metadata: { request_snapshot: {
+          content: "Question", capability: "chat", config: { partner_group_references: [] },
+        } },
+      }),
+    ]),
+    /Unsupported chat configuration field: partner_group_references/,
+  );
+});
+
+test("saved partner history references fail instead of being silently stripped", () => {
+  assert.throws(
+    () => hydrateMessages([
+      saved(1, "user", "Question", null, {
+        metadata: { request_snapshot: {
+          content: "Question", capability: "chat", historyReferences: ["partner:old:session"],
+        } },
+      }),
+    ]),
+    /partner-prefixed references are retired/,
+  );
+});
+
+test("unknown saved request snapshot fields fail hydration", () => {
+  assert.throws(
+    () =>
+      hydrateMessages([
+        saved(1, "user", "Question", null, {
+          metadata: { request_snapshot: { content: "Question", future_unknown: true } },
+        }),
+      ]),
+    /Unsupported request snapshot field: future_unknown/,
+  );
+});
+
 const saved = (
   id: number, role: "user" | "assistant" | "system", content: string, parent: number | null,
   over: Partial<SessionMessage> = {},

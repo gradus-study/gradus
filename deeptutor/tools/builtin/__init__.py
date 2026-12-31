@@ -24,7 +24,6 @@ from deeptutor.services.public_errors import failed_tool_result, model_cause, ne
 from deeptutor.tools.builtin_specs import (
     BUILTIN_TOOL_NAMES,
     BUILTIN_TOOL_SPECS,
-    TOOL_ALIASES,
     LazyBuiltinToolTypes,
 )
 from deeptutor.tools.prompting import load_prompt_hints
@@ -1629,7 +1628,6 @@ __all__ = [
     "COMING_SOON_TOOL_NAMES",
     "COMING_SOON_TOOL_TYPES",
     "CONFIGURABLE_BUILTIN_TOOL_NAMES",
-    "TOOL_ALIASES",
     "USER_TOGGLEABLE_TOOL_NAMES",
     "AskUserTool",
     "BookTocTool",

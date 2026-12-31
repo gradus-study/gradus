@@ -14,6 +14,16 @@ from tests._support.chat import DEFAULT_MODEL, OTHER_MODEL, RecordingTutor, Turn
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def lesson_request_schema(monkeypatch):
+    """The scripted lesson tutor accepts one option, unlike ordinary chat."""
+    from deeptutor.runtime import request_contracts
+
+    schemas = dict(request_contracts.CAPABILITY_REQUEST_SCHEMAS)
+    schemas["lesson"] = {"properties": {"steps": {"type": "integer"}}}
+    monkeypatch.setattr(request_contracts, "CAPABILITY_REQUEST_SCHEMAS", schemas)
+
+
 class Tutor(RecordingTutor):
     """Also keeps which skills and MCP servers each turn could reach."""
 
@@ -167,12 +177,33 @@ async def test_what_is_cleared_for_a_resend_is_not_taken_from_the_saved_question
     assert used.metadata["llm_selection"] == DEFAULT_MODEL
 
 
+@pytest.mark.parametrize("replay", [False, True])
+@pytest.mark.parametrize(
+    "saved_config",
+    [{"partner_group_references": []}, {"future_unknown": None}],
+)
+async def test_unknown_saved_config_is_refused_even_when_empty(open_chat, replay, saved_config):
+    tutor = RecordingTutor()
+    chat = open_chat(tutor=tutor)
+    snapshot = {"capability": "chat", "config": saved_config}
+    turn = await _saved_turn(chat, snapshot)
+
+    refusal = await chat.regenerate_refusal(turn, replay_snapshot=replay)
+
+    assert refusal["error_code"] == "regenerate_rejected"
+    assert next(iter(saved_config)) in refusal["message"]
+    assert tutor.contexts == []
+    question, answer = (await chat.saved(turn.session_id))["messages"]
+    assert answer["content"] == "4"
+    assert question["metadata"]["request_snapshot"] == snapshot
+
+
 @pytest.mark.parametrize("overrides", [{}, {"replay_snapshot": True}])
 @pytest.mark.parametrize("retired_answer_by", ["partner:retired", "subagent:Codex"])
-async def test_a_question_saved_with_retired_options_is_answered_without_them(
+async def test_a_question_saved_with_retired_options_is_refused_without_discarding_it(
     open_chat, overrides, retired_answer_by
 ) -> None:
-    """Retired partner and subagent options in a saved question must not be replayed."""
+    """Retired partner options in a saved question fail before replacing its answer."""
     tutor = RecordingTutor()
     chat = open_chat(tutor=tutor)
     snapshot = {
@@ -194,14 +225,13 @@ async def test_a_question_saved_with_retired_options_is_answered_without_them(
     }
     turn = await _saved_turn(chat, snapshot)
 
-    await chat.regenerate(turn, **overrides)
+    refusal = await chat.regenerate_refusal(turn, **overrides)
+    assert refusal["error_code"] == "regenerate_rejected"
+    assert "partnerGroupReferences" in refusal["message"]
 
-    [used] = tutor.contexts
-    assert used.active_capability == "chat"
-    assert used.config_overrides == {}
-    assert used.language == "en"
+    assert tutor.contexts == []
     question, answer = (await chat.saved(turn.session_id))["messages"]
-    assert (question["id"], answer["content"]) == (turn.question_id, "ok")
+    assert (question["id"], answer["content"]) == (turn.question_id, "4")
     assert question["metadata"]["request_snapshot"] == snapshot
 
 

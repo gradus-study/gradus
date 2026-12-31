@@ -49,11 +49,16 @@ class ChatOrchestrator:
             context.session_id = str(uuid.uuid4())
 
         try:
-            from deeptutor.runtime.unsupported_options import validate_supported_options
+            from deeptutor.core.context import TurnRuntimeContext
+            from deeptutor.runtime.unsupported_options import (
+                validate_config_options,
+                validate_supported_options,
+            )
 
-            validate_supported_options(vars(context.runtime))
-            validate_supported_options(context.config_overrides)
-            validate_supported_options(context.metadata)
+            validate_supported_options(
+                vars(context.runtime), allowed=TurnRuntimeContext.__dataclass_fields__
+            )
+            validate_config_options(context.active_capability or "chat", context.config_overrides)
             if context.knowledge_bases:
                 from deeptutor.modules.catalog import require_module
 

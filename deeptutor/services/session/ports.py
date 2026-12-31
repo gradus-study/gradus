@@ -135,7 +135,6 @@ class ReplayMessage(TypedDict, total=False):
     thinking_blocks: Sequence[JsonValue]
     _provider_response_state: Mapping[str, JsonValue]
     _context_snapshot: str
-    _lesson_packet: JsonValue
 
 
 class ModelTurn(TypedDict, total=False):

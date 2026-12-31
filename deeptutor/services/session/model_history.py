@@ -39,9 +39,14 @@ _MESSAGE_KEYS = frozenset(
         "thinking_blocks",
         "_provider_response_state",
         "_context_snapshot",
-        "_lesson_packet",
     }
 )
+
+
+def validate_model_message(message: dict[str, Any]) -> None:
+    unknown = message.keys() - _MESSAGE_KEYS
+    if unknown:
+        raise ValueError(f"Unsupported model message field: {', '.join(sorted(unknown))}")
 
 
 def normalize_model_turn(value: Any) -> dict[str, Any] | None:
@@ -79,6 +84,7 @@ def normalize_model_turn(value: Any) -> dict[str, Any] | None:
     for message in messages:
         if not isinstance(message, dict):
             return None
+        validate_model_message(message)
         role = message.get("role")
         if role not in {"system", "user", "assistant", "tool"}:
             return None
@@ -101,7 +107,7 @@ def normalize_model_turn(value: Any) -> dict[str, Any] | None:
             pending.add(call_id)
         if message.get("content") is not None and not isinstance(message["content"], (str, list)):
             return None
-        cleaned.append({k: v for k, v in message.items() if k in _MESSAGE_KEYS})
+        cleaned.append(dict(message))
     if pending:
         return None
     record = {"version": MODEL_TURN_VERSION, "messages": cleaned}

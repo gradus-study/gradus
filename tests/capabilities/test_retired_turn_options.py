@@ -19,6 +19,7 @@ RETIRED_OPTIONS = [
     {"answer_by": "subagent:Codex"},
     {"subagent_consult_budget": 3},
     {"history_references": ["partner:p1:web:s1"]},
+    {"unknown_option": None},
 ]
 
 
@@ -41,14 +42,20 @@ async def test_retired_request_rejected_before_store_resolution(option, operatio
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "field",
-    ["consult_partner_id", "partner_discussion_group_id", "answer_by", "subagent_consult_budget"],
+    [
+        "consult_partner_id",
+        "partner_discussion_group_id",
+        "partner_group_references",
+        "answer_by",
+        "subagent_consult_budget",
+    ],
 )
 async def test_direct_engine_request_uses_terminal_error_frames(field):
     value = 2 if field == "subagent_consult_budget" else "retired-id"
     context = UnifiedContext(
         user_message="Hello",
         runtime=TurnRuntimeContext(),
-        metadata={field: value},
+        config_overrides={field: value},
     )
     orchestrator = object.__new__(ChatOrchestrator)
     events = [event async for event in orchestrator.handle(context)]
@@ -75,11 +82,39 @@ def test_ordinary_history_references_remain_supported():
     ],
 )
 async def test_saved_retired_references_use_terminal_error_frames(option):
-    context = UnifiedContext(user_message="Hello", metadata=option)
+    context = UnifiedContext(user_message="Hello", config_overrides=option)
     orchestrator = object.__new__(ChatOrchestrator)
     events = [event async for event in orchestrator.handle(context)]
     assert [event.type for event in events] == [StreamEventType.ERROR, StreamEventType.DONE]
     assert "Unsupported option" in events[0].content
+    assert events[-1].metadata["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_unknown_runtime_config_is_rejected_before_execution():
+    orchestrator = object.__new__(ChatOrchestrator)
+    context = UnifiedContext(user_message="Hello", config_overrides={"unknown_option": None})
+
+    events = [event async for event in orchestrator.handle(context)]
+
+    assert events[0].type == StreamEventType.ERROR
+    assert "unknown_option" in events[0].content
+    assert events[-1].metadata["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_unknown_capability_config_is_rejected_before_execution():
+    orchestrator = object.__new__(ChatOrchestrator)
+    context = UnifiedContext(
+        user_message="Hello",
+        active_capability="future_capability",
+        config_overrides={"unknown_option": None},
+    )
+
+    events = [event async for event in orchestrator.handle(context)]
+
+    assert events[0].type == StreamEventType.ERROR
+    assert "unknown_option" in events[0].content
     assert events[-1].metadata["status"] == "failed"
 
 
