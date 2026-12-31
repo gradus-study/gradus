@@ -846,8 +846,8 @@ class BookCatalog:
 
     def _unopened(self, row: dict[str, Any], kb_id: str, name: str) -> LibraryRow:
         """The unavailable library of a row that could not be resolved."""
-        from deeptutor.multi_user.paths import current_workspace_id
         from deeptutor.access.knowledge_resources import qualified_kb_id
+        from deeptutor.multi_user.paths import current_workspace_id
 
         if kb_id.startswith("user:kb:"):
             # The id it has when it can be read, so that a page keeps its selection.

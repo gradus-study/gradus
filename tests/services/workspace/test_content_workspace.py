@@ -270,7 +270,7 @@ def test_internal_manifests_are_hidden_and_invalid_batch_writes_nothing(
 
     service.publish(binding, [{"path": "notes.md"}])
     with pytest.raises(WorkspaceError, match="not listable"):
-        service.list_entries(binding, "outputs/.deeptutor")
+        service.list_entries_page(binding, "outputs/.deeptutor")
     with pytest.raises(WorkspaceError, match="not searchable"):
         service.search(binding, "notes", path="outputs/.deeptutor")
 

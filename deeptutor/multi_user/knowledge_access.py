@@ -86,8 +86,6 @@ def _strip_resource_prefix(value: str) -> tuple[str | None, str]:
 
 
 def resolve_kb(kb_ref: str, *, require_write: bool = False) -> KnowledgeResource:
-    from deeptutor.access.resources import current_resources
-    from deeptutor.multi_user.paths import current_workspace_id
     from deeptutor.access.knowledge_resources import (
         canonical_kb_id,
         learning_source_kbs,
@@ -97,6 +95,8 @@ def resolve_kb(kb_ref: str, *, require_write: bool = False) -> KnowledgeResource
         resolve_qualified,
         resolve_selected,
     )
+    from deeptutor.access.resources import current_resources
+    from deeptutor.multi_user.paths import current_workspace_id
 
     if not require_write and kb_ref in learning_source_kbs.get():
         return resolve_qualified(kb_ref)
@@ -126,13 +126,13 @@ def list_visible_knowledge_bases(
     *, own_listing: Callable[[], list[dict[str, Any]]] | None = None
 ) -> list[dict[str, Any]]:
     """List visible KBs; ``own_listing`` replaces the per-scope listing (Casdoor mode)."""
-    from deeptutor.access.resources import current_resources
     from deeptutor.access.knowledge_resources import (
         canonical_kb_id,
         knowledge_catalog,
         library_request,
         library_viewer,
     )
+    from deeptutor.access.resources import current_resources
 
     if library_request.get():
         viewer = library_viewer.get()

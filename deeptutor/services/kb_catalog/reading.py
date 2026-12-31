@@ -148,9 +148,9 @@ class ReadingPositions:
         The catalogue names the account's own libraries in several ways, depending on
         the workspace and on whether that workspace limits its libraries.
         """
+        from deeptutor.access.knowledge_resources import canonical_kb_id, qualified_kb_id
         from deeptutor.multi_user.models import LOCAL_ADMIN_ID
         from deeptutor.multi_user.paths import current_workspace_id
-        from deeptutor.access.knowledge_resources import canonical_kb_id, qualified_kb_id
 
         owner = f"account:{LOCAL_ADMIN_ID if self.is_admin else self.user_id}:"
         if kb_id.startswith("user:kb:"):

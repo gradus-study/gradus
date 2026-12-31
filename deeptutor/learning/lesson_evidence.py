@@ -105,8 +105,8 @@ def selected_scope(topic: Any, progress: Any, kp_id: str) -> dict[str, list[str]
 def scope_snapshot(topic: Any, progress: Any, kp_id: str) -> tuple[str, dict[str, Any]]:
     """Authorize KBs first, then fingerprint published page catalogs and selection."""
     from deeptutor.access.knowledge import resolve_for_rag
-    from deeptutor.services.rag.library_search_readers import read_library_statuses
     from deeptutor.access.knowledge_resources import learning_source_access
+    from deeptutor.services.rag.library_search_readers import read_library_statuses
 
     scope = selected_scope(topic, progress, kp_id)
     snapshots: dict[str, Any] = {}

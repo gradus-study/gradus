@@ -14,14 +14,6 @@ class WorkspaceError(ValueError):
     """A workspace path, binding, or operation is not allowed."""
 
 
-def resolve_folder_input(path: str | Path) -> Path:
-    """Resolve a folder a person typed, refusing text that cannot name one."""
-    try:
-        return Path(path).expanduser().resolve()
-    except (OSError, RuntimeError, ValueError) as exc:
-        raise WorkspaceError("The workspace folder path is invalid.") from exc
-
-
 @dataclass(frozen=True, slots=True)
 class WorkspaceBinding:
     workspace_id: str

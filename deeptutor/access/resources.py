@@ -104,10 +104,10 @@ def mcp_metadata_candidates(
 
 
 def resource_catalog(*, workspace_id: str = "") -> dict:
+    from deeptutor.access.knowledge_resources import knowledge_catalog
     from deeptutor.access.tools import mcp_server_metadata
     from deeptutor.multi_user.paths import current_owner_id
     from deeptutor.services.skill.runtime import skill_sources
-    from deeptutor.access.knowledge_resources import knowledge_catalog
 
     skills = []
     seen = set()
