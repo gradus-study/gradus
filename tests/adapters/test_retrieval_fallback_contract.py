@@ -1504,9 +1504,6 @@ def test_real_textbook_search_and_web_supplement(
     monkeypatch.setenv("DEEPTUTOR_LIBRARY_SEARCH_QUERY_PROVIDER", "deepseek")
     monkeypatch.setenv("DEEPTUTOR_LIBRARY_SEARCH_FIGURE_RETRIEVAL", "0")
     monkeypatch.setenv("DEEPTUTOR_LIBRARY_SEARCH_DISCIPLINE_FILTER", "off")
-    monkeypatch.setenv("DEEPTUTOR_KB_EMBED_URL", "https://synthetic.example/embeddings")
-    monkeypatch.setenv("DEEPTUTOR_KB_RERANK_URL", "https://synthetic.example/rerank")
-    monkeypatch.setenv("DEEPTUTOR_KB_API_KEY_ENV", "CONTRACT_WEB_RETRY_KEY")
     service, request = _service_and_request(monkeypatch, tmp_path, LibrarySearchKbSearcher())
     text = "A derivative measures the local rate of change. Synthetic cobalt example."
     label = library_search.fresh_label()

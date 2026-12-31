@@ -82,7 +82,6 @@ services:
       DEEPTUTOR_JEV_MODEL: ${DEEPTUTOR_JEV_MODEL:-typesafe/jev-1.16}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      GOMODEL_API_KEY: ${GOMODEL_API_KEY:-}
       # Setting up Casdoor: docs/deployment.md. These values stay in the backend
       # container; the provisioning credential is never given to decision callers.
       CASDOOR_INTERNAL_URL: ${CASDOOR_INTERNAL_URL:-http://casdoor:8000}

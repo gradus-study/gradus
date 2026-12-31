@@ -46,7 +46,7 @@
 | `CASDOOR_PROVISION_APPLICATION`、`CASDOOR_PROVISION_CLIENT_ID`、`CASDOOR_PROVISION_CLIENT_SECRET` | 另一个 Casdoor 应用，只用来写入账号和权限 |
 | `CASDOOR_READINESS_USER_ID` | 健康检查读取的普通账号的 ID |
 | `CASDOOR_INIT_ADMIN_PASSWORD` | Casdoor 管理员的初始密码，只在第一次启动时用 |
-| `GOMODEL_MASTER_KEY`、`GOMODEL_API_KEY` | 网关的管理密钥；讲解和知识库检索调用网关的密钥 |
+| `GOMODEL_MASTER_KEY`、`GOMODEL_API_KEY` | 网关的管理密钥；讲解调用网关的密钥（只注入 `tm-service`，不注入 `app`；知识库检索使用 `LIBRARY_SEARCH_API_KEY`） |
 | 供应商密钥 | 传给网关，名字见 `compose.yaml` 里 `gomodel` 的 `environment`，只填用到的 |
 | `OPENROUTER_API_KEY` | 判断检索结果是否相关的模型 |
 | `EXA_API_KEY`、`TAVILY_API_KEY` | 网页搜索，都不填就没有；每月上限用 `GRADUS_EXA_MONTHLY_USD`、`GRADUS_TAVILY_MONTHLY_CREDITS` 改 |

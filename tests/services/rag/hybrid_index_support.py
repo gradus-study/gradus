@@ -1,20 +1,13 @@
 """Synthetic dense-index fixtures shared by index persistence tests."""
 
+import sqlite3
+
 import numpy as np
 import pytest
 
 from deeptutor.services.rag.hybrid import index as dense
 from deeptutor.services.rag.hybrid.client import HybridUnavailable
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-
-@pytest.fixture(autouse=True)
-def endpoint_settings(monkeypatch):
-    monkeypatch.setenv("DEEPTUTOR_KB_EMBED_URL", "https://provider.example/embeddings")
-    monkeypatch.setenv("DEEPTUTOR_KB_RERANK_URL", "https://provider.example/rerank")
-    monkeypatch.setenv("DEEPTUTOR_KB_API_KEY_ENV", "SILICONFLOW_API_KEY")
-    monkeypatch.delenv("DEEPTUTOR_KB_EMBED_MODEL", raising=False)
-    monkeypatch.delenv("DEEPTUTOR_KB_RERANK_MODEL", raising=False)
 
 
 class FakeEmbed:
@@ -36,7 +29,7 @@ class FakeEmbed:
 def corpus(tmp_path):
     directory = tmp_path / "v-test"
     directory.mkdir()
-    connection = storage.create_database(storage.database_path(directory))
+    connection = storage.LocatorSchema.define(sqlite3.connect(storage.database_path(directory)))
     storage.replace_document(
         connection,
         document_key="synthetic",
