@@ -320,6 +320,72 @@ def test_sampled_document_must_appear_in_results(library_search: SearchService, 
     assert summary == "summary libraries=1 passed=0 failed=1"
 
 
+@pytest.mark.parametrize(
+    ("following_texts", "expected_query"),
+    [
+        (
+            [
+                "zirconium sampling theorem explains synthetic calibration with stable measurements",
+                "hafnium synthetic calibration uses a longer passage with many additional words here",
+            ],
+            "zirconium sampling theorem explains synthetic calibration with stable",
+        ),
+        (
+            ["zirconium sampling", "hafnium synthetic calibration notes", "tungsten"],
+            "hafnium synthetic calibration notes",
+        ),
+        (
+            ["zirconium sampling"] * 18
+            + [
+                "hafnium synthetic calibration notes",
+                "tungsten sampling theorem explains synthetic calibration with stable measurements",
+            ],
+            "hafnium synthetic calibration notes",
+        ),
+    ],
+    ids=["first-long-passage", "longest-short-passage", "only-first-twenty-passages"],
+)
+def test_short_opening_uses_later_passage_and_library_passes(
+    library_search: SearchService, capsys, following_texts: list[str], expected_query: str
+) -> None:
+    label = library_search.fresh_label()
+    passages = [
+        _passage("chunk-title", "manual title", search_view="unrelated heading"),
+        *[
+            _passage(f"chunk-body-{index}", text, ordinal=index)
+            for index, text in enumerate(following_texts, 1)
+        ],
+    ]
+    for passage in passages:
+        passage["source_digest"] = "digest-source"
+    _add_document(
+        library_search,
+        label,
+        "a-source",
+        passages,
+    )
+    _add_document(
+        library_search,
+        label,
+        "b-decoy",
+        [_passage("chunk-decoy", "manual title")],
+    )
+
+    code = smoke.main(["--libraries", label])
+    captured = capsys.readouterr()
+
+    assert code == 0
+    queries = [
+        request["body"]["query"]
+        for request in library_search.models.requests
+        if request["kind"] == "rerank"
+    ]
+    assert queries == [expected_query]
+    rows, summary = _rows(captured)
+    assert rows[label].endswith("result=pass")
+    assert summary == "summary libraries=1 passed=1 failed=0"
+
+
 def test_require_vectors_fails_without_vector_recall(library_search: SearchService, capsys) -> None:
     label = library_search.fresh_label()
     library_search.models.failure = "embeddings"
