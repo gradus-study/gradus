@@ -22,6 +22,25 @@ const BOOKS: PickerBook[] = [
 const results = () => within(screen.getByTestId("book-picker-results"));
 
 describe("book picker", () => {
+  it("rejects cross-library duplicate IDs by click and keyboard even after filtering to one library", () => {
+    const onPick = vi.fn();
+    render(<BookPicker books={[
+      { kb_id: "admin:kb:notes", kb_name: "notes", document_id: "doc-duplicate", title: "SYNTH First", edition: "" },
+      { kb_id: "user:kb:notes", kb_name: "notes", document_id: "doc-duplicate", title: "SYNTH Second", edition: "" },
+    ]} label="Choose a book" onPick={onPick} />);
+    for (const option of results().getAllByRole("option")) {
+      expect(option).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(option);
+    }
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    const chips = within(screen.getByTestId("book-picker-kb-chips")).getAllByRole("button");
+    fireEvent.click(chips[2]);
+    expect(results().getAllByRole("option")).toHaveLength(1);
+    fireEvent.click(results().getByRole("option"));
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
   it("keeps identity after a rename or move, while using paths only for search", () => {
     const onPick = vi.fn();
     const moved: PickerBook = {

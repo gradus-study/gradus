@@ -81,6 +81,7 @@ export function BookPicker({
   loading = false,
   error = "",
   exclude = [],
+  excludeDocumentIds = [],
   onPick,
   onClose,
 }: {
@@ -91,6 +92,8 @@ export function BookPicker({
   error?: string;
   /** Books not to offer (for example the one already chosen elsewhere). */
   exclude?: string[];
+  /** Course materials follow their document ID even when they move to another library. */
+  excludeDocumentIds?: string[];
   onPick: (book: PickerBook) => void;
   onClose?: () => void;
 }) {
@@ -112,10 +115,27 @@ export function BookPicker({
   const activeKb = showChips && libraries.some((lib) => lib.key === kb) ? kb : ALL;
 
   const excludedSet = useMemo(() => new Set(exclude), [exclude]);
+  const excludedDocuments = useMemo(() => new Set(excludeDocumentIds), [excludeDocumentIds]);
+  const documentCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const book of books) {
+      if (book.document_id) {
+        counts.set(book.document_id, (counts.get(book.document_id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [books]);
   const available = useMemo(
-    () => books.filter((b) => !isBookExcluded(b, excludedSet)),
-    [books, excludedSet],
+    () =>
+      books.filter(
+        (b) =>
+          (!b.document_id || !excludedDocuments.has(b.document_id)) &&
+          !isBookExcluded(b, excludedSet),
+      ),
+    [books, excludedSet, excludedDocuments],
   );
+  const disabledBook = (book: PickerBook) =>
+    isBookDisabled(book) || (documentCounts.get(book.document_id) ?? 0) > 1;
   const libraryCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const b of available) {
@@ -239,7 +259,7 @@ export function BookPicker({
               }
               if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                if (current >= 0 && !isBookDisabled(shown[current])) onPick(shown[current]);
+                if (current >= 0 && !disabledBook(shown[current])) onPick(shown[current]);
               }
               if (e.key === "Escape" && onClose) {
                 e.stopPropagation();
@@ -343,8 +363,9 @@ export function BookPicker({
         ) : (
           <ul role="listbox" id={listId} aria-label={label}>
             {shown.map((b, i) => {
-              const disabled = isBookDisabled(b);
-              const statusLabel = disabled ? t(b.status || "Processing") : "";
+              const duplicate = Boolean(b.document_id && (documentCounts.get(b.document_id) ?? 0) > 1);
+              const disabled = disabledBook(b);
+              const statusLabel = duplicate ? t("Unavailable") : disabled ? t(b.status || "Processing") : "";
               const meta = [
                 statusLabel,
                 b.edition ? t("Edition {{n}}", { n: b.edition }) : "",

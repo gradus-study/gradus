@@ -54,7 +54,7 @@ describe("course draft reference textbooks", () => {
     expect(libraries).toHaveLength(0);
   });
 
-  it("distinguishes same-name admin and user libraries by kb_id when excluding and saving", async () => {
+  it.each(["attached", "checked candidate"])("excludes a %s document after it moves to a different library", async (source) => {
     const initial: CourseDraft = {
       ...draftFixture(),
       attached: [
@@ -70,9 +70,26 @@ describe("course draft reference textbooks", () => {
         },
       ],
     };
+    if (source === "checked candidate") {
+      initial.attached = [];
+      initial.groups = [{
+        group: "textbook",
+        candidates: [{
+          id: "cand_moved",
+          group: "textbook",
+          source_kind: "file",
+          source_id: "doc-shared",
+          kb_id: "admin:kb:synth-kb",
+          kb_name: "synth-kb",
+          title: "SYNTH Admin Shared",
+          checked: true,
+          recommended: false,
+        }],
+      }];
+    }
     api.listReadableLibraryBooks.mockResolvedValue([
-      { kb_id: "admin:kb:synth-kb", kb_name: "synth-kb", document_id: "doc-shared", path: "moved/admin.pdf", title: "SYNTH Admin Shared", edition: "" },
-      { kb_id: "user:kb:synth-kb", kb_name: "synth-kb", document_id: "doc-shared", path: "renamed/user.pdf", title: "SYNTH User Shared", edition: "" },
+      { kb_id: "user:kb:moved", kb_name: "moved", document_id: "doc-shared", path: "renamed/user.pdf", title: "SYNTH Moved Shared", edition: "" },
+      { kb_id: "user:kb:moved", kb_name: "moved", document_id: "doc-other", title: "SYNTH Other Book", edition: "" },
     ]);
 
     render(
@@ -89,17 +106,18 @@ describe("course draft reference textbooks", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Add textbook" }));
     const results = within(screen.getByTestId("book-picker-results"));
-    expect(await results.findByText("SYNTH User Shared")).toBeTruthy();
+    expect(await results.findByText("SYNTH Other Book")).toBeTruthy();
+    expect(results.queryByText("SYNTH Moved Shared")).toBeNull();
     expect(results.queryByText("SYNTH Admin Shared")).toBeNull();
 
-    fireEvent.click(results.getByText("SYNTH User Shared"));
+    fireEvent.click(results.getByText("SYNTH Other Book"));
     api.addSource.mockResolvedValueOnce({ ...initial, path_revision: 9 });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.saveOutline).toHaveBeenCalled());
     expect(api.addSource).toHaveBeenCalledWith("draft_books", {
-      kb_id: "user:kb:synth-kb",
-      document_id: "doc-shared",
-      title: "SYNTH User Shared",
+      kb_id: "user:kb:moved",
+      document_id: "doc-other",
+      title: "SYNTH Other Book",
     });
     expect(api.saveOutline).toHaveBeenCalledWith(
       "draft_books",
@@ -126,7 +144,7 @@ describe("course draft reference textbooks", () => {
       groups: [...draftFixture().groups, { group: "upload", candidates: [uploadCandidate] }],
     };
     api.listReadableLibraryBooks.mockResolvedValue([
-      { kb_id: "user:kb:uploads", kb_name: "uploads", document_id: "doc-upload", path: "moved/renamed.pdf", title: "SYNTH Uploaded Book", edition: "" },
+      { kb_id: "user:kb:destination", kb_name: "destination", document_id: "doc-upload", path: "moved/renamed.pdf", title: "SYNTH Uploaded Book", edition: "" },
     ]);
 
     render(

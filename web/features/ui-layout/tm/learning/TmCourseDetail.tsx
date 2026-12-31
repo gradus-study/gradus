@@ -311,9 +311,9 @@ function CourseBooks({
         const libraryName = typeof book.metadata?.kb_name === "string" ? book.metadata.kb_name : null;
         const courseBook = findCourseBook(courseBookRecords, {
           document_id: book.source_id,
-          kb_name: libraryName,
         });
-        const unavailable = book.available === false || courseBook?.available === false;
+        const ambiguous = courseBookRecords.filter((item) => item.document_id === book.source_id).length > 1;
+        const unavailable = ambiguous || book.available === false || courseBook?.available === false;
         const reason = courseBookUnavailableLabel(courseBook?.unavailable_reason, t) ||
           (unavailable ? t("Unavailable") : "");
         const kb = libraryName ?? "";

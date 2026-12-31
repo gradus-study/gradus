@@ -20,18 +20,42 @@ beforeEach(() => setupMyLearningTest());
 afterEach(() => cleanupMyLearningTest());
 
 describe("course page", () => {
-  it("matches course book availability by stable document id and library", async () => {
+  it("does not offer an available link or select an arbitrary reason for duplicate document IDs", async () => {
+    api.courses[0].books = [
+      { kb_name: "first", document_id: "doc-ambiguous", available: true, unresolved: false },
+      { kb_name: "second", document_id: "doc-ambiguous", available: false, unresolved: false, unavailable_reason: "revoked" },
+    ];
+    api.topics = [{
+      ...api.topics[0],
+      sources: [{
+        ...api.topics[0].sources[0],
+        id: "src_ambiguous",
+        source_id: "doc-ambiguous",
+        label: "SYNTH Ambiguous Book",
+        available: true,
+        metadata: { kb_name: "first" },
+      }],
+    }];
+    render(<TmCourseDetail courseId="calc" />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Books/ }));
+    const row = screen.getByText("SYNTH Ambiguous Book").closest("li")!;
+    expect(within(row).getByText("Unavailable")).toBeTruthy();
+    expect(within(row).queryByText("Shared access revoked")).toBeNull();
+    expect(within(row).queryByRole("link")).toBeNull();
+  });
+
+  it("matches course book availability by stable document ID after moving libraries", async () => {
     api.courses[0].books = [
       {
-        kb_name: "revoked-library",
-        document_id: "doc-same",
+        kb_name: "moved-revoked-library",
+        document_id: "doc-revoked",
         unavailable_reason: "revoked",
         unresolved: false,
         available: false,
       },
       {
         kb_name: "available-library",
-        document_id: "doc-same",
+        document_id: "doc-available",
         unavailable_reason: null,
         unresolved: false,
         available: true,
@@ -44,7 +68,7 @@ describe("course page", () => {
           {
             ...api.topics[0].sources[0],
             id: "src_revoked",
-            source_id: "doc-same",
+            source_id: "doc-revoked",
             label: "SYNTH Revoked Library Book",
             available: true,
             metadata: { kb_name: "revoked-library" },
@@ -52,7 +76,7 @@ describe("course page", () => {
           {
             ...api.topics[0].sources[0],
             id: "src_available",
-            source_id: "doc-same",
+            source_id: "doc-available",
             label: "SYNTH Available Library Book",
             available: true,
             metadata: { kb_name: "available-library" },

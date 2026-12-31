@@ -119,29 +119,29 @@ describe("course draft reference textbooks", () => {
     expect(screen.queryByText("SYNTH Extra Library Book")).toBeNull();
   });
 
-  it("matches unavailable course books by library when document keys collide", async () => {
+  it("matches unavailable course books by ID after their library changes", async () => {
     const initial: CourseDraft = {
       ...draftFixture(),
       course: {
         ...draftFixture().course!,
         books: [
           {
-            kb_name: "revoked-library",
-            document_id: "same.pdf",
+            kb_name: "moved-revoked-library",
+            document_id: "doc-revoked",
             unavailable_reason: "revoked",
             unresolved: false,
             available: false,
           },
           {
-            kb_name: "available-library",
-            document_id: "same.pdf",
+            kb_name: "moved-deleted-library",
+            document_id: "doc-deleted",
             unavailable_reason: "deleted",
             unresolved: false,
             available: false,
           },
           {
-            kb_name: "unresolved-library",
-            document_id: "same.pdf",
+            kb_name: "moved-unresolved-library",
+            document_id: "doc-unresolved",
             unavailable_reason: "unresolved",
             unresolved: true,
             available: false,
@@ -152,7 +152,7 @@ describe("course draft reference textbooks", () => {
         {
           id: "src_revoked",
           kind: "file",
-          source_id: "same.pdf",
+          source_id: "doc-revoked",
           kb_id: "admin:kb:revoked-library",
           kb_name: "revoked-library",
           label: "SYNTH Revoked Library Book",
@@ -162,7 +162,7 @@ describe("course draft reference textbooks", () => {
         {
           id: "src_available",
           kind: "file",
-          source_id: "same.pdf",
+          source_id: "doc-deleted",
           kb_id: "admin:kb:available-library",
           kb_name: "available-library",
           label: "SYNTH Available Library Book",
@@ -172,7 +172,7 @@ describe("course draft reference textbooks", () => {
         {
           id: "src_unresolved",
           kind: "file",
-          source_id: "same.pdf",
+          source_id: "doc-unresolved",
           kb_id: "admin:kb:unresolved-library",
           kb_name: "unresolved-library",
           label: "SYNTH Unresolved Library Book",
