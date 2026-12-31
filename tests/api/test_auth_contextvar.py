@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import inspect
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, WebSocket
 from fastapi.testclient import TestClient
 import pytest
 
@@ -213,3 +213,50 @@ def test_protected_http_entrypoint_rejects_retired_workspace_selectors(
 
     assert response.status_code == 400
     assert "workspace" in response.json()["detail"].lower()
+
+
+@pytest.mark.parametrize(
+    ("query", "headers"),
+    [
+        ("?dt_workspace=legacy", {}),
+        ("?workspace=legacy", {}),
+        ("", {"X-DeepTutor-Workspace": "legacy"}),
+    ],
+)
+def test_websocket_upgrade_rejects_retired_workspace_selectors(
+    monkeypatch, caplog, make_user, query, headers
+) -> None:
+    from starlette.websockets import WebSocketDisconnect
+
+    from deeptutor.api.routers import auth as auth_router
+    from deeptutor.services.auth import TokenPayload
+
+    make_user("u_alice", username="alice")
+    monkeypatch.setattr(
+        auth_router,
+        "decode_token",
+        lambda _t: TokenPayload(username="alice", role="user", user_id="u_alice"),
+    )
+    app = FastAPI()
+    accepted = []
+
+    @app.websocket("/socket")
+    async def socket(ws: WebSocket) -> None:
+        user_token = await auth_router.ws_require_auth(ws)
+        if user_token is auth_router.ws_auth_failed:
+            return
+        accepted.append(True)
+        await ws.accept()
+        await ws.close()
+        auth_router.reset_current_user(user_token)
+
+    caplog.set_level("INFO", logger=auth_router.logger.name)
+    with TestClient(app) as client, pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(
+            f"/socket{query}", headers={"Authorization": "Bearer test-token", **headers}
+        ):
+            pass
+
+    # Closing before accept reaches a bare app's client as 1008; the reason is in the log.
+    assert accepted == []
+    assert "websocket refused code=4004 reason=workspace" in caplog.text
