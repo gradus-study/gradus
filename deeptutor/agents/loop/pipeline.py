@@ -397,7 +397,7 @@ class AgenticLoopPipeline:
 
     async def run(self, context: UnifiedContext, stream: StreamBus) -> dict[str, Any]:
         if context.runtime.workspace is None:
-            from deeptutor.services.workspace import get_content_workspace_service
+            from deeptutor.services.session.workspace_runtime import get_content_workspace_service
 
             context.runtime.workspace = get_content_workspace_service().create_runtime_context(
                 capability=context.active_capability or self.workspace_namespace,
@@ -1224,7 +1224,7 @@ class AgenticLoopPipeline:
         if workspace is None or str(request.get("workspace_id") or "") != workspace.workspace_id:
             return "[workspace export failed: the workspace binding changed]"
         try:
-            from deeptutor.services.workspace import get_content_workspace_service
+            from deeptutor.services.session.workspace_runtime import get_content_workspace_service
 
             service = get_content_workspace_service()
             binding = service.binding_by_id(workspace.workspace_id)

@@ -718,7 +718,7 @@ class BookCatalog:
         uses: for the caller's own library they differ.
         """
         from deeptutor.access.knowledge import list_visible_knowledge_bases
-        from deeptutor.services.workspace.knowledge import canonical_kb_id
+        from deeptutor.access.knowledge_resources import canonical_kb_id
 
         wanted = {kb_id, canonical_kb_id(kb_id)}
         names = {value.rsplit(":kb:", 1)[-1] for value in wanted}
@@ -846,8 +846,8 @@ class BookCatalog:
 
     def _unopened(self, row: dict[str, Any], kb_id: str, name: str) -> LibraryRow:
         """The unavailable library of a row that could not be resolved."""
+        from deeptutor.access.knowledge_resources import qualified_kb_id
         from deeptutor.multi_user.paths import current_workspace_id
-        from deeptutor.services.workspace.knowledge import qualified_kb_id
 
         if kb_id.startswith("user:kb:"):
             # The id it has when it can be read, so that a page keeps its selection.
@@ -883,7 +883,7 @@ class BookCatalog:
         requested = tuple(str(value or "").strip() for value in self.request.kb_ids if value)
         if not requested:
             return set(by_id)
-        from deeptutor.services.workspace.knowledge import canonical_kb_id
+        from deeptutor.access.knowledge_resources import canonical_kb_id
 
         prefix = "admin" if self.is_admin else "user"
         aliases = {

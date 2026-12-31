@@ -6,8 +6,8 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path, PurePosixPath
 
-from .models import WorkspaceError, WorkspaceItem
-from .service import ContentWorkspaceService
+from .workspace_models import WorkspaceError, WorkspaceItem
+from .workspace_runtime import ContentWorkspaceService
 
 
 def _chat_exec_output(

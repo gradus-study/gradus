@@ -17,8 +17,6 @@ APPROVED = {
     "deeptutor/learning/assessment.py:record_assessment:3f86a12776936846",
     "deeptutor/learning/topic_materials.py:_load_question_bank_material:19be3f01940e7acb",
     "deeptutor/learning/topic_materials.py:_session_store:9663cfb8dc36cd49",
-    "deeptutor/services/workspace/dependencies.py:_question_sessions:cea686ef457b7a4a",
-    "deeptutor/services/workspace/dependencies.py:_with_historical_references:331cef646360a966",
 }
 
 
@@ -35,12 +33,12 @@ def test_session_storage_baseline():
         academic = under(module, SESSION_RULE["academic_modules"]) and not under(
             module, SESSION_RULE["academic_exclusions"]
         )
-        if academic or under(module, ["deeptutor.services.workspace"]):
+        if academic or under(module, ["deeptutor.services.session.workspace_runtime"]):
             sites.update(site.key for site in storage_sites(path.read_text(), relative))
     baseline = json.loads(BASELINE.read_text())
     approved = set(baseline["sites"])
     assert baseline["reason"]
-    assert len(approved) == len(baseline["sites"]) == 6
+    assert len(approved) == len(baseline["sites"]) == 4
     assert approved <= APPROVED
     assert not sites - approved, f"New or changed storage operations: {sorted(sites - approved)}"
     assert not approved - sites, f"Remove stale storage exceptions: {sorted(approved - sites)}"

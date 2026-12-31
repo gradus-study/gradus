@@ -67,3 +67,4 @@ contexts:
       - deeptutor/multi_user/**
       - deeptutor/services/session/**
       - deeptutor/access/resources.py
+      - deeptutor/access/knowledge_resources.py

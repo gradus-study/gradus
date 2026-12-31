@@ -4,7 +4,7 @@ import pytest
 
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.transfer import _rebind_local_urls, transfer_sessions
-from deeptutor.services.workspace.models import WorkspaceError
+from deeptutor.services.session.workspace_models import WorkspaceError
 
 
 def test_transfer_removes_retired_workspace_selectors_only_from_local_file_urls() -> None:

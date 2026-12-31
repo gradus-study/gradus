@@ -355,7 +355,7 @@ class TurnExecutor:
             from deeptutor.services.model_selection.runtime import (
                 reset_llm_selection as reset_active_llm_selection,
             )
-            from deeptutor.services.workspace import get_content_workspace_service
+            from deeptutor.services.session.workspace_runtime import get_content_workspace_service
 
             request_config = dict(payload.get("config", {}) or {})
             followup_question_context = extract_followup_question_context(

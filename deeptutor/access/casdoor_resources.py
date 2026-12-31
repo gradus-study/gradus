@@ -627,12 +627,12 @@ def listing_candidates(principal, kind, administrative=False):
     from deeptutor.multi_user import paths
 
     if kind is ResourceType.knowledge_base:
-        from deeptutor.knowledge.manager import KnowledgeBaseManager
-        from deeptutor.multi_user.models import LOCAL_ADMIN_ID
-        from deeptutor.services.workspace.knowledge import (
+        from deeptutor.access.knowledge_resources import (
             knowledge_metadata_candidates,
             qualified_kb_id,
         )
+        from deeptutor.knowledge.manager import KnowledgeBaseManager
+        from deeptutor.multi_user.models import LOCAL_ADMIN_ID
 
         rows = []
         owner_paths(principal, administrative)

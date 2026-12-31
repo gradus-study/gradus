@@ -11,7 +11,7 @@ from typing import Iterable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from deeptutor.services.session.deletion_outbox import SQLiteSessionDeletionOutbox, deleted_event
-from deeptutor.services.workspace.models import WorkspaceError
+from deeptutor.services.session.workspace_models import WorkspaceError
 
 _LOCAL_URL = re.compile(
     r"(?<![A-Za-z0-9:/])/files/(?:attachments|outputs|workspace-items)/[^\s\"'<>\\)\]]+"

@@ -20,7 +20,7 @@ from deeptutor.capabilities.academic.pipeline import AcademicLoopPipeline
 from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.session import get_session_store
-from deeptutor.services.workspace import get_content_workspace_service
+from deeptutor.services.session.workspace_runtime import get_content_workspace_service
 from tests.adapters.test_tm_source_attachment import world  # noqa: F401 - a fixture
 from tests.agents.chat.test_agent_loop import _collect_bus_events, _ScriptedChatClient
 from tests.capabilities.test_academic_agent import _call, _model, _say  # noqa: F401 - a fixture

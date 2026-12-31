@@ -26,7 +26,7 @@ from deeptutor.services.i18n import t
 from deeptutor.services.public_errors import new_reference, public_message
 from deeptutor.services.session.message_files import AttachmentRefused
 from deeptutor.services.session.protocol import ActiveTurnConflict, ConversationChanged
-from deeptutor.services.workspace.models import WorkspaceError
+from deeptutor.services.session.workspace_models import WorkspaceError
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

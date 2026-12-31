@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 
 from deeptutor.services.path_service import PathService
-from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError
+from deeptutor.services.session.workspace_runtime import ContentWorkspaceService, WorkspaceError
 
 
 @pytest.fixture
 def service(tmp_path, monkeypatch):
-    from deeptutor.services.workspace import service as module
+    import deeptutor.services.session.workspace_runtime as module
 
     paths = PathService(workspace_root=tmp_path / "runtime")
     paths.ensure_all_directories()

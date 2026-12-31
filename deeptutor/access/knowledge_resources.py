@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from deeptutor.core.errors import AccessError
+from deeptutor.evidence.kb_ids import canonical_kb_id, parse_kb_id, qualified_kb_id
 from deeptutor.services.path_service import PathService
 
 library_request: ContextVar[bool] = ContextVar("knowledge_library_request", default=False)
@@ -16,10 +17,6 @@ library_request: ContextVar[bool] = ContextVar("knowledge_library_request", defa
 # run unscoped so qualified ids resolve into any store, but the page lists only
 # the knowledge bases stored in the workspace it is opened in.
 library_viewer: ContextVar[str | None] = ContextVar("knowledge_library_viewer", default=None)
-
-
-def qualified_kb_id(name: str, workspace_id: str = "") -> str:
-    return f"workspace:{workspace_id}:kb:{name}" if workspace_id else f"account:kb:{name}"
 
 
 def knowledge_metadata_candidates(account: PathService, owner_id: str) -> list[dict]:
@@ -48,22 +45,6 @@ def library_roots(account: PathService, owner_id: str) -> dict[str, Path]:
     return {"": account.get_knowledge_bases_root()}
 
 
-def parse_kb_id(value: str) -> tuple[str, str] | None:
-    if value.startswith("account:kb:"):
-        return "", value[len("account:kb:") :]
-    if value.startswith("workspace:"):
-        prefix, separator, name = value.partition(":kb:")
-        if separator and prefix[len("workspace:") :]:
-            return prefix[len("workspace:") :], name
-        raise AccessError(status_code=404, detail="Invalid knowledge resource reference")
-    return None
-
-
-def canonical_kb_id(value: str) -> str:
-    """Preserve stored knowledge references without migration aliases."""
-    return value
-
-
 def resolve_qualified(kb_ref: str, *, require_write=False):
     from deeptutor.access.knowledge import resolve_kb_in_scope as _resolve_kb
     from deeptutor.multi_user.paths import workspace_context
@@ -80,7 +61,7 @@ def resolve_qualified(kb_ref: str, *, require_write=False):
     # Catalog lookup validates the current account's ownership. Do not accept
     # filesystem paths or switch authenticated users based on a reference.
     try:
-        from deeptutor.services.workspace.models import WorkspaceError
+        from deeptutor.services.session.workspace_models import WorkspaceError
 
         token = library_request.set(False)
         try:

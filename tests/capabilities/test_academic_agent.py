@@ -46,7 +46,7 @@ from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.i18n import t
 from deeptutor.services.session.events import SessionScope
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.workspace import get_content_workspace_service
+from deeptutor.services.session.workspace_runtime import get_content_workspace_service
 from tests.agents.chat.test_agent_loop import (
     _collect_bus_events,
     _llm_chunk,

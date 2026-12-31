@@ -6,7 +6,7 @@ import pytest
 
 
 def test_knowledge_metadata_candidates_rejects_a_catalog_outside_the_account(tmp_path):
-    from deeptutor.services.workspace import knowledge
+    from deeptutor.access import knowledge_resources as knowledge
 
     account = SimpleNamespace(
         workspace_root=tmp_path / "account",
@@ -20,7 +20,7 @@ def test_knowledge_catalog_names_returns_no_names_when_the_default_catalog_is_un
     monkeypatch,
 ):
     from deeptutor.access import knowledge as access_knowledge
-    from deeptutor.services.workspace import knowledge
+    from deeptutor.access import knowledge_resources as knowledge
 
     monkeypatch.setattr(
         access_knowledge,

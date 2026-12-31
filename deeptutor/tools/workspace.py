@@ -8,7 +8,10 @@ import json
 from typing import Any
 
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
-from deeptutor.services.workspace import WorkspaceError, get_content_workspace_service
+from deeptutor.services.session.workspace_runtime import (
+    WorkspaceError,
+    get_content_workspace_service,
+)
 
 
 def _binding(kwargs: dict[str, Any]):

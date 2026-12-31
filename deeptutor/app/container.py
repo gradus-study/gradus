@@ -180,7 +180,7 @@ class ApplicationContainer:
         self, seen: set[str], *, deletions_only: bool = False
     ) -> None:
         from deeptutor.multi_user.paths import workspace_context
-        from deeptutor.services.workspace.models import WorkspaceError
+        from deeptutor.services.session.workspace_models import WorkspaceError
 
         for workspace_id in ("",):
             try:

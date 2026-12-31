@@ -73,7 +73,7 @@ def selected_scope(topic: Any, progress: Any, kp_id: str) -> dict[str, list[str]
             )
         if source.kind.value == "knowledge_base":
             from deeptutor.access.knowledge import resolve_for_rag
-            from deeptutor.services.workspace.knowledge import learning_source_access
+            from deeptutor.access.knowledge_resources import learning_source_access
 
             try:
                 with learning_source_access([source.source_id]):
@@ -105,8 +105,8 @@ def selected_scope(topic: Any, progress: Any, kp_id: str) -> dict[str, list[str]
 def scope_snapshot(topic: Any, progress: Any, kp_id: str) -> tuple[str, dict[str, Any]]:
     """Authorize KBs first, then fingerprint published page catalogs and selection."""
     from deeptutor.access.knowledge import resolve_for_rag
+    from deeptutor.access.knowledge_resources import learning_source_access
     from deeptutor.services.rag.library_search_readers import read_library_statuses
-    from deeptutor.services.workspace.knowledge import learning_source_access
 
     scope = selected_scope(topic, progress, kp_id)
     snapshots: dict[str, Any] = {}
@@ -204,7 +204,7 @@ def validate_evidence(
         raise LessonUnavailable(
             "The selected sources or their index changed. Prepare the lesson again."
         )
-    from deeptutor.services.workspace.knowledge import learning_source_access
+    from deeptutor.access.knowledge_resources import learning_source_access
 
     try:
         with learning_source_access(list(scope)):

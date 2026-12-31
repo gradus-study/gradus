@@ -57,7 +57,7 @@ from deeptutor.runtime.providers.view import ProviderToolView
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.i18n import t
 from deeptutor.services.llm.multimodal import prepare_multimodal_messages
-from deeptutor.services.workspace import get_content_workspace_service
+from deeptutor.services.session.ports import get_content_workspace_service
 
 logger = logging.getLogger(__name__)
 

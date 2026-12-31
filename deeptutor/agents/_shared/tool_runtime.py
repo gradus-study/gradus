@@ -29,7 +29,7 @@ def bind_workspace_tool_runtime(
 
     if tool_name == "exec":
         from deeptutor.services.sandbox import Mount
-        from deeptutor.services.workspace.execution import prepare_workspace_execution_env
+        from deeptutor.services.session.workspace_execution import prepare_workspace_execution_env
 
         if sandbox_user_id:
             kwargs["_sandbox_user_id"] = sandbox_user_id

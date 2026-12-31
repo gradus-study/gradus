@@ -217,7 +217,7 @@ async def test_casdoor_knowledge_listing_awaits_on_the_loop(casdoor, client):
 
 def test_casdoor_knowledge_listing_failure_is_empty_not_partial(casdoor, server):
     from deeptutor.access import knowledge
-    from deeptutor.services.workspace.knowledge import knowledge_catalog
+    from deeptutor.access.knowledge_resources import knowledge_catalog
 
     server.reply = {"status": "error", "data": []}
     with account_context("d"):

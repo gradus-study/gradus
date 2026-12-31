@@ -187,8 +187,8 @@ async def test_a_file_that_was_not_saved_keeps_its_text(talk: Conversation) -> N
 async def test_a_file_that_is_gone_keeps_its_text(
     talk: Conversation, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from deeptutor.services.workspace import WorkspaceError
-    from deeptutor.services.workspace.service import ContentWorkspaceService
+    from deeptutor.services.session.workspace_runtime import WorkspaceError
+    from deeptutor.services.session.workspace_runtime import ContentWorkspaceService
 
     def gone(*_args: Any, **_kwargs: Any) -> None:
         raise WorkspaceError("The requested workspace path is not a file.")

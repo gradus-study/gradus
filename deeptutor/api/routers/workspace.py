@@ -7,7 +7,10 @@ from fastapi.responses import FileResponse
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.api.routers.render_storage import router as render_storage_router
 from deeptutor.services.auth import TokenPayload
-from deeptutor.services.workspace import WorkspaceError, get_content_workspace_service
+from deeptutor.services.session.workspace_runtime import (
+    WorkspaceError,
+    get_content_workspace_service,
+)
 
 files_router = APIRouter()
 files_router.include_router(render_storage_router)

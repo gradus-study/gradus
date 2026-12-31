@@ -25,7 +25,7 @@ from typing import Iterator
 
 from deeptutor.runtime.home import get_runtime_home
 from deeptutor.services.path_service import PathService
-from deeptutor.services.workspace.models import WorkspaceError
+from deeptutor.services.session.workspace_models import WorkspaceError
 
 from .models import LOCAL_ADMIN_ID, CurrentUser, UserScope
 

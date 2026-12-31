@@ -40,7 +40,7 @@ def skill_sources(*, workspace_id: str = "", for_turn: bool = False):
     from deeptutor.access.account import get_current_user
     from deeptutor.access.entry import Busy
     from deeptutor.access.skills import assigned_skill_ids
-    from deeptutor.services.workspace.models import WorkspaceError
+    from deeptutor.services.session.workspace_models import WorkspaceError
 
     if workspace_id:
         raise WorkspaceError("Explicit content workspaces are no longer supported.")

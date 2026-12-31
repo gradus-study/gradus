@@ -643,7 +643,7 @@ def test_resource_names_reject_slashes_and_redirected_storage(tmp_path: Path) ->
 
 def test_knowledge_candidates_expose_only_listing_fields(owner_files):
     from deeptutor.services.path_service import PathService
-    from deeptutor.services.workspace.knowledge import knowledge_metadata_candidates
+    from deeptutor.access.knowledge_resources import knowledge_metadata_candidates
 
     root = owner_files / "users" / "d"
     (root / "knowledge_bases" / "kb_config.json").write_text(
@@ -965,7 +965,7 @@ def test_installed_admin_scope_requires_policy(owner_files, client, server):
 
 def test_owned_workspace_revalidated_and_ids_scoped(owner_files, client, server):
     from deeptutor.multi_user.paths import WorkspaceScope, workspace_context
-    from deeptutor.services.workspace import WorkspaceError
+    from deeptutor.services.session.workspace_runtime import WorkspaceError
 
     root = owner_files / "users" / "d"
     content = root / "course"

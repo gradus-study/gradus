@@ -616,7 +616,7 @@ async def optional_auth(
 
 def _install_request_workspace(request) -> None:
     from deeptutor.multi_user.paths import install_workspace_scope
-    from deeptutor.services.workspace.models import WorkspaceError
+    from deeptutor.services.session.workspace_models import WorkspaceError
 
     headers = getattr(request, "headers", {})
     params = getattr(request, "query_params", {})
@@ -630,7 +630,7 @@ def _install_request_workspace(request) -> None:
         )
     try:
         path = getattr(getattr(request, "url", None), "path", "")
-        from deeptutor.services.workspace.knowledge import library_request, library_viewer
+        from deeptutor.access.knowledge_resources import library_request, library_viewer
 
         library_request.set(
             path.startswith(("/api/knowledge-bases", "/ws/knowledge-bases"))

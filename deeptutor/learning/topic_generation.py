@@ -249,7 +249,7 @@ async def ground_topic_sources(
     query = f"{str(name or '').strip()}\n{str(goal or '').strip()}".strip()[:2_000]
 
     async def ground(source: TopicSource) -> TopicSource:
-        from deeptutor.services.workspace.knowledge import learning_source_access
+        from deeptutor.access.knowledge_resources import learning_source_access
 
         refs = (
             [source.source_id]

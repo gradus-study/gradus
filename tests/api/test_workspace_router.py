@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from deeptutor.access.account import account_context
 from deeptutor.api.routers import workspace
 from deeptutor.services.path_service import PathService
-from deeptutor.services.workspace import ContentWorkspaceService
+from deeptutor.services.session.workspace_runtime import ContentWorkspaceService
 from tests._support.auth import signed_session_token
 
 
@@ -22,7 +22,7 @@ def test_workspace_item_endpoint_serves_the_published_snapshot(
     paths.ensure_all_directories()
     service = ContentWorkspaceService()
     monkeypatch.setattr(
-        "deeptutor.services.workspace.service.get_path_service", lambda: paths
+        "deeptutor.services.session.workspace_runtime.get_path_service", lambda: paths
     )
     monkeypatch.setattr(workspace, "get_content_workspace_service", lambda: service)
     app = FastAPI()

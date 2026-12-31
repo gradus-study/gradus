@@ -214,8 +214,8 @@ def _writable_kb(kb_name: str) -> tuple[KnowledgeBaseManager, str, Path]:
 def _writable_kb_and_owner(kb_name: str) -> tuple[KnowledgeBaseManager, str, Path, str | None]:
     """The writable library and the account that owns it; None for administrator libraries."""
     from deeptutor.access.knowledge import DEFAULT_KB_ALIASES
+    from deeptutor.access.knowledge_resources import knowledge_catalog_names
     from deeptutor.access.library import storage_owner_id
-    from deeptutor.services.workspace.knowledge import knowledge_catalog_names
 
     manager = _overridden_kb_manager()
     if manager is not None:
@@ -952,8 +952,8 @@ async def run_initialization_task(
     # workspace_context. Keep the selected storage scope for the parser,
     # indexer, config service, and final status write, including on failure.
     if storage_workspace_id is not None:
+        from deeptutor.access.knowledge_resources import library_request
         from deeptutor.multi_user.paths import workspace_context
-        from deeptutor.services.workspace.knowledge import library_request
 
         with workspace_context(storage_workspace_id):
             token = library_request.set(False)
@@ -1250,8 +1250,8 @@ async def run_upload_processing_task(
             reset_current_user(token)
 
     if storage_workspace_id is not None:
+        from deeptutor.access.knowledge_resources import library_request
         from deeptutor.multi_user.paths import workspace_context
-        from deeptutor.services.workspace.knowledge import library_request
 
         with workspace_context(storage_workspace_id):
             token = library_request.set(False)
@@ -2215,7 +2215,7 @@ async def list_knowledge_bases():
 
 def _catalogue_knowledge_base_id(name: str, workspace_id: str = "") -> str:
     if workspace_id:
-        from deeptutor.services.workspace.knowledge import qualified_kb_id
+        from deeptutor.access.knowledge_resources import qualified_kb_id
 
         return qualified_kb_id(name, workspace_id)
     owner_prefix = "admin" if get_current_user().is_admin else "user"
@@ -2263,9 +2263,9 @@ async def revoke_library_access(kb_name: str, payload: LibraryAccessPayload):
 
 def _list_knowledge_bases():
     """List all available knowledge bases with their details."""
+    from deeptutor.access.knowledge_resources import library_request
     from deeptutor.access.resources import current_resources
     from deeptutor.multi_user.paths import current_workspace_id
-    from deeptutor.services.workspace.knowledge import library_request
 
     if (
         library_request.get()
@@ -4010,13 +4010,13 @@ async def create_knowledge_base(
     await _require_library_creation()
     from contextlib import nullcontext
 
-    from deeptutor.multi_user.paths import workspace_context
-    from deeptutor.services.workspace.knowledge import (
+    from deeptutor.access.knowledge_resources import (
         canonical_kb_id,
         library_request,
         qualified_kb_id,
     )
-    from deeptutor.services.workspace.models import WorkspaceError
+    from deeptutor.multi_user.paths import workspace_context
+    from deeptutor.services.session.workspace_models import WorkspaceError
 
     # Direct SDK/test callers receive FastAPI's Form marker when this optional
     # field is omitted; only an actual submitted string selects a destination.
@@ -4283,8 +4283,8 @@ async def run_reindex_task(
             reset_current_user(token)
 
     if storage_workspace_id is not None:
+        from deeptutor.access.knowledge_resources import library_request
         from deeptutor.multi_user.paths import workspace_context
-        from deeptutor.services.workspace.knowledge import library_request
 
         with workspace_context(storage_workspace_id):
             token = library_request.set(False)

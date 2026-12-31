@@ -21,12 +21,12 @@ import uuid
 from deeptutor.access.account import get_current_user
 from deeptutor.core.context import WorkspaceRuntimeContext
 from deeptutor.multi_user.paths import get_account_path_service as get_path_service
-from deeptutor.services.settings.interface_settings import atomic_update
-from deeptutor.services.workspace.models import (
+from deeptutor.services.session.workspace_models import (
     WorkspaceBinding,
     WorkspaceError,
     WorkspaceItem,
 )
+from deeptutor.services.settings.interface_settings import atomic_update
 from deeptutor.utils.file_types import FileTypeRouter
 from deeptutor.utils.secret_files import ensure_private_directory
 
@@ -361,22 +361,6 @@ class ContentWorkspaceService:
             "scanned_entries": len(candidates),
             "truncated": truncated,
         }
-
-    def list_entries(
-        self,
-        binding: WorkspaceBinding,
-        path: str = ".",
-        *,
-        depth: int = 1,
-        limit: int = 200,
-    ) -> list[dict[str, Any]]:
-        page = self.list_entries_page(
-            binding,
-            path,
-            depth=depth,
-            limit=limit,
-        )
-        return list(page["entries"])
 
     def readable_file(self, binding: WorkspaceBinding, path: str) -> Path:
         """The file at ``path``, unless it is one a turn may not read."""

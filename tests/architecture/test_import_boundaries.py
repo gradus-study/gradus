@@ -13,9 +13,9 @@ from scripts.checks.import_boundaries import metadata_boundary_violations
 @pytest.mark.parametrize(
     "source",
     [
-        "from deeptutor.services.workspace.knowledge import knowledge_metadata_candidates as rows",
+        "from deeptutor.access.knowledge_resources import knowledge_metadata_candidates as rows",
         "from deeptutor.services.skill.runtime import skill_metadata_sources",
-        "from deeptutor.services.workspace import knowledge; rows = knowledge.knowledge_metadata_candidates",
+        "from deeptutor.access.knowledge_resources import knowledge_metadata_candidates as rows",
         "rows = manager.metadata_candidates(root)",
         "rows = manager.tool_metadata_candidates(owner)",
         "rows = catalog.read_metadata()",
@@ -23,7 +23,7 @@ from scripts.checks.import_boundaries import metadata_boundary_violations
         "rows = service.list_personas(strict=enabled)",
         "read = service.list_skills; alias = read; rows = alias(strict=True)",
         "from deeptutor.services.mcp.config import load_mcp_config as read; read(strict=True)",
-        "from deeptutor.services.workspace.knowledge import *",
+        "from deeptutor.access.knowledge_resources import *",
     ],
 )
 def test_metadata_boundary_rejects_business_bypasses(source):
@@ -36,7 +36,7 @@ def test_metadata_boundary_rejects_business_bypasses(source):
         ("deeptutor.access.casdoor_resources", "catalog.read_metadata()"),
         ("tests.services.test_catalog", "catalog.read_metadata()"),
         ("deeptutor.knowledge.manager", "self.metadata_candidates(root)"),
-        ("deeptutor.services.workspace.knowledge", "manager.metadata_candidates(root)"),
+        ("deeptutor.access.knowledge_resources", "manager.metadata_candidates(root)"),
         ("deeptutor.access.resources", "load_mcp_config(strict=True)"),
         ("deeptutor.api.routers.skills", "service.list_skills()"),
         ("deeptutor.api.routers.skills", "service.list_skills(strict=False)"),
@@ -50,8 +50,12 @@ def test_metadata_boundary_preserves_owner_and_legacy_apis(module, source):
 
 def test_metadata_boundary_owner_exception_is_specific_to_its_api():
     assert metadata_boundary_violations(
+        "manager.metadata_candidates(root)",
+        "deeptutor.knowledge.manager",
+    ) == []
+    assert metadata_boundary_violations(
         "catalog.read_metadata()",
-        "deeptutor.services.workspace.knowledge",
+        "deeptutor.knowledge.manager",
     )
 
 

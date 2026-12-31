@@ -139,7 +139,7 @@ flowchart TB
 | 一轮的执行、子进程解析文件 | [runtime](../deeptutor/runtime/README.md) |
 | 功能包的登记和装卸 | [modules](../deeptutor/modules/README.md) |
 | 第三方插件 | [plugins](../deeptutor/plugins/README.md) |
-| 工作区 | [workspace](../deeptutor/services/workspace/README.md) |
+| 工作区 | `deeptutor/services/session/workspace_runtime.py` |
 
 **能力和工具：**
 

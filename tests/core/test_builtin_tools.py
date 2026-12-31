@@ -182,7 +182,7 @@ async def test_exec_tool_creates_a_pdf_with_the_real_python_runtime(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from deeptutor.services.sandbox.backends import RestrictedSubprocessBackend
-    from deeptutor.services.workspace.execution import prepare_workspace_execution_env
+    from deeptutor.services.session.workspace_execution import prepare_workspace_execution_env
 
     path_service = get_path_service()
     turn_dir = path_service.get_task_workspace("chat", "turn_pdf")

@@ -115,7 +115,7 @@ def remove_credentials(user_id: str) -> None:
 
 def _remove_library_keys(user_id: str) -> None:
     """Keys to services outside, kept in the list of connected libraries."""
-    from deeptutor.services.workspace.knowledge import library_roots
+    from deeptutor.access.knowledge_resources import library_roots
 
     everyone = paths.USERS_ROOT.resolve()
     home = everyone / user_id

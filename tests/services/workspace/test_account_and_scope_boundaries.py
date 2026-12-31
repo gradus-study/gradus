@@ -14,7 +14,7 @@ from tests.services.workspace.test_data_scope import account as account
 
 def test_knowledge_library_lists_only_the_viewing_workspace(account, monkeypatch):
     from deeptutor.access import knowledge as knowledge_access
-    from deeptutor.services.workspace import knowledge
+    from deeptutor.access import knowledge_resources as knowledge
 
     catalog = [
         {"id": "account:kb:general", "name": "general", "workspace_id": ""},
