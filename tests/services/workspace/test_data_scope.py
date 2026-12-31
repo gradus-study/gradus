@@ -5,14 +5,15 @@ from __future__ import annotations
 
 import pytest
 
-from deeptutor.multi_user.paths import get_account_path_service, user_context
-from deeptutor.services.path_service import get_path_service
-from deeptutor.services.workspace import WorkspaceError
-from deeptutor.services.workspace.context import (
+from deeptutor.multi_user.paths import (
     current_workspace_id,
+    get_account_path_service,
     resolve_workspace_scope,
+    user_context,
     workspace_context,
 )
+from deeptutor.services.path_service import get_path_service
+from deeptutor.services.workspace import WorkspaceError
 
 
 @pytest.fixture
@@ -25,7 +26,7 @@ def account(tmp_path, monkeypatch, make_user):
 
 
 def test_explicit_workspace_scope_is_rejected(account):
-    from deeptutor.services.workspace.context import (
+    from deeptutor.multi_user.paths import (
         install_workspace_scope,
         resolve_workspace_scope,
     )
@@ -61,8 +62,8 @@ def test_default_scope_is_the_only_resolvable_scope(account):
 
 
 def test_scoped_path_service_rejects_an_explicit_scope_after_account_validation(account):
+    from deeptutor.multi_user import paths as context
     from deeptutor.services.path_service import PathService
-    from deeptutor.services.workspace import context
 
     scope = context.WorkspaceScope("retired", account.workspace_root, account.get_workspace_dir())
     token = context._scope.set(scope)
@@ -74,8 +75,8 @@ def test_scoped_path_service_rejects_an_explicit_scope_after_account_validation(
 
 
 def test_default_scope_does_not_consult_registration(account, monkeypatch):
+    from deeptutor.access.resources import current_resources, turn_resource_selection
     from deeptutor.services.workspace import ContentWorkspaceService
-    from deeptutor.services.workspace.resources import current_resources, turn_resource_selection
 
     def unavailable(*args, **kwargs):
         raise AssertionError("Default scope must not consult workspace registration")
@@ -104,15 +105,21 @@ async def test_default_scope_preserves_attachment_conversation_and_account_isola
             session_id="chat-one", attachment_id="file-one", filename="notes.txt"
         )
         assert path is not None and path.read_bytes() == b"private"
-        assert store.resolve_path(
-            session_id="chat-two", attachment_id="file-one", filename="notes.txt"
-        ) is None
+        assert (
+            store.resolve_path(
+                session_id="chat-two", attachment_id="file-one", filename="notes.txt"
+            )
+            is None
+        )
         other = make_user("other-account")
         with user_context(other):
             assert get_path_service().get_workspace_dir() != account.get_workspace_dir()
-            assert get_attachment_store().resolve_path(
-                session_id="chat-one", attachment_id="file-one", filename="notes.txt"
-            ) is None
+            assert (
+                get_attachment_store().resolve_path(
+                    session_id="chat-one", attachment_id="file-one", filename="notes.txt"
+                )
+                is None
+            )
         assert get_path_service().get_workspace_dir() == account.get_workspace_dir()
         assert path.read_bytes() == b"private"
 
@@ -136,13 +143,15 @@ def test_explicit_turn_request_is_rejected():
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        ("/files/a?dt_workspace=old&workspace=old&download=1#page=2",
-         "/files/a?download=1#page=2"),
+        ("/files/a?dt_workspace=old&workspace=old&download=1#page=2", "/files/a?download=1#page=2"),
         ("/files/a?tag=one&tag=two", "/files/a?tag=one&tag=two"),
-        ("https://outside.invalid/a?workspace=signed", "https://outside.invalid/a?workspace=signed"),
+        (
+            "https://outside.invalid/a?workspace=signed",
+            "https://outside.invalid/a?workspace=signed",
+        ),
     ],
 )
 def test_file_urls_keep_other_parameters_without_workspace_selection(source, expected):
-    from deeptutor.services.workspace.context import workspace_url
+    from deeptutor.multi_user.paths import workspace_url
 
     assert workspace_url(source) == expected

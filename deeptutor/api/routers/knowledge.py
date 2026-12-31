@@ -952,7 +952,7 @@ async def run_initialization_task(
     # workspace_context. Keep the selected storage scope for the parser,
     # indexer, config service, and final status write, including on failure.
     if storage_workspace_id is not None:
-        from deeptutor.services.workspace.context import workspace_context
+        from deeptutor.multi_user.paths import workspace_context
         from deeptutor.services.workspace.knowledge import library_request
 
         with workspace_context(storage_workspace_id):
@@ -1250,7 +1250,7 @@ async def run_upload_processing_task(
             reset_current_user(token)
 
     if storage_workspace_id is not None:
-        from deeptutor.services.workspace.context import workspace_context
+        from deeptutor.multi_user.paths import workspace_context
         from deeptutor.services.workspace.knowledge import library_request
 
         with workspace_context(storage_workspace_id):
@@ -2263,9 +2263,9 @@ async def revoke_library_access(kb_name: str, payload: LibraryAccessPayload):
 
 def _list_knowledge_bases():
     """List all available knowledge bases with their details."""
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.access.resources import current_resources
+    from deeptutor.multi_user.paths import current_workspace_id
     from deeptutor.services.workspace.knowledge import library_request
-    from deeptutor.services.workspace.resources import current_resources
 
     if (
         library_request.get()
@@ -4010,7 +4010,7 @@ async def create_knowledge_base(
     await _require_library_creation()
     from contextlib import nullcontext
 
-    from deeptutor.services.workspace.context import workspace_context
+    from deeptutor.multi_user.paths import workspace_context
     from deeptutor.services.workspace.knowledge import (
         canonical_kb_id,
         library_request,
@@ -4044,7 +4044,7 @@ async def create_knowledge_base(
                     raise WorkspaceError(
                         "Restore the storage workspace before creating a knowledge base."
                     )
-                from deeptutor.services.workspace.context import current_workspace_id
+                from deeptutor.multi_user.paths import current_workspace_id
 
                 resource_id = qualified_kb_id(valid_name, current_workspace_id())
                 if canonical_kb_id(resource_id) != resource_id:
@@ -4220,7 +4220,7 @@ async def _create_knowledge_base_owned(
             total=len(uploaded_files),
         )
 
-        from deeptutor.services.workspace.context import current_workspace_id
+        from deeptutor.multi_user.paths import current_workspace_id
 
         background_tasks.add_task(
             run_initialization_task,
@@ -4283,7 +4283,7 @@ async def run_reindex_task(
             reset_current_user(token)
 
     if storage_workspace_id is not None:
-        from deeptutor.services.workspace.context import workspace_context
+        from deeptutor.multi_user.paths import workspace_context
         from deeptutor.services.workspace.knowledge import library_request
 
         with workspace_context(storage_workspace_id):

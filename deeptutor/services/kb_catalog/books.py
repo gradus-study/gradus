@@ -846,7 +846,7 @@ class BookCatalog:
 
     def _unopened(self, row: dict[str, Any], kb_id: str, name: str) -> LibraryRow:
         """The unavailable library of a row that could not be resolved."""
-        from deeptutor.services.workspace.context import current_workspace_id
+        from deeptutor.multi_user.paths import current_workspace_id
         from deeptutor.services.workspace.knowledge import qualified_kb_id
 
         if kb_id.startswith("user:kb:"):

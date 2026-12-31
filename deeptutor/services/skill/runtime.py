@@ -16,8 +16,6 @@ from deeptutor.services.skill.service import (
 library_workspace: ContextVar[str] = ContextVar("skill_library_workspace", default="")
 
 
-
-
 def skill_metadata_sources(
     *, account_root: Path, admin_root: Path, workspace_root: Path | None = None
 ) -> Iterator[tuple[SkillService, str]]:
@@ -69,8 +67,8 @@ def skill_sources(*, workspace_id: str = "", for_turn: bool = False):
 
 
 def runtime_skills() -> dict[str, SkillService]:
-    from deeptutor.services.workspace.context import current_workspace_id
-    from deeptutor.services.workspace.resources import current_resources
+    from deeptutor.access.resources import current_resources
+    from deeptutor.multi_user.paths import current_workspace_id
 
     selected = current_resources().skills
     resolved: dict[str, SkillService] = {}

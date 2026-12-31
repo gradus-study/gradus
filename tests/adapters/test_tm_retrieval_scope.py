@@ -19,7 +19,7 @@ from deeptutor.adapters.tm_service import retrieval_scope as scope_module
 from deeptutor.adapters.tm_service.retrieval_scope import InternalUserScope, ScopeError
 from deeptutor.multi_user import identity, paths
 from deeptutor.multi_user.models import CurrentUser, UserScope
-from deeptutor.services.workspace.context import (
+from deeptutor.multi_user.paths import (
     WorkspaceScope,
     current_workspace_id,
     workspace_context,
@@ -91,9 +91,16 @@ def env_admin_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> str:
     monkeypatch.setattr(identity, "AUTH_DIR", system_root / "auth")
     monkeypatch.setattr(identity, "USERS_FILE", system_root / "auth" / "users.json")
     monkeypatch.setattr(identity, "SECRET_FILE", system_root / "auth" / "auth_secret")
-    identity._write_users({"operator": {
-        "id": "env-admin", "role": "admin", "hash": "synthetic", "disabled": False,
-    }})
+    identity._write_users(
+        {
+            "operator": {
+                "id": "env-admin",
+                "role": "admin",
+                "hash": "synthetic",
+                "disabled": False,
+            }
+        }
+    )
 
     _install_fake_workspace(monkeypatch, tmp_path)
     return "operator"
@@ -140,9 +147,7 @@ def test_scope_restores_user_and_workspace_after_an_exception(
     ambient_user = _user("ambient", tmp_path / "ambient")
     user_token = set_current_user(ambient_user)
     try:
-        with workspace_context(
-            WorkspaceScope("", tmp_path, tmp_path / "ambient-content")
-        ):
+        with workspace_context(WorkspaceScope("", tmp_path, tmp_path / "ambient-content")):
             with pytest.raises(RuntimeError, match="boom"):
                 with InternalUserScope("u1", "") as installed:
                     assert installed.id == "u1"

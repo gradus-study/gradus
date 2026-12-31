@@ -200,9 +200,7 @@ def test_student_catalogue_keeps_own_library_when_shared_config_is_corrupt(
 
     token = signed_session_token(student.id)
     with TestClient(app) as http:
-        response = http.get(
-            "/api/books", headers={"Authorization": f"Bearer {token}"}
-        )
+        response = http.get("/api/books", headers={"Authorization": f"Bearer {token}"})
 
     assert response.status_code == 200, response.text
     assert [row["kb_id"] for row in response.json()["libraries"]] == ["account:d:kb:own"]
@@ -281,7 +279,7 @@ def test_session_cross_account_read_is_explicit_and_audited(owner_files, server,
 
 
 def test_admin_scope_session_read_uses_real_owner(owner_files, server, client):
-    from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
+    from deeptutor.multi_user.paths import WorkspaceScope, workspace_context
 
     resource = Resource(ResourceType.session, "account:p:session:same")
     server.policies["permissions"] = [
@@ -511,9 +509,7 @@ def test_file_resource_strips_account_and_builtin_prefixes(owner_files, monkeypa
 
     builtin = owner_files.parent / "builtin-skills"
     (builtin / "builtin-item").mkdir(parents=True)
-    (builtin / "builtin-item" / "SKILL.md").write_text(
-        "---\nname: builtin-item\n---\nSynthetic"
-    )
+    (builtin / "builtin-item" / "SKILL.md").write_text("---\nname: builtin-item\n---\nSynthetic")
     monkeypatch.setattr(service, "BUILTIN_SKILLS_ROOT", builtin)
 
     principal = Principal("d", "")
@@ -954,7 +950,7 @@ def test_unavailable_owner_never_calls_enforce(owner_files, client, server):
 
 
 def test_installed_admin_scope_requires_policy(owner_files, client, server):
-    from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
+    from deeptutor.multi_user.paths import WorkspaceScope, workspace_context
 
     selected = native_backend(client)
     scope = WorkspaceScope("", owner_files.resolve(), owner_files / "user" / "workspace")
@@ -968,8 +964,8 @@ def test_installed_admin_scope_requires_policy(owner_files, client, server):
 
 
 def test_owned_workspace_revalidated_and_ids_scoped(owner_files, client, server):
+    from deeptutor.multi_user.paths import WorkspaceScope, workspace_context
     from deeptutor.services.workspace import WorkspaceError
-    from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 
     root = owner_files / "users" / "d"
     content = root / "course"

@@ -22,10 +22,10 @@ def transfer_workspace_sessions(
     source_workspace_id: str,
     destination_workspace_id: str,
 ) -> int:
+    from deeptutor.multi_user.paths import workspace_context
     from deeptutor.services.session.deletion_lifecycle import compose_session_deletions
     from deeptutor.services.session.sqlite_store import SQLiteSessionStore
     from deeptutor.services.session.transfer import transfer_sessions
-    from deeptutor.services.workspace.context import workspace_context
 
     with workspace_context(source_workspace_id):
         source_store = SQLiteSessionStore(source)
@@ -42,10 +42,14 @@ def transfer_workspace_sessions(
 def has_active_turns(database: Path) -> bool:
     if not database.exists():
         return False
-    with closing(sqlite3.connect(f"file:{quote(str(database), safe='/')}?mode=ro", uri=True)) as conn:
-        return bool(conn.execute(
-            "SELECT 1 FROM turns WHERE status IN ('queued','running','waiting_input') LIMIT 1",
-        ).fetchone())
+    with closing(
+        sqlite3.connect(f"file:{quote(str(database), safe='/')}?mode=ro", uri=True)
+    ) as conn:
+        return bool(
+            conn.execute(
+                "SELECT 1 FROM turns WHERE status IN ('queued','running','waiting_input') LIMIT 1",
+            ).fetchone()
+        )
 
 
 def conflicting_ids(source: Path, destination: Path, session_ids: set[str]) -> bool:
@@ -61,7 +65,9 @@ def conflicting_ids(source: Path, destination: Path, session_ids: set[str]) -> b
                 list(session_ids),
             ).fetchone()
             for table, owner in (
-                ("sessions", "id"), ("messages", "session_id"), ("notebook_entries", "session_id"),
+                ("sessions", "id"),
+                ("messages", "session_id"),
+                ("notebook_entries", "session_id"),
             )
         )
 
@@ -71,7 +77,8 @@ def artifact_values(database: Path, session_ids: set[str]) -> tuple[set[str], tu
     if database.exists():
         with closing(sqlite3.connect(database)) as conn:
             identifiers.update(
-                row[0] for row in conn.execute("SELECT id,session_id FROM turns")
+                row[0]
+                for row in conn.execute("SELECT id,session_id FROM turns")
                 if row[1] in session_ids
             )
             conn.row_factory = sqlite3.Row
@@ -83,7 +90,9 @@ def artifact_values(database: Path, session_ids: set[str]) -> tuple[set[str], tu
 
 
 def is_empty(database: Path) -> bool:
-    with closing(sqlite3.connect(f"file:{quote(str(database), safe='/')}?mode=ro", uri=True)) as conn:
+    with closing(
+        sqlite3.connect(f"file:{quote(str(database), safe='/')}?mode=ro", uri=True)
+    ) as conn:
         for (name,) in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
         ).fetchall():
@@ -95,7 +104,9 @@ def is_empty(database: Path) -> bool:
 
 def backup(source: Path, destination: Path) -> None:
     with (
-        closing(sqlite3.connect(f"file:{quote(str(source), safe='/')}?mode=ro", uri=True)) as original,
+        closing(
+            sqlite3.connect(f"file:{quote(str(source), safe='/')}?mode=ro", uri=True)
+        ) as original,
         closing(sqlite3.connect(destination)) as copy,
         copy,
     ):
@@ -108,7 +119,9 @@ def prune_snapshot(database: Path, session_ids: set[str]) -> None:
     with closing(sqlite3.connect(database)) as conn, conn:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("CREATE TEMP TABLE retained_sessions (id TEXT PRIMARY KEY)")
-        conn.executemany("INSERT INTO retained_sessions VALUES (?)", [(sid,) for sid in session_ids])
+        conn.executemany(
+            "INSERT INTO retained_sessions VALUES (?)", [(sid,) for sid in session_ids]
+        )
         conn.execute("DELETE FROM sessions WHERE id NOT IN (SELECT id FROM retained_sessions)")
         replace_in_export(conn)
         conn.execute(

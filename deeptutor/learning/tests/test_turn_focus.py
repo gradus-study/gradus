@@ -24,8 +24,8 @@ from deeptutor.learning.learning_data_vocabulary import LearningDataVocabulary
 from deeptutor.learning.learning_ingest import IngestRequest
 from deeptutor.learning.models import KnowledgePoint, KnowledgeType, LearningModule
 from deeptutor.learning.storage import LearningStore
+from deeptutor.multi_user.paths import current_workspace_id
 from deeptutor.services.session.events import TurnVoided
-from deeptutor.services.workspace.context import current_workspace_id
 
 SID = "session-focus"
 

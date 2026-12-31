@@ -41,12 +41,12 @@ from deeptutor.learning.models import KnowledgePoint, LearnerMasteryOverride, Le
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningConflictError, LearningStore
 from deeptutor.multi_user.identity import get_about_me, set_about_me
+from deeptutor.multi_user.paths import current_workspace_id
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.i18n import t
 from deeptutor.services.session.events import SessionScope
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.workspace import get_content_workspace_service
-from deeptutor.services.workspace.context import current_workspace_id
 from tests.agents.chat.test_agent_loop import (
     _collect_bus_events,
     _llm_chunk,
@@ -1482,7 +1482,7 @@ async def test_academic_agent_undo_appends_a_version_and_keeps_point_records(mon
     restored_snapshot = app.draft_get_version(course.path_id, 3)["snapshot"]
     assert original_snapshot != edited_snapshot
     assert restored_snapshot == original_snapshot
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
 
     _restored, records = LearningStore()._application.read_point_records(
         course.course_id,

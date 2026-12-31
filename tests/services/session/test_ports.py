@@ -42,7 +42,9 @@ async def test_reads_visibility_order_and_detachment(store):
     assert [r["id"] for r in sync.get_messages("native")] == [second, first]
     assert (await reader.get_last_message("native"))["id"] == first
     assert [a.session_id for a in sync.activity(start=0, end=101)] == ["native"]
-    await commands.update_preferences("native", SessionPreferences({"unknown": {"x": 1}}), touch=False)
+    await commands.update_preferences(
+        "native", SessionPreferences({"unknown": {"x": 1}}), touch=False
+    )
     snapshot = (await reader.get_session("native"))["preferences"]
     snapshot.values["unknown"]["x"] = 2
     assert (await reader.get_session("native"))["preferences"].values["unknown"]["x"] == 1
@@ -59,9 +61,9 @@ async def test_sqlite_summary_projections_preserve_deleted_at(store, projection)
     with store._connect() as conn:
         conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='recycled'")
     with store._connect() as conn:
-        deleted_at = conn.execute(
-            "SELECT deleted_at FROM sessions WHERE id='recycled'"
-        ).fetchone()[0]
+        deleted_at = conn.execute("SELECT deleted_at FROM sessions WHERE id='recycled'").fetchone()[
+            0
+        ]
     assert deleted_at
     reader = SQLiteSessionReader(store.db_path)
 
@@ -89,8 +91,11 @@ async def test_summary_cas_branch_replay_regression_and_timestamp(store):
 
     async def save(text, target, expected, leaf):
         return await history.save_summary(
-            "s", summary=text, up_to_message_id=target,
-            expected_watermark=expected, leaf_message_id=leaf,
+            "s",
+            summary=text,
+            up_to_message_id=target,
+            expected_watermark=expected,
+            leaf_message_id=leaf,
         )
 
     assert await save("left summary", left, None, left)
@@ -105,14 +110,20 @@ async def test_summary_cas_branch_replay_regression_and_timestamp(store):
     race_left = await store.add_message("race", "assistant", "left", parent_message_id=race_root)
     race_right = await store.add_message("race", "assistant", "right", parent_message_id=race_root)
     assert await history.save_summary(
-        "race", summary="root summary", up_to_message_id=race_root,
-        expected_watermark=None, leaf_message_id=race_root,
+        "race",
+        summary="root summary",
+        up_to_message_id=race_root,
+        expected_watermark=None,
+        leaf_message_id=race_root,
     )
 
     async def race_save(text, target, leaf):
         return await history.save_summary(
-            "race", summary=text, up_to_message_id=target,
-            expected_watermark=race_root, leaf_message_id=leaf,
+            "race",
+            summary=text,
+            up_to_message_id=target,
+            expected_watermark=race_root,
+            leaf_message_id=leaf,
         )
 
     results = await asyncio.gather(
@@ -145,7 +156,7 @@ async def test_notice_dedup_and_replay_exclusion(store):
 
 @pytest.mark.asyncio
 async def test_create_session_replay_is_idempotent_in_default_workspace_scope(store):
-    from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
+    from deeptutor.multi_user.paths import WorkspaceScope, workspace_context
 
     workspace = WorkspaceScope("", store.db_path.parent, store.db_path.parent)
     with workspace_context(workspace):

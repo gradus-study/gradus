@@ -112,9 +112,12 @@ async def test_injected_reader_factory_restores_captured_user_and_workspace(
 ):
     from deeptutor.access.account import current_principal
     from deeptutor.multi_user.models import CurrentUser, UserScope
-    from deeptutor.multi_user.paths import get_account_path_service, user_context
+    from deeptutor.multi_user.paths import (
+        get_account_path_service,
+        get_workspace_scope,
+        user_context,
+    )
     from deeptutor.services.session.reader_factory import AccountSessionReaderFactory
-    from deeptutor.services.workspace.context import get_workspace_scope
 
     factory = AccountSessionReaderFactory(
         account=get_account_path_service(), source_verification=source_verification
@@ -142,6 +145,7 @@ async def test_injected_reader_factory_restores_captured_user_and_workspace(
 def test_injected_reader_factory_rejects_missing_workspace_binding(account, monkeypatch):
     from deeptutor.multi_user.paths import get_account_path_service
     from deeptutor.services.session.reader_factory import AccountSessionReaderFactory
+
     factory = AccountSessionReaderFactory(account=get_account_path_service())
     with pytest.raises(ValueError, match="Explicit content workspaces are no longer supported"):
         factory.reader("ws_missing")

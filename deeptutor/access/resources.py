@@ -1,9 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Workspace resource selections. Missing/null selections preserve legacy access.
-
-Selections reference account-owned catalogs; they never contain credentials or
-grant access to another account. Runtime consumers apply them after user grants.
-"""
+"""Account-owned resource selections and permission-scoped catalogs."""
 
 from __future__ import annotations
 
@@ -34,8 +30,8 @@ class WorkspaceResources(BaseModel):
         return list(dict.fromkeys(value.strip() for value in values))
 
 
-#: What the running turn picked, as ``{kind: [id, ...]}``. Empty means the
-#: conversation picked nothing and inherits the workspace selection.
+# What the running turn picked, as ``{kind: [id, ...]}``. Empty means the
+# conversation picked nothing and inherits the account selection.
 _turn_selection: ContextVar[dict[str, list[str]]] = ContextVar(
     "turn_resource_selection", default={}
 )
@@ -47,8 +43,8 @@ def turn_resource_selection(
 ) -> Iterator[None]:
     """Narrow the running turn to the skills and MCP servers it selected.
 
-    A turn selection only ever intersects the workspace allowlist: the composer
-    lets a conversation read less than its workspace permits, never more. An
+    A turn selection only ever intersects the account allowlist: the composer
+    lets a conversation read less than the account permits, never more. An
     empty (or absent) selection is "inherit", which is what every caller that
     has no picker sends.
     """
@@ -71,7 +67,7 @@ def _narrow_to_turn(resources: WorkspaceResources) -> WorkspaceResources:
     data = resources.model_dump()
     for kind, picked in selection.items():
         allowed = data.get(kind)
-        # ``None`` in the workspace row means "everything"; otherwise it is the
+        # ``None`` in the account row means "everything"; otherwise it is the
         # ceiling this turn's pick is clipped to.
         data[kind] = picked if allowed is None else [v for v in picked if v in set(allowed)]
     return WorkspaceResources.model_validate(data)
@@ -79,8 +75,6 @@ def _narrow_to_turn(resources: WorkspaceResources) -> WorkspaceResources:
 
 def current_resources() -> WorkspaceResources:
     return _narrow_to_turn(WorkspaceResources())
-
-
 
 
 def mcp_metadata_candidates(

@@ -250,7 +250,7 @@ class DocumentAdder:
         owner: CurrentUser | None = None,
     ):
         from deeptutor.access.account import get_current_user, resolve_user
-        from deeptutor.services.workspace.context import current_workspace_id
+        from deeptutor.multi_user.paths import current_workspace_id
 
         self.owner = resolve_user(owner.id) if owner is not None else get_current_user()
         self.storage_workspace_id = current_workspace_id()
@@ -392,7 +392,7 @@ class DocumentAdder:
         is indexed they stay known as such, and one still without text is a failure.
         """
         from deeptutor.access.account import account_context
-        from deeptutor.services.workspace.context import workspace_context
+        from deeptutor.multi_user.paths import workspace_context
 
         with account_context(self.owner.id), workspace_context(self.storage_workspace_id):
             if recognized:

@@ -19,7 +19,7 @@ from .stored_failures import with_shown_failures
 
 def captured_scope():
     from deeptutor.access.account import capture_user_context
-    from deeptutor.services.workspace.context import get_workspace_scope, workspace_context
+    from deeptutor.multi_user.paths import get_workspace_scope, workspace_context
 
     user_context, workspace = capture_user_context(), get_workspace_scope()
 
@@ -27,7 +27,7 @@ def captured_scope():
     def scope():
         with user_context():
             if workspace is None:
-                from deeptutor.services.workspace.context import _scope
+                from deeptutor.multi_user.paths import _scope
 
                 token = _scope.set(None)
                 try:
@@ -46,6 +46,7 @@ def scoped_command(method):
     async def call(self, *args, **kwargs):
         with self._context():
             return await method(self, *args, **kwargs)
+
     return call
 
 
@@ -200,7 +201,9 @@ class SessionHistory:
             return context.count_tokens(value)
         rows = [value] if isinstance(value, dict) else list(value)
         projected = deduplicate_user_images(rows)
-        return context._count_model_context_tokens(projected[0] if isinstance(value, dict) else projected)
+        return context._count_model_context_tokens(
+            projected[0] if isinstance(value, dict) else projected
+        )
 
     @scoped_command
     async def save_summary(
@@ -208,7 +211,11 @@ class SessionHistory:
     ):
         return await asyncio.to_thread(
             self._store.save_summary_guarded,
-            session_id, summary, up_to_message_id, expected_watermark, leaf_message_id,
+            session_id,
+            summary,
+            up_to_message_id,
+            expected_watermark,
+            leaf_message_id,
         )
 
 
@@ -229,7 +236,9 @@ class SessionCommands:
         if session_id:
             existing = await self._store.get_session(session_id)
             if existing is not None:
-                if await self._store.get_messages(session_id) or await self._store.list_active_turns(session_id):
+                if await self._store.get_messages(
+                    session_id
+                ) or await self._store.list_active_turns(session_id):
                     raise ValueError("Conflicting session ID reuse")
                 return summary_value(existing)
         return summary_value(await self._store.create_session(session_id=session_id))
@@ -246,7 +255,9 @@ class SessionCommands:
 
         turns = await self._store.list_active_turns(session_id)
         if turns:
-            runtime = getattr(self._store, "turn_runtime_control", None) or get_turn_runtime_manager()
+            runtime = (
+                getattr(self._store, "turn_runtime_control", None) or get_turn_runtime_manager()
+            )
             for turn in turns:
                 if not await runtime.cancel_turn_and_wait(turn["id"]):
                     raise RuntimeError("Active session writer could not be stopped")
@@ -258,7 +269,9 @@ class SessionCommands:
         content = fields.pop("content")
         if not fields["restored_from"]:
             fields.pop("restored_from")
-        return await asyncio.to_thread(self._store.append_notice_guarded, session_id, content, fields)
+        return await asyncio.to_thread(
+            self._store.append_notice_guarded, session_id, content, fields
+        )
 
 
 @dataclass
@@ -295,10 +308,12 @@ def ports_for_store(store):
 
                         return summary_value(result)
                     return result
+
                 return read
 
         return SessionPorts(DetachedReader(), SessionCommands(store), SessionHistory(store))
     return SessionPorts(
         AsyncSessionReader(reader, scope_context),
-        SessionCommands(store, scope_context), SessionHistory(store, scope_context),
+        SessionCommands(store, scope_context),
+        SessionHistory(store, scope_context),
     )

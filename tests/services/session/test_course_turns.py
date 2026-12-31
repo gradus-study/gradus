@@ -253,8 +253,8 @@ async def test_coordinator_matches_once_and_again_after_a_void(env: CourseEnv) -
     from deeptutor.learning.course_binding import CourseTurnCoordinator
     from deeptutor.learning.storage import LearningStore
     from deeptutor.learning.turn_hooks import CourseMatchRequest
+    from deeptutor.multi_user.paths import current_workspace_id
     from deeptutor.services.session.events import TurnVoided
-    from deeptutor.services.workspace.context import current_workspace_id
 
     await env.create_course("线性代数", "math")
     await env.create_course("概率论", "math")

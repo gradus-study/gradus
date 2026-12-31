@@ -328,7 +328,7 @@ def page_image(
 
 
 def source_url(kb_name: str, record: dict[str, Any], *, image: bool = False) -> str:
-    from deeptutor.services.workspace.context import workspace_url
+    from deeptutor.multi_user.paths import workspace_url
 
     base = f"/api/knowledge-bases/{quote(kb_name, safe='')}"
     if image and record.get("asset_id"):

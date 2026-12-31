@@ -10,8 +10,8 @@ from deeptutor.access.account import Principal
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_translation import Permission, encode
 from deeptutor.access.entry import Action, Resource, ResourceType
+from deeptutor.multi_user.paths import WorkspaceScope, workspace_context
 from deeptutor.services.workspace import WorkspaceError
-from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 from tests.access.casdoor_owners_support import build_owner_files, write_manifest
 from tests.access.test_casdoor import client as client
 from tests.access.test_casdoor import server as server
@@ -127,11 +127,15 @@ def test_student_cannot_use_workspace_with_wrong_root_or_archived_scope(
     with pytest.raises(WorkspaceError, match="no longer supported"):
         with workspace_context(scope):
             pytest.fail("Invalid registered scopes must be rejected before access")
-    assert not native_backend(client).check(
-        Principal("d", ""),
-        Action.read,
-        Resource(ResourceType.knowledge_base, "workspace:course:kb:own"),
-    ).allowed
+    assert (
+        not native_backend(client)
+        .check(
+            Principal("d", ""),
+            Action.read,
+            Resource(ResourceType.knowledge_base, "workspace:course:kb:own"),
+        )
+        .allowed
+    )
 
 
 def test_shared_skill_file_is_not_owned_by_a_student(owner_files, client):

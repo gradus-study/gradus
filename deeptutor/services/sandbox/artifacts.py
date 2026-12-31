@@ -172,7 +172,7 @@ def collect_public_artifact_batch(
             except ValueError:
                 continue
             rel_posix = rel.as_posix()
-            from deeptutor.services.workspace.context import workspace_url
+            from deeptutor.multi_user.paths import workspace_url
 
             url = workspace_url("/files/outputs/" + quote(rel_posix, safe="/"))
             exposed_path = str(file_path.resolve())

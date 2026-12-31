@@ -35,7 +35,7 @@ async def aallowed_mcp_tools() -> set[str] | None:
 
 def mcp_server_metadata(owner_id: str) -> list[dict]:
     """Return server configuration metadata under the selected backend."""
-    from deeptutor.services.workspace.resources import mcp_metadata_candidates
+    from deeptutor.access.resources import mcp_metadata_candidates
 
     return mcp_metadata_candidates(owner_id, tolerate_deployment_failure=True)
 

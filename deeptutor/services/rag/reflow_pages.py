@@ -537,7 +537,7 @@ def _page_image_url(
     source_hash: str,
     region: str | None,
 ) -> str:
-    from deeptutor.services.workspace.context import workspace_url
+    from deeptutor.multi_user.paths import workspace_url
 
     query: dict[str, str] = {
         "source_path": source_path,
@@ -660,12 +660,12 @@ class ReflowPageReader:
         source_file_path: Path,
     ) -> dict[str, Any]:
         from deeptutor.knowledge.document_registry import document_id_for_path
+        from deeptutor.multi_user.paths import current_workspace_id
         from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
             read_parse_signatures,
         )
         from deeptutor.services.rag.source_pages import parse_artifacts_dir
         from deeptutor.services.rag.source_visuals import _SOURCE_DIGESTS
-        from deeptutor.services.workspace.context import current_workspace_id
         from deeptutor.utils import pdf_backend
 
         if page < 1:

@@ -296,8 +296,8 @@ class SQLiteSessionStore:
     def __init__(
         self, db_path: Path | None = None, *, session_scope: SessionScope | None = None
     ) -> None:
+        from deeptutor.multi_user.paths import current_workspace_id
         from deeptutor.services.session.scope import current_owner_id
-        from deeptutor.services.workspace.context import current_workspace_id
 
         # Explicit offline stores must not resolve or migrate an ambient account's files.
         path_service = get_path_service() if db_path is None or session_scope is None else None
@@ -1360,7 +1360,7 @@ class SQLiteSessionStore:
 
     def create_empty_session_guarded(self, session_id: str | None) -> dict[str, Any]:
         """Serialize creation replay with conflicting writes and deletion tombstones."""
-        from deeptutor.services.workspace.context import get_workspace_scope
+        from deeptutor.multi_user.paths import get_workspace_scope
 
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -1407,7 +1407,7 @@ class SQLiteSessionStore:
         ).fetchone():
             raise ValueError("A permanently deleted session ID cannot be reused")
         resolved_title = (title or "New conversation").strip() or "New conversation"
-        from deeptutor.services.workspace.context import get_workspace_scope
+        from deeptutor.multi_user.paths import get_workspace_scope
 
         scope = get_workspace_scope()
         preferences = {"workspace_id": scope.workspace_id} if scope is not None else {}
@@ -1439,7 +1439,7 @@ class SQLiteSessionStore:
     def _reserve_submission_sync(
         self, submission_id: str, digest: str, session_id: str | None
     ) -> str:
-        from deeptutor.services.workspace.context import get_workspace_scope
+        from deeptutor.multi_user.paths import get_workspace_scope
 
         scope = get_workspace_scope()
         workspace_id = scope.workspace_id if scope is not None else ""
@@ -1503,7 +1503,7 @@ class SQLiteSessionStore:
         A transcript is deliberately not consulted to decide admission: a turn
         can already own execution before its user row is written.
         """
-        from deeptutor.services.workspace.context import get_workspace_scope
+        from deeptutor.multi_user.paths import get_workspace_scope
 
         if original_id == replacement_id:
             raise RuntimeError("An edit requires a new submission ID.")
@@ -1604,7 +1604,7 @@ class SQLiteSessionStore:
         predecessor_id: str | None,
     ) -> dict[str, Any]:
         """Reconcile an uncertain send, preserving an earlier edit's causal chain."""
-        from deeptutor.services.workspace.context import get_workspace_scope
+        from deeptutor.multi_user.paths import get_workspace_scope
 
         if original_id == replacement_id or predecessor_id in {original_id, replacement_id}:
             raise RuntimeError("A recovered request requires distinct submission IDs.")
@@ -1625,7 +1625,9 @@ class SQLiteSessionStore:
                     row["workspace_id"] != workspace_id
                     or (session_id and row["session_id"] != session_id)
                 ):
-                    raise RuntimeError("The submission belongs to another conversation or workspace.")
+                    raise RuntimeError(
+                        "The submission belongs to another conversation or workspace."
+                    )
                 return row
 
             old = read(original_id)
@@ -1644,10 +1646,13 @@ class SQLiteSessionStore:
                 or binding["intent"] != "retry"
             ):
                 raise RuntimeError("This recovery belongs to a different request or predecessor.")
-            if binding is None and conn.execute(
-                "SELECT 1 FROM submission_recoveries WHERE replacement_id=? OR predecessor_id=?",
-                (replacement_id, predecessor_id),
-            ).fetchone():
+            if (
+                binding is None
+                and conn.execute(
+                    "SELECT 1 FROM submission_recoveries WHERE replacement_id=? OR predecessor_id=?",
+                    (replacement_id, predecessor_id),
+                ).fetchone()
+            ):
                 raise RuntimeError("This recovery chain is already claimed.")
             owners = {row["session_id"] for row in (old, predecessor, existing) if row}
             if len(owners) > 1:
@@ -1659,7 +1664,10 @@ class SQLiteSessionStore:
                 ).fetchone()
                 if session is None or session["deleted_at"] is not None:
                     raise RuntimeError("Restore the original conversation before retrying.")
-                if str(_json_loads(session["preferences_json"], {}).get("workspace_id") or "") != workspace_id:
+                if (
+                    str(_json_loads(session["preferences_json"], {}).get("workspace_id") or "")
+                    != workspace_id
+                ):
                     raise RuntimeError("The conversation belongs to another workspace.")
             else:
                 session_id = str(self._insert_session(conn)["id"])
@@ -1707,7 +1715,8 @@ class SQLiteSessionStore:
                     # A failed successor without a user row can restart under its
                     # already bound ID. begin_turn handles that terminal state.
                 return {
-                    "status": "reserved", "session_id": session_id,
+                    "status": "reserved",
+                    "session_id": session_id,
                     "submission_id": replacement_id,
                 }
             if old is not None and old["turn_id"]:
@@ -1716,7 +1725,11 @@ class SQLiteSessionStore:
                     return result
             if existing is not None:
                 raise RuntimeError("This replacement ID is already in use.")
-            if predecessor is not None and predecessor["superseded_by"] not in (None, "", original_id):
+            if predecessor is not None and predecessor["superseded_by"] not in (
+                None,
+                "",
+                original_id,
+            ):
                 raise RuntimeError("The original edit was superseded by another wording.")
             if predecessor is not None and predecessor["turn_id"]:
                 turn = conn.execute(
@@ -1752,16 +1765,26 @@ class SQLiteSessionStore:
                     (replacement_id, original_id),
                 )
             return {
-                "status": "reserved", "session_id": session_id, "submission_id": replacement_id,
+                "status": "reserved",
+                "session_id": session_id,
+                "submission_id": replacement_id,
             }
 
     async def retry_submission(
-        self, original_id: str, replacement_id: str, digest: str,
-        session_id: str | None = None, predecessor_id: str | None = None,
+        self,
+        original_id: str,
+        replacement_id: str,
+        digest: str,
+        session_id: str | None = None,
+        predecessor_id: str | None = None,
     ) -> dict[str, Any]:
         return await self._run(
-            self._retry_submission_sync, original_id, replacement_id, digest,
-            session_id, predecessor_id,
+            self._retry_submission_sync,
+            original_id,
+            replacement_id,
+            digest,
+            session_id,
+            predecessor_id,
         )
 
     def _submission_turn_sync(self, submission_id: str) -> dict[str, Any] | None:
@@ -1902,7 +1925,8 @@ class SQLiteSessionStore:
                     raise ValueError(f"Session not found: {session_id}")
                 if submission_id:
                     if conn.execute(
-                        "SELECT 1 FROM retired_submission_ids WHERE submission_id=?", (submission_id,)
+                        "SELECT 1 FROM retired_submission_ids WHERE submission_id=?",
+                        (submission_id,),
                     ).fetchone():
                         raise RuntimeError("This submission was deleted.")
                     reservation = conn.execute(
@@ -1911,8 +1935,13 @@ class SQLiteSessionStore:
                     ).fetchone()
                     if reservation is not None and reservation["superseded_by"]:
                         raise RuntimeError("This submission was superseded by an edited message.")
-                    if reservation is not None and reservation["admission_state"] in {"unknown", "deleted"}:
-                        raise RuntimeError("This submission was deleted or its admission is unknown.")
+                    if reservation is not None and reservation["admission_state"] in {
+                        "unknown",
+                        "deleted",
+                    }:
+                        raise RuntimeError(
+                            "This submission was deleted or its admission is unknown."
+                        )
                     if reservation is not None and reservation["session_id"] != session_id:
                         raise RuntimeError("This submission belongs to another conversation.")
                     old = conn.execute(
@@ -4977,8 +5006,8 @@ _instances: dict[tuple[str, SessionScope], SQLiteSessionStore] = {}
 
 
 def get_sqlite_session_store() -> SQLiteSessionStore:
+    from deeptutor.multi_user.paths import current_workspace_id
     from deeptutor.services.session.scope import current_owner_id
-    from deeptutor.services.workspace.context import current_workspace_id
 
     db_path = get_path_service().get_chat_history_db().resolve()
     scope = SessionScope(current_owner_id(), current_workspace_id())

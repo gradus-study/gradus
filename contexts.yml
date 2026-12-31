@@ -66,3 +66,4 @@ contexts:
     paths:
       - deeptutor/multi_user/**
       - deeptutor/services/session/**
+      - deeptutor/access/resources.py

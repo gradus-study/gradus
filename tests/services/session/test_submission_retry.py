@@ -14,7 +14,9 @@ async def saved_turn(store, submission="A", sid=None, status="completed", digest
     sid = await store.reserve_submission(submission, digest or f"digest-{submission}", sid)
     turn = await store.begin_turn(sid, submission_id=submission)
     user = await store.add_message(
-        sid, "user", submission,
+        sid,
+        "user",
+        submission,
         metadata={"client_submission_id": submission, "turn_id": turn["id"]},
     )
     await store.transition_turn(turn["id"], status, expected_status="running")
@@ -67,7 +69,8 @@ async def test_never_sent_edit_claims_predecessor_and_blocks_delayed_wordings(tm
     sid = None
     if old_state in {"completed", "active"}:
         sid, _, _ = await saved_turn(
-            store, status="running" if old_state == "active" else "completed",
+            store,
+            status="running" if old_state == "active" else "completed",
         )
     elif old_state == "reserved":
         sid = await store.reserve_submission("A", "old-A")
@@ -147,7 +150,11 @@ async def test_hard_delete_drops_recovery_links_but_retains_minimal_replay_fence
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM submission_recoveries").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM turn_submissions").fetchone()[0] == 0
-        assert {r[0] for r in conn.execute("SELECT * FROM retired_submission_ids")} == {"A", "B", "C"}
+        assert {r[0] for r in conn.execute("SELECT * FROM retired_submission_ids")} == {
+            "A",
+            "B",
+            "C",
+        }
     with pytest.raises(RuntimeError, match="deleted"):
         await store.retry_submission("B", "C", "new", predecessor_id="A")
     with pytest.raises(RuntimeError, match="deleted"):
@@ -173,10 +180,12 @@ async def test_legacy_null_turn_is_unknown_not_permission_to_replay(tmp_path):
 async def test_retry_cannot_cross_conversations_or_workspaces(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from deeptutor.services.workspace import context
+    from deeptutor.multi_user import paths as context
 
     scope = {"id": "one"}
-    monkeypatch.setattr(context, "get_workspace_scope", lambda: SimpleNamespace(workspace_id=scope["id"]))
+    monkeypatch.setattr(
+        context, "get_workspace_scope", lambda: SimpleNamespace(workspace_id=scope["id"])
+    )
     store = SQLiteSessionStore(tmp_path / "retry.db")
     sid = await store.reserve_submission("A", "old")
     other = await store.reserve_submission("D", "other")
@@ -188,11 +197,19 @@ async def test_retry_cannot_cross_conversations_or_workspaces(tmp_path, monkeypa
     assert sid != other
 
 
-@pytest.mark.parametrize("original, replacement, predecessor", [
-    ("A", "A", None), ("B", "C", "B"), ("B", "C", "C"),
-])
+@pytest.mark.parametrize(
+    "original, replacement, predecessor",
+    [
+        ("A", "A", None),
+        ("B", "C", "B"),
+        ("B", "C", "C"),
+    ],
+)
 async def test_recovery_rejects_identity_cycles_without_creating_a_conversation(
-    tmp_path, original, replacement, predecessor,
+    tmp_path,
+    original,
+    replacement,
+    predecessor,
 ):
     store = SQLiteSessionStore(tmp_path / "retry.db")
     with pytest.raises(RuntimeError, match="distinct submission IDs"):
@@ -233,7 +250,9 @@ async def test_failed_recovery_before_user_persistence_can_restart_bound_success
     second = await store.begin_turn(sid, submission_id="C")
     assert second["id"] != first["id"]
     user = await store.add_message(
-        sid, "user", "Preserved words",
+        sid,
+        "user",
+        "Preserved words",
         metadata={"client_submission_id": "C", "turn_id": second["id"]},
     )
     await store.transition_turn(second["id"], "completed", expected_status="running")
@@ -271,10 +290,16 @@ async def test_recovery_refuses_an_edit_that_already_lost_to_another_wording(tmp
     store = SQLiteSessionStore(tmp_path / "retry.db")
     sid = await store.reserve_submission(superseded, "old")
     await store.replace_submission(superseded, "D", "different wording", sid)
-    error = "superseded by another request" if superseded == "B" else "superseded by another wording"
+    error = (
+        "superseded by another request" if superseded == "B" else "superseded by another wording"
+    )
     with pytest.raises(RuntimeError, match=error):
         await store.retry_submission(
-            "B", "C", "new", sid, predecessor_id="A" if superseded == "A" else None,
+            "B",
+            "C",
+            "new",
+            sid,
+            predecessor_id="A" if superseded == "A" else None,
         )
     assert await store.reserve_submission("D", "different wording", sid) == sid
     assert await store.get_messages(sid) == []
@@ -289,13 +314,17 @@ async def test_recovery_does_not_create_a_successor_in_a_missing_conversation(tm
     assert await store.list_sessions() == []
 
 
-async def test_never_sent_recovery_cannot_use_another_workspaces_conversation(tmp_path, monkeypatch):
+async def test_never_sent_recovery_cannot_use_another_workspaces_conversation(
+    tmp_path, monkeypatch
+):
     from types import SimpleNamespace
 
-    from deeptutor.services.workspace import context
+    from deeptutor.multi_user import paths as context
 
     scope = {"id": "one"}
-    monkeypatch.setattr(context, "get_workspace_scope", lambda: SimpleNamespace(workspace_id=scope["id"]))
+    monkeypatch.setattr(
+        context, "get_workspace_scope", lambda: SimpleNamespace(workspace_id=scope["id"])
+    )
     store = SQLiteSessionStore(tmp_path / "retry.db")
     sid = await store.reserve_submission("A", "old")
     scope["id"] = "two"

@@ -724,7 +724,7 @@ class LearningIngestBuffer:
 
     def request(self, outcome: str) -> IngestRequest:
         from deeptutor.access.account import get_current_user
-        from deeptutor.services.workspace.context import current_workspace_id
+        from deeptutor.multi_user.paths import current_workspace_id
 
         block = self._course_block or {}
         return IngestRequest(

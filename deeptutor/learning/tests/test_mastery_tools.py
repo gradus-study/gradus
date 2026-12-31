@@ -20,8 +20,8 @@ from deeptutor.capabilities.mastery.tools import (
 )
 from deeptutor.learning.models import PendingQuestion
 from deeptutor.learning.storage import LearningStore
+from deeptutor.multi_user.paths import current_workspace_id
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.workspace.context import current_workspace_id
 
 
 def tool_payload(result):

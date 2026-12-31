@@ -112,7 +112,7 @@ _METADATA_OWNERS = {
         "deeptutor.services.workspace.knowledge",
     },
     "knowledge_metadata_candidates": {"deeptutor.services.workspace.knowledge"},
-    "mcp_metadata_candidates": {"deeptutor.services.workspace.resources"},
+    "mcp_metadata_candidates": {"deeptutor.access.resources"},
     "tool_metadata_candidates": {"deeptutor.services.mcp.manager"},
     "read_metadata": {"deeptutor.services.config.model_catalog"},
     "skill_metadata_sources": {"deeptutor.services.skill.runtime"},
@@ -122,7 +122,7 @@ _STRICT_OWNERS = {
     "list_personas": {"deeptutor.services.persona.service"},
     "load_mcp_config": {
         "deeptutor.services.mcp.config",
-        "deeptutor.services.workspace.resources",
+        "deeptutor.access.resources",
     },
 }
 

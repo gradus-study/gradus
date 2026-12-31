@@ -25,9 +25,8 @@ from deeptutor.learning.course_store import CourseStore
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 from deeptutor.learning.trait_store import TraitStore
-from deeptutor.multi_user.paths import user_context
+from deeptutor.multi_user.paths import user_context, workspace_context
 from deeptutor.services.session import get_session_store
-from deeptutor.services.workspace.context import workspace_context
 from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_mastery_adapter import RecordingStream, _configure_env, _context
 from tests.adapters.test_tm_outline_snapshot import _kp, _progress

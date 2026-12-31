@@ -35,8 +35,6 @@ _MAX_SEARCH_SCAN_ENTRIES = 10_000
 _SAFE_COMPONENT = re.compile(r"[^A-Za-z0-9._-]+")
 
 
-
-
 def _safe_component(value: str, fallback: str) -> str:
     cleaned = _SAFE_COMPONENT.sub("_", str(value or "").strip()).strip("._")
     return cleaned[:120] or fallback
@@ -94,8 +92,7 @@ class ContentWorkspaceService:
         connection = sqlite3.connect(path, timeout=30)
         try:
             connection.execute(
-                "CREATE TABLE IF NOT EXISTS metadata "
-                "(key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+                "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
             )
             with connection:
                 yield connection
@@ -123,9 +120,6 @@ class ContentWorkspaceService:
                     (json.dumps(token),),
                 )
 
-
-
-
     @staticmethod
     def security_level() -> str:
         from deeptutor.services.sandbox.config import SandboxSettings, build_backend
@@ -135,7 +129,6 @@ class ContentWorkspaceService:
         if backend is None:
             return "off"
         return "hard" if backend.level is IsolationLevel.SYSTEM else "best_effort"
-
 
     def _binding(self, root: Path, *, is_default: bool, locked: bool = False) -> WorkspaceBinding:
         user = get_current_user()
@@ -165,9 +158,6 @@ class ContentWorkspaceService:
             raise WorkspaceError("The runtime directory is unavailable for this account.")
         return binding
 
-
-
-
     def _ensure_ready(self, binding: WorkspaceBinding) -> None:
         root = binding.root
         if binding.is_default:
@@ -191,9 +181,6 @@ class ContentWorkspaceService:
             raise WorkspaceError("The workspace outputs folder leaves the workspace.") from exc
         except OSError as exc:
             raise WorkspaceError("The workspace outputs folder is not writable.") from exc
-
-
-
 
     def create_runtime_context(
         self,
@@ -264,8 +251,8 @@ class ContentWorkspaceService:
 
         if not re.fullmatch(r"ws_[0-9a-f]{32}", binding.workspace_id):
             raise WorkspaceError("Invalid workspace id.")
+        from deeptutor.multi_user.paths import current_workspace_id
         from deeptutor.services.path_service import get_path_service as get_scoped_paths
-        from deeptutor.services.workspace.context import current_workspace_id
 
         base = (
             get_scoped_paths().get_workspace_dir()
@@ -512,7 +499,7 @@ class ContentWorkspaceService:
         binding: WorkspaceBinding,
         items: Iterable[Mapping[str, Any]],
     ) -> list[WorkspaceItem]:
-        from deeptutor.services.workspace.context import current_workspace_id, workspace_url
+        from deeptutor.multi_user.paths import current_workspace_id, workspace_url
 
         prepared: list[tuple[Mapping[str, Any], str, Path]] = []
         for raw in items:
@@ -684,7 +671,7 @@ class ContentWorkspaceService:
             raise WorkspaceError("The presented workspace item is unavailable.") from exc
         if item.workspace_id != workspace_id or item.workspace_item_id != workspace_item_id:
             raise WorkspaceError("The workspace item manifest is invalid.")
-        from deeptutor.services.workspace.context import current_workspace_id, get_workspace_scope
+        from deeptutor.multi_user.paths import current_workspace_id, get_workspace_scope
 
         if get_workspace_scope() is not None and item.data_workspace_id != current_workspace_id():
             raise WorkspaceError("The presented item belongs to another workspace.")

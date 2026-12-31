@@ -76,7 +76,7 @@ async def test_document_adder_captures_and_revalidates_its_owner(tmp_path, make_
     from deeptutor.access.account import account_context, get_current_user
     from deeptutor.knowledge.add_documents import DocumentIndexResult
     from deeptutor.multi_user.identity import delete_user
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
 
     owner = make_user("index-owner")
     other = make_user("other-account")

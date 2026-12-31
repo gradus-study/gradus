@@ -494,7 +494,7 @@ def session_reader() -> SessionReadPort:
 
 def session_source_reader() -> SessionReadPort:
     """Verify source summaries, branch messages and turns without hiding storage failures."""
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
 
     from .reader_factory import AccountSessionReaderFactory
 

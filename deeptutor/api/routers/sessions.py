@@ -83,7 +83,9 @@ async def replace_submission(body: SubmissionReplacementRequest):
     """Resolve admission atomically before an edited retry is sent."""
     try:
         return await _turn_application_service().replace_submission(
-            body.original_submission_id, body.request, start=True,
+            body.original_submission_id,
+            body.request,
+            start=True,
         )
     except NotImplementedError as exc:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
@@ -103,14 +105,18 @@ async def retry_submission(body: SubmissionRetryRequest):
     """Recover an uncertain send without authorizing cancellation or history edits."""
     try:
         return await _turn_application_service().replace_submission(
-            body.original_submission_id, body.request, start=True, intent="retry",
+            body.original_submission_id,
+            body.request,
+            start=True,
+            intent="retry",
             predecessor_id=body.predecessor_submission_id,
         )
     except NotImplementedError as exc:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
     except (SubmissionRecoveryPending, ActiveTurnConflict) as exc:
         raise HTTPException(
-            status_code=409, detail={"code": "submission_recovery_pending"},
+            status_code=409,
+            detail={"code": "submission_recovery_pending"},
         ) from exc
     except AttachmentRefused as exc:
         raise HTTPException(
@@ -119,7 +125,8 @@ async def retry_submission(body: SubmissionRetryRequest):
         ) from exc
     except RuntimeError as exc:
         raise HTTPException(
-            status_code=409, detail={"code": "submission_recovery_review_required"},
+            status_code=409,
+            detail={"code": "submission_recovery_review_required"},
         ) from exc
 
 
@@ -142,7 +149,13 @@ class SessionOrganizationRequest(BaseModel):
 
     workspace_id: str | None = None
     parent_session_id: str | None = None
-    session_kind: Literal["chat", "selection_tutor", ] | None = None
+    session_kind: (
+        Literal[
+            "chat",
+            "selection_tutor",
+        ]
+        | None
+    ) = None
     pinned: bool | None = None
     archived: bool | None = None
     # Which message a Little Tutor thread is filed under; null detaches it from
@@ -174,7 +187,7 @@ async def list_sessions(
 
 def _with_source_workspace(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Name the store a row was read from; a legacy preference may disagree."""
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
 
     workspace_id = current_workspace_id()
     return [{**row, "content_workspace_id": workspace_id} for row in rows]

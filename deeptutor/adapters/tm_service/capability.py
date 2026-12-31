@@ -110,7 +110,7 @@ def _course_block(metadata: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _workspace_id() -> str:
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
 
     return current_workspace_id()
 
@@ -311,7 +311,7 @@ def build_turn_request(
     }
     retrieval_settings = TmRetrievalSettings.from_env()
     if retrieval_settings.configured:
-        from deeptutor.services.workspace.context import current_workspace_id
+        from deeptutor.multi_user.paths import current_workspace_id
 
         workspace = current_workspace_id()
         issuer = TurnGrantIssuer(

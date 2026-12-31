@@ -126,8 +126,8 @@ def _load_chat_material(source_id: str, label: str, budget: int) -> TopicMateria
     Reuses chat's own reader, so a transcript attached to a mastery goal reads
     exactly like one attached to a chat turn.
     """
+    from deeptutor.multi_user.paths import current_workspace_id
     from deeptutor.services.session.ports import session_reader_factory
-    from deeptutor.services.workspace.context import current_workspace_id
 
     loaded = session_reader_factory().sync_reader(current_workspace_id()).read_source(source_id)
     transcript, title = (loaded.transcript, loaded.title) if loaded else ("", "")
@@ -255,7 +255,7 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
         try:
             from contextlib import nullcontext
 
-            from deeptutor.services.workspace.context import workspace_context
+            from deeptutor.multi_user.paths import workspace_context
 
             metadata = getattr(source, "metadata", None) or {}
             origin = metadata.get("content_workspace_id")

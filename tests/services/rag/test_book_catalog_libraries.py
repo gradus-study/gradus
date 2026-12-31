@@ -9,10 +9,9 @@ from typing import Any
 import pytest
 
 from deeptutor.access.account import get_current_user
-from deeptutor.multi_user.paths import get_current_path_service, user_context
+from deeptutor.multi_user.paths import get_current_path_service, user_context, workspace_context
 from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
 from deeptutor.services.workspace import WorkspaceError
-from deeptutor.services.workspace.context import workspace_context
 
 
 @pytest.fixture

@@ -24,8 +24,8 @@ from deeptutor.learning.models import (
 from deeptutor.learning.point_learning import PointLearningPageExpired
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
+from deeptutor.multi_user.paths import current_workspace_id
 from deeptutor.services.session.events import SessionScope
-from deeptutor.services.workspace.context import current_workspace_id
 
 _SESSION_DB_IDS = count()
 
@@ -137,7 +137,10 @@ def test_deleting_a_session_revokes_its_records_but_keeps_mastery(world, coverag
     progress.mastery_levels["kp-0"] = 0.75
     app.save(progress)
     before_mastery = app.load(course.path_id).mastery_levels.copy()
-    assert service.read_course_record(course.course_id)[0].point_learning_states["kp-0"] == before_state
+    assert (
+        service.read_course_record(course.course_id)[0].point_learning_states["kp-0"]
+        == before_state
+    )
     with app.transaction(course.path_id) as tx:
         tx.put_interaction(
             MasteryInteraction(
@@ -220,8 +223,6 @@ def test_deleting_a_session_revokes_its_records_but_keeps_mastery(world, coverag
         assert turn is None
 
 
-
-
 def seed_session(path, session, turns=(), *, status="completed"):
     with sqlite3.connect(path) as conn:
         if session:
@@ -234,8 +235,6 @@ def seed_session(path, session, turns=(), *, status="completed"):
                 "INSERT INTO turns(id,session_id,status,created_at,updated_at) VALUES (?,?,?,1,1)",
                 (turn, session, status),
             )
-
-
 
 
 def trace_database(monkeypatch, database):
@@ -315,9 +314,12 @@ def registered_workspace(name, root, kind="workspace"):
 
 
 def workspace_sessions(name, root, session=None, turns=()):
-    from deeptutor.multi_user.paths import get_account_path_service
+    from deeptutor.multi_user.paths import (
+        WorkspacePathService,
+        WorkspaceScope,
+        get_account_path_service,
+    )
     from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-    from deeptutor.services.workspace.context import WorkspacePathService, WorkspaceScope
 
     registered_workspace(name, root)
     account = get_account_path_service()
@@ -531,7 +533,7 @@ def cleanup_foreign_scope(app, scope, event):
 
 @pytest.mark.parametrize("event", ["deleted", "regenerated", "session_deleted", "detach", "failed"])
 def test_scoped_cleanup_ignores_ambient_identity(world, event, tmp_path):
-    from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
+    from deeptutor.multi_user.paths import WorkspaceScope, workspace_context
 
     app, course, _ = world
     scope = prepare_foreign_cleanup(world)
@@ -697,7 +699,6 @@ def test_last_write_failure_rolls_back(world, monkeypatch):
     assert app.ingest(req).status == "failed"
     assert state(world) == "untaught"
     assert app.load(course.path_id).version == revision
-
 
 
 def test_schema_constraints_and_query_plan(world):
@@ -900,9 +901,9 @@ def test_background_point_operations_carry_the_owner(world):
         assert store.load(course.path_id).book_id == course.path_id
         assert app.ingest(req).status == "ok"
         assert (
-            LearningService(store).read_course_record(course.course_id)[0].point_learning_states[
-                "kp-0"
-            ]
+            LearningService(store)
+            .read_course_record(course.course_id)[0]
+            .point_learning_states["kp-0"]
             == "in_progress"
         )
         assert app.load(course.path_id).book_id == course.path_id

@@ -355,8 +355,8 @@ def test_writes_at_the_same_moment_leave_the_latest(catalog) -> None:
 
 def test_libraries_of_one_name_in_two_accounts_stay_apart(catalog) -> None:
     from deeptutor.access.knowledge import current_kb_base_dir
+    from deeptutor.multi_user.paths import workspace_context
     from deeptutor.services.kb_catalog.reading import ReadingPositions
-    from deeptutor.services.workspace.context import workspace_context
 
     positions = ReadingPositions(user_id=catalog.alice.id, is_admin=False)
     with account_context(catalog.alice.id), workspace_context():

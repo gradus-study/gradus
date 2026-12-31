@@ -152,9 +152,9 @@ def find_own_materials() -> OwnMaterials:
     )
     from deeptutor.access.library import storage_owner_id
     from deeptutor.knowledge.kb_types import is_connected_kb
+    from deeptutor.multi_user.paths import current_workspace_id, workspace_context
     from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
     from deeptutor.services.rag.kb_paths import resolve_kb_dir
-    from deeptutor.services.workspace.context import current_workspace_id, workspace_context
     from deeptutor.services.workspace.knowledge import qualified_kb_id
 
     from .retrieval_search_v6_runtime import resolve_search_provider

@@ -166,9 +166,7 @@ def build_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> NotationEnv:
         "deeptutor.access.account.get_current_user",
         lambda: SimpleNamespace(id=USER_ID, is_admin=False, scope=SimpleNamespace(user_id=USER_ID)),
     )
-    monkeypatch.setattr(
-        "deeptutor.services.workspace.context.current_workspace_id", lambda: WORKSPACE_ID
-    )
+    monkeypatch.setattr("deeptutor.multi_user.paths.current_workspace_id", lambda: WORKSPACE_ID)
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(

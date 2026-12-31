@@ -327,10 +327,17 @@ class LearningStore:
     def _application(self) -> LearningApplication:
         from deeptutor.learning.application import LearningApplication
 
-        return LearningApplication(self._db, learning_store=self, scope=getattr(self, "_scope", None))
+        return LearningApplication(
+            self._db, learning_store=self, scope=getattr(self, "_scope", None)
+        )
 
-    def __init__(self, root: Path | None = None, *, initialize: bool = True,
-                 scope: SessionScope | None = None) -> None:
+    def __init__(
+        self,
+        root: Path | None = None,
+        *,
+        initialize: bool = True,
+        scope: SessionScope | None = None,
+    ) -> None:
         self._scope = scope
         self._database = LearningDatabase(root, initialize=initialize)
 
@@ -339,7 +346,7 @@ class LearningStore:
         scope = getattr(self, "_scope", None)
         if scope is None:
             from deeptutor.access.account import get_current_user
-            from deeptutor.services.workspace.context import current_workspace_id
+            from deeptutor.multi_user.paths import current_workspace_id
 
             user = get_current_user()
             scope = SessionScope(user.id, current_workspace_id())
@@ -520,11 +527,6 @@ class LearningStore:
 
     # ---- product topic metadata -----------------------------------------
 
-
-
-
-
-
     _default_map_seed = staticmethod(PathRepository._default_map_seed)
 
     def put_topic(self, metadata: TopicMetadata, sources: list[TopicSource]) -> MasteryTopic:
@@ -591,9 +593,15 @@ class LearningStore:
         return self._application._abandon(session_id, turn_ids, deleting=deleting)
 
     def detach_session(
-        self, session_id: str, *, delete_owned_orphans: bool = True, strict: bool = False,
-        user_id: str, workspace_id: str,
-        message_ids: Iterable[str] = (), change_event_id: str = "",
+        self,
+        session_id: str,
+        *,
+        delete_owned_orphans: bool = True,
+        strict: bool = False,
+        user_id: str,
+        workspace_id: str,
+        message_ids: Iterable[str] = (),
+        change_event_id: str = "",
     ) -> list[str]:
         """Forget this conversation, and delete the scratch path it created.
 
@@ -609,9 +617,13 @@ class LearningStore:
             self._db, learning_store=self, scope=SessionScope(user_id, workspace_id)
         )
         return app.detach_session(
-            session_id, delete_owned_orphans=delete_owned_orphans, strict=strict,
-            user_id=user_id, workspace_id=workspace_id,
-            message_ids=message_ids, change_event_id=change_event_id,
+            session_id,
+            delete_owned_orphans=delete_owned_orphans,
+            strict=strict,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            message_ids=message_ids,
+            change_event_id=change_event_id,
         )
 
     def apply_session_deletion(self, event: SessionDeleted) -> None:

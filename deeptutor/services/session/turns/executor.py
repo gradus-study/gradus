@@ -333,8 +333,8 @@ class TurnExecutor:
         # so a concurrent turn in another conversation is unaffected.
         # #1920/#1926: context condensation and pre-capability grading are
         # part of this turn too; the orchestrator inherits this collector.
+        from deeptutor.access.resources import turn_resource_selection
         from deeptutor.services.llm.metrics import TurnUsage, current_usage
-        from deeptutor.services.workspace.resources import turn_resource_selection
 
         usage_token = current_usage.set(
             TurnUsage(session_id=session_id, turn_id=turn_id, source=capability_name)

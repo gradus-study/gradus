@@ -83,8 +83,8 @@ def admin_library_visibility(root: Path, names) -> dict[str, bool]:
 def owner_paths(principal, administrative=False, account_only=False):
     from deeptutor.multi_user import paths
     from deeptutor.multi_user.models import LOCAL_ADMIN_ID
+    from deeptutor.multi_user.paths import WorkspacePathService, get_workspace_scope
     from deeptutor.services.path_service import PathService
-    from deeptutor.services.workspace.context import WorkspacePathService, get_workspace_scope
 
     root = (
         paths.ADMIN_WORKSPACE_ROOT if administrative else child(paths.USERS_ROOT, principal.user_id)
@@ -157,7 +157,7 @@ def library_owner(encoded):
 def administrative_scope():
     """An installed storage scope is metadata, never evidence of authority."""
     from deeptutor.multi_user import paths
-    from deeptutor.services.workspace.context import get_workspace_scope
+    from deeptutor.multi_user.paths import get_workspace_scope
 
     scope = get_workspace_scope()
     return (

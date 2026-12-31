@@ -31,7 +31,7 @@ from deeptutor.learning.models import (
     LearningModule,
 )
 from deeptutor.learning.storage import LearningStore
-from deeptutor.services.workspace.context import current_workspace_id
+from deeptutor.multi_user.paths import current_workspace_id
 
 SID = "session-1"
 

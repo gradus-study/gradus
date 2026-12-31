@@ -278,9 +278,7 @@ class RegistryEditPayload(BaseModel):
     task: dict[str, Any] | None = None
     ref: dict[str, Any] | None = None
     fields: dict[str, Any] | None = None
-    service: (
-        Literal["llm", "task", "embedding", "search", "tts", "stt"] | None
-    ) = None
+    service: Literal["llm", "task", "embedding", "search", "tts", "stt"] | None = None
     profile_id: str | None = None
     model_id: str | None = None
     model: dict[str, Any] | None = None
@@ -307,8 +305,6 @@ class SettingsProfileImportPayload(BaseModel):
 
     schema_version: str
     profile: dict[str, Any]
-
-
 
 
 class ModelCapabilitiesQuery(BaseModel):
@@ -1322,7 +1318,10 @@ async def preview_voice(payload: VoicePreviewPayload) -> Response:
     catalog = service.resolve_connections(catalog)
     try:
         audio, content_type = await synthesize_preview(
-            catalog, payload.profile_id, payload.model_id, payload.text,
+            catalog,
+            payload.profile_id,
+            payload.model_id,
+            payload.text,
             on_usage=voice_usage.record_voice_usage,
         )
     except ValueError as exc:
@@ -1504,7 +1503,7 @@ async def get_usage_statistics(
         raise HTTPException(status_code=400, detail="Invalid timezone") from exc
     start = datetime(year, 1, 1, tzinfo=zone).timestamp()
     end = datetime(year + 1, 1, 1, tzinfo=zone).timestamp()
-    from deeptutor.services.workspace.context import workspace_context
+    from deeptutor.multi_user.paths import workspace_context
 
     records = []
     with workspace_context():
@@ -1518,7 +1517,7 @@ async def get_usage_statistics(
 @router.get("/resources")
 async def get_account_resources() -> dict:
     """Return account-permitted resources available to a conversation picker."""
-    from deeptutor.services.workspace.resources import resource_catalog
+    from deeptutor.access.resources import resource_catalog
 
     return await asyncio.to_thread(resource_catalog)
 
@@ -1550,4 +1549,6 @@ async def get_library_storage() -> dict[str, int]:
     try:
         return {"bytes": await asyncio.to_thread(measure)}
     except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=503, detail="Library storage is temporarily unavailable.") from exc
+        raise HTTPException(
+            status_code=503, detail="Library storage is temporarily unavailable."
+        ) from exc
