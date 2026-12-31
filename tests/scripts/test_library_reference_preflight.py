@@ -338,6 +338,27 @@ def test_preflight_refuses_non_absolute_or_symlink_input_paths(tmp_path):
 
 
 @pytest.mark.parametrize("input_kind", ["inventory", "metadata"])
+def test_embedded_nul_path_is_reported_without_paths_or_traceback(tmp_path, capsys, input_kind):
+    inventory, metadata, payload = _inventory(tmp_path)
+    invalid_path = str(tmp_path / "private\0metadata.json")
+    if input_kind == "inventory":
+        inventory = Path(invalid_path)
+    else:
+        payload["sources"][0]["metadata_file"] = invalid_path
+        inventory.write_text(json.dumps(payload))
+    before = metadata.read_bytes()
+
+    assert preflight.main(["--inventory", str(inventory)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"preflight refused: {input_kind} must contain readable, unique-key JSON\n"
+    )
+    assert metadata.read_bytes() == before
+
+
+@pytest.mark.parametrize("input_kind", ["inventory", "metadata"])
 @pytest.mark.parametrize("check_parent", [False, True])
 def test_symlink_check_oserror_is_reported_without_paths_or_traceback(
     tmp_path, monkeypatch, capsys, input_kind, check_parent

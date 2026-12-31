@@ -60,7 +60,9 @@ def _check_file(path: Path, description: str) -> None:
         info = path.stat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise PreflightError(f"{description} must be an unaliased regular file")
-    except OSError:
+    except PreflightError:
+        raise
+    except (OSError, ValueError):
         raise PreflightError(f"{description} must contain readable, unique-key JSON") from None
 
 
