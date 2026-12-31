@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
 
 from library_search_service.storage.library import (  # noqa: E402
     FULLTEXT_DATABASE,
+    FULLTEXT_SCHEMA_VERSION,
     LABEL,
     LibraryRegistry,
     LibraryStore,
@@ -877,19 +878,272 @@ def relocate_library(
     return result
 
 
+def _export_snapshot(paths: list[Path]) -> list[dict[str, Any]]:
+    """Fingerprint offline rollback-mode inputs without creating SQLite sidecars."""
+    snapshots = []
+    for path in paths:
+        if path.is_symlink() or not path.is_file() or _wal_mode(path):
+            raise ValueError("Unsupported export input.")
+        if any(Path(f"{path}{suffix}").exists() for suffix in ("-wal", "-shm", "-journal")):
+            raise ValueError("Export requires offline inputs without journals.")
+        before = path.stat()
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        after = path.stat()
+        fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+        if tuple(getattr(before, f) for f in fields) != tuple(getattr(after, f) for f in fields):
+            raise ValueError("Export input changed.")
+        snapshots.append(
+            {"sha256": digest.hexdigest(), "identity": tuple(getattr(after, f) for f in fields)}
+        )
+    return snapshots
+
+
+@contextmanager
+def _export_database(path: Path) -> Iterator[sqlite3.Connection]:
+    # Offline, journal-free files were checked before opening. Immutable prevents sidecars.
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)) as connection:
+        if connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise ValueError("Invalid export database.")
+        yield connection
+
+
+def _verified_export_rows(
+    source: sqlite3.Connection, target: sqlite3.Connection, catalog: sqlite3.Connection, label: str
+) -> tuple[list[dict[str, str]], int]:
+    source_version = source.execute("PRAGMA user_version").fetchone()[0]
+    if source_version not in (0, FULLTEXT_SCHEMA_VERSION):
+        raise ValueError("Unsupported source schema.")
+    # The importer preserves an existing full-text database's user_version.
+    if target.execute("PRAGMA user_version").fetchone()[0] != source_version:
+        raise ValueError("Unsupported target schema.")
+    if catalog.execute("PRAGMA user_version").fetchone()[0] != 0:
+        raise ValueError("Unsupported catalog schema.")
+    if catalog.execute(
+        f"SELECT library_label FROM {IMPORTED_TABLE} WHERE library_label=?", (label,)
+    ).fetchall() != [(label,)]:
+        raise ValueError("Import is not complete.")
+    tables = {r[0] for r in catalog.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if (
+        "library_locations" in tables
+        and catalog.execute("SELECT 1 FROM library_locations WHERE label=?", (label,)).fetchone()
+    ):
+        raise ValueError("Export requires a published service copy.")
+    if "move_targets" in tables and catalog.execute("SELECT 1 FROM move_targets").fetchone():
+        raise ValueError("Unresolved service move.")
+    mappings: dict[str, dict[str, str]] = {"document": {}, "passage": {}}
+    seen_new: set[tuple[str, str]] = set()
+    for library, kind, old, new in catalog.execute(
+        "SELECT library_label, entity_kind, old_id, new_id FROM library_id_map"
+    ):
+        if kind not in mappings or not all(isinstance(v, str) and v for v in (library, old, new)):
+            raise ValueError("Invalid persisted mapping.")
+        if (kind, new) in seen_new:
+            raise ValueError("Ambiguous persisted mapping.")
+        seen_new.add((kind, new))
+        if library == label:
+            if old in mappings[kind]:
+                raise ValueError("Ambiguous persisted mapping.")
+            mappings[kind][old] = new
+    source_tables = {
+        r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    document_rows = [
+        r[0]
+        for r in source.execute(
+            "SELECT document_key FROM library_documents"
+            if "library_documents" in source_tables
+            else "SELECT DISTINCT document_key FROM chunks"
+        )
+    ]
+    documents = set(document_rows)
+    if len(documents) != len(document_rows):
+        raise ValueError("Ambiguous source documents.")
+    if documents != set(mappings["document"]):
+        raise ValueError("Incomplete document mapping.")
+    target_documents = [r[0] for r in target.execute("SELECT document_key FROM library_documents")]
+    if len(set(target_documents)) != len(target_documents) or set(target_documents) != set(
+        mappings["document"].values()
+    ):
+        raise ValueError("Target documents do not match.")
+    columns = "id, document_key, locator_kind, page_index, section, content"
+    original = source.execute(f"SELECT {columns} FROM chunks ORDER BY id").fetchall()
+    documents_with_passages = {row[1] for row in original}
+    if documents - documents_with_passages:
+        raise ValueError("A document mapping has no passage ownership evidence.")
+    source_columns = [
+        '"' + row[1].replace('"', '""') + '"' for row in source.execute("PRAGMA table_info(chunks)")
+    ]
+    all_columns = ", ".join(source_columns)
+    if (
+        source.execute(f"SELECT {all_columns} FROM chunks ORDER BY id").fetchall()
+        != target.execute(f"SELECT {all_columns} FROM chunks ORDER BY id").fetchall()
+    ):
+        raise ValueError("Source and target passages differ.")
+    persisted = (
+        {
+            internal: (chunk, document, fingerprint)
+            for internal, chunk, document, fingerprint in source.execute(
+                "SELECT internal_chunk_id, chunk_id, document_key, content_fingerprint "
+                "FROM library_passages"
+            )
+        }
+        if "library_passages" in source_tables
+        else None
+    )
+    if (
+        persisted is not None
+        and len(persisted) != source.execute("SELECT count(*) FROM library_passages").fetchone()[0]
+    ):
+        raise ValueError("Ambiguous source passages.")
+    expected = {}
+    old_ids: set[str] = set()
+    for internal, document, locator, page, section, content in original:
+        if not isinstance(internal, int) or not isinstance(content, str):
+            raise ValueError("Invalid source passage.")
+        fingerprint = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        old = (
+            persisted.get(internal, (None,))[0]
+            if persisted is not None
+            else legacy_chunk_id(document, locator, page, section, content)
+        )
+        if (
+            not isinstance(old, str)
+            or not old
+            or old in old_ids
+            or document not in mappings["document"]
+        ):
+            raise ValueError("Ambiguous source passage.")
+        if persisted is not None and persisted[internal] != (old, document, fingerprint):
+            raise ValueError("Source passage metadata differs.")
+        old_ids.add(old)
+        if old not in mappings["passage"]:
+            raise ValueError("Incomplete passage mapping.")
+        expected[internal] = (
+            mappings["passage"][old],
+            mappings["document"][document],
+            fingerprint,
+        )
+    if (
+        len(expected) != len(original)
+        or set(mappings["passage"]) != old_ids
+        or (persisted is not None and set(persisted) != set(expected))
+    ):
+        raise ValueError("Source passage mapping differs.")
+    actual = {
+        internal: (chunk, document, fingerprint)
+        for internal, chunk, document, fingerprint in target.execute(
+            "SELECT internal_chunk_id, chunk_id, document_key, content_fingerprint "
+            "FROM library_passages"
+        )
+    }
+    if (
+        actual != expected
+        or len(actual) != target.execute("SELECT count(*) FROM library_passages").fetchone()[0]
+    ):
+        raise ValueError("Target passage mapping differs.")
+    return [
+        {"entity_kind": kind, "old_id": old, "new_id": new}
+        for kind, values in mappings.items()
+        for old, new in sorted(values.items())
+    ], source_version
+
+
+def export_id_map(version_dir: Path, store_root: Path, label: str, output: Path) -> None:
+    """Export a private verified mapping; never initialize, repair or renumber a store.
+
+    All writers must be stopped. Unsupported or unverifiable states fail closed.
+    The output is published without replacement, with owner-only permissions.
+    """
+    if not LABEL.fullmatch(label):
+        raise ValueError("Invalid library label.")
+    version_dir, store_root = version_dir.resolve(), store_root.resolve()
+    output = output.absolute()
+    parent = output.parent.resolve(strict=True)
+    if any(parent.is_relative_to(root) for root in (version_dir, store_root)):
+        raise ValueError("Output must be outside input directories.")
+    output = parent / output.name
+    if output.exists() or output.is_symlink():
+        raise ValueError("Output already exists.")
+    partial = store_root / f"{label}.sqlite3.partial"
+    if partial.exists() or partial.is_symlink():
+        raise ValueError("Unfinished import.")
+    paths = [
+        version_dir / FULLTEXT_DATABASE,
+        store_root / f"{label}.sqlite3",
+        store_root / SERVICE_CATALOG,
+    ]
+    before = _export_snapshot(paths)
+    with (
+        _export_database(paths[0]) as source,
+        _export_database(paths[1]) as target,
+        _export_database(paths[2]) as catalog,
+    ):
+        rows, source_version = _verified_export_rows(source, target, catalog, label)
+    snapshots = {
+        role: item["sha256"] for role, item in zip(("source", "target", "catalog"), before)
+    }
+    payload = {
+        "format": "gradus-private-library-id-map",
+        "version": 1,
+        "library_label": label,
+        "source_schema_version": source_version,
+        "target_schema_version": source_version,
+        "snapshots_sha256": snapshots,
+        "verification_sha256": hashlib.sha256(
+            json.dumps(snapshots, sort_keys=True).encode()
+        ).hexdigest(),
+        "full_migration_ready": False,
+        "mappings": rows,
+    }
+    staged: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=parent, delete=False) as f:
+            staged = Path(f.name)
+            json.dump(payload, f, sort_keys=True)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        if _export_snapshot(paths) != before or partial.exists() or partial.is_symlink():
+            raise ValueError("Export inputs changed.")
+        # A hard link publishes a complete file atomically and refuses an existing name.
+        os.link(staged, output)
+        _fsync_directory(parent)
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
 def main() -> int:
-    """Run the one-off import in report-only or idempotent write mode."""
+    """Run import, preview, or mutually exclusive private ID-map export."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version-dir", required=True, type=Path)
     parser.add_argument("--store-root", required=True, type=Path)
     parser.add_argument("--library-id", required=True)
-    parser.add_argument("--dry-run", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--export-id-map", type=Path, metavar="PRIVATE_JSON")
     parser.add_argument(
         "--refresh-search-terms",
         action="store_true",
         help="also re-tokenize the full-text terms so BM25 counts repeated terms",
     )
     args = parser.parse_args()
+    if args.export_id_map is not None:
+        if args.refresh_search_terms:
+            parser.error("Export cannot refresh search terms.")
+        try:
+            export_id_map(args.version_dir, args.store_root, args.library_id, args.export_id_map)
+        except (OSError, ValueError, sqlite3.Error):
+            print(
+                "ID map export refused: inputs or publication could not be verified.",
+                file=sys.stderr,
+            )
+            return 1
+        print('{"exported": true, "full_migration_ready": false}')
+        return 0
     if not (args.version_dir / FULLTEXT_DATABASE).is_file():
         parser.error("The published version has no full-text database.")
     result, _document_ids = import_library(

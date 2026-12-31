@@ -95,6 +95,84 @@ Restore the backup if rollback is needed.
 
 ## Import library vectors
 
+### Private, offline ID-map export
+
+After a finished import, stop **all** backend, service and migration writers for the
+entire export. Use the service Python environment and explicitly selected offline
+inputs; do not run against live stores:
+
+```bash
+python scripts/migrate/import_library_vectors.py \
+  --version-dir PATH_TO_ORIGINAL_PUBLISHED_VERSION \
+  --store-root SERVICE_DATA_DIRECTORY \
+  --library-id ORIGINAL_LIBRARY_LABEL \
+  --export-id-map PRIVATE_DIRECTORY/new-id-map.json
+```
+
+This mode is mutually exclusive with `--dry-run` and rejects
+`--refresh-search-terms`. It never invokes import, relocation, initialization,
+recovery, ID allocation or backend code. It only reads the three selected input
+databases and writes one **new private output file**, outside both input trees.
+The output directory must already exist and should be accessible only to the
+operator. The file is mode `0600`, fsynced, and atomically hard-linked into place
+without replacement. Filesystems without hard-link support fail rather than use
+a non-atomic fallback. Errors contain no paths, identifiers or tracebacks.
+An I/O failure after publication can leave a complete output even if the command
+reports failure; inspect it privately and choose a fresh filename, never overwrite.
+
+The private JSON format is `gradus-private-library-id-map`, `version: 1`:
+
+- `library_label` is the **original import label**, not a current destination label.
+- Each `mappings` item has `entity_kind` (`document` or `passage`), `old_id` and
+  `new_id`. The lookup key is the triple `(library_label, entity_kind, old_id)`;
+  bare old IDs are not globally unique. New IDs are read from the persisted
+  service catalog, never calculated from UUIDs, paths or names.
+- `source_schema_version` and `target_schema_version` describe verified schemas.
+  This limited exporter supports source schema 0 or the current service schema,
+  the identical target version, and the existing unversioned catalog
+  (`user_version=0`). The importer preserves an existing full-text database's
+  version, so a migrated legacy target can still report 0; export never updates
+  or invents a schema version.
+  Legacy passage keys use the importer's existing legacy-key semantics when the
+  source has no passage table; an existing passage table is authoritative.
+- `snapshots_sha256` binds the exact bytes of `source`, `target` and `catalog`.
+  `verification_sha256` hashes their sorted JSON object (Python `json.dumps`
+  defaults, UTF-8). This is a snapshot-set identifier, **not** a fabricated
+  publication generation or proof of authenticity. The existing import marker
+  has no generation; these digests provide the equivalent exact-snapshot check.
+- `full_migration_ready` is always `false`.
+
+The exporter checks database integrity, the completion marker, schema versions,
+absence of staged imports/journals/unresolved moves/alternate catalog locations,
+mapping uniqueness and exact coverage, original chunk rows, and target document,
+passage, ownership and content-fingerprint consistency. Each document mapping
+must have at least one passage whose persisted mapping independently confirms
+the source-to-target document ownership; documents with no passages are refused
+because their mapping cannot be independently established. A truly empty
+library with no documents and no passages remains valid. It hashes and compares
+input file identities and bytes again immediately before publication. Offline
+operation is mandatory: this check does not lock out arbitrary concurrent writers
+or protect against a writer starting after the final check.
+
+Missing/stale/ambiguous mappings, deduplicated source rows, deleted or moved
+entities, later service additions, unknown schemas and observed input changes
+are refused. No partial map or guessed replacement is exported. Even an empty
+map requires a completed import and matching empty source and target.
+Any subsequent change to any of the three databases invalidates this export,
+including catalog changes for other libraries. The output contains sensitive
+legacy identifiers (possibly paths); do not log, publish or commit it.
+
+This is service-side migration tooling, **not a registered cross-program
+contract**. There is no HTTP interface or backend consumer, and it does not check
+backend registrations, attachments, permissions or reference completeness.
+Before backend consumption, the owners must register and approve the shared
+format, original-label lookup scope, exact snapshot validation, missing/ambiguous
+reference handling and invalidation rules. Do not treat this file alone as
+authorization to rewrite references. Delete this export mode and its tests when
+the approved reference migration and rollback period have ended.
+
+### Vector import
+
 Run the format-2 dense vector import with the service Python environment:
 
 ```bash
