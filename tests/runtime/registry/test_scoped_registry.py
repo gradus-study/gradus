@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """ScopedToolRegistry: read-through lookup plus the dispatch-time gate."""
 
 from __future__ import annotations
