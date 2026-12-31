@@ -699,10 +699,19 @@ The private JSON format is `gradus-private-library-id-map`, `version: 1`:
 - `full_migration_ready` is always `false`.
 
 The exporter checks database integrity, the completion marker, schema versions,
-absence of staged imports/journals/unresolved moves/alternate catalog locations,
+absence of staged imports/pending journals/unresolved moves/alternate catalog locations,
 mapping uniqueness and exact coverage, original chunk rows, and target document,
-passage, ownership and content-fingerprint consistency. Each document mapping
-must have at least one passage whose persisted mapping independently confirms
+passage, ownership and content-fingerprint consistency. The source may use WAL
+mode and have shared-memory files or empty WAL/rollback journals, just as for
+import; non-empty WAL or rollback journals are refused. Target and catalog
+databases must remain in rollback mode without any journal or shared-memory files.
+All databases are opened read-only with `immutable=1`, without creating sidecars.
+Source chunks are compared after the importer's exact-duplicate reduction:
+only the minimum `id` for each identical `(document_key, locator_kind,
+page_index, section, content)` is retained. Repeated legacy passage IDs from
+those duplicates appear only once in the map. Existing passage metadata is
+checked for the retained rows; unrelated passage metadata is still refused.
+Each document mapping must have at least one passage whose persisted mapping independently confirms
 the source-to-target document ownership; documents with no passages are refused
 because their mapping cannot be independently established. A truly empty
 library with no documents and no passages remains valid. It hashes and compares
@@ -710,8 +719,8 @@ input file identities and bytes again immediately before publication. Offline
 operation is mandatory: this check does not lock out arbitrary concurrent writers
 or protect against a writer starting after the final check.
 
-Missing/stale/ambiguous mappings, deduplicated source rows, deleted or moved
-entities, later service additions, unknown schemas and observed input changes
+Missing/stale/ambiguous mappings, differences beyond exact-duplicate reduction,
+deleted or moved entities, later service additions, unknown schemas and observed input changes
 are refused. No partial map or guessed replacement is exported. Even an empty
 map requires a completed import and matching empty source and target.
 Any subsequent change to any of the three databases invalidates this export,
