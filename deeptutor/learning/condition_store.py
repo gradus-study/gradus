@@ -470,7 +470,7 @@ class ConditionRecordStore:
 
     @staticmethod
     def _evidence_key(quote: str) -> str:
-        return hashlib.sha256(quote.strip().encode()).hexdigest()
+        return hashlib.sha256(quote.strip(" \t\n\r").encode()).hexdigest()
 
     @staticmethod
     def _normalized_record(record: ConditionRecord) -> ConditionRecord:
@@ -584,7 +584,8 @@ class ConditionRecordStore:
                    WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
                      AND conditions_version=? AND condition_number=?
                      AND session_id=? AND turn_id=?
-                     AND COALESCE(trim(learner_quote),'')=COALESCE(trim(?),'')""",
+                     AND COALESCE(trim(learner_quote, ' ' || char(9) || char(10) || char(13)),'')
+                         =COALESCE(trim(?, ' ' || char(9) || char(10) || char(13)),'')""",
                 (
                     *self._identity(),
                     row["knowledge_point_id"],
@@ -607,7 +608,9 @@ class ConditionRecordStore:
                            AND surviving.conditions_version=condition_misconceptions.conditions_version
                            AND surviving.session_id=condition_misconceptions.session_id
                            AND surviving.turn_id=condition_misconceptions.turn_id
-                           AND trim(surviving.misconception)=condition_misconceptions.text
+                           AND trim(surviving.misconception,
+                                    ' ' || char(9) || char(10) || char(13))
+                               =condition_misconceptions.text
                      )""",
                 (
                     *self._identity(),

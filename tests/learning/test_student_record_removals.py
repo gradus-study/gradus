@@ -109,6 +109,30 @@ def test_same_condition_other_turn_and_new_answer_in_same_conversation_remain_us
     }
 
 
+@pytest.mark.parametrize("padding", [("\n", "\t"), ("\t", "\r\n\t")])
+def test_removed_evidence_with_boundary_whitespace_stays_excluded_on_replay(stores, padding):
+    _, conditions, _ = stores
+    first_padding, second_padding = padding
+    original = replace(
+        judged(conditions)[0], learner_quote=f"{first_padding}Synthetic answer{first_padding}"
+    )
+    equivalent = replace(
+        original, learner_quote=f"{second_padding}Synthetic answer{second_padding}"
+    )
+    conditions.replace_turn([original, equivalent], conditions=("1",))
+    entry = conditions.student_evidence("kp-synthetic", "v1")[0]
+
+    assert conditions.delete_evidence_by_student(entry["id"])
+    assert conditions.records("kp-synthetic", "v1") == []
+    conditions.replace_turn([equivalent], conditions=("1",))
+
+    assert conditions.records("kp-synthetic", "v1") == []
+    with conditions._database.connect() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM condition_evidence_exclusions"
+        ).fetchone()[0] == 1
+
+
 def test_condition_removal_does_not_block_another_account_or_point(stores):
     learning, conditions, _ = stores
     rows = judged(conditions)
