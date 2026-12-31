@@ -3039,7 +3039,6 @@
   "Conversations bound here share the files in this workspace.": "ここに紐付けられた会話は、このワークスペース内のファイルを共有します。",
   "Active workspace": "アクティブなワークスペース",
   "Create a workspace to keep conversations and learning materials together.": "ワークスペースを作成して、会話と学習教材をまとめて管理しましょう。",
-  "Could not save the draft. Free browser storage before switching workspaces.": "下書きを保存できませんでした。ワークスペースを切り替える前に、ブラウザーのストレージを空けてください。",
   "risk {{risk}}%": "リスク {{risk}}%",
   "recent failure": "最近の失敗",
   "Show all {{count}} reviews": "{{count}} 件の復習をすべて表示",

@@ -3,11 +3,6 @@
 // Derived from DeepTutor: web/lib/workspace-scope.ts.
 /** Compatibility helpers for the retired workspace selector. */
 
-/** Retained for callers that clear old browser state; no scope is persisted. */
-export function rememberWorkspaceId(workspaceId: string): void {
-  void workspaceId
-}
-
 /** The workspace a URL names explicitly, or null when it names none. */
 export function workspaceIdOf(search: URLSearchParams): string | null {
   void search

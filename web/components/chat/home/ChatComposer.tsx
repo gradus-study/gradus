@@ -546,7 +546,6 @@ const AccountComposer = memo(function AccountComposer({
     return isBesideConversation ? { ...here, pathname: `${here.pathname}#side` } : here;
   }, [isBesideConversation]);
   const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const draftRevisionRef = useRef(0);
   const draftLocationRef = useRef<WorkspaceDraftLocation | null>(null);
   const draftTextRef = useRef("");
   const suppressDraftSaveRef = useRef(false);
@@ -665,7 +664,7 @@ const AccountComposer = memo(function AccountComposer({
     // The stored draft never made it into the composer, so saving the composer
     // as-is could clobber it. Skip when nothing new was typed; otherwise merge
     // the new input on top of the stored draft. If even the re-read fails,
-    // reject the switch (as on main) instead of losing the new input.
+    // keep the stored draft instead of overwriting it.
     const saveAfterFailedRestore = (draft: WorkspaceDraft) => {
       stored.failed = true;
       if (!draft.text && !draft.attachments.length && !stored.sent.length) return Promise.resolve();
@@ -674,40 +673,16 @@ const AccountComposer = memo(function AccountComposer({
           text: mergeDraftText(withoutSent(base, stored).text, draft.text),
           attachments: [...base.attachments, ...draft.attachments],
         }, location);
-      // Re-read only once per mount so a retried switch merges the original
-      // stored draft instead of re-appending the composer to itself. Autosave
-      // shares the same cache: it may already have written base + typed text.
+      // Autosave shares the same cache: it may already have written
+      // base + typed text.
       if (stored.base) return merge(stored.base);
       return readWorkspaceDraft(location).then((base) => {
         stored.base = base ?? { text: "", attachments: [] };
         return merge(stored.base);
       });
     };
-    const save = (event: Event) => {
-      (event as CustomEvent<Promise<void>[]>).detail.push(
-        enqueueDraftWrite(async () => {
-          // The switch (and any draft transfer before navigation) must wait
-          // for older autosaves, including their asynchronous identity reads.
-          await restore.catch(() => { stored.failed = true; });
-          const revision = draftRevisionRef.current;
-          if (stored.failed) {
-            await saveAfterFailedRestore(collectDraft()());
-          } else {
-            await saveWorkspaceDraft(collectDraft()(), location);
-          }
-          // A successful switch already persisted this revision. Do not let
-          // unmount restore a source draft that beforeNavigate just moved.
-          // If the user typed while the save ran, keep that newer input dirty.
-          if (draftRevisionRef.current !== revision) return;
-          if (draftRef.current === stored) cancelDraftSave();
-          else stored.dirty = false;
-        }),
-      );
-    };
-    window.addEventListener("deeptutor:before-workspace-switch", save);
     return () => {
       alive = false;
-      window.removeEventListener("deeptutor:before-workspace-switch", save);
       if (draftSaveTimerRef.current) {
         clearTimeout(draftSaveTimerRef.current);
         draftSaveTimerRef.current = null;
@@ -748,7 +723,7 @@ const AccountComposer = memo(function AccountComposer({
       });
     };
   }, [
-    cancelDraftSave, collectDraft, draftConversation, enqueueDraftWrite, locateDraft,
+    collectDraft, draftConversation, enqueueDraftWrite, locateDraft,
     saveDraftInBackground, scheduleDraftSave,
   ]);
 
@@ -782,7 +757,6 @@ const AccountComposer = memo(function AccountComposer({
       return;
     }
     if (suppressDraftSaveRef.current) return;
-    draftRevisionRef.current += 1;
     if (!draftRef.current.restored && !draftRef.current.failed) {
       draftRef.current.interacted = true;
       draftRef.current.dirty = true;
@@ -920,7 +894,6 @@ const AccountComposer = memo(function AccountComposer({
     const next = !!val.trim();
     setHasContent((prev) => (prev === next ? prev : next));
     if (suppressDraftSaveRef.current) return;
-    draftRevisionRef.current += 1;
     if (!draftRef.current.restored && !draftRef.current.failed) {
       draftRef.current.interacted = true;
       draftRef.current.dirty = true;

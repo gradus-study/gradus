@@ -208,16 +208,11 @@ export default function NoteWorkspace({
       event.preventDefault()
       event.returnValue = ''
     }
-    const saveBeforeSwitch = (event: Event) => {
-      ;(event as CustomEvent<Promise<void>[]>).detail.push(flush())
-    }
-    window.addEventListener('deeptutor:before-workspace-switch', saveBeforeSwitch)
     window.addEventListener('beforeunload', onUnload)
     return () => {
-      window.removeEventListener('deeptutor:before-workspace-switch', saveBeforeSwitch)
       window.removeEventListener('beforeunload', onUnload)
     }
-  }, [flush])
+  }, [])
 
   const metadata = async (patch: Partial<NotePage>) => {
     if (!latest.current) return

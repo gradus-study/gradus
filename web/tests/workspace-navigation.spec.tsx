@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import { WorkspaceNavigation } from '@/components/workspaces/WorkspaceNavigation'
 import { WorkspaceRuntimeBoundary } from '@/components/workspaces/WorkspaceRuntimeBoundary'
-import { activeWorkspaceId, selectWorkspace } from '@/lib/workspace-scope'
+import { activeWorkspaceId } from '@/lib/workspace-scope'
 import { invalidateClientCache, withClientCache } from '@/core/client-cache'
 
 const fixture = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), query: new URLSearchParams() }))
@@ -13,26 +13,6 @@ vi.mock('next/navigation', () => ({
   usePathname: () => window.location.pathname,
   useSearchParams: () => fixture.query,
 }))
-vi.mock('@/lib/workspaces-api', () => ({
-  listWorkspaces: () => Promise.resolve(['first', 'second'].map(workspace_id => ({ workspace_id, kind: 'workspace' }))),
-}))
-
-it('keeps default-scope links after draft persistence', async () => {
-  window.history.replaceState(null, '', '/chat')
-  let saved!: () => void
-  const saving = new Promise<void>(resolve => { saved = resolve })
-  const save = (event: Event) => (event as CustomEvent<Promise<void>[]>).detail.push(saving)
-  window.addEventListener('deeptutor:before-workspace-switch', save)
-  render(<><WorkspaceNavigation /><a href="/chat">Home</a></>)
-  fireEvent.click(screen.getByText('Home'))
-  expect(fixture.push).not.toHaveBeenCalled()
-  await act(async () => saved())
-  expect(fixture.push).not.toHaveBeenCalled()
-  // A real document navigation would change location; only the router is called.
-  expect(window.location.search).toBe('')
-  window.removeEventListener('deeptutor:before-workspace-switch', save)
-})
-
 it('keeps links in the default scope', () => {
   window.history.replaceState(null, '', '/chat')
   fixture.query = new URLSearchParams()
@@ -125,12 +105,21 @@ it('does not navigate when the retired workspace is named', async () => {
   await vi.waitFor(() => expect(fixture.push).not.toHaveBeenCalled())
 })
 
-it('lets the latest navigation win when several switches await a draft', async () => {
-  window.history.replaceState(null, '', '/chat?dt_workspace=first')
-  fixture.push.mockClear()
-  render(<WorkspaceNavigation />)
-  await expect(selectWorkspace('first', '/chat')).rejects.toThrow('Explicit content workspaces')
-  expect(fixture.push).not.toHaveBeenCalled()
+it('removes retired scope parameters without losing the reading target or remounting content', () => {
+  function Content() {
+    const [value, setValue] = useState('')
+    return <input aria-label="Draft" value={value} onChange={event => setValue(event.target.value)} />
+  }
+  window.history.replaceState(null, '', '/learning/books?readerPage=4#text')
+  fixture.query = new URLSearchParams('readerPage=4')
+  const view = render(<><WorkspaceNavigation /><Content /></>)
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Unsent question' } })
+  window.history.replaceState(null, '', '/learning/books?dt_workspace=retired&workspace=old&skill_workspace=old&readerPage=4#text')
+  fixture.query = new URLSearchParams(window.location.search)
+  view.rerender(<><WorkspaceNavigation /><Content /></>)
+  expect(window.location.pathname + window.location.search + window.location.hash)
+    .toBe('/learning/books?readerPage=4#text')
+  expect(screen.getByRole('textbox')).toHaveValue('Unsent question')
 })
 
 it('resets content for query-only switches and back navigation, but retains it within one workspace', () => {

@@ -3083,7 +3083,6 @@
   "Conversations bound here share the files in this workspace.": "绑定到同一工作区的对话共享其中的文件。",
   "Active workspace": "当前工作区",
   "Create a workspace to keep conversations and learning materials together.": "创建工作区，将对话和学习资料保存在一起。",
-  "Could not save the draft. Free browser storage before switching workspaces.": "无法保存草稿，请释放浏览器存储空间后再切换工作区。",
   "risk {{risk}}%": "遗忘风险 {{risk}}%",
   "recent failure": "近期失败",
   "Show all {{count}} reviews": "显示全部 {{count}} 项复习",
