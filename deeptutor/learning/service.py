@@ -49,7 +49,7 @@ def session_deletion_consumer(scope: SessionScope) -> AcademicSessionCleanup:
     """
     from deeptutor.access.account import current_principal
     from deeptutor.learning import storage
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
 
     if scope != SessionScope(current_principal().user_id, current_workspace_id()):
         raise ValueError("Foreign academic deletion scope")
@@ -63,7 +63,7 @@ def academic_turn_hooks(
     """Construct the academic turn operations for an authorized account/workspace."""
     from deeptutor.access.account import capture_user_context, current_principal
     from deeptutor.learning.turn_operations import AcademicTurnService
-    from deeptutor.services.workspace.context import (
+    from deeptutor.multi_user.paths import (
         current_workspace_id,
         get_workspace_scope,
         workspace_context,
@@ -310,8 +310,8 @@ class LearningService:
         """Invalidate only this account's academic schema cache after writers quiesce."""
         from deeptutor.access.account import current_principal
         from deeptutor.learning.db import _initialized_db_paths, _schema_lock
+        from deeptutor.multi_user.paths import workspace_context
         from deeptutor.services.path_service import get_path_service
-        from deeptutor.services.workspace.context import workspace_context
 
         if current_principal().user_id != user_id:
             raise ValueError("Foreign academic cache scope")
@@ -589,7 +589,6 @@ class LearningService:
         self, path_id: str, event_type: str
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         return self._store._application.imported_path_state(path_id, event_type)
-
 
     @property
     def store(self) -> LearningStore:

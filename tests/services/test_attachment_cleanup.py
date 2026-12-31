@@ -40,7 +40,7 @@ async def test_cleanup_scheduler_runs_first_sweep_and_continues_after_error(monk
             registered_workspace_rows=lambda: bindings["user-a" if len(visited) < 2 else "user-b"]
         ),
     )
-    monkeypatch.setattr("deeptutor.services.workspace.context.workspace_context", workspace_context)
+    monkeypatch.setattr("deeptutor.multi_user.paths.workspace_context", workspace_context)
 
     async def cleanup():
         visited.append("cleanup")

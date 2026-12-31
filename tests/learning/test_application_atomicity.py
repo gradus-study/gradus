@@ -13,7 +13,7 @@ from deeptutor.learning.models import KnowledgePoint, LearningModule
 from deeptutor.learning.path_repository import PathRepository
 from deeptutor.learning.storage import LearningStore
 from deeptutor.learning.teaching_repository import TeachingRepository
-from deeptutor.services.workspace.context import current_workspace_id
+from deeptutor.multi_user.paths import current_workspace_id
 
 
 def snapshot(store):

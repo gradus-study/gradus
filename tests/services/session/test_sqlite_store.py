@@ -82,7 +82,7 @@ async def test_has_turns_distinguishes_an_empty_session_from_a_started_turn(tmp_
 async def test_submission_identity_does_not_cross_accounts_or_workspaces(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from deeptutor.services.workspace import context
+    from deeptutor.multi_user import paths as context
 
     scope = {"id": "one"}
     monkeypatch.setattr(
@@ -860,7 +860,6 @@ def test_update_followup_session_id(store: SQLiteSessionStore) -> None:
     assert entry["followup_session_id"] == "sess_fu"
 
 
-
 def test_delete_notebook_entry(store: SQLiteSessionStore) -> None:
     session = asyncio.run(store.create_session())
     asyncio.run(
@@ -911,7 +910,9 @@ def test_bank_counts_skip_entries_of_recycled_sessions(store: SQLiteSessionStore
         item = _make_items(("q1", "Q?", False))[0]
         item.update(material_id=material, material_title=material)
         asyncio.run(store.upsert_notebook_entries(session["id"], [item]))
-        entry = asyncio.run(store.find_notebook_entry_by_origin("conversation", session["id"], "q1"))
+        entry = asyncio.run(
+            store.find_notebook_entry_by_origin("conversation", session["id"], "q1")
+        )
         asyncio.run(store.update_notebook_entry(entry["id"], {"bookmarked": True}))
         asyncio.run(store.add_entry_to_category(entry["id"], category["id"]))
 

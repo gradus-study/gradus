@@ -82,7 +82,7 @@ async def _facts(**kwargs):
 async def test_request_is_signed_for_this_student_turn_and_workspace_without_library_names(
     monkeypatch, libraries
 ):
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
 
     book = libraries.site("synthetic-practice-book", purpose="textbook")
     libraries.grant(get_current_user().id, book.ref)

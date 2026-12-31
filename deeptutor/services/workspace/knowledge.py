@@ -27,8 +27,10 @@ def knowledge_metadata_candidates(account: PathService, owner_id: str) -> list[d
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
     service = account
-    if not service.get_knowledge_bases_root().resolve().is_relative_to(
-        service.workspace_root.resolve()
+    if (
+        not service.get_knowledge_bases_root()
+        .resolve()
+        .is_relative_to(service.workspace_root.resolve())
     ):
         raise ValueError("Knowledge catalog escapes its account")
     return [
@@ -37,9 +39,7 @@ def knowledge_metadata_candidates(account: PathService, owner_id: str) -> list[d
             "name": name,
             "workspace_id": "",
         }
-        for name in KnowledgeBaseManager.metadata_candidates(
-            service.get_knowledge_bases_root()
-        )
+        for name in KnowledgeBaseManager.metadata_candidates(service.get_knowledge_bases_root())
     ]
 
 
@@ -59,10 +59,6 @@ def parse_kb_id(value: str) -> tuple[str, str] | None:
     return None
 
 
-
-
-
-
 def canonical_kb_id(value: str) -> str:
     """Preserve stored knowledge references without migration aliases."""
     return value
@@ -70,7 +66,7 @@ def canonical_kb_id(value: str) -> str:
 
 def resolve_qualified(kb_ref: str, *, require_write=False):
     from deeptutor.access.knowledge import resolve_kb_in_scope as _resolve_kb
-    from deeptutor.services.workspace.context import workspace_context
+    from deeptutor.multi_user.paths import workspace_context
 
     kb_ref = canonical_kb_id(kb_ref)
     parsed = parse_kb_id(kb_ref)
@@ -106,7 +102,7 @@ def knowledge_catalog() -> list[dict]:
     from deeptutor.access.knowledge import (
         list_knowledge_bases_in_scope as _list_visible_knowledge_bases,
     )
-    from deeptutor.services.workspace.context import workspace_context
+    from deeptutor.multi_user.paths import workspace_context
 
     rows = [{"workspace_id": "", "display_name": "Account library", "kind": "general"}]
     items, seen = [], set()
@@ -148,7 +144,7 @@ def knowledge_catalog_names() -> list[str]:
     from deeptutor.access.knowledge import (
         list_knowledge_bases_in_scope as _list_visible_knowledge_bases,
     )
-    from deeptutor.services.workspace.context import workspace_context
+    from deeptutor.multi_user.paths import workspace_context
 
     libraries: dict[str, str] = {}
     token = library_request.set(False)

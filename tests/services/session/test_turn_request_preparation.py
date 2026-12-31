@@ -22,12 +22,12 @@ from deeptutor.access.account import account_context
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import CasdoorClient, Config
 from deeptutor.learning.turn_operations import AcademicTurnService
+from deeptutor.multi_user.paths import workspace_context
 from deeptutor.services.i18n import t
 from deeptutor.services.rag.unsent_uploads import UnsentUploads
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from deeptutor.services.workspace import get_content_workspace_service
-from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.models import WorkspaceError
 from tests.acceptance.course_identity.harness import CourseEnv, build_env
 from tests.casdoor_fake import save_grant
@@ -601,8 +601,6 @@ async def _lesson(env: CourseEnv) -> tuple[str, str]:
     first = await env.turns.send(None, "线性代数的特征值")
     assert first.course["status"] == "bound"
     return first.session_id, course["path_id"]
-
-
 
 
 async def test_a_turn_cancelled_while_its_course_is_read_does_not_run(

@@ -7,7 +7,7 @@ from deeptutor.services.session.events import SessionScope
 
 def set_scoped_user(user):
     from deeptutor.access.account import set_current_user
-    from deeptutor.services.workspace.context import WorkspaceScope, _scope
+    from deeptutor.multi_user.paths import WorkspaceScope, _scope
 
     return (
         set_current_user(user),
@@ -17,7 +17,7 @@ def set_scoped_user(user):
 
 def reset_scoped_user(tokens):
     from deeptutor.access.account import reset_current_user
-    from deeptutor.services.workspace.context import _scope
+    from deeptutor.multi_user.paths import _scope
 
     user_token, workspace_token = tokens
     _scope.reset(workspace_token)
@@ -26,7 +26,7 @@ def reset_scoped_user(tokens):
 
 def current_learning_scope() -> SessionScope:
     from deeptutor.access.account import get_current_user
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
 
     return SessionScope(get_current_user().id, current_workspace_id())
 

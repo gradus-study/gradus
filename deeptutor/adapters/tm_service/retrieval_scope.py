@@ -13,7 +13,7 @@ from deeptutor.access.account import (
     set_current_user,
 )
 from deeptutor.multi_user.models import CurrentUser
-from deeptutor.services.workspace.context import workspace_context
+from deeptutor.multi_user.paths import workspace_context
 
 
 class ScopeError(Exception):

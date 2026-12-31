@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from deeptutor.access.account import current_principal
+from deeptutor.multi_user.paths import current_workspace_id
 from deeptutor.services.ocr.retention import stored_tasks
 from deeptutor.services.path_service import PathService
 from deeptutor.services.rag import (
@@ -30,7 +31,6 @@ from deeptutor.services.session.attachments import (
     attachment_is_image,
     resolve_attachment_original,
 )
-from deeptutor.services.workspace.context import current_workspace_id
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.services.test_ocr_attachment_provider import FakeGradusOcr, provider
 from tests.services.test_ocr_attachment_provider import pdf as blank_pdf

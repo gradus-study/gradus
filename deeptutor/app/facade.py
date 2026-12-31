@@ -86,7 +86,7 @@ class DeepTutorApp:
 
     @contextmanager
     def _workspace_context(self):
-        from deeptutor.services.workspace.context import workspace_context
+        from deeptutor.multi_user.paths import workspace_context
 
         with self._account_context():
             with workspace_context() as scope:
@@ -158,7 +158,7 @@ class DeepTutorApp:
     @_in_account
     async def stream_turn(self, turn_id: str, after_seq: int = 0) -> AsyncIterator[dict[str, Any]]:
         await self.container.start()
-        from deeptutor.services.workspace.context import workspace_context
+        from deeptutor.multi_user.paths import workspace_context
 
         with workspace_context():
             async for item in self.turns.subscribe_turn(turn_id, after_seq=after_seq):
@@ -167,7 +167,7 @@ class DeepTutorApp:
     @_in_account
     async def cancel_turn(self, turn_id: str) -> bool:
         await self.container.start()
-        from deeptutor.services.workspace.context import workspace_context
+        from deeptutor.multi_user.paths import workspace_context
 
         with workspace_context():
             return await self.turns.cancel_turn(turn_id)

@@ -238,8 +238,8 @@ class KnowledgeBaseManager:
 
     def _catalog_revision(self) -> tuple:
         from deeptutor.access.account import get_current_user_or_none
+        from deeptutor.multi_user.paths import current_workspace_id
         from deeptutor.services.rag.embedding_signature import signature_from_embedding_config
-        from deeptutor.services.workspace.context import current_workspace_id
 
         try:
             stat_result = self.config_file.stat()

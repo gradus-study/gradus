@@ -14,9 +14,9 @@ def compose_turn_changes(store: Any) -> TurnChangeLifecycle:
     """Capture authorization once; workers never resolve an ambient academic scope."""
     with store.deletion_composition_lock:
         from deeptutor.access.account import capture_user_context, current_principal
-        from deeptutor.multi_user.paths import get_account_path_service
-        from deeptutor.services.workspace.context import (
+        from deeptutor.multi_user.paths import (
             WorkspaceScope,
+            get_account_path_service,
             get_workspace_scope,
             workspace_context,
         )
@@ -60,13 +60,15 @@ def compose_turn_changes(store: Any) -> TurnChangeLifecycle:
 
                             reader = SQLiteSessionReader(store.db_path)
                             hooks = academic_turn_hooks(
-                                scope, registry,
+                                scope,
+                                registry,
                                 sessions=AsyncSessionReader(reader, captured_scope()),
                                 runtime=getattr(store, "turn_runtime_control", None),
                             )
             return hooks
 
         lifecycle = TurnChangeLifecycle(store, academic, scope)
+
         def refresh_runtime():
             if hooks is not None and getattr(hooks, "execution", None) is not None:
                 hooks.execution.runtime = getattr(store, "turn_runtime_control", None)

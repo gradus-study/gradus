@@ -26,9 +26,9 @@ class SessionDeletionLifecycle:
 
     def __init__(self, store: Any) -> None:
         from deeptutor.access.account import capture_user_context, current_principal
-        from deeptutor.multi_user.paths import get_account_path_service
-        from deeptutor.services.workspace.context import (
+        from deeptutor.multi_user.paths import (
             WorkspaceScope,
+            get_account_path_service,
             get_workspace_scope,
         )
 
@@ -87,7 +87,7 @@ class SessionDeletionLifecycle:
 
     def _scoped(self, callback: Callable[..., _Result]) -> Callable[..., _Result]:
         def call(*args: Any, **kwargs: Any) -> _Result:
-            from deeptutor.services.workspace.context import workspace_context
+            from deeptutor.multi_user.paths import workspace_context
 
             with self._user_context(), workspace_context(self.workspace):
                 return callback(*args, **kwargs)
@@ -165,7 +165,7 @@ def compose_session_deletions(store: Any) -> SessionDeletionLifecycle:
 
 def _compose_session_deletions(store: Any) -> SessionDeletionLifecycle:
     from deeptutor.access.account import current_principal
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
 
     lifecycle = getattr(store, "deletion_lifecycle", None)
     if lifecycle is None:

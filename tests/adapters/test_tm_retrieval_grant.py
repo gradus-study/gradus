@@ -21,8 +21,8 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
     RetrievalGrantVerifier,
 )
 from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
+from deeptutor.multi_user import paths as workspace_context
 from deeptutor.multi_user.models import CurrentUser, UserScope
-from deeptutor.services.workspace import context as workspace_context
 
 SYNTHETIC_RETRIEVAL_SECRET = "synthetic-retrieval-secret-0123456789"
 SYNTHETIC_RETRIEVAL_TOKEN = "synthetic-retrieval-bearer-0123456789"

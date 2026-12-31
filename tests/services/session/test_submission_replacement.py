@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 import asyncio
 
 import pytest
@@ -54,7 +55,7 @@ async def test_admission_replacement_race_has_one_winner(tmp_path):
 async def test_replacement_cannot_cross_workspace_or_session(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from deeptutor.services.workspace import context
+    from deeptutor.multi_user import paths as context
 
     scope = {"id": "one"}
     monkeypatch.setattr(

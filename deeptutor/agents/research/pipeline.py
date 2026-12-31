@@ -2024,10 +2024,10 @@ class ResearchPipeline:
     # ------------------------------------------------------------------
 
     async def _prepare_research_providers(self, context):
+        from deeptutor.access.resources import current_resources
         from deeptutor.multi_user.paths import current_owner_id
         from deeptutor.runtime.providers.scope import ToolScope
         from deeptutor.runtime.providers.view import build_tool_view
-        from deeptutor.services.workspace.resources import current_resources
         from deeptutor.tools.research_tools import scientific_mcp_tool
 
         selected = current_resources().mcp

@@ -97,7 +97,7 @@ def _rag_sources(result: dict[str, Any], *, query: str, kb_name: str) -> list[di
         return [{"type": "rag", "query": query, "kb_name": kb_name}]
     from urllib.parse import quote
 
-    from deeptutor.services.workspace.context import workspace_url
+    from deeptutor.multi_user.paths import workspace_url
 
     sources = []
     for item in retrieved:

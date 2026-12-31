@@ -97,6 +97,53 @@ async def test_report_title_is_separated_before_the_streamed_introduction(
     assert live_content.startswith("# Report title\n\n## 1. Introduction")
 
 
+async def test_research_provider_scope_uses_default_resources_and_turn_filter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pipeline = _make_pipeline(monkeypatch)
+    captured = {}
+
+    monkeypatch.setattr(
+        "deeptutor.access.resources.current_resources",
+        lambda: types.SimpleNamespace(mcp=None),
+    )
+    monkeypatch.setattr(
+        "deeptutor.multi_user.paths.current_owner_id",
+        lambda: "student-1",
+    )
+
+    scientific = types.SimpleNamespace(
+        name="arxiv", provider_kind="mcp", _original_name="arxiv"
+    )
+    builtin = types.SimpleNamespace(
+        name="web_search", provider_kind="builtin", _original_name=""
+    )
+
+    async def build_view(*, base_registry, scope, language):
+        captured.update(
+            base_registry=base_registry,
+            scope=scope,
+            language=language,
+        )
+        return types.SimpleNamespace(registry="scoped-registry", pool=(scientific, builtin))
+
+    monkeypatch.setattr("deeptutor.runtime.providers.view.build_tool_view", build_view)
+
+    context = types.SimpleNamespace(
+        session_id="session-1",
+        metadata={"mcp_tools_filter": ["arxiv", "web_search"]},
+    )
+    await pipeline._prepare_research_providers(context)
+
+    assert captured["scope"].owner_id == "student-1"
+    assert captured["scope"].session_id == "session-1"
+    assert captured["scope"].workspace_mcp is None
+    assert captured["scope"].caller_whitelist == frozenset({"arxiv", "web_search"})
+    assert captured["language"] == "en"
+    assert pipeline.registry == "scoped-registry"
+    assert pipeline._scientific_mcp_names == ["arxiv"]
+
+
 async def test_failed_report_section_names_unwritten_parts_without_provider_error(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,

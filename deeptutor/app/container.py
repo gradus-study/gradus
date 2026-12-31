@@ -170,6 +170,7 @@ class ApplicationContainer:
         """
 
         from deeptutor.multi_user.paths import user_context
+
         seen: set[str] = set()
         for user in self._local_users():
             with user_context(user):
@@ -178,7 +179,7 @@ class ApplicationContainer:
     async def _recover_user_workspaces(
         self, seen: set[str], *, deletions_only: bool = False
     ) -> None:
-        from deeptutor.services.workspace.context import workspace_context
+        from deeptutor.multi_user.paths import workspace_context
         from deeptutor.services.workspace.models import WorkspaceError
 
         for workspace_id in ("",):

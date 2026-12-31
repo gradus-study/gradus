@@ -181,7 +181,7 @@ def _resolve_artifact_path(url: str) -> Path | None:
     """
     from urllib.parse import parse_qs, urlsplit
 
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
 
     parsed = urlsplit(url)
     explicit_scope = parse_qs(parsed.query, keep_blank_values=True).get("dt_workspace")

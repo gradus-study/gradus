@@ -109,12 +109,14 @@ def as_user(make_user):
 
     @contextmanager
     def _scope(uid: str, *, role: str = "user", username: str | None = None):
-        from deeptutor.multi_user.paths import user_context
-        from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
+        from deeptutor.multi_user.paths import WorkspaceScope, user_context, workspace_context
 
         user = make_user(uid, role=role, username=username)
-        with user_context(user), workspace_context(
-            WorkspaceScope("", user.scope.root, user.scope.root / "user" / "workspace")
+        with (
+            user_context(user),
+            workspace_context(
+                WorkspaceScope("", user.scope.root, user.scope.root / "user" / "workspace")
+            ),
         ):
             yield
 

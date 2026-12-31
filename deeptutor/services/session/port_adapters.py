@@ -19,7 +19,7 @@ from .stored_failures import with_shown_failures
 
 def captured_scope():
     from deeptutor.access.account import capture_user_context
-    from deeptutor.services.workspace.context import get_workspace_scope, workspace_context
+    from deeptutor.multi_user.paths import get_workspace_scope, workspace_context
 
     user_context, workspace = capture_user_context(), get_workspace_scope()
 
@@ -27,7 +27,7 @@ def captured_scope():
     def scope():
         with user_context():
             if workspace is None:
-                from deeptutor.services.workspace.context import _scope
+                from deeptutor.multi_user.paths import _scope
 
                 token = _scope.set(None)
                 try:

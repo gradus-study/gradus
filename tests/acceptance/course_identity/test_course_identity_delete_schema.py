@@ -20,7 +20,7 @@ import sqlite3
 import pytest
 
 from deeptutor.access.account import get_current_user
-from deeptutor.services.workspace.context import current_workspace_id
+from deeptutor.multi_user.paths import current_workspace_id
 from tests.acceptance.course_identity.harness import (
     PRE_COURSE_UPGRADE_SQL,
     CourseEnv,

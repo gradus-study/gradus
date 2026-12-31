@@ -174,8 +174,8 @@ class TurnRequestPreparer:
         replace_assistant_message_id: int | str | None = None,
         persist_llm_selection_only: bool = False,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        from deeptutor.multi_user.paths import get_workspace_scope
         from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
-        from deeptutor.services.workspace.context import get_workspace_scope
 
         active_scope = get_workspace_scope()
         if active_scope is not None and active_scope.archived:
@@ -262,7 +262,7 @@ class TurnRequestPreparer:
         persist_llm_selection_only: bool = False,
         saved_attachments: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        from deeptutor.services.workspace.context import get_workspace_scope
+        from deeptutor.multi_user.paths import get_workspace_scope
 
         active_scope = get_workspace_scope()
         if active_scope is not None and active_scope.archived:

@@ -193,7 +193,7 @@ def test_unknown_source_kind_raises_before_workspace_lookup(
     from deeptutor.services.workspace.models import WorkspaceError
 
     workspace_context = Mock(side_effect=WorkspaceError("This workspace no longer exists."))
-    monkeypatch.setattr("deeptutor.services.workspace.context.workspace_context", workspace_context)
+    monkeypatch.setattr("deeptutor.multi_user.paths.workspace_context", workspace_context)
     stored_source = {
         "id": "source_retired",
         "kind": kind,

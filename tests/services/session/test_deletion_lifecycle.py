@@ -12,6 +12,7 @@ import pytest
 
 from deeptutor.access.account import account_context, current_principal, registered_users
 from deeptutor.learning.storage import LearningStore
+from deeptutor.multi_user.paths import current_workspace_id, workspace_context
 from deeptutor.services.mcp.session_state import delete_loaded_tools
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import search_attachment_chunks
@@ -28,7 +29,6 @@ from deeptutor.services.session.deletion_outbox import deleted_event
 from deeptutor.services.session.events import SessionDeleted, SessionEvent
 from deeptutor.services.session.ports import transfer_sessions
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.workspace.context import current_workspace_id, workspace_context
 from tests._support.conversation_files import Conversation, pdf_of
 from tests._support.lessons import Course, Pages
 from tests.services.workspace.test_data_scope import account as account

@@ -7,9 +7,8 @@ import asyncio
 
 import pytest
 
-from deeptutor.multi_user.paths import get_current_path_service
+from deeptutor.multi_user.paths import get_current_path_service, workspace_context
 from deeptutor.services.session import get_sqlite_session_store
-from deeptutor.services.workspace.context import workspace_context
 from tests.services.workspace.test_data_scope import account as account
 
 

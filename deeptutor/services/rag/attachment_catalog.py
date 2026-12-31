@@ -15,10 +15,9 @@ from uuid import uuid4
 
 from deeptutor.access.account import current_principal
 from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
-from deeptutor.multi_user.paths import get_account_path_service
+from deeptutor.multi_user.paths import current_workspace_id, get_account_path_service
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.rag.unsent_uploads import UnsentUpload, UnsentUploads
-from deeptutor.services.workspace.context import current_workspace_id
 
 
 def _run_async(factory):

@@ -25,6 +25,7 @@ from deeptutor.learning.trait_store import (
     TraitStore,
     TraitSummaryBatch,
 )
+from deeptutor.multi_user.paths import current_workspace_id
 from deeptutor.runtime.agentic import LLMClientConfig, build_completion_kwargs, build_openai_client
 from deeptutor.runtime.agentic.messages import assistant_message_with_tool_calls
 from deeptutor.runtime.agentic.tool_call_stream import ToolCallAccumulator
@@ -32,7 +33,6 @@ from deeptutor.services.llm import get_llm_config
 from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
 from deeptutor.services.session.events import SessionScope
 from deeptutor.services.session.ports import session_source_reader
-from deeptutor.services.workspace.context import current_workspace_id
 
 logger = logging.getLogger(__name__)
 

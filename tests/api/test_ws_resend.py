@@ -6,9 +6,9 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 
+from deeptutor.access.resources import current_resources
 from deeptutor.services.persona import get_persona_service
 from deeptutor.services.settings import interface_settings
-from deeptutor.services.workspace.resources import current_resources
 from tests._support.chat import DEFAULT_MODEL, OTHER_MODEL, RecordingTutor, Turn
 
 pytestmark = pytest.mark.asyncio

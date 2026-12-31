@@ -31,7 +31,7 @@ def _interval_s() -> float:
 async def _each_workspace(run: Callable[[str, str], Awaitable[None]]) -> None:
     """Await ``run(user_id, "")`` in each enabled account's default scope."""
     from deeptutor.access.account import account_context, registered_users
-    from deeptutor.services.workspace.context import workspace_context
+    from deeptutor.multi_user.paths import workspace_context
 
     for user in registered_users():
         try:

@@ -645,7 +645,7 @@ class AgenticLoopPipeline:
 
     def _tool_scope(self, context: UnifiedContext) -> ToolScope:
         """Per-turn policy inputs for the provider layer."""
-        from deeptutor.services.workspace.resources import current_resources
+        from deeptutor.access.resources import current_resources
 
         selected_mcp = current_resources().mcp
         raw_filter = context.metadata.get("mcp_tools_filter")

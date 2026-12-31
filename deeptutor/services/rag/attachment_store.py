@@ -61,7 +61,7 @@ class LocalDiskAttachmentStore:
 
     @staticmethod
     def _public_url(session_id: str, attachment_id: str, filename: str) -> str:
-        from deeptutor.services.workspace.context import workspace_url
+        from deeptutor.multi_user.paths import workspace_url
 
         parts = (session_id, attachment_id, _coerce_filename(filename))
         return workspace_url("/files/attachments/" + "/".join(quote(p, safe="") for p in parts))

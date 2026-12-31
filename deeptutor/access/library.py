@@ -142,7 +142,7 @@ def library_lock(resource: str):
 @contextmanager
 def library_registration(manager, name: str):
     """Clear policies from an earlier incarnation before registering a name."""
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
     from deeptutor.services.workspace.knowledge import qualified_kb_id
 
     from .knowledge import account_kb_manager, admin_kb_base_dir
@@ -309,7 +309,7 @@ def deleting_library(kb_ref: str):
 def deleting_registered_slash_library(manager, name: str):
     """Lock and clear access for a slash name already verified in the caller's catalog."""
     from deeptutor.access.knowledge import admin_kb_base_dir, current_kb_manager
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.multi_user.paths import current_workspace_id
     from deeptutor.services.workspace.knowledge import qualified_kb_id
 
     actor = current_principal()

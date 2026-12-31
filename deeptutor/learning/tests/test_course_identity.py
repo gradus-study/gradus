@@ -37,7 +37,7 @@ from deeptutor.learning.models import (
 )
 from deeptutor.learning.storage import LearningStore
 from deeptutor.learning.turn_hooks import CourseMatchRequest
-from deeptutor.services.workspace.context import current_workspace_id
+from deeptutor.multi_user.paths import current_workspace_id
 
 
 class FakeJev:
@@ -284,7 +284,12 @@ def test_detach_session_purges_course_rows_only(store: CourseStore) -> None:
     _commit_pending(store, "s1", "t1")
     store.finish_turn("t1")
     store.resolve("s1", course.course_id)
-    assert store.learning_store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1") == []
+    assert (
+        store.learning_store.detach_session(
+            user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1"
+        )
+        == []
+    )
     assert store.open_binding("s1") is None
     assert store.get_course(course.course_id) is not None
     assert store.learning_store.exists(course.path_id)

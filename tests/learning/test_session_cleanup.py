@@ -9,9 +9,9 @@ from deeptutor.learning.course_models import CourseProposal
 from deeptutor.learning.course_store import BindingDraft, CourseStore
 from deeptutor.learning.session_cleanup import AcademicSessionCleanup
 from deeptutor.learning.storage import LearningStore
+from deeptutor.multi_user.paths import current_workspace_id
 from deeptutor.services.session.deletion_outbox import deleted_event
 from deeptutor.services.session.events import SessionScope
-from deeptutor.services.workspace.context import current_workspace_id
 from tests.learning.test_application_atomicity import snapshot
 
 
@@ -24,7 +24,9 @@ def test_event_cleanup_matches_detach_and_replay_is_a_noop(tmp_path):
         store.bind_session("scratch", "deleted", owns_path=True)
         store.bind_session("explicit", "deleted")
     # Deterministic fixture payloads; only wall-clock fields differ between stores.
-    old.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="deleted")
+    old.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="deleted"
+    )
     scope = SessionScope("learner", "workspace")
     cleanup = AcademicSessionCleanup(scope, lambda: new)
     event = deleted_event(scope, "deleted")

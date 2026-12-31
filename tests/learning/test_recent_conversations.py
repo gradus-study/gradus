@@ -13,9 +13,8 @@ import pytest
 from deeptutor.learning.course_store import CourseStore
 from deeptutor.learning.recent_conversations import RecentConversation
 from deeptutor.learning.storage import LearningStore
-from deeptutor.multi_user.paths import user_context
+from deeptutor.multi_user.paths import user_context, workspace_context
 from deeptutor.services.session.sqlite_store import get_sqlite_session_store
-from deeptutor.services.workspace.context import workspace_context
 
 
 def seed_conversation(sessions, session_id, *, title=None, at=0, deleted_at=None, turns=1):
@@ -96,7 +95,10 @@ async def test_recent_pages_fill_five_exclude_current_trash_and_foreign_accounts
         )
     with user_context(foreign), workspace_context():
         assert [
-            asdict(row) for row in await RecentConversation.read_recent_conversations(current_session_id="unused")
+            asdict(row)
+            for row in await RecentConversation.read_recent_conversations(
+                current_session_id="unused"
+            )
         ] == [
             {
                 "session_id": "old-1",
@@ -113,7 +115,9 @@ async def test_recent_pages_fill_five_exclude_current_trash_and_foreign_accounts
 async def test_recent_empty_and_short_indexes_keep_owner_tie_order(make_user):
     with user_context(make_user("short-index")):
         CourseStore(LearningStore())
-        assert await RecentConversation.read_recent_conversations(current_session_id="current") == ()
+        assert (
+            await RecentConversation.read_recent_conversations(current_session_id="current") == ()
+        )
         sessions = get_sqlite_session_store()
         at = datetime(2026, 5, 5, 23, 59, tzinfo=UTC).timestamp()
         seed_conversation(sessions, "z", title="Last by ID", at=at)
@@ -148,7 +152,8 @@ async def test_recent_continues_after_excluded_pages_and_handles_missing_fields(
         async def get_session_summaries(self, session_ids):
             return tuple(
                 {"id": sid, "deleted_at": None, "created_at": 86400 if sid == "unbound" else 172800}
-                for sid in session_ids if sid != "trash"
+                for sid in session_ids
+                if sid != "trash"
             )
 
     with user_context(make_user("fallback-index")):
@@ -234,7 +239,9 @@ async def test_real_list_fallback_does_not_leak_recycled_rows(make_user, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_get_session_fallback_is_not_trusted_and_batch_failure_propagates(make_user, monkeypatch):
+async def test_get_session_fallback_is_not_trusted_and_batch_failure_propagates(
+    make_user, monkeypatch
+):
     from deeptutor.services.session.ports import session_reader
     from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
@@ -257,7 +264,8 @@ async def test_get_session_fallback_is_not_trusted_and_batch_failure_propagates(
 
 @pytest.mark.asyncio
 async def test_changed_offset_pages_are_deduplicated_and_unknown_liveness_is_hidden(
-    make_user, monkeypatch,
+    make_user,
+    monkeypatch,
 ):
     class Reader:
         reads = []

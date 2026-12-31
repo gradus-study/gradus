@@ -15,7 +15,7 @@ from deeptutor.learning.models import (
 )
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
-from deeptutor.services.workspace.context import current_workspace_id
+from deeptutor.multi_user.paths import current_workspace_id
 
 
 @pytest.fixture

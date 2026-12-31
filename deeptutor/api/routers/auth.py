@@ -615,7 +615,7 @@ async def optional_auth(
 
 
 def _install_request_workspace(request) -> None:
-    from deeptutor.services.workspace.context import install_workspace_scope
+    from deeptutor.multi_user.paths import install_workspace_scope
     from deeptutor.services.workspace.models import WorkspaceError
 
     headers = getattr(request, "headers", {})

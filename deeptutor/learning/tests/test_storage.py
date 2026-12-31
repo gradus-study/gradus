@@ -30,7 +30,7 @@ from deeptutor.learning.storage import (
     _atomic_write_text,
     _initialized_db_paths,
 )
-from deeptutor.services.workspace.context import current_workspace_id
+from deeptutor.multi_user.paths import current_workspace_id
 
 
 @pytest.fixture
@@ -938,8 +938,6 @@ class TestInteractionsAndEvents:
 
 
 # ── Reading learning records ─────────────────────────────────────────────
-
-
 
 
 # ── atomic write ──────────────────────────────────────────────────────────

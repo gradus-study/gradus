@@ -24,9 +24,12 @@ async def _workspace_rows(reader) -> list[dict[str, Any]]:
     return [
         {
             **row,
-            **({"preferences": dict(row["preferences"].values)}
-               if hasattr(row.get("preferences"), "values")
-               and not isinstance(row["preferences"], dict) else {}),
+            **(
+                {"preferences": dict(row["preferences"].values)}
+                if hasattr(row.get("preferences"), "values")
+                and not isinstance(row["preferences"], dict)
+                else {}
+            ),
             "content_workspace_id": "",
             "content_workspace_name": "",
         }
@@ -100,7 +103,7 @@ async def get_source_library(kind: str):
     if kind == "knowledge":
         # The workspace's own knowledge bases plus the ones assigned to it.
         from deeptutor.access.knowledge import alist_visible_knowledge_bases
-        from deeptutor.services.workspace.context import current_workspace_id
+        from deeptutor.multi_user.paths import current_workspace_id
         from deeptutor.services.workspace.knowledge import parse_kb_id
 
         items = []
@@ -132,6 +135,7 @@ async def get_learning_library(kind: str):
             from deeptutor.api.routers.mastery_path import list_topics
 
             return (await list_topics())["topics"]
+
     if kind not in {"mastery"}:
         raise HTTPException(status_code=404, detail="Unknown learning library")
     rows = await _workspace_rows(read)

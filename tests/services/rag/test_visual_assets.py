@@ -325,7 +325,7 @@ def test_hundred_figure_fulltext_index_index_delivers_late_pixels_through_access
 
 def test_rag_tool_sends_exact_retrieved_pixels_to_vision_model(tmp_path: Path, monkeypatch):
     from deeptutor.access import knowledge as knowledge_access
-    from deeptutor.services.workspace import context as workspace_context
+    from deeptutor.multi_user import paths as workspace_context
     from deeptutor.tools import rag_tool
     from deeptutor.tools.builtin import RAGTool
 

@@ -18,8 +18,8 @@ import json
 import pytest
 
 from deeptutor.access.account import get_current_user
+from deeptutor.multi_user.paths import current_workspace_id
 from deeptutor.services.session.protocol import ActiveTurnConflict
-from deeptutor.services.workspace.context import current_workspace_id
 from tests.acceptance.course_identity.harness import CourseEnv
 from tests.acceptance.learning_data.harness import (
     bound_turn,

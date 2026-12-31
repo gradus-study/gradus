@@ -155,7 +155,8 @@ compose exec -T app python scripts/ensure_create_library_default.py --apply
 ```
 
 `scripts/checks/session_storage.py` 没有独立的命令行入口。下面的离线测试导入
-`storage_sites`，静态扫描学务规则指定的模块和 `deeptutor.services.workspace`
+`storage_sites`，静态扫描学务规则指定的模块和仍保留存储实现的
+`deeptutor.services.workspace`
 中的会话存储访问，并与已审查的例外清单比对：
 
 ```bash

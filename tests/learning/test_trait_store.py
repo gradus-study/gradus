@@ -21,11 +21,10 @@ from deeptutor.learning.trait_store import (
     TraitStore,
 )
 from deeptutor.learning.turn_operations import AcademicTurnService
-from deeptutor.multi_user.paths import user_context
+from deeptutor.multi_user.paths import WorkspaceScope, user_context, workspace_context
 from deeptutor.services.session.events import SessionEvent, SessionScope
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_changes import TurnChangeLifecycle
-from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 
 
 @pytest.fixture

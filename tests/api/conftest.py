@@ -21,8 +21,7 @@ def api_account_context(request, make_user):
     ):
         yield
         return
-    from deeptutor.multi_user.paths import user_context
-    from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
+    from deeptutor.multi_user.paths import WorkspaceScope, user_context, workspace_context
 
     user = make_user("test-admin", username="test-admin", role="admin")
     with (

@@ -26,9 +26,9 @@ from deeptutor.adapters.tm_service.retrieval_service import TmRetrievalService
 from deeptutor.adapters.tm_service.retrieval_settings import TmRetrievalSettings
 from deeptutor.learning.explanation_memory import ExplanationArchive
 from deeptutor.multi_user import identity, paths
+from deeptutor.multi_user.paths import current_workspace_id
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.model_history import history_groups
-from deeptutor.services.workspace.context import current_workspace_id
 from deeptutor.tools.builtin import ReadSourceTool
 from tests.adapters.test_tm_retrieval_endpoint import StubSearcher
 from tests.contracts.helpers import CONTRACTS, errors

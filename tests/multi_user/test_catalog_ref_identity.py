@@ -12,7 +12,7 @@ from deeptutor.access.knowledge import (
     list_visible_knowledge_bases,
     resolve_for_rag,
 )
-from deeptutor.services.workspace.context import workspace_context
+from deeptutor.multi_user.paths import workspace_context
 from deeptutor.services.workspace.knowledge import learning_source_access, qualified_kb_id
 
 
