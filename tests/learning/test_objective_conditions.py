@@ -144,6 +144,8 @@ async def test_bad_format_is_returned_with_previous_conditions_then_accepted(con
     assert "整数比较" in calls[0][1]["prompt"]
     assert "<prerequisites>\n变量赋值\n整数比较\n</prerequisites>" in calls[0][1]["prompt"]
     assert "能编写处理整数列表的程序" in calls[0][1]["prompt"]
+    # A course point is bounded by its chapter, so it is sent no scope of its own.
+    assert "<point_scope>\n\n</point_scope>" in calls[0][1]["prompt"]
     assert 'Return JSON only: {"conditions": ["...", "..."]}' in calls[0][1]["prompt"]
     assert '{"found": true|false, "findings": [' in calls[-1][1]["prompt"]
     assert all("messages" not in arguments for _, arguments in calls)
