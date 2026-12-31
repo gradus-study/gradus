@@ -226,15 +226,17 @@ def test_stable_id_text_survives_rename_and_does_not_read_same_name_replacement(
     assert visible.document_id("old.md") != identity
 
 
-@pytest.mark.parametrize(("kb", "identity"), [("", "synthetic-id"), ("visible", " \t")])
-def test_book_by_id_requires_both_library_and_identity(libraries, student, kb, identity):
+@pytest.mark.parametrize("invalid_field", ["library", "identity"])
+def test_book_by_id_requires_both_library_and_identity(libraries, student, invalid_field):
     visible = libraries.site("visible", {"notes.md": "Synthetic notes"})
     libraries.grant(student, visible.ref)
+    identity = visible.document_id("notes.md")
 
-    assert (
-        catalog.book_by_id(visible.ref, visible.document_id("notes.md")).document_key == "notes.md"
-    )
-    assert catalog.book_by_id(kb, identity) is None
+    assert catalog.book_by_id(visible.ref, identity).document_key == "notes.md"
+    if invalid_field == "library":
+        assert catalog.book_by_id("", identity) is None
+    else:
+        assert catalog.book_by_id(visible.ref, " \t") is None
 
 
 def test_book_by_id_omits_a_deleted_file_even_when_its_identity_remains_registered(
@@ -324,6 +326,29 @@ def test_document_text_by_id_rechecks_path_availability_after_resolving_identity
         catalog.document_text_by_id(visible.ref, identity, max_chars=100)
     assert visible.document_id("notes.txt") == identity
     assert not (visible.raw / "notes.txt").exists()
+
+
+def test_document_text_by_id_rejects_access_revoked_at_final_path_check(
+    libraries, student, monkeypatch
+):
+    visible = libraries.site("visible", {"notes.txt": "Synthetic document text"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("notes.txt")
+    assert catalog.book_by_id(visible.ref, identity).document_key == "notes.txt"
+    resolve_path = catalog.resolve_kb_document_path
+
+    def revoked(kb, key):
+        libraries.revoke(student, visible.ref)
+        path = resolve_path(kb, key)
+        assert path is None
+        return path
+
+    monkeypatch.setattr(catalog, "resolve_kb_document_path", revoked)
+
+    with pytest.raises(catalog.DocumentUnavailable, match=f"^{DOCUMENT_GONE}$"):
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+    assert (visible.raw / "notes.txt").read_text() == "Synthetic document text"
+    assert catalog.book_by_id(visible.ref, identity) is None
 
 
 @pytest.mark.parametrize(("status_code", "reason"), [(403, DOCUMENT_GONE), (503, DOCUMENT_BUSY)])
