@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 
 import httpx
 import numpy as np
@@ -70,6 +71,95 @@ def _seed_pending(
         return store.list_pending_passages()
     finally:
         store.close()
+
+
+def test_status_counts_incomplete_documents_without_reading_passage_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    _seed_pending(
+        registry,
+        "status",
+        [
+            ("pending", "pending passage"),
+            ("fingerprint-mismatch", "mismatch passage"),
+            ("missing-vector", "missing vector passage"),
+            ("complete", "complete passage"),
+        ],
+    )
+    store = registry.open("status", create=False)
+    try:
+        with store.transaction() as connection:
+            passages = connection.execute(
+                """SELECT document_key, chunk_id, row_id, content_fingerprint
+                   FROM library_passages ORDER BY document_key"""
+            ).fetchall()
+            for document_key, chunk_id, row_id, fingerprint in passages:
+                if document_key == "pending":
+                    continue
+                vector_fingerprint = (
+                    "stale-fingerprint" if document_key == "fingerprint-mismatch" else fingerprint
+                )
+                if document_key != "missing-vector":
+                    connection.execute(
+                        """INSERT INTO library_vectors(row_id, chunk_id, content_fingerprint, code)
+                           VALUES (?, ?, ?, ?)""",
+                        (row_id, chunk_id, vector_fingerprint, bytes((1, 2, 3, 4))),
+                    )
+                connection.execute(
+                    "UPDATE library_passages SET vector_pending=0 WHERE document_key=?",
+                    (document_key,),
+                )
+    finally:
+        store.close()
+
+    original_open = registry.open
+
+    def open_without_content(*args: object, **kwargs: object):
+        opened = original_open(*args, **kwargs)
+        opened.connection.set_authorizer(
+            lambda action, table, column, _database, _trigger: (
+                sqlite3.SQLITE_DENY
+                if action == sqlite3.SQLITE_READ and table == "chunks" and column == "content"
+                else sqlite3.SQLITE_OK
+            )
+        )
+        return opened
+
+    monkeypatch.setattr(registry, "open", open_without_content)
+    status = VectorIndexManager(registry).statuses(["status"])[0]
+
+    assert status.vector_documents_complete == 1
+    assert status.vector_documents_backfilling == 3
+
+
+def test_status_counts_all_documents_complete_when_every_vector_matches(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    _seed_pending(registry, "complete", [("doc-1", "complete passage")])
+    store = registry.open("complete", create=False)
+    try:
+        with store.transaction() as connection:
+            passage = connection.execute(
+                """SELECT chunk_id, row_id, content_fingerprint
+                   FROM library_passages WHERE document_key='doc-1'"""
+            ).fetchone()
+            assert passage is not None
+            chunk_id, row_id, fingerprint = passage
+            connection.execute(
+                """INSERT INTO library_vectors(row_id, chunk_id, content_fingerprint, code)
+                   VALUES (?, ?, ?, ?)""",
+                (row_id, chunk_id, fingerprint, bytes((1, 2, 3, 4))),
+            )
+            connection.execute(
+                "UPDATE library_passages SET vector_pending=0 WHERE document_key='doc-1'"
+            )
+    finally:
+        store.close()
+
+    status = VectorIndexManager(registry).statuses(["complete"])[0]
+
+    assert status.vector_documents_complete == 1
+    assert status.vector_documents_backfilling == 0
 
 
 def _read_codes(registry: LibraryRegistry, label: str) -> dict[str, bytes]:
