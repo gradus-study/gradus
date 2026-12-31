@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
+import stat
 import sys
 
 from deeptutor.knowledge.document_registry import document_registry, ensure_library_label
@@ -43,14 +45,36 @@ def _reject_constant(_value: str) -> None:
     raise PreflightError("JSON must not contain non-finite constants")
 
 
-def _read_json(path: Path, description: str) -> tuple[object, bytes]:
+def _finite_float(raw: str) -> float:
+    value = float(raw)
+    if not math.isfinite(value):
+        raise PreflightError("JSON must not contain non-finite numbers")
+    return value
+
+
+def _check_file(path: Path, description: str) -> None:
     try:
         for ancestor in (path, *path.parents):
             if ancestor.is_symlink():
                 raise PreflightError("inventory and metadata paths must not use symbolic links")
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise PreflightError(f"{description} must be an unaliased regular file")
+    except PreflightError:
+        raise
+    except (OSError, ValueError):
+        raise PreflightError(f"{description} must contain readable, unique-key JSON") from None
+
+
+def _read_json(path: Path, description: str) -> tuple[object, bytes]:
+    try:
+        _check_file(path, description)
         content = path.read_bytes()
         value = json.loads(
-            content, object_pairs_hook=_unique_object, parse_constant=_reject_constant
+            content,
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+            parse_float=_finite_float,
         )
     except PreflightError:
         raise
@@ -122,6 +146,15 @@ def preflight(inventory_path: Path) -> PreflightResult:
         raise PreflightError("inventory path must be absolute without parent traversal")
     manifest_value, manifest_bytes = _read_json(inventory_path, "inventory")
     sources = _sources(manifest_value)
+    return _preflight_sources(inventory_path, sources, manifest_bytes)
+
+
+def _preflight_sources(
+    inventory_path: Path, sources: tuple[Source, ...], manifest_bytes: bytes
+) -> PreflightResult:
+    """Verify the already parsed inventory snapshot, not a fresh set of paths."""
+    for source in sources:
+        _check_file(source.metadata_file, "metadata")
     snapshots: dict[Path, bytes] = {inventory_path: manifest_bytes}
     global_ids: set[str] = set()
     references = 0

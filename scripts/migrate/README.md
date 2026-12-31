@@ -98,6 +98,166 @@ limited inventory check is not evidence that a complete migration is ready.
 Delete the preflight script and its dedicated tests when the approved attachment
 and reference migration is complete and its rollback period has ended.
 
+## Offline registered-document references and retired fields
+
+This is a **partial, one-account-at-a-time migration**, not authorization to run
+on production or a claim that the full migration is ready. Use only synthetic
+fixtures for local development. Deployment requires a separately approved
+whole-data backup, staging-copy rehearsal and owner authorization.
+
+```bash
+python -m scripts.migrate.library_reference_migration \
+  --data-root /absolute/synthetic/data \
+  --account-id synthetic-owner \
+  --inventory /absolute/synthetic/inventory.json \
+  --backup-dir /absolute/synthetic/private-backup \
+  --dry-run
+```
+
+Default mode is read-only. It does not initialize runtime homes, resolve an
+ambient login, discover accounts recursively, read a search-service database,
+allocate IDs or invoke a model. The explicitly selected account is read at
+`data/users/ACCOUNT/user/chat_history.db`; `local-admin` explicitly selects
+`data/user/chat_history.db`. These are the current `PathService` locations.
+Deleted/archived session rows in that database are included; this is not
+discovery of retired workspace directories or archive files.
+
+Use the existing preflight inventory format, with `kind="library"` and
+`source_id="ACCOUNT/LIBRARY_DIRECTORY_NAME"`. Each metadata path must be exactly
+under the selected account's `knowledge_bases/LIBRARY/metadata.json`, its stored
+label must match, and each old reference must be listed in `document_keys`.
+The full registry must pass the existing uniqueness and ambiguity preflight.
+The inventory and all stored JSON reject duplicate keys at every nesting level
+and non-finite constants. Empty inventories are allowed for retired-field-only
+cleanup, but do not exempt any reference encountered from validation.
+
+Supported changes, all in the same account database publication:
+
+- In `messages.metadata_json.sources`, `messages.events_json[*].metadata.sources`
+  and `turn_events.metadata_json.sources`, convert `type="rag"` rows from
+  `document_key` to `document_id` using the already persisted backend registration.
+  Both fields together, missing/unlisted/ambiguous identities or a mismatched
+  library refuse the entire run. Existing `document_id` rows are checked against
+  their own library registration. Filenames, titles, pages and citation numbers
+  remain display/location metadata and are not used to invent an ID.
+- Remove `preferences_json.partner_group_references` only for JSON `null`, `""`,
+  `[]` or `{}`. Non-empty values, `false` and `0` refuse the entire run.
+- Remove independent `role="user"` packets marked `_lesson_packet=true` from
+  `metadata_json.model_turn.messages` (version 1). **Do not delete the containing
+  SQL message or its displayed answer.** Other marker values/locations, packets
+  participating in a tool exchange, unsupported references inside removed packets
+  or turn-level fields, or an invalid original or resulting model protocol refuse
+  the run. Original-protocol validation removes only the retired marker, not its
+  message, so strict replay validation can still check the complete exchange.
+
+An unqualified library name means the selected account's library only; a user's
+`user:kb:NAME` and the explicit admin store's `admin:kb:NAME` have the same
+respective scope. Foreign-account, shared/admin-library references in a student
+database and retired workspace scopes are refused, never resolved by basename.
+No grant is inferred from an inventory. This local ownership check is not an
+offline substitute for Casdoor shared-access authorization.
+
+The preview validates SQLite integrity and foreign keys and builds the result
+in memory. It opens the input with `mode=ro&immutable=1`; any `-wal`, `-shm` or
+`-journal` requires a separate, operator-controlled shutdown/checkpoint first.
+It does not checkpoint or repair inputs. It counts actual target reference rows
+again after rewriting, separately from the source count. Counts are **stored
+occurrences**, including separate preview/full-trace copies, not unique documents.
+Unsupported references in the scanned JSON abort rather than being silently
+passed through, including `chunkId` and `attachment:` document identities even
+when registered. The complete inventory's account, library kind and path ownership
+are checked before reading any metadata. Preflight also checks that every listed
+metadata path is a regular, single-link file before reading the first one, and
+rechecks these constraints at each read. Non-finite numbers, including exponent
+overflow, are refused on input and cannot be serialized. String contents,
+including model tool arguments, are not parsed as additional JSON or rewritten as
+free text.
+
+After reviewing a preview, `--apply --offline` acknowledges that **all** backend,
+service and migration writers remain stopped. Before publishing, a new private
+directory receives mode-0600 `before.sqlite3`, `after.sqlite3` and `receipt.json`.
+The mode-0700 directory must be outside the backend input tree. The receipt
+binds the explicit account/database path, inventory and metadata digests, both
+database digests and counts. Complete backup files are fsynced and hard-linked
+without replacement; filesystems without hard links fail closed.
+The receipt uses version 2: version-1 receipts are refused for both continuation
+and reversal because they do not attest to the current reference audit. They
+must not be upgraded by editing their version; keep them for operator review.
+The backup directory's parent is fsynced before publishing backup files.
+The target database is staged in its own directory, fsynced, atomically replaced
+and its directory fsynced; permission bits and ownership are preserved. Original
+files, metadata, service stores, other accounts and unrelated SQL rows are not
+modified. This requires memory for database snapshots and disk for both backups
+and the staged output.
+
+Repeat the same command and backup directory to resume an interrupted run.
+Existing backup files must match byte-for-byte and are never overwritten.
+An interruption after writing a temporary file but before its hard link leaves
+a private, single-link staging file. Preview compares its complete bytes with
+the newly audited before/after snapshots or expected receipt without modifying
+it. Apply removes such files only after every staging file has been verified,
+fsyncs the directory, and republishes the verified data.
+An interrupted hard-link publication may leave one private temporary alias
+of a backup file. Preview verifies its inode/link relationship without changing
+it; apply removes that alias only after verifying the expected snapshot bytes
+or the complete receipt and its bound snapshots, then fsyncs the directory.
+Unexplained links, unrelated temporary files and damaged snapshots refuse recovery.
+An interruption before a complete receipt leaves the original DB untouched;
+after a receipt, the current DB must exactly equal its before or after state.
+Repeating at the target state does nothing. Reuse neither this directory for
+another migration nor any partial backup belonging to different inputs.
+
+```bash
+# Preview restoration, then restore the exact original bytes:
+python -m scripts.migrate.library_reference_migration \
+  --data-root /absolute/synthetic/data --account-id synthetic-owner \
+  --inventory /absolute/synthetic/inventory.json \
+  --backup-dir /absolute/synthetic/private-backup --reverse --dry-run
+python -m scripts.migrate.library_reference_migration \
+  --data-root /absolute/synthetic/data --account-id synthetic-owner \
+  --inventory /absolute/synthetic/inventory.json \
+  --backup-dir /absolute/synthetic/private-backup --reverse --offline
+```
+
+Reverse uses the same receipt and refuses any later database edits, damaged
+backups, changed registry/inventory or account mismatch; it does not merge new
+messages or guess an inverse mapping. Failure after atomic publication can mean
+the complete target is already present; rerun to verify the receipt. The
+byte/digest checks detect observed changes, not an arbitrary writer starting
+after the last check. **Offline operation is mandatory.** Backups contain private
+conversation content; never publish, log or commit them. CLI output contains
+only modes, counts and booleans; errors contain neither identifiers nor paths.
+Output always retains `full_migration_ready=false`.
+
+### Remaining migration boundaries
+
+- The service-side private ID-map export below is **not yet a registered backend
+  consumption contract**. This script deliberately does not consume it. Backend
+  registration backfill must already have persisted authoritative document IDs.
+  Passage/chunk fields are refused, including on otherwise valid book rows.
+  Before adding passage migration, the owners must approve original-label and
+  entity-kind lookup scope, a read-only exact-snapshot/current-generation
+  verification mechanism, and a trusted passage-to-document correspondence.
+  The export's self-contained digest is not proof of current service state or
+  authorization; the backend must not verify it by opening the service catalog.
+- Attachment originals, parsed texts, attachment-library registration and
+  ownership conflicts need a coordinated evidence-owned migration and inverse.
+  Any non-empty `attachments_json` or known attachment citation aborts this
+  limited script. It neither creates libraries nor moves originals nor writes
+  parsed passages to the service.
+- Retired workspace storage, v1 JSON archives/grouped-source shapes, raw-log
+  archives, notebooks, learning/course stores, reading positions, figure metadata
+  and other persisted reference formats are not covered here. They need explicit
+  enumeration, account binding, format-specific readers and coordinated backup
+  before complete reference-count/openability claims can be made. Unsupported
+  shapes encountered in the selected session JSON are refused.
+- This implementation is **not** a full-data migration or a staging-copy
+  rehearsal. Current library membership does not independently establish
+  historical foreign-account/shared authorization.
+
+Delete this script and its synthetic tests only after the approved complete
+reference migration and rollback period have ended.
+
 ## Remove the obsolete point-learning migration registry
 
 Back up first, rehearse on a staging copy of the data, and obtain the project
