@@ -6,8 +6,8 @@
 
 | 位置 | 内容 |
 |---|---|
-| `pipelines/` | 各种检索实现；讲解用的是资料库检索 `library_search`，它按页建的全文索引在 `library_search/fulltext_index/` |
-| `hybrid/` | 关键词加语义的召回和精排，见 [README](hybrid/README.md) |
+| `pipelines/` | 后端的检索编排、解析与切段；全文检索和排序由独立的资料库检索服务执行 |
+| `hybrid/` | 后端的检索编排，见[编排说明](../../../library_search_service/integration.md) |
 | `visual_assets.py`、`visual_asset_index.py`、`source_visuals.py`、`source_pages.py` | 课本里的图和原页 |
 | `attachment*.py` | 对话附件 |
 | `opening_index.py` | 让大的 PDF 很快打开的“打开索引”，和检索索引无关 |

@@ -1,6 +1,5 @@
 """Synthetic on-disk inputs for fallback catalog contracts."""
 
-import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -51,34 +50,3 @@ def catalog_fixture(root: Path) -> tuple[KnowledgeResource, Path, dict[str, Any]
     TreeCatalogBuilder.build(resource)
     cache = version / "p1b11d_tree_catalog.json"
     return resource, cache, json.loads(cache.read_text(encoding="utf-8"))
-
-
-def seed_library_text(base: Path, name: str) -> str:
-    """Publish text and build its dense index through the embedding HTTP boundary."""
-    from deeptutor.services.rag.hybrid.client import SiliconFlow
-    from deeptutor.services.rag.hybrid.config import HybridConfig
-    from deeptutor.services.rag.hybrid.index import build_index
-
-    text = "A derivative measures the local rate of change. Synthetic cobalt example."
-    version = seed_ready_library_search_version(base / name)
-    meta = version / "meta.json"
-    meta.write_text(
-        json.dumps({**json.loads(meta.read_text()), "state": "published"}), encoding="utf-8"
-    )
-    raw = base / name / "raw"
-    raw.mkdir(exist_ok=True)
-    (raw / "notes.txt").write_text(text, encoding="utf-8")
-    connection = storage.connect_database(storage.database_path(version))
-    connection.execute("UPDATE chunks SET content = ?", (text,))
-    connection.commit()
-    connection.close()
-    config = HybridConfig.from_env()
-    asyncio.run(
-        build_index(
-            version,
-            SiliconFlow(config),
-            embed_url=config.embed_url,
-            key_env=config.key_env,
-        )
-    )
-    return text

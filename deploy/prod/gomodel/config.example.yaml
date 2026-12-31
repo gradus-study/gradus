@@ -27,7 +27,7 @@ providers:
           max_output_tokens: 32000
           modes: ["chat"]
 
-  # Embedding and reranking for the libraries. DEEPTUTOR_KB_RERANK_URL contains the name "siliconflow".
+  # Library embeddings and reranking. LIBRARY_SEARCH_RERANK_URL names "siliconflow".
   siliconflow:
     type: openai
     base_url: "https://api.siliconflow.cn/v1"

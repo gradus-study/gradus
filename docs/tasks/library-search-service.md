@@ -4,7 +4,7 @@
 
 - 多步任务的做法：[怎么协作、怎么做决定](../rules/working-together.md#多步任务)
 - 证据的规则与词表：[证据](../rules/evidence.md)、[deeptutor/services/rag/AGENTS.md](../../deeptutor/services/rag/AGENTS.md)
-- 现在关键词与语义怎么合在一起：[hybrid/README.md](../../deeptutor/services/rag/hybrid/README.md)
+- 现在关键词与语义怎么合在一起：[后端检索编排](../../library_search_service/integration.md)
 - 接口的约定：[contracts/CONTRACTS.md](../../contracts/CONTRACTS.md)
 - 测试和死代码：[测试怎么写](../rules/testing.md)、[怎么防止死代码](../rules/dead-code.md)
 - 上下文归属：[contexts.yml](../../contexts.yml)、[关系表](../domain/map/contexts.yml)

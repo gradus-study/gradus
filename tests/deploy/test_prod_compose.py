@@ -26,6 +26,14 @@ def test_app_receives_application_session_configuration() -> None:
     assert environment["GRADUS_BROWSER_ORIGINS"].startswith("${GRADUS_BROWSER_ORIGINS:?")
 
 
+def test_model_gateway_key_is_isolated_from_the_app() -> None:
+    services = yaml.safe_load((PROD / "compose.yaml").read_text(encoding="utf-8"))["services"]
+    assert "GOMODEL_API_KEY" not in services["app"]["environment"]
+    tutor = services["tm-service"]["environment"]
+    assert tutor["GOMODEL_API_KEY"] == "${GOMODEL_API_KEY:-}"
+    assert tutor["TM_MODEL_API_KEY_ENV"] == "${TM_MODEL_API_KEY_ENV:-GOMODEL_API_KEY}"
+
+
 def test_tutor_runs_from_the_app_image_without_app_data_or_keys() -> None:
     """One image holds both programs, so only compose keeps the tutor away from student data."""
     services = yaml.safe_load((PROD / "compose.yaml").read_text(encoding="utf-8"))["services"]
@@ -40,4 +48,9 @@ def test_tutor_runs_from_the_app_image_without_app_data_or_keys() -> None:
     mounts = {volume.rsplit("}", 1)[1] for volume in tutor["volumes"]}
     assert mounts == {"/tm-logs:/app/tutor/plugin/runtime/logs", ":/app/config:ro"}
     keys = {name for name in tutor["environment"] if name.endswith(("_KEY", "_TOKEN", "_SECRET"))}
-    assert keys == {"TM_SERVICE_TOKEN", "TM_RETRIEVAL_TOKEN", "GOMODEL_API_KEY", "OPENROUTER_API_KEY"}
+    assert keys == {
+        "TM_SERVICE_TOKEN",
+        "TM_RETRIEVAL_TOKEN",
+        "GOMODEL_API_KEY",
+        "OPENROUTER_API_KEY",
+    }
