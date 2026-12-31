@@ -109,7 +109,10 @@ def test_same_condition_other_turn_and_new_answer_in_same_conversation_remain_us
     }
 
 
-@pytest.mark.parametrize("padding", [("\n", "\t"), ("\t", "\r\n\t")])
+@pytest.mark.parametrize(
+    "padding",
+    [("\n", "\t"), ("\t", "\r\n\t"), ("\v", "\f")],
+)
 def test_removed_evidence_with_boundary_whitespace_stays_excluded_on_replay(stores, padding):
     _, conditions, _ = stores
     first_padding, second_padding = padding

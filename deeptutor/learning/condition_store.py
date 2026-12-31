@@ -14,6 +14,10 @@ from deeptutor.learning.db import LearningDatabase
 from deeptutor.services.session.events import SessionScope
 
 MASTERY_LEVELS = ("unassessed", "not_mastered", "partially_mastered", "mastered")
+_EVIDENCE_WHITESPACE = (
+    "\t\n\v\f\r \x1c\x1d\x1e\x1f\x85\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
+    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
 
 
 @dataclass(frozen=True)
@@ -470,7 +474,7 @@ class ConditionRecordStore:
 
     @staticmethod
     def _evidence_key(quote: str) -> str:
-        return hashlib.sha256(quote.strip(" \t\n\r").encode()).hexdigest()
+        return hashlib.sha256(quote.strip(_EVIDENCE_WHITESPACE).encode()).hexdigest()
 
     @staticmethod
     def _normalized_record(record: ConditionRecord) -> ConditionRecord:
@@ -584,8 +588,8 @@ class ConditionRecordStore:
                    WHERE user_id=? AND workspace_id=? AND knowledge_point_id=?
                      AND conditions_version=? AND condition_number=?
                      AND session_id=? AND turn_id=?
-                     AND COALESCE(trim(learner_quote, ' ' || char(9) || char(10) || char(13)),'')
-                         =COALESCE(trim(?, ' ' || char(9) || char(10) || char(13)),'')""",
+                     AND COALESCE(trim(learner_quote, ?),'')
+                         =COALESCE(trim(?, ?),'')""",
                 (
                     *self._identity(),
                     row["knowledge_point_id"],
@@ -593,7 +597,9 @@ class ConditionRecordStore:
                     row["condition_number"],
                     row["session_id"],
                     row["turn_id"],
+                    _EVIDENCE_WHITESPACE,
                     row["learner_quote"],
+                    _EVIDENCE_WHITESPACE,
                 ),
             )
             conn.execute(
