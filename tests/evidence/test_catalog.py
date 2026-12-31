@@ -226,6 +226,148 @@ def test_stable_id_text_survives_rename_and_does_not_read_same_name_replacement(
     assert visible.document_id("old.md") != identity
 
 
+@pytest.mark.parametrize(("kb", "identity"), [("", "synthetic-id"), ("visible", " \t")])
+def test_book_by_id_requires_both_library_and_identity(libraries, student, kb, identity):
+    visible = libraries.site("visible", {"notes.md": "Synthetic notes"})
+    libraries.grant(student, visible.ref)
+
+    assert (
+        catalog.book_by_id(visible.ref, visible.document_id("notes.md")).document_key == "notes.md"
+    )
+    assert catalog.book_by_id(kb, identity) is None
+
+
+def test_book_by_id_omits_a_deleted_file_even_when_its_identity_remains_registered(
+    libraries, student
+):
+    visible = libraries.site("visible", {"notes.md": "Synthetic notes"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("notes.md")
+    assert catalog.book_by_id(visible.ref, identity).document_key == "notes.md"
+
+    (visible.raw / "notes.md").unlink()
+
+    assert visible.document_id("notes.md") == identity
+    assert catalog.book_by_id(visible.ref, identity) is None
+    with pytest.raises(catalog.DocumentUnavailable, match=f"^{DOCUMENT_GONE}$"):
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+
+
+def test_library_document_ids_does_not_treat_blank_reference_as_current_library(libraries, student):
+    mine = libraries.own(student, "mine", {"notes.md": "Synthetic notes"})
+
+    assert catalog.library_document_ids(mine.ref) == (mine.document_id("notes.md"),)
+    assert catalog.library_document_ids(" \t") is None
+
+
+@pytest.mark.parametrize("max_chars", [0, -1])
+def test_document_text_by_id_requires_positive_limit(libraries, student, max_chars):
+    hidden = libraries.site("hidden", {"notes.md": "Synthetic notes"})
+
+    with pytest.raises(ValueError, match="^max_chars must be positive$"):
+        catalog.document_text_by_id(hidden.ref, hidden.document_id("notes.md"), max_chars=max_chars)
+
+
+@pytest.mark.asyncio
+async def test_document_text_by_id_returns_bounded_text_inside_running_event_loop(
+    libraries, student
+):
+    mine = libraries.own(student, "mine", {"notes.txt": "Synthetic document text"})
+
+    assert (
+        catalog.document_text_by_id(mine.ref, mine.document_id("notes.txt"), max_chars=9)
+        == "Synthetic"
+    )
+    assert (mine.raw / "notes.txt").read_text() == "Synthetic document text"
+
+
+def test_document_text_by_id_ignores_empty_pdf_pages_but_preserves_body_page_number(
+    libraries, student
+):
+    mine = libraries.own(student, "mine", {"sample.pdf": _pdf("", "Synthetic body", "")})
+
+    assert (
+        catalog.document_text_by_id(mine.ref, mine.document_id("sample.pdf"), max_chars=100)
+        == "--- Page 2 ---\nSynthetic body"
+    )
+
+
+@pytest.mark.parametrize("text", ["", " \n\t"])
+def test_document_text_by_id_rejects_empty_worker_result(libraries, student, monkeypatch, text):
+    mine = libraries.own(student, "mine", {"notes.txt": "Synthetic document text"})
+
+    async def read(*_args, **_kwargs):
+        return text
+
+    monkeypatch.setattr(isolated_worker, "run_in_isolated_process", read)
+
+    with pytest.raises(catalog.DocumentUnavailable, match="^Document has no extractable text$"):
+        catalog.document_text_by_id(mine.ref, mine.document_id("notes.txt"), max_chars=100)
+    assert (mine.raw / "notes.txt").read_text() == "Synthetic document text"
+
+
+def test_document_text_by_id_rechecks_path_availability_after_resolving_identity(
+    libraries, student, monkeypatch
+):
+    visible = libraries.site("visible", {"notes.txt": "Synthetic document text"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("notes.txt")
+    resolve_path = catalog.resolve_kb_document_path
+
+    def removed(kb, key):
+        (visible.raw / "notes.txt").unlink()
+        return resolve_path(kb, key)
+
+    monkeypatch.setattr(catalog, "resolve_kb_document_path", removed)
+
+    with pytest.raises(catalog.DocumentUnavailable, match=f"^{DOCUMENT_GONE}$"):
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+    assert visible.document_id("notes.txt") == identity
+    assert not (visible.raw / "notes.txt").exists()
+
+
+@pytest.mark.parametrize(("status_code", "reason"), [(403, DOCUMENT_GONE), (503, DOCUMENT_BUSY)])
+def test_document_text_by_id_preserves_denial_and_outage_at_final_path_check(
+    libraries, student, monkeypatch, status_code, reason
+):
+    visible = libraries.site("visible", {"notes.txt": "Synthetic document text"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("notes.txt")
+    assert catalog.book_by_id(visible.ref, identity).document_key == "notes.txt"
+
+    def refused(_kb, _key):
+        raise AccessError(status_code=status_code, detail=BUSY)
+
+    monkeypatch.setattr(catalog, "resolve_kb_document_path", refused)
+
+    with pytest.raises(catalog.DocumentUnavailable) as caught:
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+    assert str(caught.value) == reason
+    assert isinstance(caught.value.__cause__, AccessError)
+    assert caught.value.__cause__.status_code == status_code
+
+
+def test_document_text_by_id_reports_extraction_failure_without_returning_source_text(
+    libraries, student, monkeypatch
+):
+    mine = libraries.own(student, "mine", {"notes.txt": "Synthetic document text"})
+
+    async def unreadable(*_args, **_kwargs):
+        raise isolated_worker.IsolatedWorkerError(
+            "Synthetic unreadable snapshot", remote_module="builtins", remote_type="PermissionError"
+        )
+
+    monkeypatch.setattr(isolated_worker, "run_in_isolated_process", unreadable)
+
+    with pytest.raises(
+        catalog.DocumentUnavailable, match="^Document could not be read or extracted$"
+    ) as caught:
+        catalog.document_text_by_id(mine.ref, mine.document_id("notes.txt"), max_chars=100)
+    assert isinstance(caught.value.__cause__, OSError)
+    assert str(caught.value.__cause__) == "Synthetic unreadable snapshot"
+    assert (mine.raw / "notes.txt").read_text() == "Synthetic document text"
+
+
 def test_library_documents_returns_keys_for_a_visible_library(libraries, student):
     visible = libraries.site("visible", {"algebra.pdf": _pdf("a"), "notes.md": "# Notes\n"})
     hidden = libraries.site("hidden", {"secret.pdf": _pdf("s")})
