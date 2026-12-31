@@ -113,6 +113,119 @@ def snapshot(root):
     return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
+def test_turn_points_are_preserved_and_excluded_from_registered_reference_counts(stored):
+    points = {
+        "schema": "tm.turn_points.v1",
+        "materials": [
+            {
+                "chunk_ids": ["a" * 32],
+                "n": 1,
+                "page": 2,
+                "source_identity": "public_reference",
+                "title": "Synthetic material",
+            }
+        ],
+    }
+    with closing(sqlite3.connect(stored["db"])) as db, db:
+        value = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+        value["tm_turn_points"] = points
+        db.execute("UPDATE messages SET metadata_json=?", (json.dumps(value),))
+    before = snapshot(stored["root"].parent)
+    preview = run(stored)
+    assert preview["references_before"] == preview["references_after"] == 3
+    assert snapshot(stored["root"].parent) == before
+    result = run(stored, apply=True, offline=True)
+    assert result["references_before"] == result["references_after"] == 3
+    with closing(sqlite3.connect(stored["db"])) as db:
+        value = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+    assert value["tm_turn_points"] == points
+    assert value["sources"][0]["document_id"] == "authoritative-document"
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_top_level_attachment_progress_events_are_preserved(stored, failure):
+    event = {
+        "attachment_id": "synthetic-unregistered",
+        "filename": "synthetic.pdf",
+        "phase": "parse",
+    }
+    if failure:
+        event["failure"] = "Synthetic parse failure"
+    change(stored, "metadata_json", event, table="turn_events")
+    before = snapshot(stored["root"].parent)
+    assert run(stored)["references_before"] == 2
+    assert snapshot(stored["root"].parent) == before
+    result = run(stored, apply=True, offline=True)
+    assert result["references_before"] == result["references_after"] == 2
+    with closing(sqlite3.connect(stored["db"])) as db:
+        assert (
+            json.loads(db.execute("SELECT metadata_json FROM turn_events").fetchone()[0]) == event
+        )
+
+
+def test_workspace_item_source_is_preserved_byte_for_byte_and_not_counted(stored):
+    source = {
+        "caption": "Synthetic generated file",
+        "data_workspace_id": "synthetic-data-workspace",
+        "filename": "synthetic-output.txt",
+        "generated": True,
+        "mime_type": "text/plain",
+        "relative_path": "outputs/synthetic-output.txt",
+        "sha256": "a" * 64,
+        "size_bytes": 17,
+        "title": "Synthetic output",
+        "type": "workspace_item",
+        "url": "/files/workspace-items/synthetic-workspace/synthetic-item",
+        "workspace_id": "synthetic-workspace",
+        "workspace_item_id": "synthetic-item",
+    }
+    raw = (
+        '{"sources" : [ { "caption":"Synthetic generated file",'
+        '"data_workspace_id":"synthetic-data-workspace",'
+        '"filename":"synthetic-output.txt","generated":true,'
+        '"mime_type":"text/plain","relative_path":"outputs/synthetic-output.txt",'
+        '"sha256":"' + "a" * 64 + '","size_bytes":17,"title":"Synthetic output",'
+        '"type":"workspace_item",'
+        '"url":"/files/workspace-items/synthetic-workspace/synthetic-item",'
+        '"workspace_id":"synthetic-workspace","workspace_item_id":"synthetic-item"}]}'
+    )
+    with closing(sqlite3.connect(stored["db"])) as db, db:
+        db.execute("UPDATE turn_events SET metadata_json=?", (raw,))
+    before = snapshot(stored["root"].parent)
+    preview = run(stored)
+    assert preview["references_before"] == preview["references_after"] == 2
+    assert snapshot(stored["root"].parent) == before
+    result = run(stored, apply=True, offline=True)
+    assert result["references_before"] == result["references_after"] == 2
+    with closing(sqlite3.connect(stored["db"])) as db:
+        (persisted,) = db.execute("SELECT metadata_json FROM turn_events").fetchone()
+    assert persisted == raw
+    assert json.loads(persisted)["sources"] == [source]
+
+
+@pytest.mark.parametrize("slot", ["message", "nested-event", "non-progress", "extra-reference"])
+def test_attachment_progress_delegation_does_not_allow_other_reference_locations(stored, slot):
+    event = {"attachment_id": "synthetic-file", "filename": "synthetic.pdf", "phase": "parse"}
+    table = "turn_events"
+    value = event
+    if slot == "message":
+        table = "messages"
+    elif slot == "nested-event":
+        value = {"nested": event}
+    elif slot == "non-progress":
+        value = {"attachment_id": "synthetic-file"}
+    else:
+        value = {**event, "document_id": "synthetic-document"}
+    change(stored, "metadata_json", value, table=table)
+    before = snapshot(stored["root"].parent)
+    with pytest.raises(
+        migration.MigrationError, match="unsupported reference or legacy field location"
+    ):
+        run(stored, apply=True, offline=True)
+    assert snapshot(stored["root"].parent) == before
+    assert not stored["backup"].exists()
+
+
 def change(stored, column, value, table="messages"):
     with closing(sqlite3.connect(stored["db"])) as conn, conn:
         conn.execute(f"UPDATE {table} SET {column}=?", (json.dumps(value),))

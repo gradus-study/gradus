@@ -215,9 +215,476 @@ def run(world, **options):
         world["service"],
         world["backup"],
         ["synthetic-owner"],
-        id_maps=[world["exported"]],
+        id_maps=[world["exported"], *world.get("extra_maps", [])],
         **options,
     )
+
+
+def test_empty_sqlite_sidecars_are_allowed_but_nonempty_write_logs_are_refused(world):
+    database = world["service"] / "sidecar.sqlite3"
+    database.write_bytes(b"synthetic")
+    Path(f"{database}-wal").touch()
+    Path(f"{database}-shm").write_bytes(b"s" * 32768)
+    migration._safe_tree(world["service"])
+    Path(f"{database}-wal").write_bytes(b"pending")
+    with pytest.raises(migration.MigrationError, match="stop writers and checkpoint SQLite first"):
+        migration._safe_tree(world["service"])
+
+
+def test_stale_passages_are_removed_from_messages_and_turn_events(world):
+    stale = "stale-synthetic-passage"
+    message_source = {
+        "type": "rag",
+        "document_id": "current-book",
+        "chunk_ids": ["current-paragraph", stale],
+        "page": 4,
+    }
+    event_source = {
+        "type": "rag",
+        "document_id": "current-book",
+        "chunk_id": stale,
+        "page": 8,
+    }
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        db.execute(
+            "UPDATE messages SET events_json=replace(events_json,'old-paragraph','current-paragraph')"
+        )
+        db.execute(
+            "UPDATE turn_events SET metadata_json=replace(metadata_json,'old-paragraph','current-paragraph')"
+        )
+        db.execute(
+            "UPDATE messages SET metadata_json=?",
+            (json.dumps({"sources": [message_source]}),),
+        )
+        db.execute(
+            "UPDATE turn_events SET metadata_json=?",
+            (json.dumps({"sources": [event_source]}),),
+        )
+    preview = run(world)
+    assert preview["stale_passages_messages"] == 1
+    assert preview["stale_passages_turn_events"] == 1
+    assert preview["stale_passage_references_messages"] == 1
+    assert preview["stale_passage_references_turn_events"] == 1
+    assert preview["mapped_passages_messages"] == 1
+    assert preview["mapped_passages_turn_events"] == 0
+    result = run(world, apply=True)
+    assert result["stale_passages_messages"] == 1
+    assert result["stale_passages_turn_events"] == 1
+    assert result["mapped_passages_messages"] == 1
+    assert result["mapped_passages_turn_events"] == 0
+    with closing(sqlite3.connect(world["database"])) as db:
+        message = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+        event = json.loads(db.execute("SELECT metadata_json FROM turn_events").fetchone()[0])
+    assert message["sources"][0] == {
+        "type": "rag",
+        "document_id": "current-book",
+        "chunk_ids": ["current-paragraph"],
+        "page": 4,
+    }
+    assert event["sources"][0] == {
+        "type": "rag",
+        "document_id": "current-book",
+        "page": 8,
+    }
+    world["backup"] = world["backup"].with_name("stale-rerun-backup")
+    rerun = run(world, apply=True)
+    assert rerun["stale_passages_messages"] == 0
+    assert rerun["stale_passages_turn_events"] == 0
+    assert rerun["mapped_passages_messages"] == 0
+    assert rerun["mapped_passages_turn_events"] == 0
+
+
+def test_scoped_mapping_wins_over_cross_library_collision(world):
+    exported = json.loads(world["exported"].read_text())
+    second_export = world["exported"].with_name("second-id-map.json")
+    exported["library_label"] = "other-library"
+    exported["mappings"] = [
+        {
+            "entity_kind": "passage",
+            "old_id": "old-paragraph",
+            "new_id": "unreferenced-other-library-passage",
+        }
+    ]
+    second_export.write_text(json.dumps(exported))
+    world["extra_maps"] = [second_export]
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        db.execute(
+            "UPDATE messages SET events_json=replace(events_json,'old-paragraph','current-paragraph')"
+        )
+        db.execute(
+            "UPDATE turn_events SET metadata_json=replace(metadata_json,'old-paragraph','current-paragraph')"
+        )
+        db.execute(
+            "UPDATE messages SET metadata_json=?",
+            (
+                json.dumps(
+                    {
+                        "sources": [
+                            {
+                                "type": "rag",
+                                "kb_name": "synthetic",
+                                "document_key": "old-book",
+                                "chunk_id": "old-paragraph",
+                            }
+                        ]
+                    }
+                ),
+            ),
+        )
+    result = run(world, apply=True)
+    assert result["mapped_passages_messages"] == 2
+    with closing(sqlite3.connect(world["database"])) as db:
+        value = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+    assert value["sources"][0]["document_id"] == "current-book"
+    assert value["sources"][0]["chunk_id"] == "current-paragraph"
+
+
+@pytest.mark.parametrize("referenced", [True, False])
+def test_unscoped_ambiguous_mapping_only_fails_when_referenced(world, referenced):
+    exported = json.loads(world["exported"].read_text())
+    exported["mappings"].append(
+        {
+            "entity_kind": "passage",
+            "old_id": "old-paragraph",
+            "new_id": "other-new-passage",
+        }
+    )
+    world["exported"].write_text(json.dumps(exported))
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        for table, column in (
+            ("messages", "metadata_json"),
+            ("messages", "events_json"),
+            ("turn_events", "metadata_json"),
+        ):
+            db.execute(
+                f"UPDATE {table} SET {column}=replace({column},'old-paragraph','current-paragraph')"
+            )
+    if referenced:
+        with closing(sqlite3.connect(world["database"])) as db, db:
+            db.execute(
+                "UPDATE messages SET metadata_json=?",
+                (json.dumps({"sources": [{"chunk_ids": ["old-paragraph"]}]}),),
+            )
+    before = snapshot(world["root"].parent)
+    if referenced:
+        with pytest.raises(
+            migration.MigrationError,
+            match=r"message:1:metadata_json/sources/0: missing or ambiguous mapping \(count=2\)",
+        ):
+            run(world, apply=True)
+        assert snapshot(world["root"].parent) == before
+        assert not world["backup"].exists()
+    else:
+        result = run(world)
+        assert result["mapped_passages_messages"] == 2
+
+
+def test_all_stale_passages_without_document_identity_refuse_without_writing(world):
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        db.execute(
+            "UPDATE messages SET metadata_json=?",
+            (json.dumps({"sources": [{"chunk_ids": ["stale-synthetic-passage"]}]}),),
+        )
+    before = snapshot(world["root"].parent)
+    with pytest.raises(migration.MigrationError, match="passage cannot open"):
+        run(world, apply=True)
+    assert snapshot(world["root"].parent) == before
+    assert not world["backup"].exists()
+
+
+def store_turn_points(world, materials):
+    points = {"schema": "tm.turn_points.v1", "materials": materials}
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        value = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+        value["tm_turn_points"] = points
+        db.execute("UPDATE messages SET metadata_json=?", (json.dumps(value),))
+    return points
+
+
+def test_turn_point_passages_map_without_changing_material_fields_and_rerun_is_stable(world):
+    exported = json.loads(world["exported"].read_text())
+    exported["mappings"].append(
+        {"entity_kind": "passage", "old_id": "a" * 32, "new_id": "current-paragraph"}
+    )
+    world["exported"].write_text(json.dumps(exported))
+    points = store_turn_points(
+        world,
+        [
+            {
+                "source_identity": "public_reference",
+                "chunk_ids": ["a" * 32, "current-paragraph"],
+                "n": 1,
+                "page": 1,
+                "title": "Synthetic book",
+            },
+            {
+                "source_identity": "from_student",
+                "chunk_ids": ["attachment:synthetic-file:0:0"],
+                "n": 2,
+                "page": 1,
+                "title": "Synthetic attachment",
+            },
+            {
+                "source_identity": "web",
+                "chunk_ids": ["w" * 29],
+                "n": 3,
+                "page": None,
+                "title": "Synthetic web result",
+            },
+        ],
+    )
+    before = snapshot(world["root"].parent)
+    preview = run(world)
+    assert preview["turn_point_passages"] == 3
+    assert preview["turn_point_web_items"] == 1
+    assert preview["source_references"] == preview["passage_references"] == 6
+    assert snapshot(world["root"].parent) == before
+    result = run(world, apply=True)
+    assert result["turn_point_passages"] == 3
+    assert result["turn_point_web_items"] == 1
+    with closing(sqlite3.connect(world["database"])) as db:
+        value = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+    migrated = value["tm_turn_points"]
+    attachment_chunk = value["sources"][0]["chunk_id"]
+    assert migrated == {
+        **points,
+        "materials": [
+            {**points["materials"][0], "chunk_ids": ["current-paragraph", "current-paragraph"]},
+            {**points["materials"][1], "chunk_ids": [attachment_chunk]},
+            points["materials"][2],
+        ],
+    }
+    assert attachment_chunk != "attachment:synthetic-file:0:0"
+    world["backup"] = world["backup"].with_name("rerun-backup")
+    rerun = run(world, apply=True)
+    assert rerun["turn_point_passages"] == 3
+    assert rerun["turn_point_web_items"] == 1
+    assert rerun["cells_changed"] == 0
+    with closing(sqlite3.connect(world["database"])) as db:
+        assert json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0]) == value
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_stale_turn_point_passage_is_removed_and_empty_material_is_preserved(world, apply):
+    store_turn_points(
+        world,
+        [{"source_identity": "public_reference", "chunk_ids": ["b" * 32]}],
+    )
+    before = snapshot(world["root"].parent)
+    result = run(world, apply=apply)
+    assert result["stale_turn_point_passages"] == 1
+    if not apply:
+        assert snapshot(world["root"].parent) == before
+        return
+    with closing(sqlite3.connect(world["database"])) as db:
+        value = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+    assert value["tm_turn_points"]["materials"] == [
+        {"source_identity": "public_reference", "chunk_ids": []}
+    ]
+
+
+def test_current_turn_point_passage_needs_no_legacy_map_entry(world):
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        for table, column in (
+            ("messages", "metadata_json"),
+            ("messages", "events_json"),
+            ("turn_events", "metadata_json"),
+        ):
+            db.execute(
+                f"UPDATE {table} SET {column}=replace({column},'old-paragraph','current-paragraph')"
+            )
+    exported = json.loads(world["exported"].read_text())
+    exported["mappings"] = [row for row in exported["mappings"] if row["entity_kind"] != "passage"]
+    world["exported"].write_text(json.dumps(exported))
+    points = store_turn_points(
+        world, [{"source_identity": "own_material", "chunk_ids": ["current-paragraph"]}]
+    )
+    result = run(world, apply=True)
+    assert result["turn_point_passages"] == 1
+    assert result["turn_point_web_items"] == 0
+    with closing(sqlite3.connect(world["database"])) as db:
+        value = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+    assert value["tm_turn_points"] == points
+
+
+@pytest.mark.parametrize(
+    ("points", "error"),
+    [
+        ([], "invalid turn points"),
+        ({"materials": {}}, "invalid turn point materials"),
+        ({"materials": [None]}, "invalid turn point material"),
+        ({"materials": [{"chunk_ids": "old-paragraph"}]}, "invalid passage list"),
+        ({"materials": [{"chunk_ids": [None]}]}, "invalid passage identity"),
+        ({"materials": [{"chunk_ids": [""]}]}, "invalid passage identity"),
+    ],
+)
+def test_malformed_turn_points_refuse_before_any_write(world, points, error):
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        db.execute("UPDATE messages SET metadata_json=?", (json.dumps({"tm_turn_points": points}),))
+    before = snapshot(world["root"].parent)
+    with pytest.raises(migration.MigrationError, match=error):
+        run(world, apply=True)
+    assert snapshot(world["root"].parent) == before
+    assert not world["backup"].exists()
+
+
+@pytest.mark.parametrize("points", [{}, {"materials": []}, {"materials": [{"chunk_ids": []}]}])
+def test_empty_turn_points_are_preserved_without_counting_references(world, points):
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        db.execute("UPDATE messages SET metadata_json=?", (json.dumps({"tm_turn_points": points}),))
+    result = run(world, apply=True)
+    assert result["turn_point_passages"] == result["turn_point_web_items"] == 0
+    with closing(sqlite3.connect(world["database"])) as db:
+        value = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+    assert value == {"tm_turn_points": points}
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_only_unregistered_top_level_progress_events_are_preserved_and_counted(world, failure):
+    event = {
+        "attachment_id": "unregistered-file",
+        "filename": "synthetic.pdf",
+        "phase": "parse",
+        "request_id": "synthetic-request",
+        "session_id": "synthetic-chat",
+        "unread_pages": [2],
+    }
+    if failure:
+        event["failure"] = "Synthetic parse failure"
+    known = {**event, "attachment_id": "synthetic-file"}
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        for seq, value in enumerate((event, known), start=2):
+            db.execute(
+                "INSERT INTO turn_events(turn_id,seq,type,timestamp,created_at,metadata_json) "
+                "VALUES('synthetic-turn',?,'attachment_progress',1,1,?)",
+                (seq, json.dumps(value)),
+            )
+    before = snapshot(world["root"].parent)
+    preview = run(world)
+    assert preview["unregistered_attachment_events"] == 1
+    assert preview["source_references"] == 7
+    assert snapshot(world["root"].parent) == before
+    result = run(world, apply=True)
+    assert result["unregistered_attachment_events"] == 1
+    assert result["source_references"] == 7
+    with closing(sqlite3.connect(world["database"])) as db:
+        events = [
+            json.loads(row[0])
+            for row in db.execute("SELECT metadata_json FROM turn_events WHERE seq>=2 ORDER BY seq")
+        ]
+    assert events == [
+        event,
+        {
+            **{k: v for k, v in known.items() if k != "attachment_id"},
+            "document_id": "synthetic-file",
+            "type": "rag",
+        },
+    ]
+
+
+def test_workspace_item_source_is_preserved_byte_for_byte_and_not_counted(world):
+    raw = (
+        '{"sources" : [ { "caption":"Synthetic generated file",'
+        '"data_workspace_id":"synthetic-data-workspace",'
+        '"filename":"synthetic-output.txt","generated":true,'
+        '"mime_type":"text/plain","relative_path":"outputs/synthetic-output.txt",'
+        '"sha256":"' + "b" * 64 + '","size_bytes":17,"title":"Synthetic output",'
+        '"type":"workspace_item",'
+        '"url":"/files/workspace-items/synthetic-workspace/synthetic-item",'
+        '"workspace_id":"synthetic-workspace","workspace_item_id":"synthetic-item"}]}'
+    )
+    expected = {
+        "caption": "Synthetic generated file",
+        "data_workspace_id": "synthetic-data-workspace",
+        "filename": "synthetic-output.txt",
+        "generated": True,
+        "mime_type": "text/plain",
+        "relative_path": "outputs/synthetic-output.txt",
+        "sha256": "b" * 64,
+        "size_bytes": 17,
+        "title": "Synthetic output",
+        "type": "workspace_item",
+        "url": "/files/workspace-items/synthetic-workspace/synthetic-item",
+        "workspace_id": "synthetic-workspace",
+        "workspace_item_id": "synthetic-item",
+    }
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        db.execute(
+            "INSERT INTO turn_events(turn_id,seq,type,timestamp,created_at,metadata_json) "
+            "VALUES('synthetic-turn',2,'sources',1,1,?)",
+            (raw,),
+        )
+    result = run(world, apply=True)
+    assert result["source_references"] == 6
+    with closing(sqlite3.connect(world["database"])) as db:
+        (persisted,) = db.execute("SELECT metadata_json FROM turn_events WHERE seq=2").fetchone()
+    assert persisted == raw
+    assert json.loads(persisted)["sources"] == [expected]
+
+
+@pytest.mark.parametrize("slot", ["sources", "nested-event", "message", "non-progress"])
+def test_unregistered_attachments_outside_top_level_progress_still_refuse(world, slot):
+    event = {"attachment_id": "unregistered-file", "filename": "synthetic.pdf", "phase": "parse"}
+    table = "turn_events"
+    value = event
+    if slot == "sources":
+        value = {"sources": [event]}
+    elif slot == "nested-event":
+        value = {"nested": event}
+    elif slot == "message":
+        table = "messages"
+    else:
+        value = {"attachment_id": "unregistered-file"}
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        db.execute(f"UPDATE {table} SET metadata_json=?", (json.dumps(value),))
+    before = snapshot(world["root"].parent)
+    with pytest.raises(migration.MigrationError, match="attachment registration missing"):
+        run(world, apply=True)
+    assert snapshot(world["root"].parent) == before
+    assert not world["backup"].exists()
+
+
+@pytest.mark.parametrize(
+    "damage", ["missing-passage", "dropped-reference", "dropped-web", "dropped-event"]
+)
+def test_whole_run_verification_checks_turn_point_passages_and_counts(world, damage):
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        db.execute(
+            "INSERT INTO turn_events(turn_id,seq,type,timestamp,created_at,metadata_json) "
+            "VALUES('synthetic-turn',2,'attachment_progress',1,1,?)",
+            (
+                json.dumps(
+                    {"attachment_id": "unregistered", "filename": "synthetic.pdf", "phase": "parse"}
+                ),
+            ),
+        )
+    store_turn_points(
+        world,
+        [
+            {"source_identity": "public_reference", "chunk_ids": ["old-paragraph"]},
+            {"source_identity": "web", "chunk_ids": ["synthetic-web"]},
+        ],
+    )
+    run(world, apply=True)
+    plan = migration._prepare(
+        world["root"], "synthetic-owner", world["service"], [world["exported"]], [], []
+    )
+    with closing(sqlite3.connect(world["database"])) as db, db:
+        value = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+        materials = value["tm_turn_points"]["materials"]
+        if damage == "missing-passage":
+            materials[0]["chunk_ids"] = ["synthetic-unopenable"]
+        elif damage == "dropped-reference":
+            materials[0]["chunk_ids"] = []
+        elif damage == "dropped-web":
+            materials.pop()
+        else:
+            db.execute("DELETE FROM turn_events WHERE seq=2")
+        db.execute("UPDATE messages SET metadata_json=?", (json.dumps(value),))
+    expected = "passage cannot open" if damage == "missing-passage" else "reference counts changed"
+    with account_context("synthetic-owner"):
+        with pytest.raises(migration.MigrationError, match=expected):
+            migration.verify(plan, world["service"])
 
 
 @pytest.fixture
@@ -589,7 +1056,7 @@ def test_apply_opens_every_attachment_and_passage_preserves_bytes_and_parse_stat
         assert result["partner_keys_removed"] == 1
 
 
-@pytest.mark.parametrize("bad", ["missing-registration", "ambiguous-map", "absent-map"])
+@pytest.mark.parametrize("bad", ["missing-registration", "ambiguous-map"])
 def test_missing_or_ambiguous_identities_abort_before_any_write(world, bad):
     if bad == "missing-registration":
         with closing(sqlite3.connect(world["database"])) as db, db:
@@ -903,7 +1370,7 @@ def test_unsafe_inputs_refuse_before_writing(world, invalid):
     elif invalid == "nested-backup":
         world["backup"] = world["root"] / "backup"
     elif invalid == "sqlite-sidecar":
-        world["database"].with_name("chat_history.db-wal").touch()
+        world["database"].with_name("chat_history.db-wal").write_bytes(b"pending")
     else:
         (world["account"] / "symlink").symlink_to(world["original"])
     before = snapshot(world["root"].parent)
