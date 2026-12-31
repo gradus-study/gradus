@@ -3,16 +3,22 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from deeptutor.multi_user import paths as path_context
 from deeptutor.multi_user.paths import (
+    WorkspacePathService,
+    WorkspaceScope,
     current_workspace_id,
     get_account_path_service,
     resolve_workspace_scope,
+    scoped_path_service,
     user_context,
     workspace_context,
 )
-from deeptutor.services.path_service import get_path_service
+from deeptutor.services.path_service import PathService, get_path_service
 from deeptutor.services.workspace import WorkspaceError
 
 
@@ -72,6 +78,63 @@ def test_scoped_path_service_rejects_an_explicit_scope_after_account_validation(
             context.scoped_path_service(PathService(workspace_root=account.workspace_root))
     finally:
         context._scope.reset(token)
+
+
+def test_scoped_path_service_rejects_a_mismatched_account_scope(account, tmp_path: Path):
+    scope = WorkspaceScope(
+        "retired",
+        (tmp_path / "other-account").resolve(),
+        (tmp_path / "other-content").resolve(),
+    )
+    token = path_context._scope.set(scope)
+    try:
+        with pytest.raises(WorkspaceError, match="different account"):
+            scoped_path_service(PathService(workspace_root=account.workspace_root))
+    finally:
+        path_context._scope.reset(token)
+
+
+def test_workspace_path_service_delegates_account_owned_properties(account, tmp_path: Path):
+    content_root = tmp_path / "content"
+    content_root.mkdir()
+    service = WorkspacePathService(
+        account,
+        WorkspaceScope("", account.workspace_root, content_root),
+    )
+
+    assert service.project_root == account.project_root
+    assert service.get_settings_dir() == account.get_settings_dir()
+    assert service.get_runtime_state_dir() == account.get_runtime_state_dir()
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        ".deeptutor",
+        ".deeptutor/data",
+        ".deeptutor/data/user",
+        ".deeptutor/data/user/workspace",
+    ],
+)
+def test_workspace_path_service_rejects_symlinked_private_store_components(
+    account, tmp_path: Path, relative: str
+):
+    content_root = tmp_path / "content"
+    content_root.mkdir()
+    candidate = content_root / relative
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    target = tmp_path / "outside"
+    target.mkdir()
+    try:
+        candidate.symlink_to(target, target_is_directory=True)
+    except (NotImplementedError, OSError):
+        pytest.skip("symlinks are unavailable")
+
+    with pytest.raises(WorkspaceError, match="symbolic links"):
+        WorkspacePathService(
+            account,
+            WorkspaceScope("", account.workspace_root, content_root),
+        )
 
 
 def test_default_scope_does_not_consult_registration(account, monkeypatch):
