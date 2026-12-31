@@ -1,5 +1,61 @@
 # One-off migrations
 
+## Private learning-trait prefill
+
+Use only a separately supplied private JSON file. Keep that file outside the
+repository. Its first-line deletion condition is recorded in the importer:
+delete it after production prefill is complete and the rollback period has
+passed. This importer does not supply, infer or contain any student traits.
+
+The JSON document has an `entries` list. Each entry supplies the target
+`user_id`, `requires_external_consent`, `consent`, and one `trait` object using
+the `TraitInput` format in `deeptutor/learning/trait_store.py`. Set
+`requires_external_consent` when the evidence is mainly from another platform's
+export; that entry is refused unless `consent` is explicitly `true`. Entries
+that do not require consent may set it to `false`. No contact or consent
+inference is performed. Malformed entries are rejected as a whole.
+
+Run with the backend Python environment:
+
+```bash
+python scripts/migrate/prefill_learning_traits.py \
+  --input /absolute/path/to/private-prefill.json
+```
+
+The default is a private-input-only `--dry-run`: it validates and counts entries
+without opening any learning database. It does not print the input path, student
+IDs, trait text, or evidence. To apply, provide a second private JSON file
+mapping only the intended student IDs to their account roots:
+
+```json
+{
+  "student-id": "/absolute/path/to/account-root"
+}
+```
+
+The map is explicit and only those roots are opened; it is never printed. Review
+dry-run counts and the root map, back up first, and rehearse only on a synthetic
+fixture or a separately prepared data copy. Production execution requires
+project-owner confirmation. To write:
+
+```bash
+python scripts/migrate/prefill_learning_traits.py \
+  --input /absolute/path/to/private-prefill.json \
+  --root-map /absolute/path/to/private-root-map.json \
+  --owner-approved \
+  --apply
+```
+
+Writes go through `TraitStore.create`; the tool does not write SQL. The store's
+student-deletion evidence blacklist is checked atomically, so deleted prefill
+evidence is not restored. Exact existing entries are counted and skipped on
+repeat runs. No workspace field is read or written. Keep the input private and
+remove it only after production prefill and the rollback period are complete.
+`--owner-approved` is an explicit operator acknowledgement, not proof of
+approval; obtain project-owner confirmation before using `--apply`. The root
+map must list exactly the valid input students, and each root must equal the
+configured account root for its ID; mismatches and duplicate roots are refused.
+
 ## Read-only registered-reference preflight
 
 Run the independent read-only registration preflight with an explicitly supplied JSON
