@@ -466,6 +466,13 @@ The inventory and all stored JSON reject duplicate keys at every nesting level
 and non-finite constants. Empty inventories are allowed for retired-field-only
 cleanup, but do not exempt any reference encountered from validation.
 
+Generate one `<account>-inventory.json` per account with
+`python -m scripts.migrate.registered_reference_inventory --data-root /absolute/synthetic/data --account-id synthetic-owner --output-dir /absolute/synthetic/inventories`
+(repeat `--account-id` as needed): the output directory must already exist outside
+the data tree, existing files are refused, and only counts are printed in account
+argument order; all registered paths are included, unregistered libraries are
+skipped and counted, and metadata is never written or conversation databases read.
+
 Supported changes, all in the same account database publication:
 
 - In `messages.metadata_json.sources`, `messages.events_json[*].metadata.sources`
