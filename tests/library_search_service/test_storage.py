@@ -2417,13 +2417,154 @@ def test_id_map_export_refuses_unverifiable_inputs_without_disclosure(
     assert (_tree_bytes(version), _tree_bytes(root)) == before
 
 
-def test_id_map_export_refuses_source_deduplication(tmp_path: Path) -> None:
-    version = _identical_export(tmp_path / "backend", dense=False)
+@pytest.mark.parametrize("journal_mode", ["WAL", "DELETE"])
+@pytest.mark.parametrize("sidecars", [(), ("-wal",), ("-shm",), ("-wal", "-shm"), ("-journal",)])
+def test_id_map_export_accepts_checkpointed_source_without_changing_inputs(
+    tmp_path: Path, journal_mode: str, sidecars: tuple[str, ...]
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    source = version / FULLTEXT_DATABASE
+    with closing(sqlite3.connect(source)) as connection:
+        assert connection.execute(f"PRAGMA journal_mode={journal_mode}").fetchone() == (
+            journal_mode.lower(),
+        )
+    for suffix in sidecars:
+        Path(f"{source}{suffix}").write_bytes(
+            b"synthetic shared memory" if suffix == "-shm" else b""
+        )
+    assert source.read_bytes()[18] == (2 if journal_mode == "WAL" else 1)
     root = tmp_path / "service"
     import_library(version, root, "library", dry_run=False)
+    before = (_tree_bytes(version), _tree_bytes(root))
+    output = tmp_path / "private.json"
+    importer.export_id_map(version, root, "library", output)
+    assert json.loads(output.read_text())["mappings"] == [
+        {
+            "entity_kind": kind,
+            "old_id": old,
+            "new_id": deterministic_import_id("library", kind, old),
+        }
+        for kind, old in (("document", "doc-a"), ("passage", "stable-doc-a"))
+    ]
+    assert (_tree_bytes(version), _tree_bytes(root)) == before
+
+
+@pytest.mark.parametrize("database", ["library.sqlite3", "service-row-ids.sqlite3"])
+@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+def test_id_map_export_refuses_service_sidecars_even_when_empty(
+    tmp_path: Path, database: str, suffix: str
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+    (root / f"{database}{suffix}").touch()
+    before = (_tree_bytes(version), _tree_bytes(root))
+    output = tmp_path / "private.json"
+    with pytest.raises(ValueError, match="offline inputs"):
+        importer.export_id_map(version, root, "library", output)
+    assert not output.exists()
+    assert (_tree_bytes(version), _tree_bytes(root)) == before
+
+
+@pytest.mark.parametrize("journal_mode", ["WAL", "DELETE"])
+@pytest.mark.parametrize("suffix", ["-wal", "-journal"])
+def test_id_map_export_refuses_nonempty_source_logs_without_changing_inputs(
+    tmp_path: Path, journal_mode: str, suffix: str
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    source = version / FULLTEXT_DATABASE
+    with closing(sqlite3.connect(source)) as connection:
+        connection.execute(f"PRAGMA journal_mode={journal_mode}")
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+    Path(f"{source}{suffix}").write_bytes(b"synthetic uncheckpointed log")
+    before = (_tree_bytes(version), _tree_bytes(root))
+    output = tmp_path / "private.json"
+    with pytest.raises(ValueError, match="offline inputs"):
+        importer.export_id_map(version, root, "library", output)
+    assert not output.exists()
+    assert (_tree_bytes(version), _tree_bytes(root)) == before
+
+
+@pytest.mark.parametrize("metadata", ["legacy", "retained", "all"])
+@pytest.mark.parametrize("dense", [True, False])
+def test_id_map_export_maps_deduplicated_passages_once(
+    tmp_path: Path, metadata: str, dense: bool
+) -> None:
+    version = _identical_export(tmp_path / "backend", dense=dense)
+    if metadata != "legacy":
+        registry = LibraryRegistry(tmp_path / "backend", {"library": version / FULLTEXT_DATABASE})
+        registry.open("library", create=False).close()
+    if metadata == "all":
+        with closing(sqlite3.connect(version / FULLTEXT_DATABASE)) as connection, connection:
+            connection.executemany(
+                "INSERT INTO library_passages VALUES (?, ?, ?, ?, ?, 0)",
+                [
+                    (
+                        f"discarded-{internal}",
+                        internal,
+                        document,
+                        100 + internal,
+                        hashlib.sha256(b"synthetic original").hexdigest(),
+                    )
+                    for internal, document in ((2, "doc-a"), (3, "doc-a"), (5, "doc-b"))
+                ],
+            )
+    root = tmp_path / "service"
+    result, _ = import_library(version, root, "library", dry_run=False)
+    assert result["duplicates_removed"] == 3
+    before = (_tree_bytes(version), _tree_bytes(root))
+    output = tmp_path / "private.json"
+    importer.export_id_map(version, root, "library", output)
+    passages = {
+        hashlib.sha256(f"{document}|page|None|None|synthetic original".encode()).hexdigest()[:32]
+        for document in ("doc-a", "doc-b")
+    }
+    expected = [
+        {
+            "entity_kind": kind,
+            "old_id": old,
+            "new_id": deterministic_import_id("library", kind, old),
+        }
+        for kind, ids in (("document", ["doc-a", "doc-b"]), ("passage", sorted(passages)))
+        for old in ids
+    ]
+    assert json.loads(output.read_text())["mappings"] == expected
+    with closing(sqlite3.connect(root / "library.sqlite3")) as connection:
+        assert connection.execute("SELECT id FROM chunks ORDER BY id").fetchall() == [(1,), (4,)]
+        assert set(connection.execute("SELECT chunk_id FROM library_passages")) == {
+            (row["new_id"],) for row in expected if row["entity_kind"] == "passage"
+        }
+    assert (_tree_bytes(version), _tree_bytes(root)) == before
+
+
+@pytest.mark.parametrize("initialized", [True, False])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "document_key='doc-b'",
+        "locator_kind='section'",
+        "page_index=9",
+        "section='different section'",
+        "content='different content'",
+    ],
+)
+def test_id_map_export_refuses_nonidentical_removed_source_passages(
+    tmp_path: Path, initialized: bool, change: str
+) -> None:
+    version = _identical_export(tmp_path / "backend", dense=False)
+    if initialized:
+        registry = LibraryRegistry(tmp_path / "backend", {"library": version / FULLTEXT_DATABASE})
+        registry.open("library", create=False).close()
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+    with closing(sqlite3.connect(version / FULLTEXT_DATABASE)) as connection, connection:
+        connection.execute(f"UPDATE chunks SET {change} WHERE id=2")
+    before = (_tree_bytes(version), _tree_bytes(root))
     with pytest.raises(ValueError, match="Source and target passages differ"):
         importer.export_id_map(version, root, "library", tmp_path / "private.json")
     assert not (tmp_path / "private.json").exists()
+    assert (_tree_bytes(version), _tree_bytes(root)) == before
 
 
 def test_id_map_export_rejects_invalid_label_without_creating_inputs(tmp_path: Path) -> None:
