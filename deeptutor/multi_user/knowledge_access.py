@@ -173,7 +173,10 @@ def resolve_for_rag(kb_ref: str | None) -> KnowledgeResource | None:
     resource = resolve_kb(kb_ref, require_write=False)
     entry = manager_for_resource(resource).get_kb_entry(resource.name) or {}
     if is_connected_kb(entry) and entry.get("type") != "linked":
-        raise AccessError(f"Knowledge base '{resource.name}' is unavailable")
+        raise AccessError(
+            status_code=403,
+            detail=f"Knowledge base '{resource.name}' is unavailable",
+        )
     if resource.assigned:
         from .audit import log_usage
 
