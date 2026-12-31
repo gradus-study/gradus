@@ -289,6 +289,14 @@ def _job(
     raw = base / kb_id / "raw" / raw_name
     raw.parent.mkdir(parents=True, exist_ok=True)
     raw.write_bytes(b"SYNTH")
+    metadata = raw.parent.parent / "metadata.json"
+    if not metadata.exists():
+        metadata.write_text(
+            json.dumps({"library_search_label": f"synthetic-{kb_id}"}), encoding="utf-8"
+        )
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(metadata, raw_name)
     seed = f"{kb_id}:{raw_name}:{texts}:{ocr_titles}"
     ocr = _ocr_file(
         base / "_ocr" / f"{uuid.uuid5(uuid.NAMESPACE_URL, seed)}.json", texts, ocr_titles
@@ -324,7 +332,10 @@ def _meta(job) -> dict:
 
 
 def _entry(job) -> dict:
-    return _meta(job)[job.raw_name]
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    document_id = document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)
+    return _meta(job)[document_id]
 
 
 def _bib_of(job):
@@ -333,7 +344,10 @@ def _bib_of(job):
 
 def _set_bib(job, bib):
     data = _meta(job)
-    data[job.raw_name]["bib"] = bib
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    document_id = document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)
+    data[document_id]["bib"] = bib
     (job.kb_dir / "doc_meta.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -1035,4 +1049,6 @@ def test_bib_step_failure_does_not_fail_ingest(tmp_path):
     ingest.ingest_document(job, steps)  # must not raise
     assert calls == ["manifest"]
     assert job.raw_path.is_file()
-    assert job.raw_name in _meta(job)
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    assert document_id_for_path(job.kb_dir / "metadata.json", job.raw_name) in _meta(job)

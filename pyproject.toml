@@ -563,8 +563,6 @@ ignore_imports = [
     "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_grant",
     "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_purpose",
     "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_settings",
-    "deeptutor.learning.semantic_assessment -> deeptutor.learning.lesson_evidence",
-    "deeptutor.learning.service -> deeptutor.learning.lesson_evidence",
 ]
 
 [[tool.importlinter.contracts]]

@@ -52,6 +52,7 @@ from deeptutor.services.session.protocol import (
     SUBMISSION_REPLAY_FIELD,
     SUBMISSION_USER_FIELD,
     ActiveTurnConflict,
+    SubmissionRecoveryPending,
 )
 from deeptutor.utils.secret_files import ensure_private_directory, ensure_private_file
 
@@ -631,6 +632,49 @@ class SQLiteSessionStore:
             }
             if "superseded_by" not in submission_columns:
                 conn.execute("ALTER TABLE turn_submissions ADD COLUMN superseded_by TEXT")
+            if "admission_state" not in submission_columns:
+                # A legacy NULL turn can mean either never sent or already deleted.
+                # Do not infer permission to replay from the absence of a foreign key.
+                conn.execute(
+                    "ALTER TABLE turn_submissions ADD COLUMN admission_state TEXT NOT NULL DEFAULT 'unknown'"
+                )
+                conn.execute(
+                    "UPDATE turn_submissions SET admission_state='admitted' WHERE turn_id IS NOT NULL"
+                )
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS submission_recoveries (
+                    original_id TEXT PRIMARY KEY,
+                    replacement_id TEXT NOT NULL UNIQUE,
+                    predecessor_id TEXT UNIQUE,
+                    request_digest TEXT NOT NULL,
+                    intent TEXT NOT NULL CHECK(intent='retry')
+                );
+                CREATE TABLE IF NOT EXISTS retired_submission_ids (
+                    submission_id TEXT PRIMARY KEY
+                );
+                CREATE TRIGGER IF NOT EXISTS fence_removed_submission_ids
+                BEFORE DELETE ON turn_submissions BEGIN
+                    INSERT OR IGNORE INTO retired_submission_ids VALUES (OLD.client_submission_id);
+                END;
+                CREATE TRIGGER IF NOT EXISTS remove_session_recovery_links
+                BEFORE DELETE ON sessions BEGIN
+                    DELETE FROM submission_recoveries
+                    WHERE original_id IN (
+                        SELECT client_submission_id FROM turn_submissions WHERE session_id=OLD.id
+                    ) OR replacement_id IN (
+                        SELECT client_submission_id FROM turn_submissions WHERE session_id=OLD.id
+                    ) OR predecessor_id IN (
+                        SELECT client_submission_id FROM turn_submissions WHERE session_id=OLD.id
+                    );
+                END;
+                CREATE TRIGGER IF NOT EXISTS fence_deleted_submissions
+                BEFORE DELETE ON turns BEGIN
+                    UPDATE turn_submissions SET admission_state='deleted'
+                    WHERE turn_id=OLD.id;
+                END;
+                """
+            )
             columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
             if "preferences_json" not in columns:
                 conn.execute("ALTER TABLE sessions ADD COLUMN preferences_json TEXT DEFAULT '{}'")
@@ -1403,10 +1447,16 @@ class SQLiteSessionStore:
             # #1793: bind a first submission and its conversation atomically,
             # before the transport can lose the SESSION acknowledgement.
             conn.execute("BEGIN IMMEDIATE")
+            if conn.execute(
+                "SELECT 1 FROM retired_submission_ids WHERE submission_id=?", (submission_id,)
+            ).fetchone():
+                raise RuntimeError("This submission was deleted.")
             prior = conn.execute(
                 "SELECT * FROM turn_submissions WHERE client_submission_id = ?", (submission_id,)
             ).fetchone()
             if prior is not None:
+                if prior["admission_state"] in {"unknown", "deleted"}:
+                    raise RuntimeError("This submission was deleted or its admission is unknown.")
                 if prior["superseded_by"]:
                     raise RuntimeError("This submission was superseded by an edited message.")
                 if prior["request_digest"] != digest or prior["workspace_id"] != workspace_id:
@@ -1435,7 +1485,7 @@ class SQLiteSessionStore:
             else:
                 session_id = str(self._insert_session(conn)["id"])
             conn.execute(
-                "INSERT INTO turn_submissions (client_submission_id, workspace_id, request_digest, session_id) VALUES (?, ?, ?, ?)",
+                "INSERT INTO turn_submissions (client_submission_id, workspace_id, request_digest, session_id, admission_state) VALUES (?, ?, ?, ?, 'reserved')",
                 (submission_id, workspace_id, digest, session_id),
             )
             return session_id
@@ -1464,7 +1514,14 @@ class SQLiteSessionStore:
             old = conn.execute(
                 "SELECT * FROM turn_submissions WHERE client_submission_id=?", (original_id,)
             ).fetchone()
+            if conn.execute(
+                "SELECT 1 FROM retired_submission_ids WHERE submission_id IN (?, ?)",
+                (original_id, replacement_id),
+            ).fetchone():
+                raise RuntimeError("This submission was deleted.")
             if old is not None:
+                if old["admission_state"] in {"unknown", "deleted"}:
+                    raise RuntimeError("This submission was deleted or its admission is unknown.")
                 if old["workspace_id"] != workspace_id or (
                     session_id and old["session_id"] != session_id
                 ):
@@ -1515,13 +1572,13 @@ class SQLiteSessionStore:
                 if replacement is not None:
                     raise RuntimeError("This replacement ID is already in use.")
                 conn.execute(
-                    "INSERT INTO turn_submissions (client_submission_id, workspace_id, request_digest, session_id) VALUES (?, ?, ?, ?)",
+                    "INSERT INTO turn_submissions (client_submission_id, workspace_id, request_digest, session_id, admission_state) VALUES (?, ?, ?, ?, 'reserved')",
                     (replacement_id, workspace_id, digest, session_id),
                 )
                 if old is None:
                     # The original may still be in a delayed transport queue.
                     conn.execute(
-                        "INSERT INTO turn_submissions (client_submission_id, workspace_id, request_digest, session_id, superseded_by) VALUES (?, ?, '', ?, ?)",
+                        "INSERT INTO turn_submissions (client_submission_id, workspace_id, request_digest, session_id, superseded_by, admission_state) VALUES (?, ?, '', ?, ?, 'reserved')",
                         (original_id, workspace_id, session_id, replacement_id),
                     )
                 else:
@@ -1536,6 +1593,175 @@ class SQLiteSessionStore:
     ) -> dict[str, Any]:
         return await self._run(
             self._replace_submission_sync, original_id, replacement_id, digest, session_id
+        )
+
+    def _retry_submission_sync(
+        self,
+        original_id: str,
+        replacement_id: str,
+        digest: str,
+        session_id: str | None,
+        predecessor_id: str | None,
+    ) -> dict[str, Any]:
+        """Reconcile an uncertain send, preserving an earlier edit's causal chain."""
+        from deeptutor.services.workspace.context import get_workspace_scope
+
+        if original_id == replacement_id or predecessor_id in {original_id, replacement_id}:
+            raise RuntimeError("A recovered request requires distinct submission IDs.")
+        scope = get_workspace_scope()
+        workspace_id = scope.workspace_id if scope is not None else ""
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+
+            def read(submission_id):
+                if conn.execute(
+                    "SELECT 1 FROM retired_submission_ids WHERE submission_id=?", (submission_id,)
+                ).fetchone():
+                    raise RuntimeError("This submission was deleted.")
+                row = conn.execute(
+                    "SELECT * FROM turn_submissions WHERE client_submission_id=?", (submission_id,)
+                ).fetchone()
+                if row is not None and (
+                    row["workspace_id"] != workspace_id
+                    or (session_id and row["session_id"] != session_id)
+                ):
+                    raise RuntimeError("The submission belongs to another conversation or workspace.")
+                return row
+
+            old = read(original_id)
+            predecessor = read(predecessor_id) if predecessor_id else None
+            existing = read(replacement_id)
+            for row in (old, predecessor, existing):
+                if row is not None and row["admission_state"] in {"unknown", "deleted"}:
+                    raise RuntimeError("This submission was deleted or its admission is unknown.")
+            binding = conn.execute(
+                "SELECT * FROM submission_recoveries WHERE original_id=?", (original_id,)
+            ).fetchone()
+            if binding is not None and (
+                binding["replacement_id"] != replacement_id
+                or binding["predecessor_id"] != predecessor_id
+                or binding["request_digest"] != digest
+                or binding["intent"] != "retry"
+            ):
+                raise RuntimeError("This recovery belongs to a different request or predecessor.")
+            if binding is None and conn.execute(
+                "SELECT 1 FROM submission_recoveries WHERE replacement_id=? OR predecessor_id=?",
+                (replacement_id, predecessor_id),
+            ).fetchone():
+                raise RuntimeError("This recovery chain is already claimed.")
+            owners = {row["session_id"] for row in (old, predecessor, existing) if row}
+            if len(owners) > 1:
+                raise RuntimeError("The submissions belong to different conversations.")
+            session_id = next(iter(owners), session_id)
+            if session_id:
+                session = conn.execute(
+                    "SELECT * FROM sessions WHERE id=?", (session_id,)
+                ).fetchone()
+                if session is None or session["deleted_at"] is not None:
+                    raise RuntimeError("Restore the original conversation before retrying.")
+                if str(_json_loads(session["preferences_json"], {}).get("workspace_id") or "") != workspace_id:
+                    raise RuntimeError("The conversation belongs to another workspace.")
+            else:
+                session_id = str(self._insert_session(conn)["id"])
+
+            def admitted(row):
+                turn = conn.execute("SELECT * FROM turns WHERE id=?", (row["turn_id"],)).fetchone()
+                if turn is None:
+                    raise RuntimeError("The admitted turn is unavailable.")
+                user = conn.execute(
+                    "SELECT id FROM messages WHERE session_id=? AND role='user' "
+                    "AND json_valid(metadata_json) "
+                    "AND json_extract(metadata_json, '$.client_submission_id')=? LIMIT 1",
+                    (session_id, row["client_submission_id"]),
+                ).fetchone()
+                if user is None:
+                    if turn["status"] in {"failed", "cancelled"}:
+                        return None  # No saved user: reserve a safe successor below.
+                    raise SubmissionRecoveryPending(
+                        "Wait for the admitted turn to save its user message."
+                    )
+                return {
+                    "status": "admitted",
+                    "session_id": session_id,
+                    "submission_id": row["client_submission_id"],
+                    "turn": self._serialize_turn(turn),
+                }
+
+            if binding is None:
+                conn.execute(
+                    "INSERT INTO submission_recoveries VALUES (?, ?, ?, ?, 'retry')",
+                    (original_id, replacement_id, predecessor_id, digest),
+                )
+            if old is not None and old["superseded_by"]:
+                if (
+                    old["superseded_by"] != replacement_id
+                    or existing is None
+                    or existing["request_digest"] != digest
+                    or existing["superseded_by"]
+                ):
+                    raise RuntimeError("This submission was superseded by another request.")
+                if existing["turn_id"]:
+                    result = admitted(existing)
+                    if result is not None:
+                        return result
+                    # A failed successor without a user row can restart under its
+                    # already bound ID. begin_turn handles that terminal state.
+                return {
+                    "status": "reserved", "session_id": session_id,
+                    "submission_id": replacement_id,
+                }
+            if old is not None and old["turn_id"]:
+                result = admitted(old)
+                if result is not None:
+                    return result
+            if existing is not None:
+                raise RuntimeError("This replacement ID is already in use.")
+            if predecessor is not None and predecessor["superseded_by"] not in (None, "", original_id):
+                raise RuntimeError("The original edit was superseded by another wording.")
+            if predecessor is not None and predecessor["turn_id"]:
+                turn = conn.execute(
+                    "SELECT status FROM turns WHERE id=?", (predecessor["turn_id"],)
+                ).fetchone()
+                if turn is None or turn["status"] not in {"completed", "failed", "cancelled"}:
+                    raise SubmissionRecoveryPending(
+                        "Wait for the original turn to finish before retrying its edit."
+                    )
+                # Retrying must never rewrite history. The saved edit is appended instead.
+            if predecessor_id and predecessor is None:
+                conn.execute(
+                    "INSERT INTO turn_submissions (client_submission_id, workspace_id, request_digest, session_id, superseded_by, admission_state) VALUES (?, ?, '', ?, ?, 'reserved')",
+                    (predecessor_id, workspace_id, session_id, original_id),
+                )
+            elif predecessor is not None and not predecessor["turn_id"]:
+                conn.execute(
+                    "UPDATE turn_submissions SET superseded_by=? WHERE client_submission_id=?",
+                    (original_id, predecessor_id),
+                )
+            conn.execute(
+                "INSERT INTO turn_submissions (client_submission_id, workspace_id, request_digest, session_id, admission_state) VALUES (?, ?, ?, ?, 'reserved')",
+                (replacement_id, workspace_id, digest, session_id),
+            )
+            if old is None:
+                conn.execute(
+                    "INSERT INTO turn_submissions (client_submission_id, workspace_id, request_digest, session_id, superseded_by, admission_state) VALUES (?, ?, '', ?, ?, 'reserved')",
+                    (original_id, workspace_id, session_id, replacement_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE turn_submissions SET superseded_by=? WHERE client_submission_id=?",
+                    (replacement_id, original_id),
+                )
+            return {
+                "status": "reserved", "session_id": session_id, "submission_id": replacement_id,
+            }
+
+    async def retry_submission(
+        self, original_id: str, replacement_id: str, digest: str,
+        session_id: str | None = None, predecessor_id: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._run(
+            self._retry_submission_sync, original_id, replacement_id, digest,
+            session_id, predecessor_id,
         )
 
     def _submission_turn_sync(self, submission_id: str) -> dict[str, Any] | None:
@@ -1675,12 +1901,18 @@ class SQLiteSessionStore:
                 if session is None:
                     raise ValueError(f"Session not found: {session_id}")
                 if submission_id:
+                    if conn.execute(
+                        "SELECT 1 FROM retired_submission_ids WHERE submission_id=?", (submission_id,)
+                    ).fetchone():
+                        raise RuntimeError("This submission was deleted.")
                     reservation = conn.execute(
                         "SELECT * FROM turn_submissions WHERE client_submission_id=?",
                         (submission_id,),
                     ).fetchone()
                     if reservation is not None and reservation["superseded_by"]:
                         raise RuntimeError("This submission was superseded by an edited message.")
+                    if reservation is not None and reservation["admission_state"] in {"unknown", "deleted"}:
+                        raise RuntimeError("This submission was deleted or its admission is unknown.")
                     if reservation is not None and reservation["session_id"] != session_id:
                         raise RuntimeError("This submission belongs to another conversation.")
                     old = conn.execute(
@@ -1695,6 +1927,16 @@ class SQLiteSessionStore:
                             (session_id, submission_id),
                         ).fetchone()
                         if user is not None:
+                            # Recovery can race after both callers reserve the
+                            # same successor. Its durable intent still forbids
+                            # regenerating a saved failed or cancelled turn.
+                            recovery = conn.execute(
+                                "SELECT 1 FROM submission_recoveries "
+                                "WHERE replacement_id=? AND intent='retry'",
+                                (submission_id,),
+                            ).fetchone()
+                            if recovery is not None:
+                                return {**self._serialize_turn(old), SUBMISSION_REPLAY_FIELD: True}
                             replay_fields = {
                                 SUBMISSION_USER_FIELD: user["id"],
                                 SUBMISSION_ASSISTANT_FIELD: old["assistant_message_id"],
@@ -1736,7 +1978,7 @@ class SQLiteSessionStore:
                 )
                 if submission_id:
                     conn.execute(
-                        "UPDATE turn_submissions SET turn_id=? WHERE client_submission_id=? AND session_id=?",
+                        "UPDATE turn_submissions SET turn_id=?, admission_state='admitted' WHERE client_submission_id=? AND session_id=?",
                         (resolved_turn_id, submission_id, session_id),
                     )
         except sqlite3.IntegrityError as exc:

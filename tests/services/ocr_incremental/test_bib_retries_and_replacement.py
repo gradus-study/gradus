@@ -14,12 +14,14 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
+from deeptutor.knowledge.document_registry import document_id_for_path
 from deeptutor.services.ocr_incremental import bib, config
 from deeptutor.services.ocr_incremental.ingest import IngestJob, write_doc_meta
 from deeptutor.services.ocr_incremental.steps import ProductionSteps
 from deeptutor.services.rag import book_meta_lookup as lk
 from deeptutor.services.rag.book_meta_publish import doc_meta_lock
 from tests._support.clock import SimClock
+from tests._support.document_registry import register_documents
 from tests._support.timing import HANG_GUARD_S, eventually
 
 ISBN = "9787111000013"
@@ -54,17 +56,36 @@ class Net:
         if "bibkeys" in req.url.params:
             isbn = req.url.params["bibkeys"].split(":", 1)[1]
             if isbn in self.isbns:
-                return httpx.Response(200, json={f"ISBN:{isbn}": {
-                    "title": "Synthetic Title Alpha", "authors": [{"name": "Ada Synthetic"}],
-                    "publishers": [{"name": "Synthetic Press"}], "publish_date": "2020",
-                    "isbn_13": [isbn], "isbn_10": []}})
+                return httpx.Response(
+                    200,
+                    json={
+                        f"ISBN:{isbn}": {
+                            "title": "Synthetic Title Alpha",
+                            "authors": [{"name": "Ada Synthetic"}],
+                            "publishers": [{"name": "Synthetic Press"}],
+                            "publish_date": "2020",
+                            "isbn_13": [isbn],
+                            "isbn_10": [],
+                        }
+                    },
+                )
             return httpx.Response(200, json={})
         doi = unquote(req.url.path).split("/works/", 1)[1]
         if doi.lower() in self.dois:
-            return httpx.Response(200, json={"status": "ok", "message": {
-                "DOI": doi, "title": ["Synthetic Paper Title"], "container-title": ["Synthetic Journal"],
-                "issued": {"date-parts": [[2020]]}, "author": [{"family": "Synthetic", "given": "Ada"}],
-                "type": "journal-article"}})
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ok",
+                    "message": {
+                        "DOI": doi,
+                        "title": ["Synthetic Paper Title"],
+                        "container-title": ["Synthetic Journal"],
+                        "issued": {"date-parts": [[2020]]},
+                        "author": [{"family": "Synthetic", "given": "Ada"}],
+                        "type": "journal-article",
+                    },
+                },
+            )
         return httpx.Response(404, json={})
 
     def lookup(self, tmp_path, **kw):
@@ -77,22 +98,47 @@ class Net:
         )
 
 
-def raw_job(base, kb_id="kb", name="Synthetic Title Alpha.pdf", *, text=f"ISBN {ISBN}", source_kind="upload",
-            kb_key=None, sha="a" * 64, tags=None, discipline="", **kw):
+def raw_job(
+    base,
+    kb_id="kb",
+    name="Synthetic Title Alpha.pdf",
+    *,
+    text=f"ISBN {ISBN}",
+    source_kind="upload",
+    kb_key=None,
+    sha="a" * 64,
+    tags=None,
+    discipline="",
+    **kw,
+):
     """A job as the runner builds it (generic source_kind, no tags), doc_meta not yet written."""
     from deeptutor.access.account import get_current_user
+
     kw.setdefault("owner", get_current_user().id)
     raw = base / kb_id / "raw" / name
     raw.parent.mkdir(parents=True, exist_ok=True)
     raw.write_bytes(b"SYNTH")
+    register_documents(base / kb_id / "metadata.json", [name])
     ocr = base / "_ocr" / f"{kb_id}-{name}-{sha[:4]}.json"
     ocr.parent.mkdir(parents=True, exist_ok=True)
-    page = {"page_index": 0, "elements": [{"category": "text", "content": text, "bbox": [0, 0, 1, 1]}]}
+    page = {
+        "page_index": 0,
+        "elements": [{"category": "text", "content": text, "bbox": [0, 0, 1, 1]}],
+    }
     ocr.write_text(json.dumps({"pages": [page]}), encoding="utf-8")
     return IngestJob(
-        kb_id=kb_id, kb_base=base, raw_name=name, sha256=sha, source_pdf=base / "_staged.pdf",
-        ocr_pages_path=ocr, tags=list(tags or []), discipline=discipline, source_kind=source_kind,
-        upload_refs=[{"file_id": "f-" + sha[:4], "filename": name}], kb_key=kb_key, **kw,
+        kb_id=kb_id,
+        kb_base=base,
+        raw_name=name,
+        sha256=sha,
+        source_pdf=base / "_staged.pdf",
+        ocr_pages_path=ocr,
+        tags=list(tags or []),
+        discipline=discipline,
+        source_kind=source_kind,
+        upload_refs=[{"file_id": "f-" + sha[:4], "filename": name}],
+        kb_key=kb_key,
+        **kw,
     )
 
 
@@ -112,20 +158,25 @@ def meta(job):
 
 
 def bib_of(job):
-    return meta(job)[job.raw_name].get("bib")
+    return meta(job)[document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)].get("bib")
 
 
 def set_bib(job, value):
     data = meta(job)
-    data[job.raw_name]["bib"] = value
-    (job.kb_dir / "doc_meta.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    data[document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)]["bib"] = value
+    (job.kb_dir / "doc_meta.json").write_text(
+        json.dumps(data, ensure_ascii=False), encoding="utf-8"
+    )
 
 
 def pending(job, net, tmp_path, sim=None, **kw):
     sim = sim or SimClock(T0)
     lookup = net.lookup(tmp_path)
     index = bib.PendingBibIndex(tmp_path / "bib_pending.json")
-    assert bib.write_bib(job, lookup=lookup, clock=sim, allow_network=False, index=index, **kw) == "pending"
+    assert (
+        bib.write_bib(job, lookup=lookup, clock=sim, allow_network=False, index=index, **kw)
+        == "pending"
+    )
     return lookup, index, sim
 
 
@@ -140,7 +191,10 @@ def test_upload_in_a_textbook_kb_is_a_book_and_reaches_doc_meta(tmp_path):
     job = raw_job(tmp_path / "w", "kb_textbooks")
     steps.write_doc_meta(job)
     steps.write_bib(job)
-    assert meta(job)[job.raw_name]["source_kind"] == "textbook"
+    assert (
+        meta(job)[document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)]["source_kind"]
+        == "textbook"
+    )
     assert bib_of(job)["kind"] == "book"
 
 
@@ -148,12 +202,17 @@ def test_upload_in_a_literature_kb_is_a_paper_and_reaches_crossref(tmp_path):
     net = Net(dois={DOI.lower()})
     lookup = net.lookup(tmp_path)
     index = bib.PendingBibIndex(tmp_path / "bib_pending.json")
-    steps = ProductionSteps(bib_step=bib.make_write_bib_step(lookup, clock=SimClock(T0), index=index))
+    steps = ProductionSteps(
+        bib_step=bib.make_write_bib_step(lookup, clock=SimClock(T0), index=index)
+    )
     set_purpose(tmp_path / "w", "kb_papers_a", "literature")
     job = raw_job(tmp_path / "w", "kb_papers_a", "Synthetic Paper Title.pdf", text=f"DOI: {DOI}")
     steps.write_doc_meta(job)
     steps.write_bib(job)
-    assert meta(job)[job.raw_name]["source_kind"] == "literature"
+    assert (
+        meta(job)[document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)]["source_kind"]
+        == "literature"
+    )
     assert bib_of(job)["status"] == "pending" and net.requests == []
     assert bib.retry_pending(index, lookup=lookup, clock=SimClock(T0 + 1)) == ["final"]
     assert [r.url.host for r in net.requests] == ["api.crossref.org"]
@@ -190,24 +249,68 @@ def test_unknown_kb_upload_is_a_book_unless_only_a_doi_is_found(tmp_path):
 
 def test_classification_order_doc_meta_then_plan_then_kb_default(tmp_path):
     plan = tmp_path / "kb_plan.json"
-    plan.write_text(json.dumps({"kbs": {"kb_textbooks": {"documents": [
-        {"raw_name": "a.pdf", "sha256": "x", "source_kind": "literature", "tags": ["T"], "discipline": "D"},
-        {"raw_name": "b.pdf", "sha256": "y", "source_kind": "literature", "tags": ["T"], "discipline": "D"},
-        {"raw_name": "c.pdf", "sha256": "z"}]}}}), encoding="utf-8")
+    plan.write_text(
+        json.dumps(
+            {
+                "kbs": {
+                    "kb_textbooks": {
+                        "documents": [
+                            {
+                                "raw_name": "a.pdf",
+                                "sha256": "x",
+                                "source_kind": "literature",
+                                "tags": ["T"],
+                                "discipline": "D",
+                            },
+                            {
+                                "raw_name": "b.pdf",
+                                "sha256": "y",
+                                "source_kind": "literature",
+                                "tags": ["T"],
+                                "discipline": "D",
+                            },
+                            {"raw_name": "c.pdf", "sha256": "z"},
+                        ]
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     base = tmp_path / "w"
     set_purpose(base, "kb_textbooks", "textbook")
-    existing = raw_job(base, "kb_textbooks", "a.pdf", source_kind="contest", tags=["E"], discipline="X", sha="c" * 64)
+    existing = raw_job(
+        base,
+        "kb_textbooks",
+        "a.pdf",
+        source_kind="contest",
+        tags=["E"],
+        discipline="X",
+        sha="c" * 64,
+    )
     write_doc_meta(existing)
     entry_only = raw_job(base, "kb_textbooks", "a.pdf", sha="c" * 64)
     bib.derive_classification(entry_only, plan)  # doc_meta entry beats the plan
-    assert (entry_only.source_kind, entry_only.tags, entry_only.discipline) == ("contest", ["E"], "X")
+    assert (entry_only.source_kind, entry_only.tags, entry_only.discipline) == (
+        "contest",
+        ["E"],
+        "X",
+    )
     planned = raw_job(base, "kb_textbooks", "b.pdf", sha="d" * 64)
     bib.derive_classification(planned, plan)
     assert (planned.source_kind, planned.tags, planned.discipline) == ("literature", ["T"], "D")
     default = raw_job(base, "kb_textbooks", "c.pdf", sha="e" * 64)
     bib.derive_classification(default, plan)
     assert default.source_kind == "textbook"  # the KB default
-    explicit = raw_job(base, "kb_textbooks", "d.pdf", source_kind="manual", tags=["q"], discipline="m", sha="f" * 64)
+    explicit = raw_job(
+        base,
+        "kb_textbooks",
+        "d.pdf",
+        source_kind="manual",
+        tags=["q"],
+        discipline="m",
+        sha="f" * 64,
+    )
     bib.derive_classification(explicit, plan)
     assert explicit.source_kind == "manual"
     unknown = raw_job(base, "my_kb", "e.pdf", sha="1" * 64)
@@ -252,7 +355,8 @@ def test_exhaustion_patches_the_current_bib(tmp_path):
     for key in ("attempts", "next_attempt_at", "last_error", "sha256"):
         assert key not in final
     assert {k: v for k, v in final.items() if k not in ("status", "review")} == {
-        k: v for k, v in before.items() if k not in bib._PENDING_KEYS}
+        k: v for k, v in before.items() if k not in bib._PENDING_KEYS
+    }
 
 
 # ------------------------------------------------------------------ index removal under the lock
@@ -267,7 +371,9 @@ def test_index_removal_waits_for_doc_meta_lock(tmp_path):
     done = threading.Event()
 
     def run():
-        bib.write_bib(job, lookup=net.lookup(tmp_path), clock=SimClock(T0), allow_network=False, index=index)
+        bib.write_bib(
+            job, lookup=net.lookup(tmp_path), clock=SimClock(T0), allow_network=False, index=index
+        )
         done.set()
 
     with doc_meta_lock(job.kb_base):
@@ -295,15 +401,31 @@ def test_stop_and_budget_end_a_round_between_entries(tmp_path):
     sim = SimClock(T0)
     lookup = net.lookup(tmp_path)
     index = bib.PendingBibIndex(tmp_path / "bib_pending.json")
-    jobs = [stored(raw_job(tmp_path / "w", name=f"Book {i}.pdf", text=f"ISBN {isbn}", source_kind="textbook",
-                           sha=str(i) * 64)) for i, isbn in enumerate((ISBN, ISBN2))]
+    jobs = [
+        stored(
+            raw_job(
+                tmp_path / "w",
+                name=f"Book {i}.pdf",
+                text=f"ISBN {isbn}",
+                source_kind="textbook",
+                sha=str(i) * 64,
+            )
+        )
+        for i, isbn in enumerate((ISBN, ISBN2))
+    ]
     for job in jobs:
         bib.write_bib(job, lookup=lookup, clock=sim, allow_network=False, index=index)
-    assert bib.retry_pending(index, lookup=lookup, clock=sim, stop=lambda: True) == ["not_due", "not_due"]
+    assert bib.retry_pending(index, lookup=lookup, clock=sim, stop=lambda: True) == [
+        "not_due",
+        "not_due",
+    ]
     assert bib.retry_pending(index, lookup=lookup, clock=sim, budget_s=-1) == ["not_due", "not_due"]
     assert net.requests == []
     calls = iter([False, True])
-    assert bib.retry_pending(index, lookup=lookup, clock=sim, stop=lambda: next(calls)) == ["final", "not_due"]
+    assert bib.retry_pending(index, lookup=lookup, clock=sim, stop=lambda: next(calls)) == [
+        "final",
+        "not_due",
+    ]
 
 
 def test_clients_are_bounded(tmp_path, monkeypatch):
@@ -359,13 +481,22 @@ def test_old_index_entry_is_dropped_only_after_the_new_bib_is_written(tmp_path, 
     base = tmp_path / "w"
     old = stored(raw_job(base, name="Old Book.pdf", sha="1" * 64, source_kind="textbook"))
     lookup, index, sim = pending(old, net, tmp_path)
-    new = raw_job(base, name="New Book.pdf", text="SYNTH none", sha="2" * 64, source_kind="textbook",
-                  replaces="Old Book.pdf", replaces_sha256="1" * 64)
+    new = raw_job(
+        base,
+        name="New Book.pdf",
+        text="SYNTH none",
+        sha="2" * 64,
+        source_kind="textbook",
+        replaces="Old Book.pdf",
+        replaces_sha256="1" * 64,
+    )
     write_doc_meta(new)
     monkeypatch.setattr(bib, "_candidates", lambda job: (_ for _ in ()).throw(RuntimeError("boom")))
     with pytest.raises(RuntimeError):
         bib.write_bib(new, lookup=lookup, clock=sim, allow_network=False, index=index)
-    assert [e["raw_name"] for e in index.entries()] == ["Old Book.pdf"]  # the write failed: still listed
+    assert [e["raw_name"] for e in index.entries()] == [
+        "Old Book.pdf"
+    ]  # the write failed: still listed
 
 
 def test_failed_bib_step_on_a_replacement_does_not_keep_the_old_bib(tmp_path, monkeypatch):
@@ -374,8 +505,14 @@ def test_failed_bib_step_on_a_replacement_does_not_keep_the_old_bib(tmp_path, mo
     old = stored(raw_job(base, name="Old Book.pdf", sha="1" * 64, source_kind="textbook"))
     lookup, index, sim = pending(old, net, tmp_path)
     set_bib(old, {"display_label": "旧", "title": "旧", "sources": {"title": "openlibrary"}})
-    new = raw_job(base, name="New Book.pdf", sha="2" * 64, source_kind="textbook",
-                  replaces="Old Book.pdf", replaces_sha256="1" * 64)
+    new = raw_job(
+        base,
+        name="New Book.pdf",
+        sha="2" * 64,
+        source_kind="textbook",
+        replaces="Old Book.pdf",
+        replaces_sha256="1" * 64,
+    )
     write_doc_meta(new)
     assert (bib_of(new) or {}).get("title") is None  # write_doc_meta already drops it
     monkeypatch.setattr(bib, "_candidates", lambda job: (_ for _ in ()).throw(RuntimeError("boom")))
@@ -388,10 +525,24 @@ def test_failed_bib_step_on_a_replacement_does_not_keep_the_old_bib(tmp_path, mo
 def test_disabled_bib_on_a_replacement_keeps_only_user_fields(tmp_path):
     base = tmp_path / "w"
     old = stored(raw_job(base, name="Old Book.pdf", sha="1" * 64, source_kind="textbook"))
-    set_bib(old, {"display_label": "用户", "title": "用户", "publisher": "旧社", "isbn": ISBN,
-                  "sources": {"title": "user", "publisher": "openlibrary", "isbn": "ocr"}})
-    new = raw_job(base, name="New Book.pdf", sha="2" * 64, source_kind="textbook",
-                  replaces="Old Book.pdf", replaces_sha256="1" * 64)
+    set_bib(
+        old,
+        {
+            "display_label": "用户",
+            "title": "用户",
+            "publisher": "旧社",
+            "isbn": ISBN,
+            "sources": {"title": "user", "publisher": "openlibrary", "isbn": "ocr"},
+        },
+    )
+    new = raw_job(
+        base,
+        name="New Book.pdf",
+        sha="2" * 64,
+        source_kind="textbook",
+        replaces="Old Book.pdf",
+        replaces_sha256="1" * 64,
+    )
     write_doc_meta(new)
     step = config.build_bib_step(tmp_path, bib.BibSettings(enabled=False))
     step(new)
@@ -406,8 +557,12 @@ def test_corrupt_index_never_blocks_the_offline_bib(tmp_path):
     path.write_text("{nope", encoding="utf-8")
     index = bib.PendingBibIndex(path)
     job = stored(raw_job(tmp_path / "w", source_kind="textbook"))
-    assert bib.write_bib(job, lookup=Net().lookup(tmp_path), clock=SimClock(T0), allow_network=False,
-                         index=index) == "pending"
+    assert (
+        bib.write_bib(
+            job, lookup=Net().lookup(tmp_path), clock=SimClock(T0), allow_network=False, index=index
+        )
+        == "pending"
+    )
     assert bib_of(job)["title"] == "Synthetic Title Alpha"
     assert len(list(tmp_path.glob("bib_pending.json.bad-*"))) == 1
     assert [e["raw_name"] for e in index.entries()] == [job.raw_name]
@@ -422,8 +577,16 @@ def test_a_failing_index_is_non_fatal(tmp_path):
             raise OSError("disk")
 
     job = stored(raw_job(tmp_path / "w", source_kind="textbook"))
-    assert bib.write_bib(job, lookup=Net().lookup(tmp_path), clock=SimClock(T0), allow_network=False,
-                         index=Broken()) == "pending"
+    assert (
+        bib.write_bib(
+            job,
+            lookup=Net().lookup(tmp_path),
+            clock=SimClock(T0),
+            allow_network=False,
+            index=Broken(),
+        )
+        == "pending"
+    )
     assert bib_of(job)["status"] == "pending"
 
 
@@ -431,15 +594,23 @@ def test_a_failing_index_is_non_fatal(tmp_path):
 
 
 def test_new_label_is_disambiguated_against_existing_bibs(tmp_path):
-    job = raw_job(tmp_path / "w", name="Synthetic Title Alpha.pdf", text="SYNTH b", source_kind="textbook",
-                  sha="2" * 64)
+    job = raw_job(
+        tmp_path / "w",
+        name="Synthetic Title Alpha.pdf",
+        text="SYNTH b",
+        source_kind="textbook",
+        sha="2" * 64,
+    )
     cand = bib._candidates(job)
     sibling = {"display_label": "Synthetic Title Alpha", "edition_num": 1}
     alone, _ = bib._merged_bib(cand, None, None, {}, [])
     assert alone["display_label"] == "Synthetic Title Alpha"
     got, _ = bib._merged_bib(cand, None, None, {"2" * 64: {"edition": "3"}}, [sibling])
     assert got["display_label"] == "Synthetic Title Alpha (3 ed.)"
-    assert sibling == {"display_label": "Synthetic Title Alpha", "edition_num": 1}  # others are not touched
+    assert sibling == {
+        "display_label": "Synthetic Title Alpha",
+        "edition_num": 1,
+    }  # others are not touched
 
 
 def test_overrides_file_and_user_clears_use_the_stock_override_path(tmp_path):
@@ -448,8 +619,16 @@ def test_overrides_file_and_user_clears_use_the_stock_override_path(tmp_path):
     path.write_text(json.dumps({sha: {"publisher": "覆盖社", "year": ""}}), encoding="utf-8")
     settings = bib.BibSettings.from_dict({"overrides": str(path)})
     job = stored(raw_job(tmp_path / "w", text="SYNTH none", source_kind="textbook", sha=sha))
-    assert bib.write_bib(job, lookup=Net().lookup(tmp_path), clock=SimClock(T0), allow_network=False,
-                         settings=settings) == "final"
+    assert (
+        bib.write_bib(
+            job,
+            lookup=Net().lookup(tmp_path),
+            clock=SimClock(T0),
+            allow_network=False,
+            settings=settings,
+        )
+        == "final"
+    )
     got = bib_of(job)
     assert got["publisher"] == "覆盖社" and got["sources"]["publisher"] == "user"
     assert "year" not in got  # cleared by the override
@@ -466,22 +645,48 @@ def test_duplicate_upload_keeps_retry_state(tmp_path):
     before = bib_of(job)
     again = raw_job(tmp_path / "w", source_kind="textbook")
     write_doc_meta(again)
-    assert bib.write_bib(again, lookup=lookup, clock=sim, allow_network=False, index=index) == "pending"
+    assert (
+        bib.write_bib(again, lookup=lookup, clock=sim, allow_network=False, index=index)
+        == "pending"
+    )
     after = bib_of(job)
-    assert (after["attempts"], after["next_attempt_at"]) == (before["attempts"], before["next_attempt_at"])
+    assert (after["attempts"], after["next_attempt_at"]) == (
+        before["attempts"],
+        before["next_attempt_at"],
+    )
 
 
 def test_malformed_and_implausible_entries_are_dropped(tmp_path):
     net = Net()
     path = tmp_path / "bib_pending.json"
     good = {"raw_name": "a.pdf", "kb_base": "relative/path", "kb_id": "kb", "kb_key": None}
-    path.write_text(json.dumps({"schema": "ocr_bib_pending", "version": 1, "entries": [
-        {"raw_name": "x.pdf"}, "junk", good,
-        {"raw_name": "../b.pdf", "kb_base": str(tmp_path), "kb_id": "kb"},
-        {"raw_name": "c.pdf", "kb_base": str(tmp_path), "kb_id": "kb", "kb_key": "u/../x"}]}), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "ocr_bib_pending",
+                "version": 1,
+                "entries": [
+                    {"raw_name": "x.pdf"},
+                    "junk",
+                    good,
+                    {"raw_name": "../b.pdf", "kb_base": str(tmp_path), "kb_id": "kb"},
+                    {
+                        "raw_name": "c.pdf",
+                        "kb_base": str(tmp_path),
+                        "kb_id": "kb",
+                        "kb_key": "u/../x",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
     index = bib.PendingBibIndex(path)
     assert len(index.entries())
-    assert bib.retry_pending(index, lookup=net.lookup(tmp_path), clock=SimClock(T0)) == ["kept_existing"] * 3
+    assert (
+        bib.retry_pending(index, lookup=net.lookup(tmp_path), clock=SimClock(T0))
+        == ["kept_existing"] * 3
+    )
     assert index.entries() == [] and net.requests == []
 
 
@@ -491,7 +696,9 @@ def test_a_pending_bib_of_another_sha_is_not_touched(tmp_path):
     lookup, index, sim = pending(job, net, tmp_path)
     assert bib_of(job)["sha256"] == job.sha256
     data = meta(job)
-    data[job.raw_name]["bib"]["sha256"] = "9" * 64
+    data[document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)]["bib"]["sha256"] = (
+        "9" * 64
+    )
     (job.kb_dir / "doc_meta.json").write_text(json.dumps(data), encoding="utf-8")
     snapshot = bib_of(job)
     assert bib.retry_pending(index, lookup=lookup, clock=sim) == ["kept_existing"]
@@ -504,9 +711,18 @@ def test_breaker_tripped_by_other_entries_costs_no_attempt(tmp_path):
     lookup = net.lookup(tmp_path)
     index = bib.PendingBibIndex(tmp_path / "bib_pending.json")
     jobs = []
-    for i, isbn in enumerate(("9787111000013", "9787111000020", "9787543000179", "9787111000051", "9787111000075")):
-        job = stored(raw_job(tmp_path / "w", name=f"B{i}.pdf", text=f"ISBN {isbn}",
-                             source_kind="textbook", sha=str(i) * 64))
+    for i, isbn in enumerate(
+        ("9787111000013", "9787111000020", "9787543000179", "9787111000051", "9787111000075")
+    ):
+        job = stored(
+            raw_job(
+                tmp_path / "w",
+                name=f"B{i}.pdf",
+                text=f"ISBN {isbn}",
+                source_kind="textbook",
+                sha=str(i) * 64,
+            )
+        )
         bib.write_bib(job, lookup=lookup, clock=sim, allow_network=False, index=index)
         jobs.append(job)
     assert all(bib._isbn_chain(e["cand"]) for e in index.entries())
@@ -520,8 +736,14 @@ def test_breaker_tripped_by_other_entries_costs_no_attempt(tmp_path):
 def test_owner_comes_from_the_key_and_the_index_file_is_private(tmp_path, make_user):
     make_user("7")
     index = bib.PendingBibIndex(tmp_path / "bib_pending.json")
-    entry = {"raw_name": "a.pdf", "kb_base": "/w", "kb_id": "kb", "kb_key": "u/7/abcd1234/kb",
-             "owner": "0", "owner_role": "admin"}
+    entry = {
+        "raw_name": "a.pdf",
+        "kb_base": "/w",
+        "kb_id": "kb",
+        "kb_key": "u/7/abcd1234/kb",
+        "owner": "0",
+        "owner_role": "admin",
+    }
     index.add(entry)
     assert stat.S_IMODE(os.stat(index.path).st_mode) == 0o600
     with pytest.raises(bib.BadEntry, match="conflicting"):
@@ -530,7 +752,9 @@ def test_owner_comes_from_the_key_and_the_index_file_is_private(tmp_path, make_u
     job = bib._job_from_entry(entry)
     assert (job.owner, job.owner_role) == ("7", "user")
     with pytest.raises(bib.BadEntry, match="unknown"):
-        bib._job_from_entry({"raw_name": "a.pdf", "kb_base": "/w", "kb_id": "kb", "kb_key": "kb", "owner": "0"})
+        bib._job_from_entry(
+            {"raw_name": "a.pdf", "kb_base": "/w", "kb_id": "kb", "kb_key": "kb", "owner": "0"}
+        )
 
 
 def test_workspace_key_must_match_the_kb_base_digest(make_user):
@@ -538,9 +762,13 @@ def test_workspace_key_must_match_the_kb_base_digest(make_user):
 
     make_user("7")
     digest = hashlib.sha256(b"/w/kbs").hexdigest()[:8]
-    ok = bib._job_from_entry({"raw_name": "a.pdf", "kb_base": "/w/kbs", "kb_id": "kb", "kb_key": f"u/7/{digest}/kb"})
+    ok = bib._job_from_entry(
+        {"raw_name": "a.pdf", "kb_base": "/w/kbs", "kb_id": "kb", "kb_key": f"u/7/{digest}/kb"}
+    )
     config._validate_entry(ok)
-    forged = bib._job_from_entry({"raw_name": "a.pdf", "kb_base": "/other", "kb_id": "kb", "kb_key": f"u/7/{digest}/kb"})
+    forged = bib._job_from_entry(
+        {"raw_name": "a.pdf", "kb_base": "/other", "kb_id": "kb", "kb_key": f"u/7/{digest}/kb"}
+    )
     with pytest.raises(bib.BadEntry):
         config._validate_entry(forged)
 
@@ -553,8 +781,12 @@ def test_unknown_status_is_kept_only_pending_is_completed():
 
 def test_user_fields_the_merge_cannot_hold_are_carried_over(tmp_path):
     cand = bib._candidates(raw_job(tmp_path / "w", source_kind="textbook", text="SYNTH none"))
-    prior = {"status": "pending", "series_note": "丛书", "custom": 1,
-             "sources": {"series_note": "user", "custom": "user"}}
+    prior = {
+        "status": "pending",
+        "series_note": "丛书",
+        "custom": 1,
+        "sources": {"series_note": "user", "custom": "user"},
+    }
     out, _ = bib._merged_bib(cand, None, prior, {}, [])
     assert out["series_note"] == "丛书" and out["custom"] == 1
     assert out["sources"]["series_note"] == "user" and out["sources"]["custom"] == "user"
@@ -570,7 +802,9 @@ def test_a_missing_kb_directory_is_never_created(tmp_path):
     assert not job.kb_dir.exists()
     index = bib.PendingBibIndex(tmp_path / "bib_pending.json")
     index.add(bib._entry_from_job(job))
-    assert bib.retry_pending(index, lookup=Net().lookup(tmp_path), clock=SimClock(T0)) == ["kept_existing"]
+    assert bib.retry_pending(index, lookup=Net().lookup(tmp_path), clock=SimClock(T0)) == [
+        "kept_existing"
+    ]
     assert not job.kb_dir.exists() and index.entries() == []
 
 

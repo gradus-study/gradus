@@ -30,7 +30,7 @@ const pagesFrom = (first: number, count: number) => Array.from({ length: count }
 beforeEach(() => {
   row = {
     kb_id: "account:kb:Mine", kb_name: "Mine", kb_source: "user",
-    document_id: "doc-signals-1", document_key: "unit/signals.pdf",
+    document_id: "doc-signals-1", path: "unit/signals.pdf",
     title: "Signals", page_count: 30, ocr: { state: "done", gap_pages: 0 },
   };
   server = {
@@ -59,7 +59,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-const BOOK = encodeReaderBookId("Mine", "unit/signals.pdf");
+const BOOK = encodeReaderBookId("Mine", "unit/signals.pdf", "doc-signals-1");
 const file = (filename: string) =>
   encodeReaderAttachmentId({ kind: "file", sessionId: "s1", attachmentId: "a1", filename });
 async function open(at: BookPlace = { bookId: BOOK }) {
@@ -411,8 +411,8 @@ test("a PDF is shown with its opening index, which is asked for in the first loo
   };
   assert.deepEqual([indexed!.url, ...addresses].map(asksFor), ["a1", "latest", "latest"]);
 
-  row = { ...row, document_id: "doc-notes-2", document_key: "unit/notes.md" };
-  const notes = opened(await open({ bookId: encodeReaderBookId("Mine", "unit/notes.md") }));
+  row = { ...row, document_id: "doc-notes-2", path: "unit/notes.md" };
+  const notes = opened(await open({ bookId: encodeReaderBookId("Mine", "unit/notes.md", "doc-notes-2") }));
   assert.equal(notes.file, null);
   assert.match(addresses.at(-1)!, /\/documents\/doc-notes-2\/file(?!.*opening_index)/);
 });
@@ -442,7 +442,13 @@ test("it opens at the page asked for, else where this account stopped", async ()
 });
 
 test("a source opens its book at its page, also past the recorded count", async () => {
-  const at = { kind: "book" as const, library: "Mine", document: "unit/signals.pdf", title: "signals.pdf" };
+  const at = {
+    kind: "book" as const,
+    library: "Mine",
+    document: "unit/signals.pdf",
+    documentId: "doc-signals-1",
+    title: "signals.pdf",
+  };
   assert.equal(opened(await open({ ...at, page: 9 })).title, "Signals");
   const past = opened(await open({ ...at, page: 40 }));
   assert.deepEqual([past.page, past.pageCount], [40, 40]);
@@ -471,7 +477,7 @@ test("a source opens its book at its page, also past the recorded count", async 
   assert.equal(beyondEpub.file, null);
   server.files = says(206);
   server.Mine = () => json({ name: "Mine" });
-  row = { ...row, document_key: "renamed/moved.pdf", document_id: "doc-signals-1", title: "Moved Signals" };
+  row = { ...row, path: "renamed/moved.pdf", document_id: "doc-signals-1", title: "Moved Signals" };
   server.books = () => json({ total: 1, items: [row] });
   const seenUrls: string[] = [];
   const origFetch = globalThis.fetch;
@@ -480,7 +486,9 @@ test("a source opens its book at its page, also past the recorded count", async 
     return origFetch(input, init);
   }) as typeof fetch;
   try {
-    const reopened = opened(await open({ bookId: encodeReaderBookId("Mine", "doc-signals-1") }));
+    const reopened = opened(await open({
+      bookId: encodeReaderBookId("Mine", "renamed/moved.pdf", "doc-signals-1"),
+    }));
     assert.equal(reopened.title, "Moved Signals");
     assert.equal(reopened.file?.kind, "pdf");
     assert.match(reopened.file.url, /\/documents\/doc-signals-1\/file/);
@@ -488,7 +496,7 @@ test("a source opens its book at its page, also past the recorded count", async 
   } finally {
     globalThis.fetch = origFetch;
   }
-  row = { ...row, document_key: "unit/signals.pdf", title: "TCP/IP" };
+  row = { ...row, path: "unit/signals.pdf", title: "TCP/IP" };
   server.books = () => json({ total: 1, items: [row] });
   assert.equal(opened(await open()).title, "TCP/IP");
 });
@@ -542,8 +550,8 @@ test("sent files show what they are: a text, a picture or a PDF", async () => {
 });
 
 test("a library document that is no PDF has its text and no images of pages", async () => {
-  Object.assign(row, { document_key: "unit/notes.md" });
-  const reading = await open({ bookId: encodeReaderBookId("Mine", "unit/notes.md") });
+  Object.assign(row, { path: "unit/notes.md" });
+  const reading = await open({ bookId: encodeReaderBookId("Mine", "unit/notes.md", "doc-signals-1") });
   const { page } = view(reading, 1);
   await settle(100);
   assert.deepEqual([opened(reading).views, opened(reading).file, page.get().imageUrl], [["text"], null, null]);

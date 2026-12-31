@@ -150,7 +150,7 @@ def seed_visuals(
             )
             selected = []
             for figure in figures:
-                if figure["source_document_key"] != name:
+                if figure["source_document_key"] != document_id:
                     continue
                 record = {
                     key: value for key, value in figure.items() if key != "source_document_key"

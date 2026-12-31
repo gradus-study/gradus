@@ -1,4 +1,4 @@
-"""Shared JEV settings and grading must work without importing evidence internals."""
+"""Shared JEV settings and transport work without importing evidence internals."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def test_both_callers_reject_invalid_jev_endpoints(url):
             config.from_env({"DEEPTUTOR_JEV_URL": url})
 
 
-def test_grading_does_not_import_evidence_or_validate_retrieval_only_settings():
+def test_academic_transport_does_not_import_evidence_or_validate_retrieval_only_settings():
     repo_root = Path(__file__).resolve().parents[2]
     script = textwrap.dedent(
         """
@@ -68,13 +68,12 @@ def test_grading_does_not_import_evidence_or_validate_retrieval_only_settings():
             "DEEPTUTOR_LIBRARY_SEARCH_TYPE_SCHEME": "invalid-retrieval-setting",
         })
         from deeptutor.learning import fill_blank_jev
-        from deeptutor.services.jev.client import JevClient
         from deeptutor.services.jev.prompt_pack import JevPrompts
 
         assert fill_blank_jev.default_client() is not None
-        assert fill_blank_jev.JevPrompts.state_limit() == JevPrompts.state_budget(4000)
         async def capture(body):
             assert body["state"].startswith(JevPrompts.state_notice() + "\\n")
+            assert body["state"].endswith("answer")
             return {"answers": {}}
         assert asyncio.run(fill_blank_jev.call(capture, {"state": "answer"})) == {"answers": {}}
         print("ok")

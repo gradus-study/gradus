@@ -300,7 +300,7 @@ def next_objective(
             gate=gate_kind(kp) if kp else "",
             mastery=display_mastery(progress, kp) if kp else 0.0,
             threshold=gate_threshold(kp.type, progress.mastery_theta.get(kp.id)) if kp else 0.0,
-            reason="A posed question is awaiting the learner's answer; grade it with mastery_grade.",
+            reason="A historical question is still marked as awaiting an answer.",
             pending_prompt=pending.prompt,
             pending_question=public_pending_question(pending),
             session_id=str(pending_session_id or ""),

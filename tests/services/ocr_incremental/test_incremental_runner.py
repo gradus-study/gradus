@@ -50,19 +50,35 @@ class FakeEngine:
     def run(self, pdf_path, page_map, out_dir):
         self.calls.append(list(page_map))
         if self.status != "ok":
-            return eng.EngineResult(self.name, self.status, {}, list(page_map), None, self.status, {})
+            return eng.EngineResult(
+                self.name, self.status, {}, list(page_map), None, self.status, {}
+            )
         pages, failed, archive = {}, [], {}
         for book in page_map:
             bad = book in self.failed
             rel = f"raw/vendor/p{book:04d}.{self.name}.json"
             payload = {"engine": self.name, "meta": {}, "response": {"page": book}}
-            elements = [] if bad else [{"category": "text", "content": f"SYNTH {book}", "bbox": [0, 0, 500, 500]}]
-            record = {"page_index": book, "source": "ocr", "engine": self.name, "elements": elements, "vendor_raw": rel}
-            pages[book] = eng.PageOutcome(book, self.name, "failed" if bad else "ok", record, payload, {}, None)
+            elements = (
+                []
+                if bad
+                else [{"category": "text", "content": f"SYNTH {book}", "bbox": [0, 0, 500, 500]}]
+            )
+            record = {
+                "page_index": book,
+                "source": "ocr",
+                "engine": self.name,
+                "elements": elements,
+                "vendor_raw": rel,
+            }
+            pages[book] = eng.PageOutcome(
+                book, self.name, "failed" if bad else "ok", record, payload, {}, None
+            )
             archive[rel] = payload
             if bad:
                 failed.append(book)
-        return eng.EngineResult(self.name, "partial" if failed else "ok", pages, failed, None, None, archive)
+        return eng.EngineResult(
+            self.name, "partial" if failed else "ok", pages, failed, None, None, archive
+        )
 
 
 def noop_steps(record=None):
@@ -71,19 +87,29 @@ def noop_steps(record=None):
             record.append(job)
 
     return ingest.StepSet(
-        import_cache=lambda job: None, assemble=lambda job: None, add_documents=add,
-        write_doc_meta=lambda job: None, write_manifest=lambda job: None,
+        import_cache=lambda job: None,
+        assemble=lambda job: None,
+        add_documents=add,
+        write_doc_meta=lambda job: None,
+        write_manifest=lambda job: None,
     )
 
 
 def qfile(file_id, kb, path, name=None, **extra):
-    return SimpleNamespace(file_id=file_id, kb_name=kb, sha256=sha(path), name=name or path.name,
-                           staged_path=str(path), upload_refs=[], **extra)
+    return SimpleNamespace(
+        file_id=file_id,
+        kb_name=kb,
+        sha256=sha(path),
+        name=name or path.name,
+        staged_path=str(path),
+        upload_refs=[],
+        **extra,
+    )
 
 
 # A fake ocr_serving that appends every invocation's PDF list to a log and can refuse
 # invocations with more than one PDF (to exercise the cost bisection).
-FAKE_MAIN = r'''
+FAKE_MAIN = r"""
 import hashlib, json, os, signal, sys
 from pathlib import Path
 import pypdfium2
@@ -118,7 +144,7 @@ for pdf in map(Path, pdfs):
     (book / "status.json").write_text(json.dumps({"failed_page_indexes": []}))
 (run / "summary.json").write_text(json.dumps({"run_id": run_id, "estimate_usd": 0.1, "actual_usd": 0.05}))
 print(json.dumps({"run_id": run_id, "calls": 1, "gpu": "L40S"}))
-'''
+"""
 
 
 class FakeOvisHttpTransport:
@@ -148,22 +174,35 @@ class FakeOvisHttpTransport:
         log = os.environ.get("FAKE_LOG")
         if log:
             with open(log, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps({
-                    "pdfs": len(pdfs),
-                    "timeout_s": timeout_s,
-                    "keys": [k for k in ("MINERU_API_KEY", "PADDLE_OCR_TOKEN") if k == token],
-                }) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "pdfs": len(pdfs),
+                            "timeout_s": timeout_s,
+                            "keys": [
+                                k for k in ("MINERU_API_KEY", "PADDLE_OCR_TOKEN") if k == token
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
         mode = os.environ.get("FAKE_MODE", "ok")
         if mode == "refuse_many" and len(pdfs) > 1:
-            return OvisJobResult(status="cost_refused", job_id=None, error="cost_refused", can_bisect=True)
+            return OvisJobResult(
+                status="cost_refused", job_id=None, error="cost_refused", can_bisect=True
+            )
         if mode == "refuse_big":
             for _, data in pdfs:
                 if len(pypdfium2.PdfDocument(io.BytesIO(data))) > 1:
-                    return OvisJobResult(status="cost_refused", job_id=None, error="cost_refused", can_bisect=True)
+                    return OvisJobResult(
+                        status="cost_refused", job_id=None, error="cost_refused", can_bisect=True
+                    )
         if mode == "sleep":
             for _ in range(2):
                 if self.stop is not None and self.stop():
-                    return OvisJobResult(status="stopped", job_id="0123456789abcdef", error="stopped")
+                    return OvisJobResult(
+                        status="stopped", job_id="0123456789abcdef", error="stopped"
+                    )
             return OvisJobResult(status="timeout", job_id=None, error="poll timeout")
         if mode == "fail_after":
             return OvisJobResult(
@@ -182,18 +221,30 @@ class FakeOvisHttpTransport:
             for i in range(n):
                 content = "   " if i == empty_page else "SYNTH"
                 rel = f"raw/vendor/p{i:04d}.ovisocr3.json"
-                pages.append({
-                    "page_index": i,
-                    "source": "ocr",
-                    "engine": "ovisocr3",
-                    "vendor_raw": rel,
-                    "elements": [{"category": "text", "bbox": [10, 10, 100, 100], "content": content}],
-                })
-                vendor_raw.append({"page_index": i, "relpath": rel, "payload": {"engine": "ovisocr3", "page": i}})
+                pages.append(
+                    {
+                        "page_index": i,
+                        "source": "ocr",
+                        "engine": "ovisocr3",
+                        "vendor_raw": rel,
+                        "elements": [
+                            {"category": "text", "bbox": [10, 10, 100, 100], "content": content}
+                        ],
+                    }
+                )
+                vendor_raw.append(
+                    {"page_index": i, "relpath": rel, "payload": {"engine": "ovisocr3", "page": i}}
+                )
             books[sha_hex] = {
                 "sha256": sha_hex,
                 "page_count": n,
-                "ocr_pages": {"schema": "ocr_pages", "version": 2, "engine": "ovisocr", "engine_version": "synth-1", "pages": pages},
+                "ocr_pages": {
+                    "schema": "ocr_pages",
+                    "version": 2,
+                    "engine": "ovisocr",
+                    "engine_version": "synth-1",
+                    "pages": pages,
+                },
                 "status": {"failed_page_indexes": []},
                 "vendor_raw": vendor_raw,
             }
@@ -211,9 +262,16 @@ def fake_serving(root: Path) -> Path:
 
 
 def modal(repo: Path | None = None, *, ledger=None, stop=None, timeout_s=60, max_pages=60):
-    cfg = eng.ModalConfig(max_usd=0.5, max_usd_worst=1.0, max_pages_per_call=max_pages,
-                          max_containers=2, timeout_s=timeout_s)
-    return eng.ModalOvisEngine(cfg, ledger=ledger, stop=stop, transport=FakeOvisHttpTransport(stop=stop))
+    cfg = eng.ModalConfig(
+        max_usd=0.5,
+        max_usd_worst=1.0,
+        max_pages_per_call=max_pages,
+        max_containers=2,
+        timeout_s=timeout_s,
+    )
+    return eng.ModalOvisEngine(
+        cfg, ledger=ledger, stop=stop, transport=FakeOvisHttpTransport(stop=stop)
+    )
 
 
 def invocations(log: Path) -> list[dict]:
@@ -229,15 +287,24 @@ def test_gap_document_passes_consistency_gate_and_imports(tmp_path):
     pdf = make_pdf(tmp_path / "a.pdf", 3)
     store = ReviewStore(tmp_path / "review.json", clock=SimClock(0))
     runner = runner_mod.IncrementalBatchRunner(
-        [FakeEngine("ovisocr3", failed=[1]), FakeEngine("mineru-vlm", status="error"), eng.ManualEngine()],
-        kb_base=tmp_path / "kbs", work_root=tmp_path / "work", steps=noop_steps(), review=store)
+        [
+            FakeEngine("ovisocr3", failed=[1]),
+            FakeEngine("mineru-vlm", status="error"),
+            eng.ManualEngine(),
+        ],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(),
+        review=store,
+    )
     assert runner.run_batch([qfile("f1", "kb1", pdf)]) == {"f1": None}
     book = tmp_path / "work" / sha(pdf)[:16]
     doc = json.loads((book / "ocr_pages.json").read_text())
     assert doc["pages"][1]["engine"] == "manual" and doc["pages"][1]["elements"] == []
     assert ConsistencyGate(strict=True).check(doc, page_count=3, entry_dir=book).ok
-    result = import_ocr_cache._import_one(pdf, book / "ocr_pages.json", tmp_path / "cache",
-                                         engine="ovisocr", signature="sig4b")
+    result = import_ocr_cache._import_one(
+        pdf, book / "ocr_pages.json", tmp_path / "cache", engine="ovisocr", signature="sig4b"
+    )
     assert result["status"] == "imported", result
     entry = Path(result["cache_dir"])
     stored = json.loads((entry / "ocr_pages.json").read_text())
@@ -252,11 +319,15 @@ def test_all_manual_document_passes_gate_and_imports(tmp_path):
     pdf = make_pdf(tmp_path / "a.pdf", 2)
     runner = runner_mod.IncrementalBatchRunner(
         [FakeEngine("ovisocr3", status="error"), eng.ManualEngine()],
-        kb_base=tmp_path / "kbs", work_root=tmp_path / "work", steps=noop_steps())
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(),
+    )
     assert runner.run_batch([qfile("f1", "kb1", pdf)]) == {"f1": None}
     book = tmp_path / "work" / sha(pdf)[:16]
-    result = import_ocr_cache._import_one(pdf, book / "ocr_pages.json", tmp_path / "cache",
-                                         engine="ovisocr", signature="sig4b")
+    result = import_ocr_cache._import_one(
+        pdf, book / "ocr_pages.json", tmp_path / "cache", engine="ovisocr", signature="sig4b"
+    )
     assert result["status"] == "imported", result
 
 
@@ -269,8 +340,11 @@ def test_runner_merges_distinct_shas_into_one_ocr_serving_call(tmp_path, monkeyp
     ledger = SpendLedger(tmp_path / "spend.json", clock=SimClock(0))
     added: list = []
     runner = runner_mod.IncrementalBatchRunner(
-        [modal(repo, ledger=ledger), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=noop_steps(added))
+        [modal(repo, ledger=ledger), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(added),
+    )
     out = runner.run_batch([qfile("f1", "kb1", a), qfile("f2", "kb2", a), qfile("f3", "kb1", b)])
     assert out == {"f1": None, "f2": None, "f3": None}
     calls = invocations(log)
@@ -305,7 +379,9 @@ def test_modal_http_does_not_pass_cloud_keys(tmp_path, monkeypatch):
             seen_tokens.append(token)
             return super().run_job(pdfs, token=token, **kwargs)
 
-    cfg = eng.ModalConfig(max_usd=0.5, max_usd_worst=1.0, max_pages_per_call=60, max_containers=2, timeout_s=60)
+    cfg = eng.ModalConfig(
+        max_usd=0.5, max_usd_worst=1.0, max_pages_per_call=60, max_containers=2, timeout_s=60
+    )
     engine = eng.ModalOvisEngine(cfg, transport=SpyTransport())
     pdf = make_pdf(tmp_path / "a.pdf", 1)
     assert engine.run(pdf, [0], tmp_path / "out").status == "ok"
@@ -338,8 +414,12 @@ def test_shutdown_never_falls_back_to_a_cloud_engine(tmp_path):
     a = make_pdf(tmp_path / "a.pdf", 1, "a")
     b = make_pdf(tmp_path / "b.pdf", 1, "b")
     runner = runner_mod.IncrementalBatchRunner(
-        [StoppingOvis("ovisocr3"), mineru, eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=noop_steps(), stop=lambda: stopping["now"])
+        [StoppingOvis("ovisocr3"), mineru, eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(),
+        stop=lambda: stopping["now"],
+    )
     with pytest.raises(queue_mod.BatchInterrupted) as info:
         runner.run_batch([qfile("f1", "kb1", a), qfile("f2", "kb1", b)])
     assert mineru.calls == [] and info.value.results == {}
@@ -353,11 +433,29 @@ def test_substitute_engine_runs_only_after_its_trigger(tmp_path):
     pdf = make_pdf(tmp_path / "a.pdf", 2)
     paddle = FakeEngine("paddleocr-vl-1.6")
     sub = eng.SubstituteEngine(paddle, after="mineru-vlm", on=["auth_failed", "unavailable"])
-    result = eng.run_chain([FakeEngine("ovisocr3", failed=[1]), FakeEngine("mineru-vlm", status="error"), sub,
-                            eng.ManualEngine()], pdf, [0, 1], tmp_path / "w")
+    result = eng.run_chain(
+        [
+            FakeEngine("ovisocr3", failed=[1]),
+            FakeEngine("mineru-vlm", status="error"),
+            sub,
+            eng.ManualEngine(),
+        ],
+        pdf,
+        [0, 1],
+        tmp_path / "w",
+    )
     assert paddle.calls == [] and result.manual_pages == [1]
-    result = eng.run_chain([FakeEngine("ovisocr3", failed=[1]), FakeEngine("mineru-vlm", status="auth_failed"), sub,
-                            eng.ManualEngine()], pdf, [0, 1], tmp_path / "w2")
+    result = eng.run_chain(
+        [
+            FakeEngine("ovisocr3", failed=[1]),
+            FakeEngine("mineru-vlm", status="auth_failed"),
+            sub,
+            eng.ManualEngine(),
+        ],
+        pdf,
+        [0, 1],
+        tmp_path / "w2",
+    )
     assert paddle.calls == [[1]] and result.pages[1].engine == "paddleocr-vl-1.6"
     assert result.pages[1].record["audit"]["repair_method"] == "rerun_fallback:paddleocr-vl-1.6"
 
@@ -387,8 +485,12 @@ def test_expiring_key_logs_a_warning_and_runs(tmp_path, monkeypatch, caplog):
 
         def convert(self, pdf_path, *, token, engine):
             self.calls += 1
-            rec = {"page_index": 0, "source": "ocr", "engine": engine,
-                   "elements": [{"category": "text", "content": "SYNTH", "bbox": [0, 0, 1, 1]}]}
+            rec = {
+                "page_index": 0,
+                "source": "ocr",
+                "engine": engine,
+                "elements": [{"category": "text", "content": "SYNTH", "bbox": [0, 0, 1, 1]}],
+            }
             return eng.CloudResult("ok", [(0, rec, {"engine": engine, "meta": {}})], None)
 
     transport = Transport()
@@ -447,7 +549,9 @@ def test_enqueue_many_is_all_or_nothing(tmp_path):
     with pytest.raises(OSError):
         q.enqueue_many("kb", [(good, "a.pdf", None), (tmp_path / "missing.pdf", "m.pdf", None)])
     assert q.list_files("kb") == []
-    rows = q.enqueue_many("kb", [(good, "a.pdf", None), (make_pdf(tmp_path / "b.pdf", tag="b"), "b.pdf", None)])
+    rows = q.enqueue_many(
+        "kb", [(good, "a.pdf", None), (make_pdf(tmp_path / "b.pdf", tag="b"), "b.pdf", None)]
+    )
     assert len(rows) == 2 and len(q.list_files("kb")) == 2
 
 
@@ -550,10 +654,16 @@ def test_replacement_resolves_the_old_review_entry(tmp_path):
     store.act("kb1", "old", 1, "replace")
     jobs: list = []
     runner = runner_mod.IncrementalBatchRunner(
-        [FakeEngine("ovisocr3"), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=noop_steps(jobs), review=store)
+        [FakeEngine("ovisocr3"), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(jobs),
+        review=store,
+    )
     new = make_pdf(tmp_path / "a2.pdf", 2, "fixed")
-    out = runner.run_batch([qfile("new", "kb1", new, name="a.pdf", replaces="old", replaces_name="a.pdf")])
+    out = runner.run_batch(
+        [qfile("new", "kb1", new, name="a.pdf", replaces="old", replaces_name="a.pdf")]
+    )
     assert out == {"new": None}
     assert jobs[0].replaces == "a.pdf"
     assert store.files("kb1") == []
@@ -564,14 +674,22 @@ def test_retry_reindexes_only_that_document(tmp_path):
     store = ReviewStore(tmp_path / "review.json", clock=SimClock(0))
     jobs: list = []
     first = runner_mod.IncrementalBatchRunner(
-        [FakeEngine("ovisocr3", failed=[2]), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=noop_steps(jobs), review=store)
+        [FakeEngine("ovisocr3", failed=[2]), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(jobs),
+        review=store,
+    )
     f = qfile("f1", "u/1/abcd/kb1", a, kb_ref="kb1", base_dir=str(tmp_path / "ws"))
     assert first.run_batch([f]) == {"f1": None}
     store.act("u/1/abcd/kb1", "f1", 2, "retry")
     second = runner_mod.IncrementalBatchRunner(
-        [FakeEngine("ovisocr3"), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=noop_steps(jobs), review=store)
+        [FakeEngine("ovisocr3"), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(jobs),
+        review=store,
+    )
     assert second.run_retries() == {"f1": None}
     assert [j.reindex for j in jobs] == [False, True]
     # the record's own workspace decides the KB target, for ingest and re-index
@@ -592,8 +710,11 @@ def test_server_side_gate_failure_rejects_the_document(tmp_path):
 
     a = make_pdf(tmp_path / "a.pdf", 1)
     runner = runner_mod.IncrementalBatchRunner(
-        [BadEngine("ovisocr3"), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=noop_steps())
+        [BadEngine("ovisocr3"), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(),
+    )
     out = runner.run_batch([qfile("f1", "kb1", a)])
     assert out["f1"] and out["f1"].startswith("server-side gate failed")
     assert "vendor_raw_engine" in out["f1"]
@@ -608,10 +729,24 @@ def test_production_add_documents_requires_cache_only_fulltext_index(tmp_path):
 
     base = tmp_path / "kbs"
     (base / "kb1" / "raw").mkdir(parents=True)
-    (base / "kb_config.json").write_text(json.dumps(
-        {"knowledge_bases": {"kb1": {"rag_provider": "library_search", "parse_policy": "live"}}}))
-    job = ingest.IngestJob("kb1", base, "a.pdf", "1" * 64, make_pdf(tmp_path / "a.pdf"), tmp_path / "x.json",
-                           [], "", "upload", [], owner="test-admin")
+    (base / "kb_config.json").write_text(
+        json.dumps(
+            {"knowledge_bases": {"kb1": {"rag_provider": "library_search", "parse_policy": "live"}}}
+        )
+    )
+    job = ingest.IngestJob(
+        "kb1",
+        base,
+        "a.pdf",
+        "1" * 64,
+        make_pdf(tmp_path / "a.pdf"),
+        tmp_path / "x.json",
+        [],
+        "",
+        "upload",
+        [],
+        owner="test-admin",
+    )
     with pytest.raises(RuntimeError, match="cache_only"):
         ProductionSteps().add_documents(job)
     assert not (base / "kb1" / "raw" / "a.pdf").exists()
@@ -622,11 +757,32 @@ def test_production_add_documents_refuses_a_library_of_another_engine(tmp_path):
 
     base = tmp_path / "kbs"
     (base / "kb1" / "raw").mkdir(parents=True)
-    (base / "kb_config.json").write_text(json.dumps(
-        {"knowledge_bases": {"kb1": {"rag_provider": "unsupported_provider", "parse_policy": "cache_only"}}}))
-    job = ingest.IngestJob("kb1", base, "a.pdf", "1" * 64, make_pdf(tmp_path / "a.pdf"), tmp_path / "x.json",
-                           [], "", "upload", [], owner="test-admin")
-    with pytest.raises(RuntimeError, match="uses unsupported_provider provider; incremental OCR needs library_search"):
+    (base / "kb_config.json").write_text(
+        json.dumps(
+            {
+                "knowledge_bases": {
+                    "kb1": {"rag_provider": "unsupported_provider", "parse_policy": "cache_only"}
+                }
+            }
+        )
+    )
+    job = ingest.IngestJob(
+        "kb1",
+        base,
+        "a.pdf",
+        "1" * 64,
+        make_pdf(tmp_path / "a.pdf"),
+        tmp_path / "x.json",
+        [],
+        "",
+        "upload",
+        [],
+        owner="test-admin",
+    )
+    with pytest.raises(
+        RuntimeError,
+        match="uses unsupported_provider provider; incremental OCR needs library_search",
+    ):
         ProductionSteps().add_documents(job)
     assert not (base / "kb1" / "raw" / "a.pdf").exists()
 
@@ -636,39 +792,81 @@ def test_production_add_documents_dedupes_by_sha(tmp_path):
 
     base = tmp_path / "kbs"
     (base / "kb1" / "raw").mkdir(parents=True)
-    (base / "kb_config.json").write_text(json.dumps(
-        {"knowledge_bases": {"kb1": {"rag_provider": "library_search", "parse_policy": "cache_only"}}}))
+    (base / "kb_config.json").write_text(
+        json.dumps(
+            {
+                "knowledge_bases": {
+                    "kb1": {"rag_provider": "library_search", "parse_policy": "cache_only"}
+                }
+            }
+        )
+    )
     src = make_pdf(tmp_path / "a.pdf")
-    (base / "kb1" / "metadata.json").write_text(json.dumps({"file_hashes": {"old/a.pdf": sha(src)}}))
-    job = ingest.IngestJob("kb1", base, "new.pdf", sha(src), src, tmp_path / "x.json", [], "", "upload",
-                           [{"file_id": "x"}], owner="test-admin")
+    (base / "kb1" / "metadata.json").write_text(
+        json.dumps({"file_hashes": {"old/a.pdf": sha(src)}})
+    )
+    job = ingest.IngestJob(
+        "kb1",
+        base,
+        "new.pdf",
+        sha(src),
+        src,
+        tmp_path / "x.json",
+        [],
+        "",
+        "upload",
+        [{"file_id": "x"}],
+        owner="test-admin",
+    )
     ProductionSteps().add_documents(job)
     assert job.raw_name == "old/a.pdf" and "duplicate" in job.notes
     assert not (base / "kb1" / "raw" / "new.pdf").exists()
 
 
 def test_write_doc_meta_merges_refs_and_drops_the_replaced_bib(tmp_path):
+    from tests._support.document_metadata import write_document_metadata
+
     base = tmp_path / "kbs"
     raw = base / "kb1" / "raw"
     raw.mkdir(parents=True)
     (raw / "a.pdf").write_bytes(b"%PDF-1.4")
-    (base / "kb1" / "doc_meta.json").write_text(json.dumps(
-        {"a.pdf": {"bib": {"title": "T"}, "upload_refs": [{"file_id": "x"}]}, "old.pdf": {"tags": []}}))
-    job = ingest.IngestJob("kb1", base, "a.pdf", "1" * 64, raw / "a.pdf", tmp_path / "x.json", [], "", "upload",
-                           [{"file_id": "x"}, {"file_id": "y"}], gap_pages=(3,), replaces="old.pdf", owner="test-admin")
+    ids = write_document_metadata(
+        base / "kb1",
+        {
+            "a.pdf": {"bib": {"title": "T"}, "upload_refs": [{"file_id": "x"}]},
+            "old.pdf": {"tags": []},
+        },
+    )
+    job = ingest.IngestJob(
+        "kb1",
+        base,
+        "a.pdf",
+        "1" * 64,
+        raw / "a.pdf",
+        tmp_path / "x.json",
+        [],
+        "",
+        "upload",
+        [{"file_id": "x"}, {"file_id": "y"}],
+        gap_pages=(3,),
+        replaces="old.pdf",
+        owner="test-admin",
+    )
     ingest.write_doc_meta(job)
     meta = json.loads((base / "kb1" / "doc_meta.json").read_text())
-    assert [r["file_id"] for r in meta["a.pdf"]["upload_refs"]] == ["x", "y"]
+    assert [r["file_id"] for r in meta[ids["a.pdf"]]["upload_refs"]] == ["x", "y"]
     # a.pdf now holds the replacement's content; its earlier bib is not that file's
-    assert "bib" not in meta["a.pdf"] and meta["a.pdf"]["ocr_gap_pages"] == [3]
-    assert "old.pdf" not in meta
+    assert "bib" not in meta[ids["a.pdf"]] and meta[ids["a.pdf"]]["ocr_gap_pages"] == [3]
+    assert ids["old.pdf"] not in meta
 
 
 def test_production_settings_absent_keeps_the_placeholder(tmp_path, monkeypatch):
     from deeptutor.services.ocr_incremental import config
 
     monkeypatch.setenv(config.ENV_FILE, str(tmp_path / "missing.json"))
-    runner, message = config.build_production_runner(tmp_path, review=None, ledger=None, credentials=None)
+    runner, message = config.build_production_runner(
+        tmp_path, review=None, ledger=None, credentials=None
+    )
     assert runner is None and "not installed" in message
 
 
@@ -676,17 +874,29 @@ def test_production_settings_build_the_chain(tmp_path, monkeypatch):
     from deeptutor.services.ocr_incremental import config
 
     settings = tmp_path / "ocr_incremental.json"
-    settings.write_text(json.dumps({"version": 1, "modal": {"python": sys.executable,
-                                                            "ocr_serving_repo": str(tmp_path)}}))
+    settings.write_text(
+        json.dumps(
+            {"version": 1, "modal": {"python": sys.executable, "ocr_serving_repo": str(tmp_path)}}
+        )
+    )
     monkeypatch.setenv(config.ENV_FILE, str(settings))
     monkeypatch.setenv("DEEPTUTOR_OCR_ENGINES_FILE", str(tmp_path / "no-engines.json"))
-    runner, _message = config.build_production_runner(tmp_path, review=None, ledger=None, credentials=None)
-    assert [e.name for e in runner.engines] == ["ovisocr3", "mineru-vlm", "paddleocr-vl-1.6", "manual"]
+    runner, _message = config.build_production_runner(
+        tmp_path, review=None, ledger=None, credentials=None
+    )
+    assert [e.name for e in runner.engines] == [
+        "ovisocr3",
+        "mineru-vlm",
+        "paddleocr-vl-1.6",
+        "manual",
+    ]
     assert runner.engines[0].config.max_usd == 0.5 and runner.engines[0].config.max_usd_worst == 1.0
     chain_file = tmp_path / "engines.json"
     chain_file.write_text(json.dumps({"version": 1, "ocr_chain": ["mineru-vlm", "manual"]}))
     monkeypatch.setenv("DEEPTUTOR_OCR_ENGINES_FILE", str(chain_file))
-    runner, _message = config.build_production_runner(tmp_path, review=None, ledger=None, credentials=None)
+    runner, _message = config.build_production_runner(
+        tmp_path, review=None, ledger=None, credentials=None
+    )
     names = [e.name for e in runner.engines]
     assert names == ["mineru-vlm", "paddleocr-vl-1.6", "manual"]
     assert isinstance(runner.engines[1], eng.SubstituteEngine)

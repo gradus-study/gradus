@@ -48,10 +48,10 @@ def test_turn_schema_contains_the_complete_v4_lifecycle() -> None:
     }
     assert "wait_for_input" in _enum_values(protocol, "StreamEventType")
     assert "worker_lost" in _enum_values(protocol, "TurnFailureCode")
-    assert protocol["properties"]["protocol_version"]["default"] == "8.0"
-    assert protocol["properties"]["minimum_web_protocol_version"]["default"] == "8.0"
+    assert protocol["properties"]["protocol_version"]["default"] == "9.0"
+    assert protocol["properties"]["minimum_web_protocol_version"]["default"] == "9.0"
     openapi = json.loads(render_contracts()["openapi.json"])
-    assert openapi["x-deeptutor-web-protocol-version"] == "8.0"
+    assert openapi["x-deeptutor-web-protocol-version"] == "9.0"
     for schema in (
         protocol["$defs"]["StartTurnCommand"],
         openapi["components"]["schemas"]["TurnRequest"],
@@ -138,7 +138,9 @@ def test_book_catalogue_route_and_models_are_exported() -> None:
     success = alone["responses"]["200"]["content"]["application/json"]["schema"]
     assert success["$ref"].endswith("/BookPresenceModel")
     presence = openapi["components"]["schemas"]["BookPresenceModel"]
-    assert set(presence["required"]) == {"book_id", "present", "book", "position"}
+    assert set(presence["required"]) == {"document_id", "present", "book", "position"}
+    assert "document_key" not in book["properties"]
+    assert {"document_id", "path"} <= book["properties"].keys()
     assert {"$ref": "#/components/schemas/CatalogBookModel"} in (
         presence["properties"]["book"]["anyOf"]
     )

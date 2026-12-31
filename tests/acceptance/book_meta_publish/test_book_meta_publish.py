@@ -28,7 +28,6 @@ import json
 import os
 from pathlib import Path
 import socket
-import subprocess
 import sys
 
 import httpx
@@ -47,10 +46,30 @@ ISBN_A = "9787111000013"
 DOI_1 = "10.1000/syn.2020.001"
 
 BIB_ALLOWED_KEYS = {
-    "display_label", "kind", "language", "discipline", "title", "subtitle", "authors",
-    "authors_et_al", "translators", "edition", "edition_num", "publisher", "publish_place",
-    "year", "isbn", "doi", "container_title", "container_short", "volume", "issue", "pages",
-    "article_number", "type", "sources",
+    "display_label",
+    "kind",
+    "language",
+    "discipline",
+    "title",
+    "subtitle",
+    "authors",
+    "authors_et_al",
+    "translators",
+    "edition",
+    "edition_num",
+    "publisher",
+    "publish_place",
+    "year",
+    "isbn",
+    "doi",
+    "container_title",
+    "container_short",
+    "volume",
+    "issue",
+    "pages",
+    "article_number",
+    "type",
+    "sources",
 }
 
 
@@ -64,7 +83,9 @@ def _cell(value=None, source=None, confidence=None):
 
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
-    with offline_network_guard(monkeypatch, message="network blocked by the BOOK-META-D gate") as attempts:
+    with offline_network_guard(
+        monkeypatch, message="network blocked by the BOOK-META-D gate"
+    ) as attempts:
         yield attempts
     assert attempts == [], f"real network was attempted: {attempts!r}"
 
@@ -200,7 +221,7 @@ def test_build_bib_compact_record_shape_and_sources():
     assert bib["language"] == "en"
     assert bib["discipline"] == "math"
     assert bib["title"] == "Linear Algebra"
-    assert bib["authors"] == [{"name": "Alice Brown Smith"}]          # book string authors
+    assert bib["authors"] == [{"name": "Alice Brown Smith"}]  # book string authors
     assert bib["translators"] == ["Ann Lee"]
     assert bib["edition"] == "第2版"
     assert bib["edition_num"] == 2
@@ -211,15 +232,29 @@ def test_build_bib_compact_record_shape_and_sources():
     assert bib["sources"]["title"] == "cip"
     assert bib["sources"]["publisher"] == "openlibrary"
     assert bib["sources"]["year"] == "cip"
-    json.dumps(bib)                                                    # plain JSON values only
+    json.dumps(bib)  # plain JSON values only
 
 
 def test_build_bib_omits_none_and_non_spec_keys():
     pub = _mod("deeptutor.services.rag.book_meta_publish")
     bib = pub.build_bib(_book_doc())
-    for absent in ("subtitle", "doi", "container_title", "volume", "issue", "pages",
-                   "article_number", "authors_et_al", "series_note", "preprint_server",
-                   "source_path", "sha256", "kb", "match", "review"):
+    for absent in (
+        "subtitle",
+        "doi",
+        "container_title",
+        "volume",
+        "issue",
+        "pages",
+        "article_number",
+        "authors_et_al",
+        "series_note",
+        "preprint_server",
+        "source_path",
+        "sha256",
+        "kb",
+        "match",
+        "review",
+    ):
         assert absent not in bib, f"{absent} must not appear in the compact record"
     assert "subtitle" not in bib.get("sources", {})
 
@@ -309,8 +344,11 @@ def test_publish_dry_run_writes_nothing(tmp_path):
 def test_publish_is_atomic_and_never_creates_entries(tmp_path):
     mod = _mod("deeptutor.services.rag.book_meta_publish")
     kb_root = _kb_fixture(tmp_path)
-    mod.publish(kb_root, {("kb_textbooks", "dk1"): _book_doc(),
-                          ("kb_textbooks", "dk-missing"): _book_doc()}, dry_run=False)
+    mod.publish(
+        kb_root,
+        {("kb_textbooks", "dk1"): _book_doc(), ("kb_textbooks", "dk-missing"): _book_doc()},
+        dry_run=False,
+    )
     names = sorted(p.name for p in (kb_root / "kb_textbooks").iterdir())
     assert names == sorted(["doc_meta.json", BAK_NAME]), f"temp residue or extra files: {names}"
     data = json.loads((kb_root / "kb_textbooks" / "doc_meta.json").read_text(encoding="utf-8"))
@@ -322,8 +360,12 @@ def test_publish_is_atomic_and_never_creates_entries(tmp_path):
 
 def _index_fixture(tmp_path: Path):
     kb_root = tmp_path / "kbs"
-    bib = {"display_label": "Linear Algebra（第2版）", "kind": "book", "title": "Linear Algebra",
-           "sources": {"title": "cip"}}
+    bib = {
+        "display_label": "Linear Algebra（第2版）",
+        "kind": "book",
+        "title": "Linear Algebra",
+        "sources": {"title": "cip"},
+    }
     entries = {
         "dk1": _doc_meta_entry("f-1", "linear-algebra.pdf", "kb_textbooks", bib=bib),
         "dk2": _doc_meta_entry("f-2", "plain.pdf", "kb_textbooks"),
@@ -345,9 +387,9 @@ def test_index_missing_entries_return_none_or_empty(tmp_path):
     idx_mod = _mod("deeptutor.services.rag.book_meta_index")
     kb_root = _index_fixture(tmp_path)
     index = idx_mod.BookMetaIndex(kb_root)
-    assert index.get("kb_textbooks", "dk2") is None          # entry without "bib"
+    assert index.get("kb_textbooks", "dk2") is None  # entry without "bib"
     assert index.get("kb_textbooks", "absent") is None
-    assert index.get("no_such_kb", "dk1") is None            # no doc_meta.json for this kb
+    assert index.get("no_such_kb", "dk1") is None  # no doc_meta.json for this kb
     assert index.title("kb_textbooks", "dk2") == ""
     assert index.title("no_such_kb", "dk1") == ""
 
@@ -380,8 +422,13 @@ def _projection_index(tmp_path: Path):
 def test_projection_search_source_gets_display_label_and_record(tmp_path):
     rt = _mod("deeptutor.adapters.tm_service.retrieval_service")
     index = _projection_index(tmp_path)
-    row = {"title": "linear-algebra.pdf", "document_key": "dk1", "text": "synthetic", "page": 3,
-           "chunk_id": "c-1"}
+    row = {
+        "title": "linear-algebra.pdf",
+        "document_key": "dk1",
+        "text": "synthetic",
+        "page": 3,
+        "chunk_id": "c-1",
+    }
     before = copy.deepcopy(row)
     out = rt.project_bib_fields(row, kb="kb_textbooks", document_key="dk1", index=index)
     assert set(out) <= {"book_title", "bib"}
@@ -392,15 +439,25 @@ def test_projection_search_source_gets_display_label_and_record(tmp_path):
 
 def test_projection_matches_the_document_key_exactly(tmp_path):
     rt = _mod("deeptutor.adapters.tm_service.retrieval_service")
-    near = rt.project_bib_fields({"document_key": "DK1"}, kb="kb_textbooks", document_key="DK1",
-                                 index=_projection_index(tmp_path))
-    assert near["book_title"] == ""                  # no bib for "DK1": empty, never a filename
+    near = rt.project_bib_fields(
+        {"document_key": "DK1"},
+        kb="kb_textbooks",
+        document_key="DK1",
+        index=_projection_index(tmp_path),
+    )
+    assert near["book_title"] == ""  # no bib for "DK1": empty, never a filename
 
 
 def test_projection_never_uses_filename_and_omits_absent_bib(tmp_path):
     rt = _mod("deeptutor.adapters.tm_service.retrieval_service")
     index = _projection_index(tmp_path)
-    row = {"title": "plain.pdf", "document_key": "dk2", "text": "synthetic", "page": 1, "chunk_id": "c-2"}
+    row = {
+        "title": "plain.pdf",
+        "document_key": "dk2",
+        "text": "synthetic",
+        "page": 1,
+        "chunk_id": "c-2",
+    }
     out = rt.project_bib_fields(row, kb="kb_textbooks", document_key="dk2", index=index)
     assert out.get("book_title", "") == ""
     assert "bib" not in out

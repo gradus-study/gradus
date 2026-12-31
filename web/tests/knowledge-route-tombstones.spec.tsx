@@ -42,7 +42,7 @@ describe("the knowledge page route", () => {
       kb_id: MINE_KB,
       kb_name: "Mine",
       kb_source: "user",
-      document_key: "books/third.pdf",
+      path: "books/third.pdf",
       file_name: "third.pdf",
       title: "Third Mine Book",
     });
@@ -76,12 +76,12 @@ describe("the knowledge page route", () => {
     await waitFor(() =>
       expect(KnowledgeCatalogClient.bookPresence).toHaveBeenCalledWith(
         MINE_KB,
-        "books/mine.pdf",
+        "doc-mine-book",
         expect.anything(),
       ),
     );
     await act(async () => {
-      answerPresence({ bookId: "mine-book", present: false });
+      answerPresence({ documentId: "mine-book", present: false });
     });
     expect(screen.queryByText("Mine Handbook")).not.toBeInTheDocument();
 
@@ -95,7 +95,7 @@ describe("the knowledge page route", () => {
     expect(screen.queryByText("Mine Handbook")).not.toBeInTheDocument();
   });
 
-  it("does not ask presence for a queue-only tombstone without a document key", async () => {
+  it("does not ask presence for a queue-only tombstone without a document id", async () => {
     const user = userEvent.setup();
     nav.search = `kb=${encodeURIComponent(MINE_KB)}`;
     const digest = "b".repeat(64);
@@ -104,7 +104,8 @@ describe("the knowledge page route", () => {
       kb_id: MINE_KB,
       kb_name: "Mine",
       kb_source: "user",
-      document_key: null,
+      document_id: null,
+      path: null,
       file_name: "queued.pdf",
       title: "Queue Only Book",
       sha256: digest,
@@ -207,13 +208,13 @@ describe("the knowledge page route", () => {
     await waitFor(() =>
       expect(KnowledgeCatalogClient.bookPresence).toHaveBeenCalledWith(
         MINE_KB,
-        "books/mine.pdf",
+        "doc-mine-book",
         expect.anything(),
       ),
     );
     expect(screen.queryByText("Mine Handbook")).not.toBeInTheDocument();
     await act(async () => {
-      answerPresence({ bookId: "mine-book", present: true });
+      answerPresence({ documentId: "mine-book", present: true });
     });
     expect(await screen.findByText("Mine Handbook")).toBeInTheDocument();
   });
@@ -369,7 +370,7 @@ describe("the knowledge page route", () => {
             kb_name: "Mine",
             kb_source: "user",
             file_name: "mine.pdf",
-            document_key: "raw/mine.pdf",
+            path: "raw/mine.pdf",
             title: "My Book",
             ocr: { state },
           }),

@@ -260,9 +260,14 @@ def test_a_moved_file_without_parse_records_stays_in_the_first_tier_with_stable_
     assert {row["source_identity"] for row in response["sources"]} == {"from_student"}
     moved = [row for row in response["sources"] if row["file_name"] == NAME]
     assert moved
-    assert {(row["document_key"], row["chunk_id"]) for row in moved} <= {
+    assert {(row["document_id"], row["chunk_id"]) for row in moved} <= {
         (row["document_key"], row["chunk_id"]) for row in before
     }
+    assert {(row["file_name"], row["document_id"]) for row in response["sources"]} == {
+        (NAME, "a"),
+        ("sheet.pdf", "sheet"),
+    }
+    assert all("document_key" not in row for row in response["sources"])
     assert all("library_ref" not in row for row in response["sources"])
     chat.world.web.assert_not_awaited()
 

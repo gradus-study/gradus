@@ -52,7 +52,7 @@ export interface RawBookOverrides {
   kb_name?: string;
   kb_source?: "admin" | "user";
   document_id?: string | null;
-  document_key?: string | null;
+  path?: string | null;
   file_name?: string;
   sha256?: ContractBook["sha256"];
   title?: string;
@@ -85,7 +85,8 @@ export function rawBook(overrides: RawBookOverrides = {}) {
     kb_id: "admin:kb:textbooks",
     kb_name: "Textbooks",
     kb_source: "admin" as const,
-    document_key: "books/control.pdf",
+    document_id: "doc-control-1",
+    path: "books/control.pdf",
     file_name: "control.pdf",
     sha256: null as string | null,
     title: "Automatic Control",

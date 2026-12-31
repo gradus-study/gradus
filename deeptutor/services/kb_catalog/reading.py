@@ -58,7 +58,7 @@ class ReadingPositions:
         """
         with _database(timeout=_READ_TIMEOUT_SECONDS) as db:
             rows = db.execute(
-                """SELECT kb_id, document_key, page, read_at, size, sha256 FROM reading_positions
+                """SELECT kb_id, document_id, page, read_at, size, sha256 FROM reading_positions
                    WHERE user_id = ? ORDER BY read_at DESC""",
                 (self.user_id,),
             ).fetchall()
@@ -75,14 +75,14 @@ class ReadingPositions:
         queue = OcrQueue.snapshot_all()
         books: list[RecentBook] = []
         seen: set[tuple[str, str]] = set()
-        for kb_id, key, page, read_at, *file in rows:
+        for kb_id, document_id, page, read_at, *file in rows:
             if len(books) == limit:
                 break
-            book = (lasting[kb_id], key)
+            book = (lasting[kb_id], document_id)
             library = libraries.get(book[0])
             if library is None or book in seen:
                 continue
-            _, item = catalog.document(library, key, queue.get(library.queue_key, []))
+            _, item = catalog.document(library, document_id, queue.get(library.queue_key, []))
             if item is not None and item.document_key and _is_file_of(item, *file):
                 seen.add(book)
                 books.append(RecentBook(item, ReadingPosition(page, read_at)))
@@ -93,8 +93,8 @@ class ReadingPositions:
         with _database(timeout=_READ_TIMEOUT_SECONDS) as db:
             rows = db.execute(
                 """SELECT kb_id, page, read_at, size, sha256 FROM reading_positions
-                   WHERE user_id = ? AND document_key = ? ORDER BY read_at DESC""",
-                (self.user_id, item.document_key),
+                   WHERE user_id = ? AND document_id = ? ORDER BY read_at DESC""",
+                (self.user_id, item.document_id),
             ).fetchall()
         wanted = self._lasting_id(item.kb_id)
         for kb_id, page, read_at, *file in rows:
@@ -107,12 +107,14 @@ class ReadingPositions:
         now = time.time()
         if read_at > now + _CLOCK_SKEW_SECONDS:
             read_at = now
-        book = (self.user_id, self._lasting_id(item.kb_id), item.document_key)
+        if not item.document_id:
+            raise ValueError("A reading position requires a registered document id.")
+        book = (self.user_id, self._lasting_id(item.kb_id), item.document_id)
         with _database() as db:
             db.execute("BEGIN IMMEDIATE")
             known = db.execute(
                 """SELECT read_at, size, sha256 FROM reading_positions
-                   WHERE user_id = ? AND kb_id = ? AND document_key = ?""",
+                   WHERE user_id = ? AND kb_id = ? AND document_id = ?""",
                 book,
             ).fetchone()
             if known is None or read_at > known[0] or not _is_file_of(item, *known[1:]):
@@ -122,19 +124,19 @@ class ReadingPositions:
                 )
         return self.of(item) or ReadingPosition(page, read_at)
 
-    def clear(self, kb_id: str, document_key: str) -> None:
+    def clear(self, kb_id: str, document_id: str) -> None:
         """Forget one book, whether or not the account can still open it."""
         wanted = self._lasting_id(kb_id)
         with _database() as db:
             stored = db.execute(
-                "SELECT kb_id FROM reading_positions WHERE user_id = ? AND document_key = ?",
-                (self.user_id, document_key),
+                "SELECT kb_id FROM reading_positions WHERE user_id = ? AND document_id = ?",
+                (self.user_id, document_id),
             ).fetchall()
             db.executemany(
                 """DELETE FROM reading_positions
-                   WHERE user_id = ? AND kb_id = ? AND document_key = ?""",
+                   WHERE user_id = ? AND kb_id = ? AND document_id = ?""",
                 [
-                    (self.user_id, row[0], document_key)
+                    (self.user_id, row[0], document_id)
                     for row in stored
                     if self._lasting_id(row[0]) == wanted
                 ],
@@ -194,12 +196,12 @@ def _database(*, timeout: float = 15) -> Iterator[sqlite3.Connection]:
             """CREATE TABLE IF NOT EXISTS reading_positions (
                    user_id TEXT NOT NULL,
                    kb_id TEXT NOT NULL,
-                   document_key TEXT NOT NULL,
+                   document_id TEXT NOT NULL,
                    page INTEGER NOT NULL,
                    read_at REAL NOT NULL,
                    size INTEGER NOT NULL,
                    sha256 TEXT NOT NULL,
-                   PRIMARY KEY (user_id, kb_id, document_key)
+                   PRIMARY KEY (user_id, kb_id, document_id)
                )"""
         )
         yield db

@@ -127,15 +127,6 @@ class Course:
             assert kept.status == "ok"
 
 
-    def answer(self, session_id: str, turn_id: str, question_id: str, answer: str) -> None:
-        with account_context(self.pages.account_id):
-            LearningService().grade_interaction(
-                self.path_id,
-                answer=answer,
-                question_id=question_id,
-                session_id=session_id,
-                turn_id=turn_id,
-            )
 
     def questions(self) -> dict[str, str]:
         """The questions of the course and what became of them."""

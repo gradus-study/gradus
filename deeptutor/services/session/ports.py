@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 #: no conversation deletion or turn void can ever name one.
 RESERVED_SESSION_ID_PREFIX = "migration:"
 
-#: Starts the ``document_key`` retrieval gives a file the student sent, before its attachment ID.
+#: Starts the ``document_id`` retrieval gives a file the student sent, before its attachment ID.
 ATTACHMENT_KEY_PREFIX = "attachment:"
 
 #: Metadata key of a teaching answer's points (要点): what the tutor planned to explain. Only the

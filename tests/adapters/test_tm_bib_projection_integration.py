@@ -53,6 +53,17 @@ def home(tmp_path: Path) -> Path:
     (root / KB / "doc_meta.json").write_text(
         json.dumps({KEY: {"discipline": "math", "bib": BIB}, "plain.pdf": {}}), encoding="utf-8"
     )
+    (root / KB / "metadata.json").write_text(
+        json.dumps(
+            {
+                "library_search_documents": {
+                    "id-key": {"document_id": "id-key", "path": KEY},
+                    "id-plain": {"document_id": "id-plain", "path": "plain.pdf"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     return tmp_path / "home"
 
 
@@ -79,6 +90,7 @@ class _Searcher(KbSearchPort):
             "sources": [
                 {
                     "chunk_id": "c1",
+                    "document_id": "id-key",
                     "text": "Synthetic theorem",
                     "document_key": KEY,
                     "title": KEY,
@@ -87,6 +99,7 @@ class _Searcher(KbSearchPort):
                 },
                 {
                     "chunk_id": "c2",
+                    "document_id": "id-plain",
                     "text": "Synthetic example",
                     "document_key": "plain.pdf",
                     "title": "plain.pdf",
@@ -141,7 +154,7 @@ def _grant() -> str:
 
 def test_search_sources_and_embedded_figures_carry_bib_from_the_library(bound_home: Path) -> None:
     body = {
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "material_kind": "reference",
         "grant": _grant(),
         "user_id": "test-admin",
@@ -196,7 +209,7 @@ def test_without_the_library_resolution_failure_leaves_labels_empty_not_broken(
         rs, "resolve_for_rag", lambda name: (_ for _ in ()).throw(rs.AccessError(403, "no"))
     )
     body = {
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "material_kind": "reference",
         "grant": _grant(),
         "user_id": "test-admin",

@@ -25,7 +25,7 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
     RetrievalGrantSigner,
     RetrievalGrantVerifier,
 )
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.adapters.tm_service.retrieval_service import (
     KbProviderUnsupported,
     KbSearchPort,
@@ -147,7 +147,7 @@ def _ticket(
 
 def _body(grant: str, **overrides: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "material_kind": "reference",
         "grant": grant,
         "user_id": "test-admin",
@@ -602,7 +602,7 @@ def test_complete_configuration_registers_the_route_once() -> None:
 
 
 def test_retrieval_request_accepts_missing_intent() -> None:
-    request = RetrievalSearchV5Request.model_validate(_body(_ticket(), intent=None))
+    request = RetrievalSearchV6Request.model_validate(_body(_ticket(), intent=None))
     assert request.intent is None
 
 
@@ -780,7 +780,7 @@ def test_service_trace_carries_degraded_level(monkeypatch: pytest.MonkeyPatch) -
         StubSearcher(_failed_kb_result(trace={"lanes": []})),
         clock=lambda: NOW,
     )
-    response = asyncio.run(service.handle(RetrievalSearchV5Request(**_body(_ticket())))).model_dump(
+    response = asyncio.run(service.handle(RetrievalSearchV6Request(**_body(_ticket())))).model_dump(
         mode="json", exclude_unset=True
     )
     assert response["reason_code"] == "low_match"
@@ -823,7 +823,7 @@ def test_web_judge_unavailable_still_degrades_to_kb(monkeypatch: pytest.MonkeyPa
         StubSearcher(_failed_kb_result()),
         clock=lambda: NOW,
     )
-    response = asyncio.run(service.handle(RetrievalSearchV5Request(**_body(_ticket())))).model_dump(
+    response = asyncio.run(service.handle(RetrievalSearchV6Request(**_body(_ticket())))).model_dump(
         mode="json", exclude_unset=True
     )
     assert response["outcome"] == "weak"
@@ -878,7 +878,7 @@ def test_floor_on_all_below_floor_still_gives_kb_degraded(
     service = TmRetrievalService(
         RetrievalGrantVerifier(SECRET, clock=lambda: NOW), StubSearcher(result), clock=lambda: NOW
     )
-    response = asyncio.run(service.handle(RetrievalSearchV5Request(**_body(_ticket())))).model_dump(
+    response = asyncio.run(service.handle(RetrievalSearchV6Request(**_body(_ticket())))).model_dump(
         mode="json", exclude_unset=True
     )
     assert response["outcome"] == "weak"
@@ -1071,7 +1071,7 @@ def test_an_all_fallback_pool_with_unmeasured_match_skips_web(
         RetrievalGrantVerifier(SECRET, clock=lambda: NOW), StubSearcher(result), clock=lambda: NOW
     )
     response = asyncio.run(
-        service.handle(RetrievalSearchV5Request(**_body(_ticket(), intent=None)))
+        service.handle(RetrievalSearchV6Request(**_body(_ticket(), intent=None)))
     ).model_dump(mode="json", exclude_unset=True)
     assert web_calls == [], "match_unmeasured must not fall back to web"
     assert response["outcome"] == "weak"
@@ -1102,7 +1102,7 @@ def test_a_fitting_row_still_skips_web_recall(monkeypatch: pytest.MonkeyPatch) -
         RetrievalGrantVerifier(SECRET, clock=lambda: NOW), StubSearcher(result), clock=lambda: NOW
     )
     response = asyncio.run(
-        service.handle(RetrievalSearchV5Request(**_body(_ticket(), intent=None)))
+        service.handle(RetrievalSearchV6Request(**_body(_ticket(), intent=None)))
     ).model_dump(mode="json", exclude_unset=True)
     assert response["outcome"] == "results"
     assert [source["chunk_id"] for source in response["sources"]] == ["in"]
@@ -1137,7 +1137,7 @@ def test_a_mixed_pool_counts_only_the_non_fallback_rows(monkeypatch: pytest.Monk
         RetrievalGrantVerifier(SECRET, clock=lambda: NOW), StubSearcher(result), clock=lambda: NOW
     )
     response = asyncio.run(
-        service.handle(RetrievalSearchV5Request(**_body(_ticket(), intent=None)))
+        service.handle(RetrievalSearchV6Request(**_body(_ticket(), intent=None)))
     ).model_dump(mode="json", exclude_unset=True)
     assert web_calls == [1], "the fallback row's 0.9 must not be what skips web"
     assert response["outcome"] == "weak"
@@ -1172,7 +1172,7 @@ def test_qgate_does_not_bypass_web_with_low_or_missing_score(monkeypatch, status
         RetrievalGrantVerifier(SECRET, clock=lambda: NOW), StubSearcher(result), clock=lambda: NOW
     )
     response = asyncio.run(
-        service.handle(RetrievalSearchV5Request(**_body(_ticket(), intent=None)))
+        service.handle(RetrievalSearchV6Request(**_body(_ticket(), intent=None)))
     ).model_dump(mode="json", exclude_unset=True)
     expected_reason = (
         "low_match" if status == "passed" and score is not None else "match_unmeasured"
@@ -1185,12 +1185,12 @@ def test_qgate_does_not_bypass_web_with_low_or_missing_score(monkeypatch, status
 def test_wire_model_rejects_internal_figure_diagnostics() -> None:
     from pydantic import ValidationError
 
-    from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Response
+    from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Response
 
     with pytest.raises(ValidationError):
-        RetrievalSearchV5Response.model_validate(
+        RetrievalSearchV6Response.model_validate(
             {
-                "schema_version": "dt.retrieval_search.v5",
+                "schema_version": "dt.retrieval_search.v6",
                 "material_kind": "reference",
                 "outcome": "weak",
                 "reason_code": "no_sources",

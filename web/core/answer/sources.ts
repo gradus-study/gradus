@@ -184,8 +184,8 @@ function identityOf(row: unknown): string | null {
   if (!row || typeof row !== "object") return null;
   const source = row as Record<string, unknown>;
   const kbName = text(source.kb_name);
-  const documentKey = documentOf(source);
-  const scope = `${kbName}:${documentKey}`;
+  const documentId = text(source.document_id);
+  const scope = `${kbName}:${documentId}`;
   const chunkId =
     text(source.chunk_id) ||
     text(source.chunkId);
@@ -194,7 +194,7 @@ function identityOf(row: unknown): string | null {
   const page =
     pageNumber(source.page ?? source.page_number) ??
     indexPageNumber(source.page_index);
-  if (kbName && documentKey && page) {
+  if (kbName && documentId && page) {
     const rawBlocks = source.block_ids;
     const blockIds = Array.isArray(rawBlocks)
       ? rawBlocks
@@ -225,10 +225,7 @@ function identityOf(row: unknown): string | null {
       "kind",
       "source_type",
       "kb_name",
-      "document_key",
-      "documentKey",
-      "source",
-      "source_path",
+      "document_id",
       "file_name",
       "title",
       "label",
@@ -333,18 +330,22 @@ function fileSource(row: Record<string, unknown>): Source | null {
 
 /**
  * A RAG row shaped by the retrieval pipeline —
- * `{type: "rag", kb_name, document_key, page, file_name, …}` — opens the
+ * `{type: "rag", kb_name, document_id, page, file_name, …}` — opens the
  * reader at its page. Rows without a decodable book and page are ignored:
  * they cannot address the native source-page route, and opening the wrong
  * book would be worse than leaving the citation as a reference-list entry.
  */
 function bookSource(row: Record<string, unknown>): Source | null {
   const library = citedLibraryName(text(row.kb_name)).trim();
-  const document = documentOf(row);
-  const documentId = text(row.document_id) || text(row.documentId);
+  const documentId = text(row.document_id);
+  // Keep the readable filename/path for reader format detection and labels;
+  // the opaque document id is the exact identity used by the API.
+  const document = text(row.file_name) || documentId;
   const page =
     pageNumber(row.page ?? row.page_number) ?? indexPageNumber(row.page_index);
-  if (row.attachment || !library || !document || !page) return null;
+  if (row.attachment || !library || (!documentId && !text(row.file_name)) || !document || !page) {
+    return null;
+  }
   return {
     kind: "book",
     library,
@@ -373,18 +374,6 @@ function marksFor(number: number, source: Source): string[] {
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
-}
-
-/** The book a retrieval row belongs to, however the pipeline named it. */
-function documentOf(source: Record<string, unknown>): string {
-  return (
-    text(source.document_key) ||
-    text(source.documentKey) ||
-    text(source.source) ||
-    text(source.source_path) ||
-    // Visual-evidence rows name the same path as `file_name`.
-    text(source.file_name)
-  );
 }
 
 function pageNumber(value: unknown): number | null {

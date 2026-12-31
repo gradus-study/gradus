@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 import json
 from unittest.mock import AsyncMock
 
@@ -10,7 +11,7 @@ from deeptutor.core.tool_protocol import ToolResult
 
 
 @pytest.mark.asyncio
-async def test_snapshot_is_fresh_scoped_and_includes_pending_answer(monkeypatch):
+async def test_snapshot_is_fresh_and_scoped(monkeypatch):
     calls = []
 
     async def read(**kwargs):
@@ -21,7 +22,6 @@ async def test_snapshot_is_fresh_scoped_and_includes_pending_answer(monkeypatch)
                 {
                     "path_id": kwargs["_mastery_path_id"],
                     "revision": len(calls),
-                    "pending_interaction": {"status": "answered", "learner_answer": "B"},
                 }
             ),
         )
@@ -37,7 +37,7 @@ async def test_snapshot_is_fresh_scoped_and_includes_pending_answer(monkeypatch)
         },
     )
     first = await cap.pre_loop(context, None)
-    assert '"learner_answer": "B"' in first.content
+    assert '"revision": 1' in first.content
     assert calls[0]["_mastery_session_mode"] == "review"
     context.metadata["mastery_path_id"] = "p2"
     second = await cap.pre_loop(context, None)
@@ -71,7 +71,7 @@ async def test_binding_change_during_read_discards_snapshot(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_prepass_failure_keeps_tool_fallback_and_grade_seed(monkeypatch):
+async def test_prepass_failure_keeps_tool_fallback(monkeypatch):
     from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
 
     async def read(**kwargs):
@@ -82,12 +82,8 @@ async def test_prepass_failure_keeps_tool_fallback_and_grade_seed(monkeypatch):
         metadata={
             "mastery_mode": True,
             "mastery_path_id": "p1",
-            "mastery_card_grade": {"is_correct": True, "result": {"learner_answer": "B"}},
         }
     )
     pipeline = AgenticChatPipeline(language="en")
     assert await pipeline._capability_pre_loop_briefings(context, None) == ""
-    seed = pipeline._capability_pre_loop_seed(context)
-    assert "engine reports: correct" in seed
-    assert 'they answered "B"' in seed
     assert "otherwise call this FIRST" in MasteryStatusTool().get_definition().description

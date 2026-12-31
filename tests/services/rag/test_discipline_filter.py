@@ -485,7 +485,7 @@ def test_phase_normalization_keeps_and_rows_ahead_of_or_rows():
 
 
 def test_writer_payload_strips_the_filter_diagnostics_but_keeps_the_rounds():
-    from deeptutor.adapters.tm_service.retrieval_search_v5_runtime import classify_kb_search
+    from deeptutor.adapters.tm_service.retrieval_search_v6_runtime import classify_kb_search
 
     response = {
         "retrieval": {"discipline_filter": {"status": "on"}, "discipline_rounds": [{"round": 1}]}

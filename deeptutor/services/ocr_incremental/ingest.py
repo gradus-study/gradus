@@ -80,6 +80,7 @@ class IngestJob:
             raise JobCancelled("the knowledge base was deleted")
         if not self.kb_dir.is_dir():
             raise JobCancelled(f"the knowledge base directory {self.kb_id} is gone")
+
     #: re-index an existing document after a page retry (only that document)
     reindex: bool = False
     upstream: dict | None = None
@@ -125,7 +126,9 @@ def ingest_document(job: IngestJob, steps: StepSet) -> None:
         try:
             write_bib(job)
         except Exception as exc:  # noqa: BLE001 - the bib is best effort; the document is ingested
-            logger.warning("bib step of %s/%s failed: %s: %s", job.kb_id, job.raw_name, type(exc).__name__, exc)
+            logger.warning(
+                "bib step of %s/%s failed: %s: %s", job.kb_id, job.raw_name, type(exc).__name__, exc
+            )
 
 
 def safe_raw_name(name: str) -> str:
@@ -244,7 +247,7 @@ def _read_doc_meta(path: Path) -> dict:
 
 
 def write_doc_meta(job: IngestJob) -> None:
-    """Merge ``kb_dir/doc_meta.json[raw_name]`` under ``doc_meta_lock``.
+    """Merge the document-id entry in ``kb_dir/doc_meta.json`` under ``doc_meta_lock``.
 
     A new entry gets ``{tags, source_kind, discipline, upload_refs}``.  An existing entry (a
     duplicate upload, a re-index) is merged: its keys (``tags``, ``discipline``, ``bib``, ...)
@@ -254,7 +257,10 @@ def write_doc_meta(job: IngestJob) -> None:
     ``DocMetaPageCount.apply`` (see the invariants in ``doc_meta_page_count``).
     """
     if not job.raw_path.is_file():
-        raise ValueError(f"{job.raw_name} is not in {job.kb_id}/raw; doc_meta is written only after the document")
+        raise ValueError(
+            f"{job.raw_name} is not in {job.kb_id}/raw; doc_meta is written only after the document"
+        )
+    from deeptutor.knowledge.document_registry import document_id_for_path
     from deeptutor.services.rag.book_meta_publish import doc_meta_lock
     from deeptutor.services.rag.doc_meta_page_count import DocMetaPageCount
 
@@ -263,12 +269,18 @@ def write_doc_meta(job: IngestJob) -> None:
     facts = DocMetaPageCount.pdf_facts(job.raw_path)
 
     path = job.kb_dir / DOC_META_FILENAME
+    document_id = document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)
+    old_document_id = (
+        document_id_for_path(job.kb_dir / "metadata.json", safe_raw_name(job.replaces))
+        if job.replaces and safe_raw_name(job.replaces) != job.raw_name
+        else None
+    )
     with doc_meta_lock(job.kb_base):
         meta = _read_doc_meta(path)
-        current = meta.get(job.raw_name) if isinstance(meta.get(job.raw_name), dict) else None
-        old_key = safe_raw_name(job.replaces) if job.replaces else None
+        current = meta.get(document_id) if isinstance(meta.get(document_id), dict) else None
+        old_key = old_document_id
         replaced = None
-        if old_key and old_key != job.raw_name and isinstance(meta.get(old_key), dict):
+        if old_key and old_key != document_id and isinstance(meta.get(old_key), dict):
             replaced = meta[old_key]
         entry = dict(current or {})
         for key, value in (replaced or {}).items():  # the replaced doc fills what the entry lacks
@@ -289,7 +301,7 @@ def write_doc_meta(job: IngestJob) -> None:
             UploadRefs.read(replaced, where=f"doc_meta[{old_key!r}]"),
         )
         UploadRefs.write(entry, merge_refs(refs, list(job.upload_refs)))
-        if old_key and job.translation_tag is not None:
+        if job.replaces and job.translation_tag is not None:
             # The translation decision owns the tag on a replacement (the carried-over tags may hold a stale one)
             from .translations import TRANSLATION_TAG
 
@@ -326,7 +338,7 @@ def write_doc_meta(job: IngestJob) -> None:
             text_layer=facts.has_text_layer,
             source_digest=job.sha256,
         )
-        meta[job.raw_name] = entry
-        if old_key and old_key != job.raw_name:
+        meta[document_id] = entry
+        if old_key and old_key != document_id:
             meta.pop(old_key, None)
         atomic_write_json(path, meta, indent=2)

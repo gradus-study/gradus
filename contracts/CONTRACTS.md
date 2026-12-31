@@ -23,7 +23,7 @@
 | 接口 | 用途 | 提供 | 使用 |
 |---|---|---|---|
 | `tm.turn_request.v10` | 把一轮对话交给讲解 | 讲解 | 后端 |
-| `tm.stream_event.v9` | 讲解边写边返回的事件 | 讲解 | 后端 |
+| `tm.stream_event.v10` | 讲解边写边返回的事件 | 讲解 | 后端 |
 | `tm.learning_event.v5` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
 | `tm.blueprint.v2` | 讲解内部的计划格式，不跨程序 | 讲解 | 只有导出和测试在用 |
 | `deeptutor.course.v1` | 这一轮属于哪门课，随请求带去 | 学务 | 讲解 |
@@ -31,7 +31,7 @@
 | `deeptutor.learner_record.v1` | 每轮给规划器的掌握度、特点、自述和历史摘要 | 学务 | 讲解 |
 | `dt.learner_record_detail.v1` | 按本轮摘要编号读取一条详细记录 | 学务 | 讲解 |
 | `dt.about_me.v1` | 查学生写的“关于我” | 学务 | 讲解 |
-| `dt.retrieval_search.v5` | 找文字材料 | 证据 | 讲解 |
+| `dt.retrieval_search.v6` | 找文字材料 | 证据 | 讲解 |
 | `dt.retrieval_figures.v4` | 按已找到的段落选图 | 证据 | 讲解有读取方法，还没有地方调用 |
 | `dt.source_text.v3` | 读一份材料的全文或图片 | 证据 | 讲解 |
 | `dt.session_source.v1` | 读本对话较早的原文 | 对话和账号 | 讲解 |
@@ -55,7 +55,7 @@
 
 | 地址 | 接口 |
 |---|---|
-| `POST /internal/tm/retrieval/search` | `dt.retrieval_search.v5` |
+| `POST /internal/tm/retrieval/search` | `dt.retrieval_search.v6` |
 | `POST /internal/tm/retrieval/figures` | `dt.retrieval_figures.v4` |
 | `POST /internal/tm/source/text` | `dt.source_text.v3` |
 | `POST /internal/tm/session/source` | `dt.session_source.v1` |
@@ -160,7 +160,7 @@
 
 ### 找材料
 
-`dt.retrieval_search.v5`。证据交回材料和匹配情况；够不够用、怎么讲由讲解决定。
+`dt.retrieval_search.v6`。证据交回材料和匹配情况；够不够用、怎么讲由讲解决定。
 
 **要什么材料。** `material_kind` 必填，说的是要什么，不是去哪里找：
 
@@ -184,8 +184,10 @@
 **限定范围。** `scope` 只能和 `reference` 一起用，和 `from_student` 一起是 `400 bad_request`。
 
 - 范围外的材料一定不返回，也不为它放宽条件。限定范围时不上网，也不查学生自己的资料库。
-- 限定页码时，`document_keys` 必须正好有一个。没有页码的段落不算在任何页码范围里。
-- `prefer_document_keys` 只影响先后，不扩大范围。优先的书里没找到，就查整个允许的范围。
+- `sources[]` 里的 `document_id` 是资料登记编号；`file_name` 和路径只作显示，不参与识别或查找。网页来源没有资料编号。
+- `scope.document_ids`、`scope.exclude_document_ids` 和 `prefer_document_ids` 都填写资料编号。传文件名或路径不会命中资料。
+- 限定页码时，`document_ids` 必须正好有一个。没有页码的段落不算在任何页码范围里。
+- `prefer_document_ids` 只影响先后，不扩大范围。优先的书里没找到，就查整个允许的范围。
 
 **再要一次。** `exclude_chunk_ids` 和 `exclude_asset_ids` 带上这一轮已经给过的全部材料，包括合并材料里 `members` 的编号。
 
@@ -363,7 +365,7 @@
 
 ### 事件流
 
-`tm.stream_event.v9`，每行一个 JSON：`{"type": ..., "data": ...}`，行里不带版本号。
+`tm.stream_event.v10`，每行一个 JSON：`{"type": ..., "data": ...}`，行里不带版本号。
 
 | 事件 | 内容 |
 |---|---|
@@ -382,10 +384,10 @@
 
 正文里的 `[n]` 由讲解编号，这个事件说明每个号指哪本书的哪一页，或哪个网页。成功并且引用了材料时，最多发一次。没引用、出错和转交时没有它。
 
-- 资料库里的书带 `kb_name`、`document_key` 和 `page`（从 1 数）。`kb_name` 填的是那条材料的 `library_ref`，所以一份回答可以引用几个资料库。缺了其中一项，编号仍在，只是打不开原文。
+- 资料库里的书带 `kb_name`、`document_id` 和 `page`（从 1 数）。`document_id` 是资料登记表里的稳定编号，改名或移动不变；路径和文件名只用于显示。`kb_name` 填的是那条材料的 `library_ref`，所以一份回答可以引用几个资料库。缺了其中一项，编号仍在，只是打不开原文。
 - `chunk_id` 是这个编号第一条材料的编号，`chunk_ids` 是合并到它的全部。
 - 网页只带 `http(s)` 地址。
-- 后端原样转给界面，不加 `file_name`，因为界面会把它当成 `document_key`。
+- 后端原样转给界面，不把路径或文件名当成资料身份。
 - 事件或其中一行不对，就丢掉并记日志，不让这一轮失败。重复的不管。
 
 ### 要点事件

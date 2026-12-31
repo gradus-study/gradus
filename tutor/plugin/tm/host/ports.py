@@ -76,8 +76,8 @@ class BridgeRetrievalPort(Protocol):
 
         ``discipline`` overrides the per-turn verdict for this call.
 
-        ``scope`` (exercise turns only): ``{"document_keys", "page_index_start", "page_index_end",
-        "exclude_document_keys", "prefer_document_keys"}``. Callers pass it only to a ``search`` that accepts it
+        ``scope`` (exercise turns only): ``{"document_ids", "page_index_start", "page_index_end",
+        "exclude_document_ids", "prefer_document_ids"}``. Callers pass it only to a ``search`` that accepts it
         and filter the returned sources themselves as well."""
         ...
 

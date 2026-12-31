@@ -341,7 +341,7 @@ def test_markdown_chunk_keeps_its_own_section_when_sections_share_a_page() -> No
 
 def test_writer_projection_drops_trace_and_keeps_concept_coverage() -> None:
     from deeptutor.adapters.tm_service.contracts import RetrievalSourceItem
-    from deeptutor.adapters.tm_service.retrieval_search_v5_runtime import classify_kb_search
+    from deeptutor.adapters.tm_service.retrieval_search_v6_runtime import classify_kb_search
 
     response = {
         "sources": [

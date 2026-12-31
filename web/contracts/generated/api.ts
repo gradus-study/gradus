@@ -1162,7 +1162,7 @@ export interface paths {
     readonly post?: never;
     /**
      * Take a book off the caller's recent reading
-     * @description Forgets the page as well. Takes `kb_id` and `document_key` as the list gives them, and succeeds when nothing is recorded.
+     * @description Forgets the page as well. Takes `kb_id` and `document_id` as the list gives them, and succeeds when nothing is recorded.
      */
     readonly delete: operations["clear_position_api_kb_catalog_book_position_delete"];
     readonly options?: never;
@@ -2591,29 +2591,6 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
-  readonly "/api/mastery-paths/progress/{book_id}/skip-question": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Skip Pending Question
-     * @description Drop an outstanding question the learner can no longer answer.
-     *
-     *     The narrow escape hatch for a path stalled on ``answer_pending``; unlike
-     *     ``redo`` it keeps every mastery level and review the learner has earned.
-     */
-    readonly post: operations["skip_pending_question_api_mastery_paths_progress__book_id__skip_question_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
   readonly "/api/mastery-paths/review-strategies": {
     readonly parameters: {
       readonly query?: never;
@@ -3800,6 +3777,26 @@ export interface paths {
      * @description Resolve admission atomically before an edited retry is sent.
      */
     readonly post: operations["replace_submission_api_sessions_submission_replacement_post"];
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/sessions/submission-retry": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    readonly put?: never;
+    /**
+     * Retry Submission
+     * @description Recover an uncertain send without authorizing cancellation or history edits.
+     */
+    readonly post: operations["retry_submission_api_sessions_submission_retry_post"];
     readonly delete?: never;
     readonly options?: never;
     readonly head?: never;
@@ -5770,16 +5767,15 @@ export interface components {
      *     not present, and for a waiting upload that a newer one of the same file
      *     replaced.
      *
-     *     ``book_id`` is computed from the request as it was written; to open the book
-     *     use ``book.book_id``, which can differ.
+     *     ``document_id`` identifies the exact registered document, independent of its path.
      *
      *     ``position`` is where the caller stopped reading, null when nothing is recorded
      *     or it could not be looked up.
      */
     readonly BookPresenceModel: {
       readonly book: components["schemas"]["CatalogBookModel"] | null;
-      /** Book Id */
-      readonly book_id: string;
+      /** Document Id */
+      readonly document_id: string;
       readonly position: components["schemas"]["ReadingPositionModel"] | null;
       /** Present */
       readonly present: boolean;
@@ -5873,8 +5869,6 @@ export interface components {
       readonly display_label?: string | null;
       /** Document Id */
       readonly document_id?: string | null;
-      /** Document Key */
-      readonly document_key: string | null;
       /** Edition */
       readonly edition?: string | null;
       /** File Name */
@@ -5906,6 +5900,8 @@ export interface components {
       readonly ocr: components["schemas"]["OcrStatusModel"];
       /** Page Count */
       readonly page_count?: number | null;
+      /** Path */
+      readonly path: string | null;
       /** Publisher */
       readonly publisher?: string | null;
       /** Sha256 */
@@ -7012,42 +7008,6 @@ export interface components {
       readonly sso_cookie_may_remain?: boolean | null;
     };
     /**
-     * MasteryCardAnswer
-     * @description An answer submitted from a mastery question card.
-     *
-     *     The card outlives the turn that posed it — posing a question ends that
-     *     turn — so the answer arrives as the next turn's message. This says which
-     *     question the message is answering, letting the runtime commit it to the
-     *     engine before the tutor's first token instead of asking the model to
-     *     recover the pairing from prose.
-     */
-    readonly MasteryCardAnswer: {
-      /**
-       * Answers
-       * @default null
-       */
-      readonly answers: {
-        readonly [key: string]: string;
-      } | null;
-      /** Question Id */
-      readonly question_id: string;
-      /** Text */
-      readonly text: string;
-    };
-    /**
-     * MasteryCardSkip
-     * @description A question the learner dropped instead of answering.
-     *
-     *     The same shape of problem as :class:`MasteryCardAnswer`: the card outlives
-     *     the turn that posed it, so "not this one" also arrives as the next turn's
-     *     message. Naming the question is what keeps the runtime from abandoning
-     *     whatever happens to be open by the time the turn starts.
-     */
-    readonly MasteryCardSkip: {
-      /** Question Id */
-      readonly question_id: string;
-    };
-    /**
      * MasteryDisplayThresholds
      * @description Display bands do not change the Elo mastery gate or counted evidence.
      */
@@ -7610,10 +7570,10 @@ export interface components {
       readonly lease_ttl_seconds: number;
       /**
        * Minimum Web Protocol Version
-       * @default 8.0
+       * @default 9.0
        * @constant
        */
-      readonly minimum_web_protocol_version: "8.0";
+      readonly minimum_web_protocol_version: "9.0";
       /**
        * Owner Turn Count
        * @default 0
@@ -7621,10 +7581,10 @@ export interface components {
       readonly owner_turn_count: number;
       /**
        * Protocol Version
-       * @default 8.0
+       * @default 9.0
        * @constant
        */
-      readonly protocol_version: "8.0";
+      readonly protocol_version: "9.0";
       /**
        * Recovery Backlog
        * @default 0
@@ -7759,6 +7719,8 @@ export interface components {
     readonly SessionStoreCapabilities: {
       /** Submission Replacement */
       readonly submission_replacement: boolean;
+      /** Submission Retry */
+      readonly submission_retry: boolean;
     };
     /** SessionSummary */
     readonly SessionSummary: {
@@ -7903,15 +7865,23 @@ export interface components {
       readonly session_id: string;
       /**
        * Status
-       * @constant
+       * @enum {string}
        */
-      readonly status: "started";
+      readonly status: "started" | "adopted";
       /** Submission Id */
       readonly submission_id: string;
       /** Turn */
       readonly turn: {
         readonly [key: string]: unknown;
       };
+    };
+    /** SubmissionRetryRequest */
+    readonly SubmissionRetryRequest: {
+      /** Original Submission Id */
+      readonly original_submission_id: string;
+      /** Predecessor Submission Id */
+      readonly predecessor_submission_id?: string | null;
+      readonly request: components["schemas"]["TurnRequest"];
     };
     /** SuggestNameBody */
     readonly SuggestNameBody: {
@@ -8249,9 +8219,6 @@ export interface components {
       readonly language: string | null;
       /** @default null */
       readonly llm_selection: components["schemas"]["LLMSelection"] | null;
-      /** @default null */
-      readonly mastery_answer:
-        components["schemas"]["MasteryCardAnswer"] | null;
       /**
        * Mastery Path Id
        * @default null
@@ -8267,8 +8234,6 @@ export interface components {
        * @default null
        */
       readonly mastery_session_mode: string | null;
-      /** @default null */
-      readonly mastery_skip: components["schemas"]["MasteryCardSkip"] | null;
       /** Mcp */
       readonly mcp?: readonly string[];
       /** Memory References */
@@ -8890,9 +8855,6 @@ export type SchemaLinkFolderRequest =
   components["schemas"]["LinkFolderRequest"];
 export type SchemaLlmSelection = components["schemas"]["LLMSelection"];
 export type SchemaLogoutResponse = components["schemas"]["LogoutResponse"];
-export type SchemaMasteryCardAnswer =
-  components["schemas"]["MasteryCardAnswer"];
-export type SchemaMasteryCardSkip = components["schemas"]["MasteryCardSkip"];
 export type SchemaMasteryDisplayThresholds =
   components["schemas"]["MasteryDisplayThresholds"];
 export type SchemaMcpServerConfig = components["schemas"]["MCPServerConfig"];
@@ -8977,6 +8939,8 @@ export type SchemaSubmissionReplacementRequest =
   components["schemas"]["SubmissionReplacementRequest"];
 export type SchemaSubmissionReplacementResponse =
   components["schemas"]["SubmissionReplacementResponse"];
+export type SchemaSubmissionRetryRequest =
+  components["schemas"]["SubmissionRetryRequest"];
 export type SchemaSuggestNameBody = components["schemas"]["SuggestNameBody"];
 export type SchemaSupportedFileTypesInfo =
   components["schemas"]["SupportedFileTypesInfo"];
@@ -11494,7 +11458,7 @@ export interface operations {
   readonly book_presence_api_kb_catalog_book_get: {
     readonly parameters: {
       readonly query: {
-        readonly document_key: string;
+        readonly document_id: string;
         readonly kb: string;
       };
       readonly header?: {
@@ -11530,7 +11494,7 @@ export interface operations {
   readonly save_position_api_kb_catalog_book_position_put: {
     readonly parameters: {
       readonly query: {
-        readonly document_key: string;
+        readonly document_id: string;
         readonly kb: string;
       };
       readonly header?: {
@@ -11570,7 +11534,7 @@ export interface operations {
   readonly clear_position_api_kb_catalog_book_position_delete: {
     readonly parameters: {
       readonly query: {
-        readonly document_key: string;
+        readonly document_id: string;
         readonly kb: string;
       };
       readonly header?: {
@@ -14361,41 +14325,6 @@ export interface operations {
     };
   };
   readonly get_progress_sessions_api_mastery_paths_progress__book_id__sessions_get: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path: {
-        readonly book_id: string;
-      };
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly skip_pending_question_api_mastery_paths_progress__book_id__skip_question_post: {
     readonly parameters: {
       readonly query?: never;
       readonly header?: {
@@ -17295,6 +17224,43 @@ export interface operations {
     readonly requestBody: {
       readonly content: {
         readonly "application/json": components["schemas"]["SubmissionReplacementRequest"];
+      };
+    };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["SubmissionReplacementResponse"];
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly retry_submission_api_sessions_submission_retry_post: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path?: never;
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["SubmissionRetryRequest"];
       };
     };
     readonly responses: {

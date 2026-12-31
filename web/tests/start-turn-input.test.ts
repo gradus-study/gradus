@@ -37,7 +37,7 @@ test("plain, quiz, and research turns use one typed mapper", () => {
   for (const input of matrix) {
     const wire = buildStartTurnInput(input);
     assert.equal(wire.type, "start_turn");
-    assert.equal(wire.protocol_version, "8.0");
+    assert.equal(wire.protocol_version, "9.0");
     assert.equal(wire.capability, input.capability);
   }
 });

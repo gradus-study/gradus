@@ -128,8 +128,17 @@ def make_kb(base: Path, kb_id: str, docs=()) -> Path:
             "discipline": "",
             "upload_refs": [{"kb": "KB-000", "file_id": f"fid-{raw_name}", "filename": fn} for fn in filenames],
         }
-    (kb / "metadata.json").write_text(json.dumps({"file_hashes": hashes}), encoding="utf-8")
-    (kb / "doc_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    (kb / "metadata.json").write_text(
+        json.dumps({"file_hashes": hashes, "library_search_label": f"synthetic-{kb_id}"}),
+        encoding="utf-8",
+    )
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    ids = {name: register_library_document(kb / "metadata.json", name)[1] for name in meta}
+    (kb / "doc_meta.json").write_text(
+        json.dumps({ids[name]: entry for name, entry in meta.items()}, ensure_ascii=False),
+        encoding="utf-8",
+    )
     return kb
 
 

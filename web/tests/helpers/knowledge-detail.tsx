@@ -19,7 +19,7 @@ export function ownCatalog() {
           kb_id: "user:kb:mine",
           kb_name: "Mine",
           kb_source: "user",
-          document_key: "raw/control.pdf",
+          path: "raw/control.pdf",
           file_name: "control.pdf",
           title: "Automatic Control",
           display_label: "Automatic Control: Principles",

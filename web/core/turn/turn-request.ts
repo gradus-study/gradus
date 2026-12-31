@@ -54,8 +54,8 @@ export function filesOf({ attachments, options }: OutgoingMessage): MessageAttac
 
 /** Whether the browser keeps the message until the server has it. */
 export function isTracked(message: OutgoingMessage, files: MessageAttachment[] | undefined): boolean {
-  const { displayUserMessage, masteryAnswer, masterySkip } = message.options;
-  return displayUserMessage !== false && !masteryAnswer && !masterySkip &&
+  const { displayUserMessage } = message.options;
+  return displayUserMessage !== false &&
     (message.content.trim() !== "" || Boolean(files?.length));
 }
 
@@ -162,8 +162,6 @@ function snapshotOf(
       ? { questionNotebookReferences: [...questionNotebookReferences] } : {}),
     ...(settings.masteryPathId ? { masteryPathId: settings.masteryPathId } : {}),
     ...(settings.masterySessionMode ? { masterySessionMode: settings.masterySessionMode } : {}),
-    ...(options.masteryAnswer ? { masteryAnswer: options.masteryAnswer } : {}),
-    ...(options.masterySkip ? { masterySkip: options.masterySkip } : {}),
     ...(settings.persona ? { persona: settings.persona } : {}),
     ...(settings.createTarget ? { createTarget: settings.createTarget } : {}),
     ...(settings.llmSelection ? { llmSelection: settings.llmSelection } : {}),
@@ -239,8 +237,6 @@ export function composeTurnRequest({
     masteryPathId: settings.masteryPathId || null,
     masterySessionMode: settings.masterySessionMode || null,
     createTarget: settings.createTarget,
-    masteryAnswer: options.masteryAnswer ?? replayed?.masteryAnswer ?? null,
-    masterySkip: options.masterySkip ?? replayed?.masterySkip ?? null,
     // Also "": without the key the server would go on with the persona it has stored, so taking
     // one away would never arrive.
     persona: settings.persona,

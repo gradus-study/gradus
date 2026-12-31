@@ -7,16 +7,13 @@ import pytest
 
 from deeptutor.access.account import get_current_user
 from deeptutor.learning.models import (
-    InteractionStatus,
     KnowledgePoint,
     KnowledgeType,
     LearningModule,
     LearningProgress,
     PendingQuestion,
 )
-from deeptutor.learning.policy import next_objective
-from deeptutor.learning.scheduler import SpacedRepetitionScheduler
-from deeptutor.learning.service import ForeignSessionInteractionError, LearningService
+from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 from deeptutor.services.workspace.context import current_workspace_id
 
@@ -40,38 +37,12 @@ def service(tmp_path):
     return svc
 
 
-
-
 def _status(service, qid):
     return service.store.mutate("p1", lambda tx: tx.get_interaction(qid).status)[1]
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _bind(service, session):
     service.store.bind_session("p1", session, owns_path=False)
-
-
-
-
 
 
 def test_chat_delete_clears_a_pending_question_with_no_interaction_row(service):

@@ -19,6 +19,7 @@ from deeptutor.services.ocr_incremental import engines as eng
 from deeptutor.services.ocr_incremental import ingest, kb_hashes, service
 from deeptutor.services.ocr_incremental import runner as runner_mod
 from deeptutor.services.ocr_incremental import steps as steps_mod
+from tests._support.document_metadata import write_document_metadata
 
 from .test_incremental_runner import (
     FakeEngine,
@@ -41,11 +42,13 @@ def stock_kb(base: Path, kb_id: str, docs=()) -> Path:
         runs[name] = {"status": "completed", "source_hash": sha(Path(src))}
     (kb / ".indexing-run.json").write_text(json.dumps({"documents": runs}))
     (kb / "metadata.json").write_text(json.dumps({"name": kb_id}))
-    (kb / "doc_meta.json").write_text(json.dumps({n: {"tags": [], "upload_refs": []} for n, _ in docs}))
+    write_document_metadata(kb, {n: {"tags": [], "upload_refs": []} for n, _ in docs})
     return kb
 
 
-def parse_entry(root: Path, pdf: Path, *, page_count=None, source_sha=None, signature="sig1") -> Path:
+def parse_entry(
+    root: Path, pdf: Path, *, page_count=None, source_sha=None, signature="sig1"
+) -> Path:
     from deeptutor.services.parsing import cache
 
     entry = cache.signature_dir(root, sha(pdf)[:16], signature)
@@ -73,9 +76,22 @@ def test_placed_but_unindexed_raw_file_is_not_a_kb_document(tmp_path):
 def test_kb_ops_hashes_keeps_records_the_read_side_leaves_out(tmp_path):
     a = make_pdf(tmp_path / "a.pdf", 1, "a")
     kb = stock_kb(tmp_path / "kbs", "kb1", [("a.pdf", a)])
-    (kb / "metadata.json").write_text(json.dumps({"file_hashes": {".ocr-replace/x/a.pdf": "c" * 64, "gone.pdf": "d" * 64}}))
-    job = ingest.IngestJob(kb_id="kb1", kb_base=tmp_path / "kbs", raw_name="a.pdf", sha256=sha(a), source_pdf=a,
-                           ocr_pages_path=tmp_path / "x.json", tags=[], discipline="", source_kind="upload", upload_refs=[], owner="test-admin")
+    (kb / "metadata.json").write_text(
+        json.dumps({"file_hashes": {".ocr-replace/x/a.pdf": "c" * 64, "gone.pdf": "d" * 64}})
+    )
+    job = ingest.IngestJob(
+        kb_id="kb1",
+        kb_base=tmp_path / "kbs",
+        raw_name="a.pdf",
+        sha256=sha(a),
+        source_pdf=a,
+        ocr_pages_path=tmp_path / "x.json",
+        tags=[],
+        discipline="",
+        source_kind="upload",
+        upload_refs=[],
+        owner="test-admin",
+    )
     got = steps_mod.KbOps(job, "library_search").hashes()
     assert got == {".ocr-replace/x/a.pdf": "c" * 64, "gone.pdf": "d" * 64, "a.pdf": sha(a)}
 
@@ -88,8 +104,12 @@ def test_replacement_upload_of_known_content_takes_the_normal_path(tmp_path):
     stock_kb(tmp_path / "kbs", "kb1", [("a.pdf", a)])
     added: list = []
     engine = FakeEngine("ovisocr3")
-    runner = runner_mod.IncrementalBatchRunner([engine, eng.ManualEngine()], kb_base=tmp_path / "kbs",
-                                               work_root=tmp_path / "work", steps=noop_steps(added))
+    runner = runner_mod.IncrementalBatchRunner(
+        [engine, eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(added),
+    )
     f = qfile("f1", "kb1", a, name="b.pdf", replaces="old", replaces_name="old.pdf")
     assert runner.run_batch([f]) == {"f1": None}
     assert len(added) == 1  # not short-circuited as a duplicate: the replacement must run
@@ -100,8 +120,12 @@ def test_duplicate_without_refs_changes_no_file(tmp_path):
     a = make_pdf(tmp_path / "a.pdf", 1, "a")
     kb = stock_kb(tmp_path / "kbs", "kb1", [("a.pdf", a)])
     before = (kb / "doc_meta.json").read_bytes()
-    runner = runner_mod.IncrementalBatchRunner([FakeEngine("ovisocr3"), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-                                               work_root=tmp_path / "work", steps=noop_steps())
+    runner = runner_mod.IncrementalBatchRunner(
+        [FakeEngine("ovisocr3"), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(),
+    )
     assert runner.run_batch([qfile("f1", "kb1", a, name="dup.pdf")]) == {"f1": None}
     assert (kb / "doc_meta.json").read_bytes() == before
     assert runner.pop_details()["f1"]["duplicate_of"] == "a.pdf"
@@ -112,9 +136,14 @@ def test_parse_cache_signature_may_be_a_callable(tmp_path):
 
     a = make_pdf(tmp_path / "a.pdf", 1, "a")
     entry = parse_entry(tmp_path / "pc", a)
-    runner = runner_mod.IncrementalBatchRunner([eng.ManualEngine()], kb_base=tmp_path / "kbs", work_root=tmp_path / "w",
-                                               steps=noop_steps(), parse_cache_root=tmp_path / "pc",
-                                               cache_signature=lambda: "sig1")
+    runner = runner_mod.IncrementalBatchRunner(
+        [eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "w",
+        steps=noop_steps(),
+        parse_cache_root=tmp_path / "pc",
+        cache_signature=lambda: "sig1",
+    )
     assert runner.parse_cache_entry(sha(a)) == entry
     assert runner.parse_cache_entry("0" * 64) is None
 
@@ -122,17 +151,25 @@ def test_parse_cache_signature_may_be_a_callable(tmp_path):
 # ------------------------------------------------------------------ per-sha publish
 
 
-def test_modal_run_many_reports_each_complete_source_before_the_next_invocation(tmp_path, monkeypatch):
+def test_modal_run_many_reports_each_complete_source_before_the_next_invocation(
+    tmp_path, monkeypatch
+):
     repo = fake_serving(tmp_path / "repo")
     log = tmp_path / "calls.log"
     monkeypatch.setenv("FAKE_LOG", str(log))
     monkeypatch.setenv("FAKE_MODE", "refuse_many")
     a, b = make_pdf(tmp_path / "a.pdf", 2, "a"), make_pdf(tmp_path / "b.pdf", 2, "b")
     seen: list[tuple[int, int]] = []
-    results = modal(repo).run_many([(a, [0, 1]), (b, [0, 1])], tmp_path / "out",
-                                   on_result=lambda i, r: seen.append((i, len(invocations(log)))))
+    results = modal(repo).run_many(
+        [(a, [0, 1]), (b, [0, 1])],
+        tmp_path / "out",
+        on_result=lambda i, r: seen.append((i, len(invocations(log)))),
+    )
     assert [r.status for r in results] == ["ok", "ok"]
-    assert seen == [(0, 2), (1, 3)]  # source 0 right after its own invocation (refused one + its own)
+    assert seen == [
+        (0, 2),
+        (1, 3),
+    ]  # source 0 right after its own invocation (refused one + its own)
 
 
 class _NoCallbackMany(FakeEngine):
@@ -153,9 +190,13 @@ def test_engine_without_on_result_still_publishes_before_the_stop(tmp_path):
 
     a, b = make_pdf(tmp_path / "a.pdf", 1, "a"), make_pdf(tmp_path / "b.pdf", 2, "b")
     first = _NoCallbackMany()
-    runner = runner_mod.IncrementalBatchRunner([first, eng.ManualEngine()], kb_base=tmp_path / "kbs",
-                                               work_root=tmp_path / "work", steps=noop_steps(),
-                                               stop=lambda: first.stopped)
+    runner = runner_mod.IncrementalBatchRunner(
+        [first, eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(),
+        stop=lambda: first.stopped,
+    )
     with pytest.raises(BatchInterrupted):
         runner.run_batch([qfile("f1", "kb1", a), qfile("f2", "kb1", b)])
     assert runner.cached_document(sha(a)) is not None and runner.cached_document(sha(b)) is not None
@@ -170,15 +211,40 @@ def _book(root: Path, src_sha: str, part: int, pages: int, *, tag: str) -> Path:
     records = []
     for i in range(pages):
         rel = f"raw/vendor/p{i:04d}.ovisocr3.json"
-        (book / rel).write_text(json.dumps({"engine": "ovisocr3", "meta": {}, "response": {"p": f"{tag}{i}"}}))
-        records.append({"page_index": i, "source": "ocr", "engine": "ovisocr3",
-                        "elements": [{"category": "text", "content": "SYNTH", "bbox": [0, 0, 500, 500]}],
-                        "vendor_raw": rel})
-    (book / "ocr_pages.json").write_text(json.dumps({"schema": "ocr_pages", "version": 2, "engine": "ovisocr",
-                                                     "engine_version": "ovisocr3:fake", "pages": records}))
-    (book / "status.json").write_text(json.dumps({
-        "name": f"{src_sha}.part{part:03d}.pdf", "pages": pages, "ok_pages": pages, "failed_pages": 0,
-        "failed_page_indexes": []}))
+        (book / rel).write_text(
+            json.dumps({"engine": "ovisocr3", "meta": {}, "response": {"p": f"{tag}{i}"}})
+        )
+        records.append(
+            {
+                "page_index": i,
+                "source": "ocr",
+                "engine": "ovisocr3",
+                "elements": [{"category": "text", "content": "SYNTH", "bbox": [0, 0, 500, 500]}],
+                "vendor_raw": rel,
+            }
+        )
+    (book / "ocr_pages.json").write_text(
+        json.dumps(
+            {
+                "schema": "ocr_pages",
+                "version": 2,
+                "engine": "ovisocr",
+                "engine_version": "ovisocr3:fake",
+                "pages": records,
+            }
+        )
+    )
+    (book / "status.json").write_text(
+        json.dumps(
+            {
+                "name": f"{src_sha}.part{part:03d}.pdf",
+                "pages": pages,
+                "ok_pages": pages,
+                "failed_pages": 0,
+                "failed_page_indexes": [],
+            }
+        )
+    )
     return book
 
 
@@ -211,7 +277,9 @@ def test_configured_adopt_dirs_run_at_start_up(tmp_path):
     src = "d" * 64
     ext = tmp_path / "ext"
     _book(ext, src, 0, 1, tag="a")
-    runner = SimpleNamespace(adopt_dirs=(str(ext), str(tmp_path / "missing")), work_root=tmp_path / "work")
+    runner = SimpleNamespace(
+        adopt_dirs=(str(ext), str(tmp_path / "missing")), work_root=tmp_path / "work"
+    )
     assert service.adopt_configured_dirs(runner) == [src]
     assert service.adopt_configured_dirs(SimpleNamespace(work_root=tmp_path / "work")) == []
 
@@ -245,17 +313,36 @@ def test_dryrun_script_reports_each_decision_read_only(tmp_path, on_disk_tmp, ca
     new = make_pdf(tmp_path / "up" / "new.pdf", 3, "n")
 
     def snapshot(root):
-        return {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path(root).rglob("*")) if p.is_file()}
+        return {
+            p: hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(Path(root).rglob("*"))
+            if p.is_file()
+        }
 
     before = (snapshot(base), snapshot(tmp_path / "pc"), snapshot(tmp_path / "adopt"))
-    args = ["--kb-base", str(base), "--parse-cache-root", str(tmp_path / "pc"), "--signature", "sig1",
-            "--adopt-dir", str(tmp_path / "adopt"), "--tmp-dir", str(on_disk_tmp), "--json"]
+    args = [
+        "--kb-base",
+        str(base),
+        "--parse-cache-root",
+        str(tmp_path / "pc"),
+        "--signature",
+        "sig1",
+        "--adopt-dir",
+        str(tmp_path / "adopt"),
+        "--tmp-dir",
+        str(on_disk_tmp),
+        "--json",
+    ]
     for pdf in (dup, cached, paid, new):
         args += ["--upload", f"kb1={pdf}"]
     assert dryrun.main(args) == 0
-    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    rows = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")
+    ]
     assert [(r["pdf"], r["decision"]) for r in rows] == [
-        ("dup.pdf", "duplicate_of"), ("cached.pdf", "parse-cache hit"), ("paid.pdf", "adoptable"),
+        ("dup.pdf", "duplicate_of"),
+        ("cached.pdf", "parse-cache hit"),
+        ("paid.pdf", "adoptable"),
         ("new.pdf", "needs OCR"),
     ]
     assert rows[0]["duplicate_of"] == "known.pdf" and rows[3]["pages"] == 3

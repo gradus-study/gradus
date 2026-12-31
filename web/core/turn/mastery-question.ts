@@ -212,16 +212,26 @@ export function extractMasteryQuestion(
   return questions.length ? questions[questions.length - 1] : null;
 }
 
-/**
- * Every graded verdict in this conversation, by question id.
- *
- * Built across all messages rather than per message: the ruling usually lands
- * in the same turn as the question, but a learner who answers in the composer
- * instead of on the card is graded a turn later, and the card should show the
- * answer either way.
- */
+/** Saved answers for historical cards, independent of replayable requests. */
+export function collectMasteryAnswers(
+  messages: Array<{ historicalMasteryAnswer?: {
+    questionId: string; text: string; answers?: Record<string, string>;
+  } }>,
+): Map<string, string> {
+  const answers = new Map<string, string>();
+  for (const { historicalMasteryAnswer: answer } of messages) {
+    if (!answer) continue;
+    answers.set(answer.questionId, answer.text);
+    for (const [id, text] of Object.entries(answer.answers ?? {})) answers.set(id, text);
+  }
+  return answers;
+}
+
+/** Historical verdicts across messages, with saved answers when absent from the verdict. */
 export function collectMasteryGrades(
-  messages: Array<{ events?: StreamEvent[] }>,
+  messages: Array<{ events?: StreamEvent[]; historicalMasteryAnswer?: {
+    questionId: string; text: string; answers?: Record<string, string>;
+  } }>,
 ): Map<string, MasteryGradeResult> {
   const grades = new Map<string, MasteryGradeResult>();
   for (const message of messages) {
@@ -238,6 +248,10 @@ export function collectMasteryGrades(
         for (const child of grade.results ?? []) grades.set(child.questionId, child);
       }
     }
+  }
+  const answers = collectMasteryAnswers(messages);
+  for (const grade of grades.values()) {
+    if (!grade.learnerAnswer) grade.learnerAnswer = answers.get(grade.questionId) ?? "";
   }
   return grades;
 }

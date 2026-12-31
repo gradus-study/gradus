@@ -42,19 +42,19 @@ def test_multiplier_is_product_of_tag_weights(tmp_path):
     _meta(
         tmp_path / "kb",
         {
-            "a.md": {"tags": ["笔记", "手册"]},
-            "b.md": {"tags": ["unknown", "bad", "neg", "flag"]},
-            "c.md": {"tags": "not-a-list"},
-            "d.md": {"tags": []},
+            "doc-a": {"tags": ["笔记", "手册"]},
+            "doc-b": {"tags": ["unknown", "bad", "neg", "flag"]},
+            "doc-c": {"tags": "not-a-list"},
+            "doc-d": {"tags": []},
         },
     )
-    assert doc_multipliers(tmp_path / "kb") == pytest.approx({"a.md": 0.4})
+    assert doc_multipliers(tmp_path / "kb") == pytest.approx({"doc-a": 0.4})
 
 
 def test_no_meta_or_no_weights_gives_empty(tmp_path):
     _config(tmp_path, {"tag_weights": {"笔记": 0.5}})
     assert doc_multipliers(tmp_path / "kb") == {}
-    _meta(tmp_path / "kb", {"a.md": {"tags": ["笔记"]}})
+    _meta(tmp_path / "kb", {"doc-a": {"tags": ["笔记"]}})
     _config(tmp_path, {})
     assert doc_multipliers(tmp_path / "kb") == {}
     (tmp_path / "kb_config.json").unlink()
@@ -124,9 +124,9 @@ def test_config_lookup_by_base_dir_and_name_for_linked_kbs(tmp_path):
     base = tmp_path / "kb_base"
     elsewhere = tmp_path / "external" / "other_dir_name"
     _config(base, {"tag_weights": {"笔记": 0.5}})
-    _meta(elsewhere, {"a.md": {"tags": ["笔记"]}})
+    _meta(elsewhere, {"doc-a": {"tags": ["笔记"]}})
     assert doc_multipliers(elsewhere) == {}
-    assert doc_multipliers(elsewhere, kb_base_dir=base, kb_name="kb") == {"a.md": 0.5}
+    assert doc_multipliers(elsewhere, kb_base_dir=base, kb_name="kb") == {"doc-a": 0.5}
 
 
 class _Parser:

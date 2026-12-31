@@ -67,7 +67,7 @@ class DisciplineVerdict:
     """Per-turn discipline verdict shared by search and figures."""
 
     _PROPS = json.loads(
-        (Path(__file__).resolve().parents[4] / "contracts/dt.retrieval_search.v5.json")
+        (Path(__file__).resolve().parents[4] / "contracts/dt.retrieval_search.v6.json")
         .read_text(encoding="utf-8")
     )["$defs"]["DisciplineVerdict"]["properties"]
     VALID_MAIN = frozenset(_PROPS["main"]["enum"])

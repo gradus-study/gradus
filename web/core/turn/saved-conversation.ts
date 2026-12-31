@@ -174,18 +174,6 @@ function hydrateRequestSnapshot(
   if (persona) snapshot.persona = persona;
   if (llmSelection) snapshot.llmSelection = llmSelection;
   if (masteryPathId) snapshot.masteryPathId = masteryPathId;
-  const masteryAnswer = asRecord(stored.masteryAnswer);
-  if (typeof masteryAnswer?.question_id === "string" &&
-      typeof masteryAnswer.text === "string") {
-    snapshot.masteryAnswer = {
-      question_id: masteryAnswer.question_id,
-      text: masteryAnswer.text,
-    };
-  }
-  const masterySkip = asRecord(stored.masterySkip);
-  if (typeof masterySkip?.question_id === "string") {
-    snapshot.masterySkip = { question_id: masterySkip.question_id };
-  }
   if (stored.capabilityOnce === true) snapshot.capabilityOnce = true;
   return snapshot;
 }
@@ -215,6 +203,20 @@ export function hydrateMessages(messages: SessionMessage[]): MessageItem[] {
       const draftNotice = readDraftNotice(message);
       const answeredBy = storedAnsweredBy(message.metadata);
       const attachments = hydrateMessageAttachments(message.attachments);
+      const storedRequest = asRecord(
+        message.metadata?.request_snapshot ?? message.metadata?.requestSnapshot,
+      );
+      const oldAnswer = asRecord(storedRequest?.masteryAnswer);
+      const answers = Object.fromEntries(
+        Object.entries(asRecord(oldAnswer?.answers) ?? {})
+          .filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      );
+      const historicalMasteryAnswer =
+        message.role === "user" &&
+        typeof oldAnswer?.question_id === "string" &&
+        typeof oldAnswer.text === "string"
+          ? { questionId: oldAnswer.question_id, text: oldAnswer.text, answers }
+          : undefined;
       const requestSnapshot = hydrateRequestSnapshot(
         message,
         raw,
@@ -241,6 +243,7 @@ export function hydrateMessages(messages: SessionMessage[]): MessageItem[] {
             : message.parent_message_id,
         ...(draftNotice ? { draftNotice } : {}),
         ...(requestSnapshot ? { requestSnapshot } : {}),
+        ...(historicalMasteryAnswer ? { historicalMasteryAnswer } : {}),
         ...(typeof message.metadata?.client_submission_id === "string"
           ? { failedSubmissionId: message.metadata.client_submission_id } : {}),
         ...(message.role === "user" && message.metadata?.orphaned_failed_turn

@@ -212,7 +212,7 @@ describe("in-text citation links", () => {
               n: 1,
               type: "rag",
               kb_name: "math kb",
-              document_key: "unit/source.pdf",
+              document_id: "doc-synthetic-source",
               page: 12,
               file_name: "source.pdf",
             },

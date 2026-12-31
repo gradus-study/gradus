@@ -712,7 +712,7 @@
       },
       "BookPresenceModel": {
         "additionalProperties": false,
-        "description": "One exact book's presence and catalogue row, independent of any page.\n\n``book`` is the row ``GET /books`` lists for it. It is null when the book is\nnot present, and for a waiting upload that a newer one of the same file\nreplaced.\n\n``book_id`` is computed from the request as it was written; to open the book\nuse ``book.book_id``, which can differ.\n\n``position`` is where the caller stopped reading, null when nothing is recorded\nor it could not be looked up.",
+        "description": "One exact book's presence and catalogue row, independent of any page.\n\n``book`` is the row ``GET /books`` lists for it. It is null when the book is\nnot present, and for a waiting upload that a newer one of the same file\nreplaced.\n\n``document_id`` identifies the exact registered document, independent of its path.\n\n``position`` is where the caller stopped reading, null when nothing is recorded\nor it could not be looked up.",
         "properties": {
           "book": {
             "anyOf": [
@@ -724,8 +724,8 @@
               }
             ]
           },
-          "book_id": {
-            "title": "Book Id",
+          "document_id": {
+            "title": "Document Id",
             "type": "string"
           },
           "position": {
@@ -744,7 +744,7 @@
           }
         },
         "required": [
-          "book_id",
+          "document_id",
           "present",
           "book",
           "position"
@@ -917,17 +917,6 @@
             ],
             "title": "Document Id"
           },
-          "document_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Document Key"
-          },
           "edition": {
             "anyOf": [
               {
@@ -1033,6 +1022,17 @@
             ],
             "title": "Page Count"
           },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
           "publisher": {
             "anyOf": [
               {
@@ -1108,7 +1108,7 @@
           "kb_id",
           "kb_name",
           "kb_source",
-          "document_key",
+          "path",
           "file_name",
           "title",
           "ocr"
@@ -3549,61 +3549,6 @@
         "title": "MCPSettingsPayload",
         "type": "object"
       },
-      "MasteryCardAnswer": {
-        "additionalProperties": false,
-        "description": "An answer submitted from a mastery question card.\n\nThe card outlives the turn that posed it — posing a question ends that\nturn — so the answer arrives as the next turn's message. This says which\nquestion the message is answering, letting the runtime commit it to the\nengine before the tutor's first token instead of asking the model to\nrecover the pairing from prose.",
-        "properties": {
-          "answers": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "maxProperties": 4,
-                "minProperties": 1,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Answers"
-          },
-          "question_id": {
-            "minLength": 1,
-            "title": "Question Id",
-            "type": "string"
-          },
-          "text": {
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "question_id",
-          "text"
-        ],
-        "title": "MasteryCardAnswer",
-        "type": "object"
-      },
-      "MasteryCardSkip": {
-        "additionalProperties": false,
-        "description": "A question the learner dropped instead of answering.\n\nThe same shape of problem as :class:`MasteryCardAnswer`: the card outlives\nthe turn that posed it, so \"not this one\" also arrives as the next turn's\nmessage. Naming the question is what keeps the runtime from abandoning\nwhatever happens to be open by the time the turn starts.",
-        "properties": {
-          "question_id": {
-            "minLength": 1,
-            "title": "Question Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "question_id"
-        ],
-        "title": "MasteryCardSkip",
-        "type": "object"
-      },
       "MasteryDisplayThresholds": {
         "description": "Display bands do not change the Elo mastery gate or counted evidence.",
         "properties": {
@@ -4618,8 +4563,8 @@
             "type": "integer"
           },
           "minimum_web_protocol_version": {
-            "const": "8.0",
-            "default": "8.0",
+            "const": "9.0",
+            "default": "9.0",
             "title": "Minimum Web Protocol Version",
             "type": "string"
           },
@@ -4630,8 +4575,8 @@
             "type": "integer"
           },
           "protocol_version": {
-            "const": "8.0",
-            "default": "8.0",
+            "const": "9.0",
+            "default": "9.0",
             "title": "Protocol Version",
             "type": "string"
           },
@@ -4973,10 +4918,15 @@
           "submission_replacement": {
             "title": "Submission Replacement",
             "type": "boolean"
+          },
+          "submission_retry": {
+            "title": "Submission Retry",
+            "type": "boolean"
           }
         },
         "required": [
-          "submission_replacement"
+          "submission_replacement",
+          "submission_retry"
         ],
         "title": "SessionStoreCapabilities",
         "type": "object"
@@ -5275,6 +5225,7 @@
         "type": "object"
       },
       "SubmissionReplacementRequest": {
+        "additionalProperties": false,
         "properties": {
           "original_submission_id": {
             "maxLength": 100,
@@ -5300,7 +5251,10 @@
             "type": "string"
           },
           "status": {
-            "const": "started",
+            "enum": [
+              "started",
+              "adopted"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -5321,6 +5275,39 @@
           "turn"
         ],
         "title": "SubmissionReplacementResponse",
+        "type": "object"
+      },
+      "SubmissionRetryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "original_submission_id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Original Submission Id",
+            "type": "string"
+          },
+          "predecessor_submission_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predecessor Submission Id"
+          },
+          "request": {
+            "$ref": "#/components/schemas/TurnRequest"
+          }
+        },
+        "required": [
+          "original_submission_id",
+          "request"
+        ],
+        "title": "SubmissionRetryRequest",
         "type": "object"
       },
       "SuggestNameBody": {
@@ -6014,17 +6001,6 @@
             ],
             "default": null
           },
-          "mastery_answer": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MasteryCardAnswer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
           "mastery_path_id": {
             "anyOf": [
               {
@@ -6053,17 +6029,6 @@
             ],
             "default": null,
             "title": "Mastery Session Mode"
-          },
-          "mastery_skip": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MasteryCardSkip"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
           },
           "mcp": {
             "items": {
@@ -12021,11 +11986,11 @@
           },
           {
             "in": "query",
-            "name": "document_key",
+            "name": "document_id",
             "required": true,
             "schema": {
               "minLength": 1,
-              "title": "Document Key",
+              "title": "Document Id",
               "type": "string"
             }
           },
@@ -12092,7 +12057,7 @@
     },
     "/api/kb-catalog/book/position": {
       "delete": {
-        "description": "Forgets the page as well. Takes `kb_id` and `document_key` as the list gives them, and succeeds when nothing is recorded.",
+        "description": "Forgets the page as well. Takes `kb_id` and `document_id` as the list gives them, and succeeds when nothing is recorded.",
         "operationId": "clear_position_api_kb_catalog_book_position_delete",
         "parameters": [
           {
@@ -12107,11 +12072,11 @@
           },
           {
             "in": "query",
-            "name": "document_key",
+            "name": "document_id",
             "required": true,
             "schema": {
               "minLength": 1,
-              "title": "Document Key",
+              "title": "Document Id",
               "type": "string"
             }
           },
@@ -12184,11 +12149,11 @@
           },
           {
             "in": "query",
-            "name": "document_key",
+            "name": "document_id",
             "required": true,
             "schema": {
               "minLength": 1,
-              "title": "Document Key",
+              "title": "Document Id",
               "type": "string"
             }
           },
@@ -18360,79 +18325,6 @@
         ]
       }
     },
-    "/api/mastery-paths/progress/{book_id}/skip-question": {
-      "post": {
-        "description": "Drop an outstanding question the learner can no longer answer.\n\nThe narrow escape hatch for a path stalled on ``answer_pending``; unlike\n``redo`` it keeps every mastery level and review the learner has earned.",
-        "operationId": "skip_pending_question_api_mastery_paths_progress__book_id__skip_question_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "book_id",
-            "required": true,
-            "schema": {
-              "title": "Book Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          },
-          {
-            "in": "cookie",
-            "name": "dt_token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Dt Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Skip Pending Question",
-        "tags": [
-          "mastery-path"
-        ]
-      }
-    },
     "/api/mastery-paths/review-strategies": {
       "get": {
         "description": "Every strategy the learner can bind: presets first, then their own.",
@@ -23081,6 +22973,82 @@
           }
         },
         "summary": "Replace Submission",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/submission-retry": {
+      "post": {
+        "description": "Recover an uncertain send without authorizing cancellation or history edits.",
+        "operationId": "retry_submission_api_sessions_submission_retry_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionRetryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionReplacementResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Submission",
         "tags": [
           "sessions"
         ]
@@ -31147,5 +31115,5 @@
       }
     }
   },
-  "x-deeptutor-web-protocol-version": "8.0"
+  "x-deeptutor-web-protocol-version": "9.0"
 }

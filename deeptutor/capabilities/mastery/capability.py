@@ -1,25 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Mastery Path capability — mastery-based tutoring on its own agent loop.
-
-There is no bespoke state machine here. An agent loop IS the tutor: this
-capability marks the turn as mastery mode, resolves the *initial* active path
-id, owns the path lease, and runs
-:class:`~deeptutor.capabilities.mastery.pipeline.MasteryLoopPipeline` — the
-same loop engine chat runs, assembled from the tutor's own prompt pack instead
-of chat's (see that module for why the two are separated).
-
-The loop mounts the mastery tools — the gate tools (``mastery_status`` /
-``mastery_quiz`` / ``mastery_grade`` / ``mastery_skip_question`` /
-``mastery_assess`` / ``mastery_build``) and the binding tools
-(``mastery_paths`` / ``mastery_switch`` / ``mastery_leave``), through which the
-tutor can move the conversation between paths mid-turn — on top of the surface
-a chat turn would get. The pure engine in :mod:`deeptutor.learning` owns the
-hard, per-type mastery gate and the spaced-repetition arithmetic.
-
-Design axiom (shared with chat): the intelligence lives at the loop's exit —
-the model decides what to teach and how to question — while the gate that
-decides *whether the learner may advance* is a deterministic engine call.
-"""
+"""Course outline capability, with path binding and a dedicated agent loop."""
 
 from __future__ import annotations
 

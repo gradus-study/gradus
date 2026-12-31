@@ -215,7 +215,7 @@ def test_visual_asset_source_reads_the_store_inside_the_user_scope(tmp_path, mon
 
 
 def test_concept_coverage_is_dropped_for_web_fallback() -> None:
-    from deeptutor.adapters.tm_service.retrieval_search_v5_runtime import (
+    from deeptutor.adapters.tm_service.retrieval_search_v6_runtime import (
         classify_kb_search,
         finalize_search_response,
     )

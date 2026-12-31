@@ -16,13 +16,13 @@ import httpx
 import pytest
 import requests
 
-from deeptutor.adapters.tm_service import retrieval_search_v5_runtime
+from deeptutor.adapters.tm_service import retrieval_search_v6_runtime
 from deeptutor.adapters.tm_service.retrieval_grant import (
     RetrievalGrantSigner,
     RetrievalGrantVerifier,
 )
 from deeptutor.adapters.tm_service.retrieval_purpose import KbPurposeResolver
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.adapters.tm_service.retrieval_service import (
     LibrarySearchKbSearcher,
     RetrievalHttpError,
@@ -83,7 +83,7 @@ def _fresh_search_chain_state(monkeypatch: pytest.MonkeyPatch) -> None:
     quota.PAUSES = quota.Pauses()
     fake_time = SimpleNamespace(monotonic=lambda: 1000.0)
     monkeypatch.setattr(web_fallback, "time", fake_time)
-    monkeypatch.setattr(retrieval_search_v5_runtime, "time", fake_time)
+    monkeypatch.setattr(retrieval_search_v6_runtime, "time", fake_time)
     yield
     quota.PAUSES = previous
 
@@ -513,6 +513,7 @@ def _qgate_result(
     rows = [
         {
             "chunk_id": f"c{index}",
+            "document_id": "id-book",
             "score": 0.8 if status == "passed" else 0.2,
             "document_key": "book",
             "title": "book",
@@ -549,7 +550,7 @@ def _service_and_request(
     *,
     explicit_kb_names: list[str] | None = None,
     write_purpose: bool = True,
-) -> tuple[TmRetrievalService, RetrievalSearchV5Request]:
+) -> tuple[TmRetrievalService, RetrievalSearchV6Request]:
     name = "book"
     if write_purpose:
         _write_config(tmp_path, {name: {"purpose": "textbook", "rag_provider": "library_search"}})
@@ -568,8 +569,8 @@ def _service_and_request(
         300,
         session_id="s",
     )
-    request = RetrievalSearchV5Request(
-        schema_version="dt.retrieval_search.v5",
+    request = RetrievalSearchV6Request(
+        schema_version="dt.retrieval_search.v6",
         material_kind="reference",
         grant=grant,
         user_id="test-admin",
@@ -643,8 +644,8 @@ def test_grant_textbook_routes_when_request_mentions_only_untagged_kb(
         searcher,
         clock=clock,
     )
-    request = RetrievalSearchV5Request(
-        schema_version="dt.retrieval_search.v5",
+    request = RetrievalSearchV6Request(
+        schema_version="dt.retrieval_search.v6",
         material_kind="reference",
         grant=grant,
         user_id="test-admin",
@@ -694,8 +695,8 @@ def test_inaccessible_explicit_kb_does_not_use_textbook_from_grant(
         searcher,
         clock=clock,
     )
-    request = RetrievalSearchV5Request(
-        schema_version="dt.retrieval_search.v5",
+    request = RetrievalSearchV6Request(
+        schema_version="dt.retrieval_search.v6",
         material_kind="reference",
         grant=grant,
         user_id="test-admin",
@@ -815,7 +816,7 @@ def test_primary_search_respects_total_deadline(
     searcher = SlowSearcher(_qgate_result("passed", sources=1))
     service, request = _service_and_request(monkeypatch, tmp_path, searcher)
     monkeypatch.setattr(
-        retrieval_search_v5_runtime, "asyncio", _AsyncioWithSelectedImmediateWaitFor({2})
+        retrieval_search_v6_runtime, "asyncio", _AsyncioWithSelectedImmediateWaitFor({2})
     )
     web = _WebRetryHarness(monkeypatch, [], good_urls=set())
     result = asyncio.run(service.handle(request)).model_dump(mode="json", exclude_unset=True)

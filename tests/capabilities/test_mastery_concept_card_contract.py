@@ -1,14 +1,10 @@
 # Modified by the Gradus project, 2026.
 """Practice cards are allowed for qualitative objectives without opening their gate."""
 
-import pytest
 
 from deeptutor.capabilities.mastery.loop import MasteryLoopCapability
 from deeptutor.core.context import UnifiedContext
-from deeptutor.learning.models import KnowledgeType
-from deeptutor.learning.policy import is_mastered
 
-pytest_plugins = ["tests.capabilities.test_mastery_question_groups"]
 
 
 

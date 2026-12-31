@@ -44,12 +44,12 @@ const MAX_PREVIEW_SOURCE_TITLE_CHARS = tracePreviewContract.max_source_title_cha
 
 /**
  * The fields the citation resolver reads (`web/core/answer/citation-targets.ts`):
- * row number, kind, web address, book name and document key, page, and title.
+ * row number, kind, web address, book name and document id, page, and title.
  * Passage text, scores and retrieval diagnostics stay in the full trace.
  */
 const PREVIEW_SOURCE_FIELDS = new Set<string>(tracePreviewContract.source_fields);
-const PREVIEW_SOURCE_DOCUMENT_KEY_FIELDS: readonly string[] =
-  tracePreviewContract.source_document_key_fields;
+const PREVIEW_SOURCE_DOCUMENT_ID_FIELDS: readonly string[] =
+  tracePreviewContract.source_document_id_fields;
 const PREVIEW_SOURCE_TITLE_FIELDS = new Set<string>(tracePreviewContract.source_title_fields);
 
 /** Text of a source field, trimmed; empty for anything else. */
@@ -58,14 +58,8 @@ function sourceText(value: unknown): string {
 }
 
 /** The book a retrieval row belongs to, however the pipeline named it. */
-function sourceDocumentKey(row: Record<string, unknown>): string {
-  return (
-    sourceText(row.document_key) ||
-    sourceText(row.documentKey) ||
-    sourceText(row.source) ||
-    sourceText(row.source_path) ||
-    sourceText(row.file_name)
-  );
+function sourceDocumentId(row: Record<string, unknown>): string {
+  return sourceText(row.document_id);
 }
 
 function sourcePageNumber(value: unknown): number | null {
@@ -100,14 +94,14 @@ function sourceIdentity(row: unknown): string | null {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const source = row as Record<string, unknown>;
   const kbName = sourceText(source.kb_name);
-  const documentKey = sourceDocumentKey(source);
-  const scope = `${kbName}:${documentKey}`;
+  const documentId = sourceDocumentId(source);
+  const scope = `${kbName}:${documentId}`;
   const chunkId = sourceText(source.chunk_id) || sourceText(source.chunkId);
   if (chunkId) return `chunk:${scope}:${chunkId}`;
   const page =
     sourcePageNumber(source.page ?? source.page_number) ??
     sourceIndexPageNumber(source.page_index);
-  if (kbName && documentKey && page) {
+  if (kbName && documentId && page) {
     const rawBlocks = source.block_ids;
     const blockIds = Array.isArray(rawBlocks)
       ? rawBlocks
@@ -136,10 +130,7 @@ function sourceIdentity(row: unknown): string | null {
       "kind",
       "source_type",
       "kb_name",
-      "document_key",
-      "documentKey",
-      "source",
-      "source_path",
+      "document_id",
       "file_name",
       "title",
       "label",
@@ -302,7 +293,7 @@ export function compactTracePreview(
   const boundedSourceRow = (
     row: Record<string, unknown>,
   ): Record<string, unknown> | null => {
-    const hasDocumentKey = PREVIEW_SOURCE_DOCUMENT_KEY_FIELDS.some((field) => {
+    const hasDocumentId = PREVIEW_SOURCE_DOCUMENT_ID_FIELDS.some((field) => {
       const value = row[field];
       return typeof value === "string" && value.trim().length > 0;
     });
@@ -312,7 +303,7 @@ export function compactTracePreview(
       const value = row[field];
       if (
         PREVIEW_SOURCE_TITLE_FIELDS.has(field) ||
-        (field === "file_name" && hasDocumentKey)
+        (field === "file_name" && hasDocumentId)
       ) {
         bounded[field] =
           typeof value === "string"

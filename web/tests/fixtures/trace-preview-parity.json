@@ -278,7 +278,7 @@
         "n":1,
         "type":"rag",
         "kb_name":"math kb",
-        "document_key":"unit/source.pdf",
+        "document_id":"doc-synthetic-source",
         "page":12,
         "title":"source",
         "content":"passage",
@@ -313,7 +313,7 @@
         {
          "kb_name":"math kb",
          "page":12,
-         "document_key":"unit/source.pdf",
+         "document_id":"doc-synthetic-source",
          "n":1,
          "type":"rag",
          "title":"source"

@@ -90,7 +90,7 @@ export function createSessionApiMock<T extends Record<string, unknown>>(
       return {
         status: "started",
         session_id: "s1",
-        submission_id: "x",
+        submission_id: request.client_submission_id,
         turn: { id: "t9", status: "running" },
       };
     },

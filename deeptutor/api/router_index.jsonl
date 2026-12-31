@@ -163,7 +163,6 @@
 {"router": "deeptutor.api.routers.mastery_path:router", "path": "/progress/{book_id}/import-from-book", "name": "import_from_book", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.mastery_path:router", "path": "/progress/{book_id}", "name": "rename_progress", "kind": "http", "methods": ["PATCH"]}
 {"router": "deeptutor.api.routers.mastery_path:router", "path": "/progress/{book_id}", "name": "delete_progress", "kind": "http", "methods": ["DELETE"]}
-{"router": "deeptutor.api.routers.mastery_path:router", "path": "/progress/{book_id}/skip-question", "name": "skip_pending_question", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.mastery_path:router", "path": "/progress/{book_id}/redo", "name": "redo_progress", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.mastery_path:ws_router", "path": "/mastery-paths", "name": "mastery_topic_websocket", "kind": "websocket", "methods": []}
 {"router": "deeptutor.api.routers.mcp_settings:router", "path": "", "name": "get_mcp_settings", "kind": "http", "methods": ["GET"]}
@@ -230,6 +229,7 @@
 {"router": "deeptutor.api.routers.plugins:router", "path": "/{plugin_id}/{plugin_path:path}", "name": "dispatch_plugin_route", "kind": "http", "methods": ["DELETE"]}
 {"router": "deeptutor.api.routers.sessions:router", "path": "/capabilities", "name": "session_store_capabilities", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.sessions:router", "path": "/submission-replacement", "name": "replace_submission", "kind": "http", "methods": ["POST"]}
+{"router": "deeptutor.api.routers.sessions:router", "path": "/submission-retry", "name": "retry_submission", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.sessions:router", "path": "", "name": "list_sessions", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.sessions:router", "path": "/search", "name": "search_sessions", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.sessions:router", "path": "/recycle-bin", "name": "list_recycle_bin", "kind": "http", "methods": ["GET"]}

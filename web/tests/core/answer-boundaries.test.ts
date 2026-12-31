@@ -88,7 +88,7 @@ test("a book citation click and link preview target the same page", () => {
       n: 3,
       type: "rag",
       kb_name: "Synthetic library",
-      document_key: "geometry.pdf",
+      document_id: "doc-geometry",
       page: 8,
       file_name: "Geometry",
     }]),

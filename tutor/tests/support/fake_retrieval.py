@@ -45,7 +45,7 @@ class FakeBridge:
                      **kwargs: Any) -> Any:
         self.retrieval.queries.append({"query": query, "intent": dict(intent), "top_k": top_k})
         return {
-            "schema_version": "dt.retrieval_search.v5",
+            "schema_version": "dt.retrieval_search.v6",
             "outcome": "results" if self.retrieval.query_result else "weak",
             "reason_code": "retrieved" if self.retrieval.query_result else "no_sources",
             "notes": [],

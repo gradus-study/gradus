@@ -5,7 +5,7 @@ import { afterEach, beforeEach, test } from "node:test";
 
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
 import { createLibrary, type Library } from "../../core/library/library";
-import { encodeReaderBookId } from "../../core/reading/book-id";
+import { decodeReaderBookId, encodeReaderBookId } from "../../core/reading/book-id";
 import { openBook } from "../../core/reading/open-book";
 import { pass, standInBrowser, type Json } from "./stand-ins";
 
@@ -16,7 +16,7 @@ const json = (body: unknown, status = 200, headers = {}) => new Response(JSON.st
 const book = (title: string, over: Json = {}): Json => ({
   book_id: `${over.kb_id ?? "user:kb:Mine"} ${title}`,
   kb_id: "user:kb:Mine", kb_name: "Mine", kb_source: "user",
-  document_id: `doc-${title}`, document_key: `unit/${title}.pdf`,
+  document_id: `doc-${title}`, path: `unit/${title}.pdf`,
   title, authors: ["Ada"], page_count: 30, ocr: { state: "done" }, ...over,
 });
 const shared = (title: string, over: Json = {}) =>
@@ -351,32 +351,38 @@ test("a refresh takes the place of an older one", async () => {
   assert.deepEqual(seen(library).books, ["New"]);
 });
 
-test("a book on the shelf has what a student is shown, and only what can be opened is there", async () => {
+test("a book on the shelf has what a student is shown, and opens with its document id", async () => {
   rows = [
     book("4G", { display_label: "4G: The Road", authors: ["unknown", " Ada "], ocr: { state: "running" }, page_count: null }),
-    book("", { document_key: "week 1/lecture.pptx", authors: [], ocr: { state: "failed" } }),
-    book("Being sent", { document_key: null, file_name: "x.pdf", ocr: { state: "queued" } }),
+    book("", { path: "week 1/lecture.pptx", authors: [], ocr: { state: "failed" } }),
+    book("Being sent", { document_id: null, path: null, file_name: "x.pdf", ocr: { state: "queued" } }),
     book("Left out", { ocr: { state: "excluded" } }),
     shared("Granted", { kb_id: "account:u2:kb:Public" }),
   ];
-  const { mine: own, shared: others } = (await open()).shelf.get();
+  const library = await open();
+  const { mine: own, shared: others } = library.shelf.get();
   assert.deepEqual(own, [
     {
-      id: encodeReaderBookId("Mine", "unit/4G.pdf"), title: "4G: The Road", authors: ["Ada"],
+      id: encodeReaderBookId("Mine", "unit/4G.pdf", "doc-4G"), title: "4G: The Road", authors: ["Ada"],
       pageCount: null, isMine: true, reading: "recognizing",
     },
     {
-      id: encodeReaderBookId("Mine", "week 1/lecture.pptx"), title: "lecture.pptx", authors: [],
+      id: encodeReaderBookId("Mine", "week 1/lecture.pptx", "doc-"), title: "lecture.pptx", authors: [],
       pageCount: 30, isMine: true, reading: "failed",
     },
   ]);
   assert.deepEqual(others.map(({ id, isMine, reading }) => [id, isMine, reading]), [
-    [encodeReaderBookId("account:u2:kb:Public", "unit/Granted.pdf"), false, "ready"],
+    [encodeReaderBookId("account:u2:kb:Public", "unit/Granted.pdf", "doc-Granted"), false, "ready"],
   ]);
+  assert.equal(decodeReaderBookId(own[0].id)?.documentId, "doc-4G");
+  const reading = openBook({ bookId: own[0].id });
+  await settle();
+  assert.equal(reading.state.get().is, "open");
+  reading.close();
 });
 
 test("books that are still on their way are counted, so that the shelf does not look empty", async () => {
-  const coming = (state: string) => book(state, { document_key: null, file_name: "x.pdf", ocr: { state } });
+  const coming = (state: string) => book(state, { document_id: null, path: null, file_name: "x.pdf", ocr: { state } });
   rows = [coming("queued"), coming("running"), coming("failed"), coming("excluded")];
   const library = await open();
   assert.deepEqual([seen(library).books, library.shelf.get().comingBooks], [[], 2]);
@@ -421,7 +427,7 @@ const FILE = { sessionId: "s 1", attachmentId: "a1" };
 test("a file that was sent is kept in the student's own library, and can be opened", async () => {
   const library = await open();
   asked = [];
-  rows.push(book("notes", { document_key: "notes.pdf" }));
+  rows.push(book("notes", { path: "notes.pdf" }));
   assert.deepEqual(
     await library.keep(FILE),
     { bookId: encodeReaderBookId("Mine", "notes.pdf") },
