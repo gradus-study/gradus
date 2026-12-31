@@ -42,7 +42,7 @@ def test_next_due_at_tracks_the_open_window(tmp_path):
 
 
 def test_fulltext_index_reader_rejects_non_int_versions(tmp_path):
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as tm
+    from deeptutor.services.rag.pipelines.library_search import document_parsing as tm
 
     class Stub:
         logger = logging.getLogger("t")
@@ -52,8 +52,10 @@ def test_fulltext_index_reader_rejects_non_int_versions(tmp_path):
         entry.mkdir()
         doc = {"schema": "ocr_pages", "version": version, "engine": "ovisocr", "pages": []}
         (entry / "ocr_pages.json").write_text(json.dumps(doc), encoding="utf-8")
-        with pytest.raises(tm.FulltextIndexCacheMiss):
-            tm.FulltextIndex._read_ocr_pages(Stub(), entry, None, "ovisocr", tmp_path / "x.pdf")
+        with pytest.raises(tm.ParseCacheMiss):
+            tm.LibraryDocumentParser._read_ocr_pages(
+                Stub(), entry, None, "ovisocr", tmp_path / "x.pdf"
+            )
 
 
 class _FailingRunner:

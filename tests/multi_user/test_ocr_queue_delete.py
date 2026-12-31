@@ -269,7 +269,7 @@ async def test_delete_refuses_a_running_row(env) -> None:
 
 @pytest.mark.asyncio
 async def test_reindex_refusal_keeps_the_failed_row_and_its_files(env) -> None:
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+    from deeptutor.services.rag.pipelines.library_search.errors import (
         NeedsReindexError,
     )
 

@@ -120,6 +120,51 @@ def test_type_answer_parser_rejects_missing_empty_and_invalid_choices(
     assert TypeAnswerParser().parse(answers, [1]) == {1: None}
 
 
+def test_noul_answers_use_threshold_matches_and_fallback_to_best_label() -> None:
+    parser = TypeAnswerParser()
+    labels = ChunkType.ALL
+    selected_answers = {
+        f"noul4_{index}": {"noul": 0.8 if label == ChunkType.PROOF else 0.2}
+        for index, label in enumerate(labels)
+    }
+    fallback_answers = {
+        f"noul5_{index}": {"noul": 0.3 if index in (0, 1) else None}
+        for index, _label in enumerate(labels)
+    }
+
+    parsed = parser.parse_labels(
+        {**selected_answers, **fallback_answers, "noul6_0": {"noul": "invalid"}},
+        [4, 5, 6],
+        scheme="noul",
+        threshold=0.5,
+    )
+
+    assert parsed[4].labels == [ChunkType.PROOF]
+    assert parsed[4].confidences == [0.8]
+    assert parsed[5].labels == [labels[0]]
+    assert parsed[5].confidences == [0.3]
+    assert parsed[6].labels == []
+
+
+def test_type_answer_parser_removes_other_when_specific_label_is_present() -> None:
+    parsed = TypeAnswerParser().parse_labels(
+        {
+            "type1": {
+                "probabilities": {
+                    ChunkType.OTHER: 0.9,
+                    ChunkType.DEFINITION: 0.7,
+                }
+            }
+        },
+        [1],
+        scheme="choice_rel",
+        threshold=0.5,
+    )
+
+    assert parsed[1].labels == [ChunkType.DEFINITION]
+    assert parsed[1].confidences == [0.7]
+
+
 def test_intent_none_request_bytes_keep_the_expected_wire_shape(jev_server) -> None:
     judge = _judge(jev_server)
     result = asyncio.run(judge.score("eigenvalue", ["first chunk", "second chunk"]))
@@ -315,3 +360,13 @@ def test_candidate_fitting_without_a_window_keeps_the_full_state_bytes(
         f"1) {candidate}"
     )
     assert result.scores == [2.5]
+
+
+def test_intent_without_required_types_marks_candidates_unconstrained(jev_server) -> None:
+    intent = RetrievalIntent(intent_id="broad_explanation", intent_text="解释背景")
+
+    asyncio.run(_judge(jev_server).score("question", ["synthetic passage"], intent=intent))
+
+    state = jev_server.requests[0]["body"]["state"]
+    assert "检索意图：解释背景" in state
+    assert "所需片段类型：不限" in state

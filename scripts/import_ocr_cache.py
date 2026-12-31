@@ -42,9 +42,9 @@ if __package__ in {None, ""}:
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+from deeptutor.services.rag.pipelines.library_search.document_parsing import (
     OCR_PAGES_STAMP,
-    FulltextIndex,
+    LibraryDocumentParser,
 )
 from deeptutor.services.rag.tm_blocks import AdapterSource, OcrAdapterRegistry, TmBlocksCache
 from deeptutor.services.rag.tm_blocks.consistency import ERROR as GATE_ERROR
@@ -156,7 +156,7 @@ def _convert(
 ):
     """Convert ``payload`` once; crops land in ``crops_parent/tm_crops/<adapter>@<version>``.
 
-    Returns ``(document, crop_count)``. Mirrors ``FulltextIndex._load_mineru_pages``."""
+    Returns ``(document, crop_count)``. Mirrors ``LibraryDocumentParser._load_mineru_pages``."""
     adapter = OcrAdapterRegistry.for_engine(engine)
     crops_dir = crops_parent / "tm_crops" / f"{adapter.name}@{adapter.version}"
     parsed = SimpleNamespace(
@@ -241,7 +241,9 @@ def _entry_is_converted(root: Path, target: Path, engine: str, sha256: str, sig:
     stamp = document.derivations.get(OCR_PAGES_STAMP)
     if stamp is None or stamp.version != digest:
         return None
-    if not FulltextIndex._crops_present(document, target / "tm_crops" / f"{name}@{version}"):
+    if not LibraryDocumentParser._crops_present(
+        document, target / "tm_crops" / f"{name}@{version}"
+    ):
         return None
     return document
 
@@ -257,11 +259,15 @@ def _v2_vendor_files(payload: dict[str, Any], pages_path: Path, page_count: int)
     """A v2 document must pass ``ConsistencyGate(strict=True)`` against the vendor
     archive next to it (``<dir>/raw/vendor/``); the gate only validates.  Returns the archive
     files to copy into the cache entry (missing referenced files are a gate error)."""
-    report = ConsistencyGate(strict=True).check(payload, page_count=page_count, entry_dir=pages_path.parent)
+    report = ConsistencyGate(strict=True).check(
+        payload, page_count=page_count, entry_dir=pages_path.parent
+    )
     errors = [i for i in report.issues if i.severity == GATE_ERROR]
     if errors:
         detail = "; ".join(f"{i.code}@{i.page_index}: {i.detail}" for i in errors[:5])
-        raise ImportError(f"ConsistencyGate failed ({len(errors)} error(s)): {detail}", reason="consistency_gate")
+        raise ImportError(
+            f"ConsistencyGate failed ({len(errors)} error(s)): {detail}", reason="consistency_gate"
+        )
     vendor = pages_path.parent / VENDOR_DIR
     return sorted(p for p in vendor.glob("*.json") if p.is_file()) if vendor.is_dir() else []
 
@@ -581,8 +587,10 @@ def run_batch(
     Results keep the entry order, so the report is identical for any worker count."""
     default_root = str(Path(cache_root).expanduser().resolve()) if cache_root is not None else None
     if default_root is None and any(
-        not entry.get("cache_root") and not entry.get("error")
-        and entry.get("source_pdf") and entry.get("ocr_pages")
+        not entry.get("cache_root")
+        and not entry.get("error")
+        and entry.get("source_pdf")
+        and entry.get("ocr_pages")
         for entry in entries
     ):
         # Spawned workers have no request context. Resolve the owner's path

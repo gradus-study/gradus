@@ -166,6 +166,35 @@ def test_chunk_ref_reader_resolves_public_ids_and_flags_unknown(kb: Path) -> Non
     assert rows[1] is None
 
 
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        ("missing", {"error_type": "fts_index_missing", "needs_reindex": True}),
+        ("service", {"error_type": "fts_query_failed", "needs_reindex": False}),
+        ("filesystem", {"error_type": "fts_query_failed", "needs_reindex": False}),
+    ],
+)
+def test_step_figure_selection_reports_chunk_read_failures(
+    kb: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    expected: dict[str, Any],
+) -> None:
+    from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+
+    def fail_read(_storage_dir: Path, _refs: list[str]) -> list[dict[str, Any] | None]:
+        if failure == "missing":
+            raise LibrarySearchServiceError("synthetic library disappeared", code="library_not_found")
+        if failure == "service":
+            raise LibrarySearchServiceError("synthetic query failure", code="query_failed")
+        raise OSError("synthetic local read failure")
+
+    monkeypatch.setattr(pipeline_module.ChunkRefReader, "read", fail_read)
+    result = _select(kb, FakeJudge(None), [_public_id("anchor")], discipline_route="math")
+
+    assert result == expected
+
+
 def test_a_held_figure_and_copies_of_its_image_are_not_candidates(kb: Path) -> None:
     """A search does not offer or judge a figure that the caller already has."""
     storage_dir = kb / KB

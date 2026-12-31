@@ -864,9 +864,9 @@ class MarkdownPageAligner:
     @staticmethod
     def chunk_signature() -> str:
         """Return the cache signature derived from the active chunk config."""
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+        from deeptutor.services.rag.pipelines.library_search import chunking
 
-        return f"{storage.CHUNK_SIZE}_{storage.CHUNK_OVERLAP}_v1"
+        return f"{chunking.CHUNK_SIZE}_{chunking.CHUNK_OVERLAP}_v1"
 
     def __init__(
         self,

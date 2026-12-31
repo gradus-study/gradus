@@ -457,6 +457,9 @@ async def _search_kb_service(
     given = GivenDiscipline.of(discipline)
     catalog, discipline_status = pipeline._scope_setup(config, kb_name, document_keys, given)
     weights = doc_multipliers(kb_dir, kb_base_dir=Path(pipeline.kb_base_dir), kb_name=kb_name)
+    registered_weights = {key: value for key, value in weights.items() if key in entries}
+    if len(registered_weights) != len(weights):
+        warnings.append("optional_metadata_unavailable")
 
     # Query writing and discipline policy remain here; the service owns recall and ranking.
     def runner(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
@@ -539,7 +542,7 @@ async def _search_kb_service(
                 if scope_keys is not None or searched_keys is not None
                 else None
             ),
-            "document_weights": {to_id(key): value for key, value in weights.items()},
+            "document_weights": registered_weights,
         }
         for index, text in enumerate(query_order)
     ]
@@ -557,7 +560,7 @@ async def _search_kb_service(
                     if scope_keys is not None or searched_keys is not None
                     else None
                 ),
-                "document_weights": {to_id(key): value for key, value in weights.items()},
+                "document_weights": registered_weights,
             }
         ]
     secondary = (

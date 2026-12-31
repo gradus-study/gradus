@@ -17,7 +17,7 @@ from deeptutor.services.rag.pipelines.library_search.book_catalog import (
     TreeDocument,
     TreeSection,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.section_view import (
+from deeptutor.services.rag.pipelines.library_search.section_view import (
     SectionViewAnnotator,
     section_title_for_page,
 )

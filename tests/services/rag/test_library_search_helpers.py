@@ -324,6 +324,98 @@ async def test_search_kb_service_warns_when_section_headers_fail(
     assert "optional_metadata_unavailable" in result["retrieval"]["warnings"]
 
 
+@pytest.mark.asyncio
+async def test_search_kb_service_passes_id_keyed_document_weights(
+    tmp_path: Path, monkeypatch
+) -> None:
+    kb_dir, kb_name = _setup_search_kb(tmp_path)
+    (kb_dir / "doc_meta.json").write_text(
+        json.dumps(
+            {
+                "doc-1": {"tags": ["priority"]},
+                "unregistered-doc": {"tags": ["priority"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "kb_config.json").write_text(
+        json.dumps({"knowledge_bases": {kb_name: {"tag_weights": {"priority": 2.5}}}}),
+        encoding="utf-8",
+    )
+    pipeline = _fake_pipeline(tmp_path)
+
+    async def noop_run_queries(_lanes, _executor, _deadline):
+        return None
+
+    async def fake_concept_plan(_p, _q, _intent, _cfg, _writers):
+        return SimpleNamespace(
+            status="skipped",
+            concepts=(),
+            to_public=lambda: {},
+            usage_public=lambda: {},
+        )
+
+    async def fake_book_langs(_p, _dir, _keys):
+        return []
+
+    async def fake_locator(_p, _dir, _q, _keys):
+        return [], None, None
+
+    monkeypatch.setattr(
+        library_search, "read_library_statuses", lambda dirs: {kb_dir: {"usable": True}}
+    )
+    monkeypatch.setattr(
+        library_search,
+        "audit_kb_coverage",
+        lambda _dir, **_kwargs: {"status": "complete", "stale_document_count": 0},
+    )
+    monkeypatch.setattr(library_search, "can_search", lambda _cov: True)
+    monkeypatch.setattr(
+        library_search,
+        "_all_held_contents",
+        lambda _ids, _dirs: _async_value((frozenset(), False)),
+    )
+    monkeypatch.setattr(library_search, "_run_queries", noop_run_queries)
+    monkeypatch.setattr(library_search, "concept_plan", fake_concept_plan)
+    monkeypatch.setattr(library_search, "book_languages", fake_book_langs)
+    monkeypatch.setattr(library_search, "locator_hits", fake_locator)
+    sent: list[dict[str, Any]] = []
+
+    class RecordingClient:
+        async def search(self, payload: dict[str, Any]) -> dict[str, Any]:
+            sent.append(payload)
+            return {"schema_version": "lib.search.v2", "results": [], "degradations": []}
+
+    monkeypatch.setattr(library_search, "library_search_client", lambda: RecordingClient())
+    monkeypatch.setattr(
+        library_search,
+        "indexed_and_unread_documents",
+        lambda _dir: (["ch1.md"], 0, 0),
+    )
+
+    result = await library_search._search_kb_service(
+        pipeline,
+        "synthetic question",
+        kb_name,
+        top_k=3,
+        document_keys=None,
+        intent=None,
+        exclude_chunk_ids=None,
+        exclude_asset_ids=None,
+        citation_numberer=None,
+        row_scope=None,
+        learner_hint=None,
+        discipline="other",
+        own_libraries=None,
+        held_hashes=(),
+    )
+
+    assert "error_type" not in result
+    assert sent, "the service was not asked to search"
+    assert sent[0]["plan"]["keyword_queries"][0]["document_weights"] == {"doc-1": 2.5}
+    assert "optional_metadata_unavailable" in result["retrieval"]["warnings"]
+
+
 def test_position_candidates_and_attach_exercise_headers_window_row() -> None:
     section_row = {
         "ordinal": 1,

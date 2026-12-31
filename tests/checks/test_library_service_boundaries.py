@@ -120,34 +120,18 @@ def test_sqlite_import_in_storage_layer_is_allowed(tmp_path: Path) -> None:
     assert sqlite_violations(tmp_path) == []
 
 
-def test_direct_fulltext_sqlite_import_fails(tmp_path: Path) -> None:
+def test_direct_fulltext_sqlite_connect_fails(tmp_path: Path) -> None:
     write(
         tmp_path,
-        "deeptutor/bad_reader.py",
-        "from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (\n"
-        "    connect_database,\n"
-        "    VisualBlockReader,\n"
-        "    read_passages,\n"
-        ")\n",
-    )
-    messages = fulltext_sqlite_violations(tmp_path)
-    assert len(messages) == 3
-    assert all("lib.read.v1 / lib.search.v2 / lib.status.v2" in msg for msg in messages)
-
-
-def test_direct_fulltext_sqlite_call_and_connect_fail(tmp_path: Path) -> None:
-    write(
-        tmp_path,
-        "scripts/bad_probe.py",
+        "deeptutor/bad_probe.py",
         "import sqlite3\n"
-        "def run(storage, root):\n"
-        "    storage.connect_database(root)\n"
+        "def run(root):\n"
         "    db = root / 'fulltext_index.sqlite3'\n"
         "    sqlite3.connect(f'file:{db}?mode=ro', uri=True)\n"
         "    sqlite3.connect(root / 'fulltext_index.sqlite3')\n",
     )
     messages = fulltext_sqlite_violations(tmp_path)
-    assert len(messages) == 3
+    assert len(messages) == 2
     assert all("lib.read.v1 / lib.search.v2 / lib.status.v2" in msg for msg in messages)
 
 
@@ -167,22 +151,57 @@ def test_aliased_sqlite_connect_to_fulltext_fails(tmp_path: Path) -> None:
     assert all("lib.read.v1 / lib.search.v2 / lib.status.v2" in msg for msg in messages)
 
 
-def test_direct_fulltext_sqlite_exemptions_pass(tmp_path: Path) -> None:
-    for rel in (
-        "deeptutor/services/rag/pipelines/library_search/fulltext_index/storage.py",
-        "scripts/migrate/import_library_vectors.py",
-        "scripts/build_kb_dense_index.py",
-    ):
-        write(
-            tmp_path,
-            rel,
-            "import sqlite3\n"
-            "from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (\n"
-            "    connect_database,\n"
-            ")\n"
-            "connect_database('x')\n"
-            "sqlite3.connect('fulltext_index.sqlite3')\n",
-        )
+def test_non_migration_script_cannot_open_fulltext_sqlite(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "scripts/bad_probe.py",
+        "import sqlite3\nsqlite3.connect('fulltext_index.sqlite3')\n",
+    )
+    messages = fulltext_sqlite_violations(tmp_path)
+    assert len(messages) == 1
+    assert "lib.read.v1 / lib.search.v2 / lib.status.v2" in messages[0]
+
+
+def test_fulltext_filename_constant_propagates_through_path_and_uri(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "deeptutor/bad_probe.py",
+        "import sqlite3\n"
+        "def probe(root):\n"
+        "    path: Path = root / FILENAME\n"
+        "    uri = path.resolve().as_uri() + '?mode=ro'\n"
+        "    sqlite3.connect(database=uri, uri=True)\n"
+        "FILENAME = 'fulltext_index.sqlite3'\n",
+    )
+    messages = fulltext_sqlite_violations(tmp_path)
+    assert len(messages) == 1
+    assert "deeptutor/bad_probe.py:5" in messages[0]
+    assert "lib.read.v1 / lib.search.v2 / lib.status.v2" in messages[0]
+
+
+def test_other_sqlite_databases_and_filename_mentions_are_allowed(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "deeptutor/other_database.py",
+        "import sqlite3\n"
+        "LEGACY = 'fulltext_index.sqlite3'\n"
+        "path: str\n"
+        "path = 'other.sqlite3'\n"
+        "sqlite3.connect(path)\n"
+        "print(LEGACY)\n",
+    )
+    assert fulltext_sqlite_violations(tmp_path) == []
+
+
+def test_migration_script_may_open_legacy_fulltext_sqlite(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "scripts/migrate/legacy_exporter.py",
+        "import sqlite3\n"
+        "from pathlib import Path\n"
+        "Path('fulltext_index.sqlite3')\n"
+        "sqlite3.connect('fulltext_index.sqlite3')\n",
+    )
     assert fulltext_sqlite_violations(tmp_path) == []
 
 

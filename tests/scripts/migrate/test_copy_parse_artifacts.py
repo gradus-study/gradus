@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from deeptutor.services.rag import source_pages
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search import parse_signatures
 from scripts.migrate import copy_parse_artifacts as migration
 
 
@@ -26,7 +26,7 @@ def _library(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
         ),
         encoding="utf-8",
     )
-    storage.write_parse_signatures(
+    parse_signatures.write_parse_signatures(
         version,
         {
             "guide.pdf": {
@@ -83,7 +83,7 @@ def test_copy_rekeys_both_files_and_backend_readers_see_them(tmp_path: Path, cap
     assert migration.main(["--version-dir", str(version)]) == 0
 
     target = source_pages.parse_artifacts_dir(library)
-    assert set(storage.read_parse_signatures(target)) == set(ids.values())
+    assert set(parse_signatures.read_parse_signatures(target)) == set(ids.values())
     pages = source_pages.page_catalog(target)
     assert {page["document_key"] for page in pages} == set(ids.values())
     assert _version_snapshot(version) == before
@@ -105,9 +105,9 @@ def test_copy_is_idempotent_and_verify_accepts_equal_targets(tmp_path: Path) -> 
 
 def test_unregistered_path_aborts_without_writing(tmp_path: Path, capsys) -> None:
     library, version, _ = _library(tmp_path)
-    records = json.loads((version / storage.PARSE_SIGNATURES_FILENAME).read_text())
+    records = json.loads((version / parse_signatures.PARSE_SIGNATURES_FILENAME).read_text())
     records["documents"]["unknown.pdf"] = records["documents"]["guide.pdf"]
-    (version / storage.PARSE_SIGNATURES_FILENAME).write_text(json.dumps(records))
+    (version / parse_signatures.PARSE_SIGNATURES_FILENAME).write_text(json.dumps(records))
 
     assert migration.main(["--version-dir", str(version)]) == 1
     assert not source_pages.parse_artifacts_dir(library).exists()
@@ -118,11 +118,11 @@ def test_differing_target_aborts_without_writing_other_file(tmp_path: Path) -> N
     library, version, _ = _library(tmp_path)
     target = source_pages.parse_artifacts_dir(library)
     target.mkdir()
-    (target / storage.PARSE_SIGNATURES_FILENAME).write_text("{}")
+    (target / parse_signatures.PARSE_SIGNATURES_FILENAME).write_text("{}")
 
     assert migration.main(["--version-dir", str(version)]) == 1
     assert not (target / source_pages.CATALOG_FILENAME).exists()
-    assert (target / storage.PARSE_SIGNATURES_FILENAME).read_text() == "{}"
+    assert (target / parse_signatures.PARSE_SIGNATURES_FILENAME).read_text() == "{}"
 
 
 def test_dry_run_writes_nothing(tmp_path: Path) -> None:
@@ -182,7 +182,7 @@ def test_an_unwritten_registry_is_only_accepted_for_a_preview(tmp_path: Path) ->
 
     assert preview.code == 0
     assert preview.summary["actions"] == {
-        storage.PARSE_SIGNATURES_FILENAME: "write",
+        parse_signatures.PARSE_SIGNATURES_FILENAME: "write",
         source_pages.CATALOG_FILENAME: "write",
     }
     assert not source_pages.parse_artifacts_dir(library).exists()

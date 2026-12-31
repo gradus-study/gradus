@@ -44,7 +44,7 @@ from deeptutor.services.ocr_incremental.steps import KbOps, ProductionSteps
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import attachment_library, attachment_source, library_copies
 from deeptutor.services.rag.pipelines.library_search.coverage import audit_kb_coverage
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
 from deeptutor.services.session.attachments import resolve_attachment_original
 from tests._support.clock import SimClock
 from tests.adapters.test_tm_library_copies import MINE, book, long_scan
@@ -467,7 +467,7 @@ def test_a_file_that_cannot_be_read_is_not_tried_again_at_each_use(chat, ocr, mo
 
     chat.send(("a", "scan.pdf", SCAN))
     with monkeypatch.context() as patch:
-        patch.setattr(FulltextIndex, "_load_pdf_pages", unreadable)
+        patch.setattr(LibraryDocumentParser, "_load_pdf_pages", unreadable)
         ocr.index()
     assert ocr.page_status()["state"] == "failed"
     use(chat)
@@ -476,7 +476,7 @@ def test_a_file_that_cannot_be_read_is_not_tried_again_at_each_use(chat, ocr, mo
 
 def test_two_long_files_sent_together_are_read_one_after_the_other(chat, ocr, monkeypatch):
     chat.send(("a", "scan.pdf", SCAN), ("b", "book.pdf", book(152)))
-    load, at_once, most = FulltextIndex._load_chunks, [], []
+    load, at_once, most = LibraryDocumentParser._load_chunks, [], []
     first_started, release_first = threading.Event(), threading.Event()
 
     def slow(self, *args, **kwargs):
@@ -490,7 +490,7 @@ def test_two_long_files_sent_together_are_read_one_after_the_other(chat, ocr, mo
         finally:
             at_once.pop()
 
-    monkeypatch.setattr(FulltextIndex, "_load_chunks", slow)
+    monkeypatch.setattr(LibraryDocumentParser, "_load_chunks", slow)
     monkeypatch.setattr(knowledge, "run_upload_processing_task", upload_task)
 
     async def both():

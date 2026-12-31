@@ -1,4 +1,4 @@
-"""Catalog section titles in the FTS search view.
+"""Catalog section titles in the search view.
 
 Each page-located chunk's search view gets the title of the catalog section
 that covers its page. The sections come from the tree catalog
@@ -15,9 +15,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from deeptutor.services.rag.pipelines.library_search.slides import SLIDE_SUFFIXES
 from deeptutor.services.rag.tm_blocks.ocr_adapters import OcrAdapterRegistry
-
-from .slides import SLIDE_SUFFIXES
 
 
 def section_title_for_page(

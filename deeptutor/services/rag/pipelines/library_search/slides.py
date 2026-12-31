@@ -1,5 +1,5 @@
-# MIT-licensed project file (not derived from DeepTutor sources).
 """The text of a presentation, slide by slide, as attachments of a conversation are read."""
+# MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
 

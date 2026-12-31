@@ -331,7 +331,7 @@ class RecordedHashes:
     @classmethod
     def _active_signatures(cls, kb_dir: Path) -> dict[str, str]:
         """``raw name -> source_digest`` from the library's parse artefacts."""
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+        from deeptutor.services.rag.pipelines.library_search.parse_signatures import (
             read_parse_signatures,
         )
         from deeptutor.services.rag.source_pages import parse_artifacts_dir

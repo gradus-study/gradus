@@ -11,9 +11,9 @@ import pytest
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.parsing.types import ParserError
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-    FulltextIndex,
-    FulltextIndexCacheMiss,
+from deeptutor.services.rag.pipelines.library_search.document_parsing import (
+    LibraryDocumentParser,
+    ParseCacheMiss,
 )
 from scripts import import_ocr_cache as importer
 from tests._support.pdf_fixtures import PDFBuilder
@@ -34,16 +34,26 @@ def _pdf(path: Path, pages: int = 2) -> Path:
 
 
 def _payload(engine="ovisocr", pages=None):
-    pages = pages if pages is not None else [
-        {
-            "page_index": 0,
-            "image_width": 1000,
-            "image_height": 1000,
-            "bbox_space": "norm1000",
-            "elements": [{"category": "text", "content": "SYNTH A", "bbox": [1, 1, 500, 100]}],
-        }
-    ]
-    return {"schema": "ocr_pages", "version": 1, "engine": engine, "engine_version": "t", "pages": pages}
+    pages = (
+        pages
+        if pages is not None
+        else [
+            {
+                "page_index": 0,
+                "image_width": 1000,
+                "image_height": 1000,
+                "bbox_space": "norm1000",
+                "elements": [{"category": "text", "content": "SYNTH A", "bbox": [1, 1, 500, 100]}],
+            }
+        ]
+    )
+    return {
+        "schema": "ocr_pages",
+        "version": 1,
+        "engine": engine,
+        "engine_version": "t",
+        "pages": pages,
+    }
 
 
 def _write(path: Path, payload) -> Path:
@@ -90,12 +100,21 @@ def test_ocr_and_text_layer_counts_default_to_ocr(tmp_path):
         {"page_index": 1, "source": "text_layer", "elements": []},
         {"page_index": 2, "source": "ocr", "elements": []},
     ]
-    result = importer.import_ocr_cache(pdf, _write(tmp_path / "o.json", _payload(pages=pages)), tmp_path / "c")
+    result = importer.import_ocr_cache(
+        pdf, _write(tmp_path / "o.json", _payload(pages=pages)), tmp_path / "c"
+    )
     manifest = json.loads((Path(result["cache_dir"]) / cache.MANIFEST_FILENAME).read_text())
     assert (manifest["ocr_page_count"], manifest["text_layer_page_count"]) == (2, 1)
     assert manifest["text_layer_policy"] == "formula_pages"
-    plain = importer.import_ocr_cache(pdf, _write(tmp_path / "p.json", _payload(pages=pages[:1])), tmp_path / "c", force=True)
-    assert json.loads((Path(plain["cache_dir"]) / cache.MANIFEST_FILENAME).read_text())["text_layer_policy"] == "none"
+    plain = importer.import_ocr_cache(
+        pdf, _write(tmp_path / "p.json", _payload(pages=pages[:1])), tmp_path / "c", force=True
+    )
+    assert (
+        json.loads((Path(plain["cache_dir"]) / cache.MANIFEST_FILENAME).read_text())[
+            "text_layer_policy"
+        ]
+        == "none"
+    )
 
 
 @pytest.mark.parametrize(
@@ -121,7 +140,10 @@ def test_bad_schema_and_engine_mismatch_fail(tmp_path):
     pdf = _pdf(tmp_path / "a.pdf")
     bad = _payload()
     bad["version"] = 99
-    assert importer.import_ocr_cache(pdf, _write(tmp_path / "b.json", bad), tmp_path / "c")["status"] == "failed"
+    assert (
+        importer.import_ocr_cache(pdf, _write(tmp_path / "b.json", bad), tmp_path / "c")["status"]
+        == "failed"
+    )
     ok = _write(tmp_path / "o.json", _payload())
     mismatch = importer.import_ocr_cache(pdf, ok, tmp_path / "c", engine="paddlevl")
     assert mismatch["status"] == "failed" and mismatch["reason"] == "engine_mismatch"
@@ -143,7 +165,9 @@ def test_empty_engine_version_fails_unless_signature_given(tmp_path, monkeypatch
     assert _files(tmp_path / "c") == []
     forced = importer.import_ocr_cache(pdf, src, tmp_path / "c", signature="manual-sig")
     assert forced["status"] == "imported" and forced["signature"] == "manual-sig"
-    assert importer.import_ocr_cache(pdf, src, tmp_path / "c", signature="../x")["status"] == "failed"
+    assert (
+        importer.import_ocr_cache(pdf, src, tmp_path / "c", signature="../x")["status"] == "failed"
+    )
 
 
 def test_batch_shapes_and_relative_paths(tmp_path):
@@ -180,11 +204,14 @@ def test_pipeline_cache_miss_then_hit(tmp_path):
         def active_engine(self):
             return ""
 
-    pipeline = FulltextIndex(str(kb), cache_root=root, parse_service=Stub())
+    pipeline = LibraryDocumentParser(str(kb), cache_root=root, parse_service=Stub())
     for engine in ("ovisocr", "paddlevl"):
-        with pytest.raises(FulltextIndexCacheMiss, match="import_ocr_cache"):
+        with pytest.raises(ParseCacheMiss, match="import_ocr_cache"):
             pipeline._load_mineru_pages(pdf, kb, engine)
-    assert importer.import_ocr_cache(pdf, _write(tmp_path / "o.json", _payload()), root)["status"] == "imported"
+    assert (
+        importer.import_ocr_cache(pdf, _write(tmp_path / "o.json", _payload()), root)["status"]
+        == "imported"
+    )
     pages = pipeline._load_mineru_pages(pdf, kb, "ovisocr")
     assert any("SYNTH A" in page.text for page in pages)
     signature = get_parser("ovisocr").signature(get_parser("ovisocr").resolve_config()).hash()
@@ -208,8 +235,15 @@ def test_imported_entry_survives_explicit_parse_service_call(tmp_path):
 
 
 def _text_payload(text):
-    return _payload(pages=[{"page_index": 0, "bbox_space": "norm1000", "elements": [
-        {"category": "text", "content": text, "bbox": [1, 1, 500, 100]}]}])
+    return _payload(
+        pages=[
+            {
+                "page_index": 0,
+                "bbox_space": "norm1000",
+                "elements": [{"category": "text", "content": text, "bbox": [1, 1, 500, 100]}],
+            }
+        ]
+    )
 
 
 def _setup_kb(tmp_path):
@@ -220,7 +254,12 @@ def _setup_kb(tmp_path):
         def active_engine(self):
             return ""
 
-    return kb, pdf, tmp_path / "cache", FulltextIndex(str(kb), cache_root=tmp_path / "cache", parse_service=Stub())
+    return (
+        kb,
+        pdf,
+        tmp_path / "cache",
+        LibraryDocumentParser(str(kb), cache_root=tmp_path / "cache", parse_service=Stub()),
+    )
 
 
 def test_force_reimport_without_visuals_reaches_the_index(tmp_path):
@@ -250,7 +289,7 @@ def test_stale_tm_blocks_stamp_forces_reconvert(tmp_path):
     assert any("SYNTH NEW TEXT" in p.text for p in pipeline._load_mineru_pages(pdf, kb, "ovisocr"))
     # file and manifest disagree -> miss
     (entry / "ocr_pages.json").write_text(json.dumps(_text_payload("SYNTH X")), encoding="utf-8")
-    with pytest.raises(FulltextIndexCacheMiss):
+    with pytest.raises(ParseCacheMiss):
         pipeline._load_mineru_pages(pdf, kb, "ovisocr")
 
 
@@ -258,14 +297,18 @@ def test_broken_imported_entry_is_a_cache_miss_with_warning(tmp_path, caplog):
     from deeptutor.services.rag.tm_blocks.ocr_adapters import ocr_pages_digest
 
     kb, pdf, root, pipeline = _setup_kb(tmp_path)
-    entry = Path(importer.import_ocr_cache(pdf, _write(tmp_path / "o.json", _text_payload("SYNTH")), root)["cache_dir"])
+    entry = Path(
+        importer.import_ocr_cache(pdf, _write(tmp_path / "o.json", _text_payload("SYNTH")), root)[
+            "cache_dir"
+        ]
+    )
     broken = _payload(pages=[{"page_index": 99, "elements": []}])
     (entry / "ocr_pages.json").write_text(json.dumps(broken), encoding="utf-8")
     manifest = json.loads((entry / "manifest.json").read_text())
     manifest["ocr_pages_sha256"] = ocr_pages_digest(broken)
     (entry / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with caplog.at_level("WARNING"):
-        with pytest.raises(FulltextIndexCacheMiss, match="cannot be converted"):
+        with pytest.raises(ParseCacheMiss, match="cannot be converted"):
             pipeline._load_mineru_pages(pdf, kb, "ovisocr")
     assert "cannot be converted" in caplog.text
 
@@ -273,7 +316,9 @@ def test_broken_imported_entry_is_a_cache_miss_with_warning(tmp_path, caplog):
 def test_manifest_records_digest_and_payload_version_with_warning(tmp_path, caplog):
     pdf = _pdf(tmp_path / "a.pdf")
     with caplog.at_level("WARNING"):
-        result = importer.import_ocr_cache(pdf, _write(tmp_path / "o.json", _payload()), tmp_path / "c")
+        result = importer.import_ocr_cache(
+            pdf, _write(tmp_path / "o.json", _payload()), tmp_path / "c"
+        )
     manifest = json.loads((Path(result["cache_dir"]) / "manifest.json").read_text())
     assert manifest["payload_engine_version"] == "t"
     assert len(manifest["ocr_pages_sha256"]) == 64
@@ -282,9 +327,14 @@ def test_manifest_records_digest_and_payload_version_with_warning(tmp_path, capl
 
 def test_no_pages_and_non_list_elements_rejected(tmp_path):
     pdf = _pdf(tmp_path / "a.pdf")
-    for payload in (_payload(pages=[]), _payload(pages=[{"page_index": 0, "elements": "x"}]),
-                    _payload(pages=[{"page_index": 0, "elements": ["x"]}])):
-        result = importer.import_ocr_cache(pdf, _write(tmp_path / "o.json", payload), tmp_path / "c")
+    for payload in (
+        _payload(pages=[]),
+        _payload(pages=[{"page_index": 0, "elements": "x"}]),
+        _payload(pages=[{"page_index": 0, "elements": ["x"]}]),
+    ):
+        result = importer.import_ocr_cache(
+            pdf, _write(tmp_path / "o.json", payload), tmp_path / "c"
+        )
         assert result["status"] == "failed"
     assert _files(tmp_path / "c") == []
 
@@ -301,16 +351,31 @@ def test_idempotency_is_canonical_json(tmp_path):
 
 
 def test_tree_catalog_cache_identity_includes_parser_signature(tmp_path, monkeypatch):
+    from deeptutor.services.rag.pipelines.library_search import parse_signatures
     from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
     from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
     calls = []
-    monkeypatch.setattr(TreeCatalogBuilder, "_paths", classmethod(lambda cls, r: (tmp_path, tmp_path, tmp_path)))
     monkeypatch.setattr(
-        TreeCatalogBuilder, "_chunk_catalog",
-        classmethod(lambda cls, db: ([{"document_key": "b", "source_digest": "dg", "file_name": "b.pdf",
-                                       "min_page": 0, "max_page": 1}], [])),
+        TreeCatalogBuilder, "_paths", classmethod(lambda cls, r: (tmp_path, tmp_path, tmp_path))
+    )
+    monkeypatch.setattr(
+        TreeCatalogBuilder,
+        "_chunk_catalog",
+        classmethod(
+            lambda cls, db: (
+                [
+                    {
+                        "document_key": "b",
+                        "source_digest": "dg",
+                        "file_name": "b.pdf",
+                        "min_page": 0,
+                        "max_page": 1,
+                    }
+                ],
+                [],
+            )
+        ),
     )
 
     def sections(cls, document, cache_root):
@@ -321,11 +386,11 @@ def test_tree_catalog_cache_identity_includes_parser_signature(tmp_path, monkeyp
     artifacts = parse_artifacts_dir(tmp_path)
     artifacts.mkdir(parents=True, exist_ok=True)
     record = {"source_digest": "dg", "engine": "ovisocr", "parser_signature": "s1"}
-    storage.write_parse_signatures(artifacts, {"b": record})
+    parse_signatures.write_parse_signatures(artifacts, {"b": record})
     TreeCatalogBuilder.build(object())
     TreeCatalogBuilder.build(object())
     assert calls == ["s1"]
-    storage.write_parse_signatures(artifacts, {"b": {**record, "parser_signature": "s2"}})
+    parse_signatures.write_parse_signatures(artifacts, {"b": {**record, "parser_signature": "s2"}})
     TreeCatalogBuilder.build(object())
     assert calls == ["s1", "s2"]
 
@@ -356,7 +421,8 @@ def test_process_batch_captures_cache_destination_before_dispatch(tmp_path, monk
 
     root = tmp_path / "owner-cache"
     monkeypatch.setattr(
-        importer, "get_path_service",
+        importer,
+        "get_path_service",
         lambda: type("Paths", (), {"get_parse_cache_root": lambda self: root})(),
     )
 

@@ -12,10 +12,9 @@ from types import SimpleNamespace
 import pytest
 
 from deeptutor.services.rag.doc_weights import doc_multipliers
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-    FulltextIndex,
-    FulltextIndexCacheMiss,
+from deeptutor.services.rag.pipelines.library_search.document_parsing import (
+    LibraryDocumentParser,
+    ParseCacheMiss,
 )
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from tests._support.library_seed import seed_library
@@ -63,7 +62,7 @@ def test_no_meta_or_no_weights_gives_empty(tmp_path):
 
 def test_docx_refused_under_cache_only(tmp_path):
     pipe, docx, parser = _docx_pipeline(tmp_path, "cache_only")
-    with pytest.raises(FulltextIndexCacheMiss) as info:
+    with pytest.raises(ParseCacheMiss) as info:
         asyncio.run(pipe.initialize("kb", [str(docx)]))
     assert "lesson.docx" in str(info.value) and "cache_only" in str(info.value)
     assert parser.calls == []
@@ -99,9 +98,9 @@ def test_cache_only_reports_every_missing_document_with_its_reason(tmp_path):
     docx.write_bytes(b"x")
     pipe = LibrarySearchPipeline(
         kb_base_dir=str(base),
-        fts_pipeline=FulltextIndex(kb_base_dir=str(base), parse_service=_Parser()),
+        fts_pipeline=LibraryDocumentParser(kb_base_dir=str(base), parse_service=_Parser()),
     )
-    with pytest.raises(FulltextIndexCacheMiss) as info:
+    with pytest.raises(ParseCacheMiss) as info:
         asyncio.run(pipe.initialize("kb", [str(p) for p in (*paths, docx)]))
     message = str(info.value)
     from deeptutor.services.parsing import cache
@@ -153,6 +152,6 @@ def _docx_pipeline(tmp_path: Path, policy: str | None):
     seed_library(base / "kb", label, {docx.name: "seed content"})
     pipe = LibrarySearchPipeline(
         kb_base_dir=str(base),
-        fts_pipeline=FulltextIndex(kb_base_dir=str(base), parse_service=parser),
+        fts_pipeline=LibraryDocumentParser(kb_base_dir=str(base), parse_service=parser),
     )
     return pipe, docx, parser

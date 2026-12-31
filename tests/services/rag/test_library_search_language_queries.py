@@ -5,11 +5,11 @@ import asyncio
 from collections import Counter
 from functools import cache
 import random
+import sqlite3
 from sqlite3 import Connection
 
 import pytest
 
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.lanes import (
     LaneFeedback,
     LaneProposal,
@@ -63,7 +63,11 @@ class _RecordingExecutor:
 
 @pytest.fixture
 def query_database():
-    connection = storage.create_memory_database()
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE VIRTUAL TABLE chunks_fts USING fts5("
+        "search_text, document_key UNINDEXED, tokenize='unicode61')"
+    )
     try:
         yield connection
     finally:

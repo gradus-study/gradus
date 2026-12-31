@@ -1,4 +1,4 @@
-"""Deterministic Unicode-word, CJK-bigram, and plural normalization for FTS5."""
+"""Deterministic Unicode-word, CJK-bigram, and plural normalization for library search."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations

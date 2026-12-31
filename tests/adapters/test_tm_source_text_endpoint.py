@@ -12,8 +12,8 @@ from deeptutor.adapters.tm_service.retrieval_endpoint import mount_tm_retrieval
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantSigner
 from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services.parsing import cache
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
+from deeptutor.services.rag.pipelines.library_search.parse_signatures import (
     write_parse_signatures,
 )
 from deeptutor.services.rag.source_pages import parse_artifacts_dir, source_digest
@@ -128,7 +128,7 @@ def endpoint(tmp_path, shared, library_search, request):
     )
     for name, content in pdfs.items():
         (raw / name).write_bytes(content)
-    converter = FulltextIndex(str(base), cache_root=cache_root)
+    converter = LibraryDocumentParser(str(base), cache_root=cache_root)
     for name, _count in documents:
         assert converter._load_mineru_pages(raw / name, base / "books") is not None
     write_parse_signatures(

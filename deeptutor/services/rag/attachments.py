@@ -1117,7 +1117,7 @@ MAX_SEARCHED_PASSAGES = 3000
 
 def _search_text(question: str) -> str:
     """The question without function words, or the question itself if nothing else is left."""
-    from .pipelines.library_search.fulltext_index.tokenizer import tokenize
+    from deeptutor.services.rag.pipelines.library_search.tokenizer import tokenize
 
     words = [word for word in _FUNCTION_WORDS.findall(question) if word.isascii()]
     # CAN, AM or NOT in capitals is a name, unless the whole English sentence is in capitals.

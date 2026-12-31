@@ -12,9 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from deeptutor.services.rag.pipelines.library_search import parse_signatures
 from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.section_view import (
+from deeptutor.services.rag.pipelines.library_search.section_view import (
     SectionViewAnnotator,
 )
 from deeptutor.services.rag.tm_blocks import AdapterSource
@@ -44,7 +44,9 @@ def _convert(pdf: Path, pages: list[dict]):
         kb_dir=pdf.parent.parent,
         document_key="s.pdf",
         source_digest="d" * 64,
-        parsed=SimpleNamespace(ocr_pages=payload, asset_dir=None, engine="ovisocr", parser_signature="sig"),
+        parsed=SimpleNamespace(
+            ocr_pages=payload, asset_dir=None, engine="ovisocr", parser_signature="sig"
+        ),
     )
     return OvisOcrBlockAdapter().convert(source)
 
@@ -64,7 +66,9 @@ def _methods(document):
 
 def test_missing_source_equals_explicit_ocr(pdf):
     plain = _convert(pdf, [{"page_index": 0, "elements": [_el("SYNTH P")]}])
-    explicit = _convert(pdf, [{"page_index": 0, "source": "ocr", "elements": [_el("SYNTH P", source="ocr")]}])
+    explicit = _convert(
+        pdf, [{"page_index": 0, "source": "ocr", "elements": [_el("SYNTH P", source="ocr")]}]
+    )
     assert _methods(plain) == _methods(explicit) == {"SYNTH P": ("ocr_structured", [])}
 
 
@@ -91,7 +95,9 @@ def test_text_layer_content_still_goes_through_latex_norm(pdf):
             {
                 "page_index": 0,
                 "source": "text_layer",
-                "elements": [{"category": "inline_formula", "content": "x ^ { 2 }", "bbox": [1, 1, 50, 50]}],
+                "elements": [
+                    {"category": "inline_formula", "content": "x ^ { 2 }", "bbox": [1, 1, 50, 50]}
+                ],
             }
         ],
     )
@@ -116,7 +122,12 @@ def _store_blocks(root: Path, digest: str, signature: str, name: str, heading: s
         json.dumps(
             {
                 "source": {"file_name": "s.pdf"},
-                "pages": [{"page_index": 0, "blocks": [{"kind": "heading", "text": heading, "heading_level": 1}]}],
+                "pages": [
+                    {
+                        "page_index": 0,
+                        "blocks": [{"kind": "heading", "text": heading, "heading_level": 1}],
+                    }
+                ],
             }
         ),
         encoding="utf-8",
@@ -145,8 +156,14 @@ def test_tree_headings_and_catalog_ready_use_recorded_signature(tmp_path):
     assert default[0]["title"] == "NEW HEADING"
     assert pinned[0]["title"] == "OLD HEADING"
 
-    chunk = {"document_key": "s.pdf", "source_digest": "dg", "page_index": 0, "file_name": "s.pdf",
-             "locator_kind": "page", "content": "x"}
+    chunk = {
+        "document_key": "s.pdf",
+        "source_digest": "dg",
+        "page_index": 0,
+        "file_name": "s.pdf",
+        "locator_kind": "page",
+        "content": "x",
+    }
     records = {"s.pdf": {"source_digest": "dg", "engine": "paddlevl", "parser_signature": "sigOLD"}}
     sections = SectionViewAnnotator(root, records).sections([chunk])
     assert sections and sections[0]["title"] == "OLD HEADING"
@@ -156,11 +173,11 @@ def test_tree_headings_and_catalog_ready_use_recorded_signature(tmp_path):
 
 
 def test_parse_signature_records_roundtrip_and_merge(tmp_path):
-    assert storage.read_parse_signatures(tmp_path) == {}
+    assert parse_signatures.read_parse_signatures(tmp_path) == {}
     a = {"source_digest": "d1", "engine": "ovisocr", "parser_signature": "s1"}
     b = {"source_digest": "d2", "engine": "mineru", "parser_signature": "s2"}
-    storage.write_parse_signatures(tmp_path, {"a.pdf": a, "b.pdf": b})
-    storage.write_parse_signatures(tmp_path, {}, replaced=["a.pdf"], merge=True)
-    assert storage.read_parse_signatures(tmp_path) == {"b.pdf": b}
-    storage.write_parse_signatures(tmp_path, {"a.pdf": a}, replaced=["a.pdf"], merge=True)
-    assert set(storage.read_parse_signatures(tmp_path)) == {"a.pdf", "b.pdf"}
+    parse_signatures.write_parse_signatures(tmp_path, {"a.pdf": a, "b.pdf": b})
+    parse_signatures.write_parse_signatures(tmp_path, {}, replaced=["a.pdf"], merge=True)
+    assert parse_signatures.read_parse_signatures(tmp_path) == {"b.pdf": b}
+    parse_signatures.write_parse_signatures(tmp_path, {"a.pdf": a}, replaced=["a.pdf"], merge=True)
+    assert set(parse_signatures.read_parse_signatures(tmp_path)) == {"a.pdf", "b.pdf"}

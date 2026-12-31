@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.query_expander import (
@@ -101,7 +101,7 @@ def _pipeline(
         path = raw / name
         path.write_bytes(b"fake")
         paths.append(str(path))
-    fts = FulltextIndex(
+    fts = LibraryDocumentParser(
         str(tmp_path / "knowledge_bases"),
         document_loader=lambda path, _kb: list(documents.get(path.name, [])),
     )

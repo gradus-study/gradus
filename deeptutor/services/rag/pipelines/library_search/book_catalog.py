@@ -21,7 +21,9 @@ from deeptutor.services.rag.library_search_readers import (
     read_document_inventory,
     read_document_passages,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.parse_signatures import (
+    read_parse_signatures,
+)
 from deeptutor.services.rag.source_pages import parse_artifacts_dir
 from deeptutor.services.rag.tm_blocks.ocr_adapters import OcrAdapterRegistry
 
@@ -479,12 +481,12 @@ class TreeCatalogBuilder:
     @classmethod
     def _chunk_catalog(
         cls,
-        database: Path,
+        kb_dir: Path,
         *,
         immutable: bool = False,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         del immutable
-        kb_dir = Path(database).parent.parent
+        kb_dir = Path(kb_dir)
         inventory = read_document_inventory(kb_dir)
         documents: dict[tuple[str, str], dict[str, Any]] = {}
         chunks: list[dict[str, Any]] = []
@@ -2772,13 +2774,13 @@ class TreeCatalogBuilder:
         return Path(storage_dir) / f"{_DOCUMENT_CATALOG_PREFIX}{hashed}.json"
 
     @classmethod
-    def _document_row(cls, database: Path, document_key: str) -> dict[str, Any] | None:
+    def _document_row(cls, kb_dir: Path, document_key: str) -> dict[str, Any] | None:
         """The digest, name and locator shape of one indexed document.
 
         A single indexed row is enough to decide whether a persisted TOC is
         still current; the full chunk read stays on the build path only.
         """
-        kb_dir = Path(database).parent.parent
+        kb_dir = Path(kb_dir)
         entries = [
             item
             for item in read_document_inventory(kb_dir)
@@ -2816,16 +2818,12 @@ class TreeCatalogBuilder:
         a caller that already resolved the library pass its ``_paths`` tuple in
         instead of resolving the service storage twice.
         """
-        _kb_root, storage_dir, cache_root = paths or cls._paths(resource)
-        row = cls._document_row(storage.database_path(storage_dir), document_key)
+        kb_root, _storage_dir, cache_root = paths or cls._paths(resource)
+        kb_dir = cls._kb_dir(resource) or Path(kb_root)
+        row = cls._document_row(kb_dir, document_key)
         if row is None:
             return None
-        record = (
-            storage.read_parse_signatures(
-                cls._parse_storage_dir(cls._kb_dir(resource) or Path(_kb_root))
-            ).get(str(document_key))
-            or {}
-        )
+        record = read_parse_signatures(cls._parse_storage_dir(kb_dir)).get(str(document_key)) or {}
         parser_signature = ""
         engine = None
         if record.get("source_digest") == row["source_digest"]:
@@ -3824,13 +3822,12 @@ class TreeCatalogBuilder:
         return list(chosen.values())
 
     @classmethod
-    def build(cls, resource: Any) -> tuple[list[TreeDocument], Path, Path]:
-        _kb_root, storage_dir, cache_root = cls._paths(resource)
-        database = storage.database_path(storage_dir)
-        raw_documents, chunks = cls._chunk_catalog(database)
-        parse_records = storage.read_parse_signatures(
-            cls._parse_storage_dir(cls._kb_dir(resource) or _kb_root)
-        )
+    def build(cls, resource: Any) -> tuple[list[TreeDocument], Path]:
+        kb_root, storage_dir, cache_root = cls._paths(resource)
+        kb_dir = cls._kb_dir(resource)
+        document_dir = kb_dir or kb_root
+        raw_documents, chunks = cls._chunk_catalog(document_dir)
+        parse_records = read_parse_signatures(cls._parse_storage_dir(document_dir))
         cls._attach_parse_signatures(raw_documents, parse_records)
         raw_documents = cls._current_documents(raw_documents, parse_records)
         signatures = {
@@ -3893,9 +3890,8 @@ class TreeCatalogBuilder:
         ):
             reusable = {}
         if cache_metadata_matches and set(reusable) == set(signatures):
-            return list(reusable.values()), storage_dir, database
+            return list(reusable.values()), storage_dir
 
-        kb_dir = cls._kb_dir(resource)
         documents: list[TreeDocument] = []
         for raw_document in sorted(raw_documents, key=lambda item: str(item["file_name"])):
             document_key = str(raw_document["document_key"])
@@ -3923,7 +3919,7 @@ class TreeCatalogBuilder:
             atomic_write_json(cache_path, payload)
         except OSError:
             pass
-        return documents, storage_dir, database
+        return documents, storage_dir
 
     @classmethod
     def _is_whole_book_fallback(cls, document: TreeDocument) -> bool:
@@ -4023,16 +4019,12 @@ class TreeCatalogBuilder:
         if not source_digest:
             return None
         paths = cls._paths(resource, immutable=True) if immutable else cls._paths(resource)
-        _kb_root, storage_dir, _cache_root = paths
-        database = storage.database_path(storage_dir)
+        _kb_root, _storage_dir, _cache_root = paths
+        kb_dir = cls._kb_dir(resource) or _kb_root
         raw_documents, chunks = (
-            cls._chunk_catalog(database, immutable=True)
-            if immutable
-            else cls._chunk_catalog(database)
+            cls._chunk_catalog(kb_dir, immutable=True) if immutable else cls._chunk_catalog(kb_dir)
         )
-        parse_records = storage.read_parse_signatures(
-            cls._parse_storage_dir(cls._kb_dir(resource) or _kb_root, immutable=immutable)
-        )
+        parse_records = read_parse_signatures(cls._parse_storage_dir(kb_dir, immutable=immutable))
         cls._attach_parse_signatures(raw_documents, parse_records)
         document = next(
             (
@@ -4097,7 +4089,7 @@ class TreeCatalogBuilder:
         cannot be rebuilt, the sampled ``document.sections`` stand in and the
         result is flagged ``truncated``.
         """
-        documents, storage_dir, database = cls.build(resource)
+        documents, _storage_dir = cls.build(resource)
         kb_root = cls._kb_dir(resource)
         if kb_root is None:
             return None
@@ -4109,10 +4101,8 @@ class TreeCatalogBuilder:
             # The catalog already proves absence; do not re-read every chunk
             # of the library for a document that is not indexed.
             return None
-        raw_documents, chunks = cls._chunk_catalog(database)
-        parse_records = storage.read_parse_signatures(
-            cls._parse_storage_dir(cls._kb_dir(resource) or kb_root)
-        )
+        raw_documents, chunks = cls._chunk_catalog(kb_root)
+        parse_records = read_parse_signatures(cls._parse_storage_dir(kb_root))
         cls._attach_parse_signatures(raw_documents, parse_records)
         current = {
             str(item["document_key"]): str(item["source_digest"])

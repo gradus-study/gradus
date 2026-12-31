@@ -81,7 +81,7 @@ def _regular_file(path: Path) -> os.stat_result | None:
 def _active_signatures(kb_dir: Path) -> dict[str, str]:
     """``raw name -> source_digest`` of the active (newest ready flat) index version."""
     try:
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+        from deeptutor.services.rag.pipelines.library_search.parse_signatures import (
             read_parse_signatures,
         )
         from deeptutor.services.rag.source_pages import parse_artifacts_dir

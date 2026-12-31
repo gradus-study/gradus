@@ -19,9 +19,15 @@ import pytest
 
 from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.services.rag import source_pages
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search import parse_signatures
 from scripts.migrate import migrate_all_libraries as migration
 from tests._support.legacy_dense_export import write_dense_export
+from tests._support.legacy_fulltext_db import (
+    LEGACY_DB_FILENAME,
+    create_legacy_database,
+    insert_legacy_chunks,
+    write_legacy_published_metadata,
+)
 from tests._support.library_search_service import ModelServer, SearchService
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -68,16 +74,14 @@ def _legacy_library(data_dir: Path, name: str, offset: int, *, identical: bool =
     directory = data_dir / relative
     version = directory / "version-1"
     version.mkdir(parents=True)
-    connection = sqlite3.connect(storage.database_path(version))
-    storage.LocatorSchema.define(connection)
+    connection = create_legacy_database(version / LEGACY_DB_FILENAME)
     pages = []
     signatures = {}
     for number, (path, texts) in enumerate(documents.items()):
         digest = f"{offset + number:064x}"
-        storage.replace_document(
+        insert_legacy_chunks(
             connection,
-            document_key=path,
-            chunks=[
+            [
                 {
                     "document_key": path,
                     "source_digest": digest,
@@ -114,8 +118,8 @@ def _legacy_library(data_dir: Path, name: str, offset: int, *, identical: bool =
         ]
     connection.commit()
     connection.close()
-    storage.LocatorSchema.write_metadata(version)
-    storage.write_parse_signatures(version, signatures)
+    write_legacy_published_metadata(version)
+    parse_signatures.write_parse_signatures(version, signatures)
     source_pages.persist_page_catalog(pages, version)
     if dense_export:
         write_dense_export(version)
@@ -520,7 +524,7 @@ def test_a_failing_library_is_reported_and_the_others_are_migrated(
     tmp_path: Path, data_dir: Path, service_python: str, capsys
 ) -> None:
     drafts = data_dir / LIBRARIES["drafts"][0]
-    with sqlite3.connect(storage.database_path(drafts / "version-1")) as connection:
+    with sqlite3.connect(drafts / "version-1" / LEGACY_DB_FILENAME) as connection:
         # The text no longer matches the snapshot the dense export was built from.
         connection.execute("UPDATE chunks SET content = content || ' edited'")
     drafts_metadata = (drafts / "metadata.json").read_bytes()

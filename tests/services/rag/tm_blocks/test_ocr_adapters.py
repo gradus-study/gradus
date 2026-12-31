@@ -16,7 +16,7 @@ import pytest
 from deeptutor.services.rag.pipelines.library_search.book_catalog import (
     TreeCatalogBuilder,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.section_view import (
+from deeptutor.services.rag.pipelines.library_search.section_view import (
     catalog_ready,
 )
 from deeptutor.services.rag.source_pages import build_pdf_documents
@@ -269,7 +269,10 @@ def test_equations_never_get_dollar_signs_with_default_rules(pdf_path, tmp_path)
         _el("display_formula", f"$$ {f} $$", [0, 100 * i, 500, 100 * i + 50])
         for i, f in enumerate(formulas)
     ] + [_el("inline_formula", r"\frac{a}{b}", [0, 600, 500, 650])]
-    for adapter, engine in ((OvisOcrBlockAdapter(), "ovisocr"), (PaddleVlBlockAdapter(), "paddlevl")):
+    for adapter, engine in (
+        (OvisOcrBlockAdapter(), "ovisocr"),
+        (PaddleVlBlockAdapter(), "paddlevl"),
+    ):
         space = "norm1000" if engine == "ovisocr" else "pixel"
         payload = _payload(engine, [_page(0, elements, space=space)])
         doc = _convert(adapter, pdf_path, payload, tmp_path)
@@ -342,7 +345,9 @@ def test_versioned_cache_files_are_found(tmp_path):
     _seed(tmp_path, "mineru@2.json", "Plain")
     assert catalog_ready(tmp_path, "d" * 64)
     TreeCatalogBuilder._heading_cache.clear()
-    assert TreeCatalogBuilder._cached_headings(tmp_path, "b.pdf", "d" * 64)[0]["title"] == "Versioned"
+    assert (
+        TreeCatalogBuilder._cached_headings(tmp_path, "b.pdf", "d" * 64)[0]["title"] == "Versioned"
+    )
 
 
 def test_algorithm_classification_both_ways():
@@ -362,8 +367,16 @@ def test_normalization_flags_and_rules_switch(pdf_path, tmp_path):
             _page(
                 0,
                 [
-                    _el("display_formula", r"$$\operatorname{n u l l} \binom{a}{b} \left(x$$", [0, 0, 500, 50]),
-                    _el("text", r"Use \frac{a}{b} here, and $\mathrm{f o r ~ s o m e}$.", [0, 100, 500, 150]),
+                    _el(
+                        "display_formula",
+                        r"$$\operatorname{n u l l} \binom{a}{b} \left(x$$",
+                        [0, 0, 500, 50],
+                    ),
+                    _el(
+                        "text",
+                        r"Use \frac{a}{b} here, and $\mathrm{f o r ~ s o m e}$.",
+                        [0, 100, 500, 150],
+                    ),
                 ],
             )
         ],
@@ -455,6 +468,8 @@ def test_default_order_is_ovis_paddle_mineru_and_engine_goes_first(tmp_path):
     assert OcrAdapterRegistry.engine_order() == ("ovisocr", "paddlevl", "mineru")
     assert OcrAdapterRegistry.engine_order("mineru") == ("mineru", "ovisocr", "paddlevl")
     assert OcrAdapterRegistry.engine_order("bogus") == ("ovisocr", "paddlevl", "mineru")
+
+
 def test_current_engine_adapter_preferred(tmp_path):
     TreeCatalogBuilder._heading_cache.clear()
     _seed(tmp_path, "mineru@2.json", "From Mineru")
@@ -470,22 +485,22 @@ def test_current_engine_adapter_preferred(tmp_path):
 
 
 def test_load_pdf_pages_tries_engines_in_order(tmp_path, monkeypatch):
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as mod
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-        FulltextIndex,
-        FulltextIndexCacheMiss,
+    from deeptutor.services.rag.pipelines.library_search import document_parsing as mod
+    from deeptutor.services.rag.pipelines.library_search.document_parsing import (
+        LibraryDocumentParser,
+        ParseCacheMiss,
     )
 
-    pipe = FulltextIndex(str(tmp_path), cache_root=tmp_path / "c")
+    pipe = LibraryDocumentParser(str(tmp_path), cache_root=tmp_path / "c")
     tried: list[str] = []
 
     def fake(self, path, kb_dir, engine="mineru"):
         tried.append(engine)
         if engine != "mineru":
-            raise FulltextIndexCacheMiss(engine)
+            raise ParseCacheMiss(engine)
         return ["mineru-pages"]
 
-    monkeypatch.setattr(mod.FulltextIndex, "_load_mineru_pages", fake)
+    monkeypatch.setattr(mod.LibraryDocumentParser, "_load_mineru_pages", fake)
     assert pipe._load_pdf_pages(Path("x.pdf"), tmp_path) == ["mineru-pages"]
     assert tried == ["ovisocr", "paddlevl", "mineru"]
 
@@ -495,7 +510,7 @@ def test_load_pdf_pages_tries_engines_in_order(tmp_path, monkeypatch):
         tried.append(engine)
         return ["ovis-pages"]
 
-    monkeypatch.setattr(mod.FulltextIndex, "_load_mineru_pages", first)
+    monkeypatch.setattr(mod.LibraryDocumentParser, "_load_mineru_pages", first)
     assert pipe._load_pdf_pages(Path("x.pdf"), tmp_path) == ["ovis-pages"]
     assert tried == ["ovisocr"]
 
@@ -505,7 +520,7 @@ def test_load_pdf_pages_tries_engines_in_order(tmp_path, monkeypatch):
 
 def _entry(tmp_path: Path, pdf: Path, monkeypatch, engine: str, *, ocr_at_root=True):
     from deeptutor.services.parsing import cache as parse_cache
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as mod
+    from deeptutor.services.rag.pipelines.library_search import document_parsing as mod
 
     signature = f"fake-{engine}"
 
@@ -521,7 +536,8 @@ def _entry(tmp_path: Path, pdf: Path, monkeypatch, engine: str, *, ocr_at_root=T
             return FakeSig()
 
     monkeypatch.setattr(
-        mod, "get_parser",
+        mod,
+        "get_parser",
         lambda name: FakeParser() if name == engine else (_ for _ in ()).throw(KeyError(name)),
     )
     cache_root = tmp_path / "parse_cache"
@@ -561,7 +577,7 @@ def test_load_pages_for_ocr_engine_crops_and_visuals(tmp_path, monkeypatch, engi
         page.rectangle((50, 50, 550, 750), fill=(0.5, 0.5, 0.5))
         doc.write(pdf)
     mod, cache_root, workdir = _entry(tmp_path, pdf, monkeypatch, engine, ocr_at_root=ocr_at_root)
-    pipe = mod.FulltextIndex(str(tmp_path / "kb"), cache_root=cache_root)
+    pipe = mod.LibraryDocumentParser(str(tmp_path / "kb"), cache_root=cache_root)
     pages = pipe._load_mineru_pages(pdf, tmp_path / "kb", engine)
     assert "pipeline body" in pages[0].text
     version = OcrAdapterRegistry.for_engine(engine).version
@@ -603,14 +619,14 @@ def test_bad_ocr_pages_logs_warning_and_misses(tmp_path, monkeypatch, caplog, co
         target.unlink()
     else:
         target.write_text(content, encoding="utf-8")
-    pipe = mod.FulltextIndex(str(tmp_path / "kb"), cache_root=cache_root)
-    with caplog.at_level("WARNING"), pytest.raises(mod.FulltextIndexCacheMiss):
+    pipe = mod.LibraryDocumentParser(str(tmp_path / "kb"), cache_root=cache_root)
+    with caplog.at_level("WARNING"), pytest.raises(mod.ParseCacheMiss):
         pipe._load_mineru_pages(pdf, tmp_path / "kb", "ovisocr")
     assert any("ocr_pages.json" in r.message and word in r.message for r in caplog.records)
 
 
 def test_configured_ocr_engine_is_tried_first(tmp_path, monkeypatch):
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as mod
+    from deeptutor.services.rag.pipelines.library_search import document_parsing as mod
 
     tried: list[str] = []
 
@@ -618,8 +634,8 @@ def test_configured_ocr_engine_is_tried_first(tmp_path, monkeypatch):
         tried.append(engine)
         return ["pages"]
 
-    monkeypatch.setattr(mod.FulltextIndex, "_load_mineru_pages", fake)
-    pipe = mod.FulltextIndex(str(tmp_path), cache_root=tmp_path / "c")
+    monkeypatch.setattr(mod.LibraryDocumentParser, "_load_mineru_pages", fake)
+    pipe = mod.LibraryDocumentParser(str(tmp_path), cache_root=tmp_path / "c")
     monkeypatch.setattr(pipe, "_parser", lambda: SimpleNamespace(active_engine=lambda: "paddlevl"))
     pipe._load_pdf_pages(Path("x.pdf"), tmp_path)
     assert tried == ["paddlevl"]
@@ -632,7 +648,9 @@ def test_code_category_is_a_code_block_without_algorithm_classification(pdf_path
         _el("code", "   ", [100, 60, 300, 90]),  # empty code is dropped
         _el("algorithm", 'printf("a\\n");', [100, 110, 300, 140]),
     ]
-    doc = _convert(OvisOcrBlockAdapter(), pdf_path, _payload("ovisocr", [_page(0, elements)]), tmp_path)
+    doc = _convert(
+        OvisOcrBlockAdapter(), pdf_path, _payload("ovisocr", [_page(0, elements)]), tmp_path
+    )
     blocks = [b for b in _blocks(doc) if b.kind != "furniture"]
     assert [b.kind for b in blocks] == ["code", "text"]
     assert blocks[0].text == 'printf("a\\n"); /* $x */'
@@ -671,7 +689,11 @@ def test_structure_check_crop_attaches_an_image_to_the_equation(pdf_path, tmp_pa
 def test_without_crop_the_output_is_unchanged(pdf_path, tmp_path):
     plain = _convert(OvisOcrBlockAdapter(), pdf_path, _crop_payload(False), tmp_path / "a")
     eq, tab, img = _blocks(plain)
-    assert eq.image_path is None and tab.image_path == "p000_01.webp" and img.image_path == "p000_02.webp"
+    assert (
+        eq.image_path is None
+        and tab.image_path == "p000_01.webp"
+        and img.image_path == "p000_02.webp"
+    )
     dump = lambda d: [b.model_dump(exclude={"image_path"}) for b in _blocks(d)]  # noqa: E731
     cropped = _convert(OvisOcrBlockAdapter(), pdf_path, _crop_payload(True), tmp_path / "b")
     assert dump(plain) == dump(cropped)  # only the image paths differ
