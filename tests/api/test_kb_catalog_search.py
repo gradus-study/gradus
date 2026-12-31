@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
+from fastapi import Depends
+from fastapi.testclient import TestClient
 import pytest
 
+from deeptutor.api.routers import kb_catalog
+from deeptutor.api.routers.auth import require_auth
+from deeptutor.knowledge.document_registry import register_library_document
 from deeptutor.services.kb_catalog.books import (
     OCR_DONE,
     OCR_EXCLUDED,
@@ -23,6 +29,10 @@ from deeptutor.services.kb_catalog.books import (
     DocMetaStore,
     LibraryRow,
 )
+from deeptutor.services.rag.book_meta_index import BookMetaIndex
+from deeptutor.services.rag.doc_weights import doc_multipliers
+from tests.account_fixtures import auth_headers
+from tests.api.knowledge_router.support import _build_app, _ready_kb_manager
 
 
 def book(**overrides) -> BookItem:
@@ -72,6 +82,146 @@ def book(**overrides) -> BookItem:
 
 def score(item: BookItem, query: str) -> int:
     return CatalogSearch.score(item, CatalogText.terms(query))
+
+
+def test_reading_position_requires_a_registered_document() -> None:
+    from deeptutor.services.kb_catalog.reading import ReadingPositions
+
+    waiting = book(document_key="", document_id="", indexed=False, ocr_state=OCR_QUEUED)
+    positions = ReadingPositions(user_id="synthetic-reader", is_admin=False)
+    with pytest.raises(ValueError, match="requires a registered document id"):
+        positions.save(waiting, page=1, read_at=1)
+
+
+@pytest.mark.asyncio
+async def test_anonymous_presence_does_not_disclose_the_book() -> None:
+    result = await kb_catalog.CatalogEndpoint().book_presence(
+        kb="admin:kb:synthetic", document_id="synthetic-document"
+    )
+    assert result.model_dump() == {
+        "document_id": "synthetic-document",
+        "present": False,
+        "book": None,
+        "position": None,
+    }
+
+
+def test_catalog_identity_and_reading_position_survive_http_move(tmp_path):
+    manager = _ready_kb_manager(tmp_path)
+    kb_dir = manager.base_dir / "kb"
+    raw_dir = kb_dir / "raw"
+    (raw_dir / "unit").mkdir()
+    (raw_dir / "unit" / "source.pdf").write_bytes(b"synthetic pdf")
+    _, document_id = register_library_document(kb_dir / "metadata.json", "unit/source.pdf")
+    parse_dir = kb_dir / "parse_artifacts"
+    parse_dir.mkdir(exist_ok=True)
+    (parse_dir / "source_pages.json").write_text(
+        json.dumps(
+            {
+                "pages": [
+                    {
+                        "document_key": document_id,
+                        "page_count": 17,
+                        "source_digest": "a" * 64,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (kb_dir / "doc_meta.json").write_text(
+        json.dumps(
+            {
+                document_id: {
+                    "tags": ["priority"],
+                    "bib": {"title": "Synthetic catalog title", "page_count": 17},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    config_path = manager.base_dir / "kb_config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["knowledge_bases"]["kb"]["tag_weights"] = {"priority": 2.5}
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    weights_before = doc_multipliers(kb_dir, kb_base_dir=manager.base_dir, kb_name="kb")
+    bibliography = BookMetaIndex(manager.base_dir)
+    assert bibliography.get("kb", document_id)["title"] == "Synthetic catalog title"
+
+    app = _build_app()
+    app.include_router(
+        kb_catalog.router, prefix="/api/kb-catalog", dependencies=[Depends(require_auth)]
+    )
+    with TestClient(app, headers=auth_headers()) as client:
+        catalog = client.get("/api/kb-catalog/books")
+        assert catalog.status_code == 200, catalog.text
+        [before] = [item for item in catalog.json()["items"] if item["document_id"] == document_id]
+        assert before["path"] == "unit/source.pdf"
+        assert before["page_count"] == 17
+        assert weights_before == {document_id: 2.5}
+        assert "document_key" not in before
+
+        saved = client.put(
+            "/api/kb-catalog/book/position",
+            params={"kb": before["kb_id"], "document_id": document_id},
+            json={"page": 4, "read_at": 1_700_000_000},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["page"] == 4
+
+        moved = client.post(
+            "/api/knowledge-bases/kb/files/move",
+            json={
+                "document_id": document_id,
+                "dest_folder": "renamed",
+                "filename": "new-name.pdf",
+            },
+        )
+        assert moved.status_code == 200, moved.text
+        assert moved.json() == {
+            "status": "ok",
+            "document_id": document_id,
+            "path": "renamed/new-name.pdf",
+        }
+
+        after_catalog = client.get("/api/kb-catalog/books")
+        assert after_catalog.status_code == 200
+        [after] = [
+            item for item in after_catalog.json()["items"] if item["document_id"] == document_id
+        ]
+        assert after["book_id"] == before["book_id"]
+        assert after["path"] == "renamed/new-name.pdf"
+        assert after["page_count"] == 17
+        assert doc_multipliers(kb_dir, kb_base_dir=manager.base_dir, kb_name="kb") == weights_before
+        assert bibliography.get("kb", document_id)["title"] == "Synthetic catalog title"
+
+        presence = client.get(
+            "/api/kb-catalog/book",
+            params={"kb": before["kb_id"], "document_id": document_id},
+        )
+        assert presence.status_code == 200
+        assert presence.json()["document_id"] == document_id
+        assert presence.json()["position"]["page"] == 4
+        path_query = client.get(
+            "/api/kb-catalog/book",
+            params={"kb": before["kb_id"], "document_key": after["path"]},
+        )
+        assert path_query.status_code == 422
+        path_as_id = client.get(
+            "/api/kb-catalog/book",
+            params={"kb": before["kb_id"], "document_id": after["path"]},
+        )
+        assert path_as_id.json() == {
+            "document_id": after["path"],
+            "present": False,
+            "book": None,
+            "position": None,
+        }
+
+        recent = client.get("/api/kb-catalog/reading")
+        assert recent.status_code == 200
+        assert recent.json()["books"][0]["book"]["document_id"] == document_id
+        assert recent.json()["books"][0]["position"]["page"] == 4
 
 
 @pytest.mark.parametrize(

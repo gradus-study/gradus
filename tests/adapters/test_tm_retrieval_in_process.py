@@ -17,7 +17,7 @@ from deeptutor.adapters.tm_service.retrieval_endpoint import (
     search_in_process,
 )
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantSigner
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.learning.course_store import BindingDraft, CourseStore
 from deeptutor.learning.storage import LearningStore
 from deeptutor.services.session import get_session_store
@@ -59,7 +59,7 @@ def bridge(monkeypatch, libraries, library_search, make_user):
     grant = RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue(
         student.id, "", [book.ref], turn["id"], 300, session_id="s"
     )
-    request = RetrievalSearchV5Request.model_validate(
+    request = RetrievalSearchV6Request.model_validate(
         _body(
             grant,
             user_id=student.id,
@@ -168,7 +168,7 @@ def test_unmounted_configuration_is_an_explicit_error(monkeypatch, credentials):
     monkeypatch.delenv("TM_RETRIEVAL_TOKEN", raising=False)
     for key, value in credentials.items():
         monkeypatch.setenv(key, value)
-    request = RetrievalSearchV5Request.model_validate(_body("synthetic-unused-grant"))
+    request = RetrievalSearchV6Request.model_validate(_body("synthetic-unused-grant"))
     app = FastAPI()
     assert mount_tm_retrieval(app) is False
     with TestClient(app) as client:

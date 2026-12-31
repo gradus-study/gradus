@@ -663,6 +663,7 @@ async def _search_kb_service(
         service_key = row["document_key"]
         if service_key not in backend_keys:
             raise LibrarySearchServiceError("Unknown document key in search response")
+        row["document_id"] = service_key
         row["document_key"] = backend_keys[service_key]
         ranked.append(row)
     own_result = None

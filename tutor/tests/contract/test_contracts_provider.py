@@ -27,7 +27,7 @@ from service.tm_service.schemas import StreamEvent  # noqa: E402
 from tm.host.ports import BridgeRetrievalPort  # noqa: E402
 
 OWNED = sorted(contracts.build_schema_documents())
-STREAM = CONTRACTS / "tm.stream_event.v9.json"
+STREAM = CONTRACTS / "tm.stream_event.v11.json"
 TURN = CONTRACTS / "tm.turn_request.v10.json"
 LEARNING = CONTRACTS / "tm.learning_event.v6.json"
 AUTH = {"Authorization": f"Bearer {svc.TOKEN}"}
@@ -71,7 +71,7 @@ class SchemaFileTests(unittest.TestCase):
         )
         done = {"type": "done", "data": {"session_id": "s", "turn_id": "t"}}
         self.assertEqual(errors(STREAM, "event", done), [])
-        schema = contracts.build_schema_documents()["tm.stream_event.v9.json"]
+        schema = contracts.build_schema_documents()["tm.stream_event.v11.json"]
         self.assertNotIn("presentation", schema["$defs"]["DoneData"]["properties"])
         self.assertIn("content event text follows tm.presentation.v2", schema["$comment"])
 
@@ -103,7 +103,11 @@ class SchemaFileTests(unittest.TestCase):
 
     def test_examples_are_current_and_valid_for_their_schema_role(self) -> None:
         built = examples.build_examples()
-        on_disk = examples.example_files(CONTRACTS)
+        current_families = {Path(name).stem for name in contracts.build_schema_documents()}
+        on_disk = {
+            name: path for name, path in examples.example_files(CONTRACTS).items()
+            if name.partition("/")[0] in current_families
+        }
         self.assertEqual(set(on_disk), set(built), "run scripts/export_contracts.py")
         for name, value in built.items():
             with self.subTest(name=name):
@@ -229,7 +233,7 @@ class HandoffTests(unittest.TestCase):
     @staticmethod
     def example(name: str) -> object:
         return json.loads(
-            (CONTRACTS / "examples/tm.stream_event.v9" / name).read_text(encoding="utf-8")
+            (CONTRACTS / "examples/tm.stream_event.v11" / name).read_text(encoding="utf-8")
         )
 
     def test_the_line_carries_a_bounded_request_and_nothing_else(self) -> None:

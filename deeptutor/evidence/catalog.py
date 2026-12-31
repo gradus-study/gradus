@@ -32,7 +32,7 @@ class TocEntry:
 
 @dataclass(frozen=True, slots=True)
 class BookEntry:
-    """One visible document, identified by its knowledge base and document key."""
+    """One visible document, identified by its knowledge base and stable document id."""
 
     knowledge_base: str
     document_key: str
@@ -41,6 +41,7 @@ class BookEntry:
     discipline: str | None = None
     authors: tuple[str, ...] = ()
     authors_et_al: bool = False
+    document_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +61,7 @@ class BookInfo:
     """A visible document's title and persisted table of contents."""
 
     knowledge_base: str
+    document_id: str
     document_key: str
     title: str
     toc: tuple[TocEntry, ...]
@@ -299,6 +301,9 @@ def list_books() -> list[BookEntry]:
     Returns:
         Visible documents with bibliographic metadata. Empty libraries are skipped.
     """
+    from deeptutor.knowledge.document_registry import registered_document_ids
+    from deeptutor.services.rag.kb_paths import resolve_kb_dir
+
     books: list[BookEntry] = []
     for row in list_visible_knowledge_bases():
         knowledge_base = str(row.get("id") or "").strip()
@@ -311,11 +316,14 @@ def list_books() -> list[BookEntry]:
         if not document_keys:
             continue
         title_index = _title_index(resource)
+        metadata_file = resolve_kb_dir(resource.base_dir, resource.name) / "metadata.json"
+        ids = registered_document_ids(metadata_file, list(document_keys))
         for document_key in document_keys:
             bib = title_index.get(resource.name, document_key) or {}
             books.append(
                 BookEntry(
                     knowledge_base=knowledge_base,
+                    document_id=ids[document_key],
                     document_key=document_key,
                     title=title_index.title(resource.name, document_key),
                     kind=_optional_text(bib.get("kind")),
@@ -352,17 +360,43 @@ def book_info(kb: str, document_key: str) -> BookInfo | None:
 
     metadata_file = resolve_kb_dir(resource.base_dir, resource.name) / "metadata.json"
     try:
-        doc_key = document_id_for_path(metadata_file, key)
+        document_id = document_id_for_path(metadata_file, key)
     except (KeyError, OSError, ValueError):
+        document_id = ""
         catalog = None
     else:
-        catalog = TreeCatalogBuilder.cached_document_sections(resource, doc_key)
+        catalog = TreeCatalogBuilder.cached_document_sections(resource, document_id)
     return BookInfo(
         knowledge_base=knowledge_base,
+        document_id=document_id,
         document_key=key,
         title=title,
         toc=_toc_entries(catalog),
     )
+
+
+def book_by_id(kb: str, document_id: str) -> BookInfo | None:
+    """Return a visible book by its stable document id, never by its current path."""
+    knowledge_base = str(kb or "").strip()
+    identity = str(document_id or "").strip()
+    if not knowledge_base or not identity:
+        return None
+    if knowledge_base not in _visible_knowledge_base_ids():
+        return None
+    resource = _visible_resource(knowledge_base)
+    if resource is None:
+        return None
+    from deeptutor.knowledge.document_registry import document_path_for_id
+    from deeptutor.services.rag.kb_paths import resolve_kb_dir
+
+    metadata_file = resolve_kb_dir(resource.base_dir, resource.name) / "metadata.json"
+    try:
+        key = document_path_for_id(metadata_file, identity)
+    except (KeyError, OSError, ValueError):
+        return None
+    if key not in _document_keys(knowledge_base):
+        return None
+    return book_info(knowledge_base, key)
 
 
 def library_documents(kb: str) -> tuple[str, ...] | None:
@@ -383,6 +417,23 @@ def library_documents(kb: str) -> tuple[str, ...] | None:
     if not knowledge_base or _visible_resource(knowledge_base) is None:
         return None
     return _document_keys(knowledge_base)
+
+
+def library_document_ids(kb: str) -> tuple[str, ...] | None:
+    """Return stable ids for the current account's readable documents in one library."""
+    knowledge_base = str(kb or "").strip()
+    if not knowledge_base:
+        return None
+    resource = _visible_resource(knowledge_base)
+    if resource is None:
+        return None
+    from deeptutor.knowledge.document_registry import registered_document_ids
+    from deeptutor.services.rag.kb_paths import resolve_kb_dir
+
+    keys = _document_keys(knowledge_base)
+    metadata_file = resolve_kb_dir(resource.base_dir, resource.name) / "metadata.json"
+    ids = registered_document_ids(metadata_file, list(keys))
+    return tuple(ids[key] for key in keys)
 
 
 def document_text(kb: str, document_key: str, *, max_chars: int) -> str:
@@ -443,6 +494,14 @@ def document_text(kb: str, document_key: str, *, max_chars: int) -> str:
         raise DocumentUnavailable("Document is not available") from exc
     except Exception as exc:
         raise DocumentUnavailable("Document could not be read or extracted") from exc
+
+
+def document_text_by_id(kb: str, document_id: str, *, max_chars: int) -> str:
+    """Check access and extract text for a document addressed by stable id."""
+    info = book_by_id(kb, document_id)
+    if info is None:
+        raise DocumentUnavailable("Document is not available")
+    return document_text(kb, info.document_key, max_chars=max_chars)
 
 
 def _optional_text(value: Any) -> str | None:
@@ -528,7 +587,10 @@ __all__ = [
     "TocEntry",
     "VisualSource",
     "book_info",
+    "book_by_id",
     "document_text",
+    "document_text_by_id",
+    "library_document_ids",
     "library_documents",
     "list_books",
     "list_libraries",

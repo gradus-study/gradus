@@ -24,7 +24,7 @@ import course_harness as H  # noqa: E402
 import teaching_pipe  # noqa: E402
 
 LEARNING_SCHEMA = CONTRACTS / "tm.learning_event.v6.json"
-STREAM_SCHEMA = CONTRACTS / "tm.stream_event.v9.json"
+STREAM_SCHEMA = CONTRACTS / "tm.stream_event.v11.json"
 SERVICE_VALVES = ROOT / "service" / "tm_service" / "valves.json"
 
 DECLARATION = {"schema": "tm.learning_event.v6"}

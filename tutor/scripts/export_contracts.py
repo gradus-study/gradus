@@ -47,6 +47,7 @@ def main() -> int:
     args = parser.parse_args()
     target = ROOT.parent / "contracts"
     documents = build_schema_documents()
+    current_families = {Path(name).stem for name in documents}
     selected = set(args.contract)
     if selected - {Path(name).stem for name in documents}:
         parser.error("--contract must name a current tutor contract")
@@ -90,6 +91,7 @@ def main() -> int:
     stale = [
         path for name, path in example_files(target).items()
         if not args.schemas_only and f"examples/{name}" not in files
+        and name.partition("/")[0] in current_families
         and (not selected or name.partition("/")[0] in selected)
     ]
     if args.check:

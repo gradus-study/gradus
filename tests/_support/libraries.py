@@ -56,6 +56,9 @@ class Library:
             path = self.raw / key
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+        from tests._support.document_registry import register_documents
+
+        register_documents(self.folder / "metadata.json", list(documents), raw_dir=self.raw)
 
     def describe(self, key: str, **bib: Any) -> None:
         """Record what is known of a document as a book."""

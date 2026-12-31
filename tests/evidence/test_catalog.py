@@ -59,6 +59,12 @@ def _digest(content: bytes) -> str:
     return sha256(content).hexdigest()
 
 
+def _document_id(library, key: str) -> str:
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    return document_id_for_path(library.folder / "metadata.json", key)
+
+
 def _page_ref(kb: str, key: str, content: bytes, page_index: int = 0, **fields: Any) -> dict:
     """What an earlier lesson kept of a page."""
     ref = SourceRef(
@@ -96,8 +102,14 @@ def test_list_books_uses_only_visible_knowledge_bases(libraries, student):
     libraries.grant(student, visible.ref)
 
     assert catalog.list_books() == [
-        catalog.BookEntry("admin:kb:visible", "algebra.pdf", "Algebra"),
-        catalog.BookEntry("admin:kb:visible", "geometry.pdf", ""),
+        catalog.BookEntry(
+            "admin:kb:visible", "algebra.pdf", "Algebra",
+            document_id=_document_id(visible, "algebra.pdf"),
+        ),
+        catalog.BookEntry(
+            "admin:kb:visible", "geometry.pdf", "",
+            document_id=_document_id(visible, "geometry.pdf"),
+        ),
     ]
 
 
@@ -109,6 +121,25 @@ def test_book_info_returns_none_for_unknown_document(libraries, student):
     assert catalog.book_info(visible.ref, "algebra.pdf") is not None
     assert catalog.book_info(visible.ref, "missing.pdf") is None
     assert catalog.book_info(hidden.ref, "algebra.pdf") is None
+
+
+def test_book_identity_survives_a_registered_rename(libraries, student):
+    from deeptutor.knowledge.document_registry import move_library_document
+
+    visible = libraries.site("visible", {"algebra.pdf": _pdf("a")})
+    libraries.grant(student, visible.ref)
+    before = catalog.list_books()[0]
+    metadata_file = visible.raw.parent / "metadata.json"
+
+    (visible.raw / "algebra.pdf").rename(visible.raw / "renamed.pdf")
+    move_library_document(metadata_file, before.document_id, "renamed.pdf")
+
+    after = catalog.book_by_id(visible.ref, before.document_id)
+    assert after is not None
+    assert after.document_id == before.document_id
+    assert after.document_key == "renamed.pdf"
+    assert catalog.book_by_id(visible.ref, "not-a-document-id") is None
+    assert catalog.library_document_ids(visible.ref) == (before.document_id,)
 
 
 def test_library_documents_returns_keys_for_a_visible_library(libraries, student):
@@ -167,6 +198,7 @@ def test_book_info_projects_persisted_toc_shape(libraries, student):
     # Pages count from 0 here, and from 1 in the outline. A section of a text has no page.
     assert catalog.book_info(visible.ref, "algebra.pdf") == catalog.BookInfo(
         knowledge_base="admin:kb:visible",
+        document_id=_document_id(visible, "algebra.pdf"),
         document_key="algebra.pdf",
         title="Algebra",
         toc=(
@@ -177,6 +209,7 @@ def test_book_info_projects_persisted_toc_shape(libraries, student):
     )
     assert catalog.book_info(visible.ref, "notes.md") == catalog.BookInfo(
         knowledge_base="admin:kb:visible",
+        document_id=_document_id(visible, "notes.md"),
         document_key="notes.md",
         title="",
         toc=(catalog.TocEntry("Summary", 2, None),),
@@ -218,8 +251,14 @@ def test_list_books_populates_bibliographic_metadata(libraries, student, authors
     libraries.grant(student, visible.ref)
 
     assert catalog.list_books() == [
-        catalog.BookEntry("admin:kb:visible", "algebra.pdf", "Algebra", "book", "math", expected),
-        catalog.BookEntry("admin:kb:visible", "no-bib.pdf", ""),
+        catalog.BookEntry(
+            "admin:kb:visible", "algebra.pdf", "Algebra", "book", "math", expected,
+            document_id=_document_id(visible, "algebra.pdf"),
+        ),
+        catalog.BookEntry(
+            "admin:kb:visible", "no-bib.pdf", "",
+            document_id=_document_id(visible, "no-bib.pdf"),
+        ),
     ]
 
 

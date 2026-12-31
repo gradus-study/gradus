@@ -42,7 +42,7 @@ def _stream(monkeypatch, status, *, partial=False):
 
 
 def test_stage_vocabulary_matches_the_published_v6_schema():
-    schema = load_schema(CONTRACTS / "tm.stream_event.v9.json")
+    schema = load_schema(CONTRACTS / "tm.stream_event.v11.json")
     assert tuple(schema["$defs"]["StatusData"]["properties"]["stage"]["enum"]) == STAGES
     assert "stage" in schema["$defs"]["StatusData"]["required"]
     assert not (CONTRACTS / "tm.stream_event.v6.json").exists()

@@ -27,8 +27,12 @@ from .test_stock_kb_adoption import _book, parse_entry, stock_kb
 
 def runner_for(tmp_path, engine=None, steps=None, **kw):
     return runner_mod.IncrementalBatchRunner(
-        [engine or FakeEngine("ovisocr3"), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=steps or noop_steps(), **kw)
+        [engine or FakeEngine("ovisocr3"), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=steps or noop_steps(),
+        **kw,
+    )
 
 
 # ------------------------------------------------------------------ HIGH 1
@@ -83,7 +87,9 @@ def test_multi_part_book_is_refused_without_expected_pages(tmp_path, caplog):
     caplog.set_level(logging.WARNING)
     assert adopt_mod.adopt_books(ext, work_root=tmp_path / "work") == []
     assert any("only single-part books" in r.getMessage() for r in caplog.records)
-    assert adopt_mod.adopt_books(ext, work_root=tmp_path / "work", expected={src: 3}) == [src]  # runner path
+    assert adopt_mod.adopt_books(ext, work_root=tmp_path / "work", expected={src: 3}) == [
+        src
+    ]  # runner path
 
 
 def test_admin_script_adopts_single_part_books_only(tmp_path, capsys):
@@ -148,8 +154,13 @@ def test_parse_cache_entry_failing_the_gate_fails_the_row_without_ocr(tmp_path, 
         if Path(job.ocr_pages_path).parent == entry:
             raise CacheEntryRejected("assemble: server-side gate failed: synthetic")
 
-    steps = ingest.StepSet(import_cache=lambda j: None, assemble=assemble, add_documents=jobs.append,
-                           write_doc_meta=lambda j: None, write_manifest=lambda j: None)
+    steps = ingest.StepSet(
+        import_cache=lambda j: None,
+        assemble=assemble,
+        add_documents=jobs.append,
+        write_doc_meta=lambda j: None,
+        write_manifest=lambda j: None,
+    )
     engine = FakeEngine("ovisocr3")
     runner = runner_for(tmp_path, engine, steps, parse_cache_root=root, cache_signature="sig1")
     caplog.set_level(logging.WARNING)
@@ -157,7 +168,9 @@ def test_parse_cache_entry_failing_the_gate_fails_the_row_without_ocr(tmp_path, 
     assert out == {"f1": "parse cache entry rejected: assemble: server-side gate failed: synthetic"}
     assert engine.calls == [] and jobs == []  # no OCR (no payment), nothing indexed
     assert not (tmp_path / "work" / sha(pdf)[:16]).exists()
-    assert any(r.levelno == logging.WARNING and "rejected" in r.getMessage() for r in caplog.records)
+    assert any(
+        r.levelno == logging.WARNING and "rejected" in r.getMessage() for r in caplog.records
+    )
 
 
 def test_rejected_entry_row_ends_failed_or_manual(tmp_path):
@@ -172,8 +185,13 @@ def test_rejected_entry_row_ends_failed_or_manual(tmp_path):
     def assemble(job):
         raise CacheEntryRejected("assemble: server-side gate failed: synthetic")
 
-    steps = ingest.StepSet(import_cache=lambda j: None, assemble=assemble, add_documents=lambda j: None,
-                           write_doc_meta=lambda j: None, write_manifest=lambda j: None)
+    steps = ingest.StepSet(
+        import_cache=lambda j: None,
+        assemble=assemble,
+        add_documents=lambda j: None,
+        write_doc_meta=lambda j: None,
+        write_manifest=lambda j: None,
+    )
     engine = FakeEngine("ovisocr3")
     runner = runner_for(tmp_path, engine, steps, parse_cache_root=root, cache_signature="sig1")
     clock = SimClock(0)
@@ -249,6 +267,7 @@ def test_skeleton_doc_meta_entry_is_tolerated_by_its_consumers(tmp_path):
     from deeptutor.services.rag.pipelines.library_search.discipline_filter import (
         load_discipline_index,
     )
+    from deeptutor.services.rag.upload_refs import UploadRefs
 
     a = make_pdf(tmp_path / "a.pdf", 1, "a")
     kb = stock_kb(tmp_path / "kbs", "kb1", [("a.pdf", a)])
@@ -259,18 +278,33 @@ def test_skeleton_doc_meta_entry_is_tolerated_by_its_consumers(tmp_path):
     runner = runner_for(tmp_path)
     assert runner.run_batch([f]) == {"f1": None}
     meta = json.loads((kb / "doc_meta.json").read_text())
-    assert meta == {"a.pdf": {"upload_refs": [ref]}}
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    document_id = document_id_for_path(kb / "metadata.json", "a.pdf")
+    assert meta == {document_id: {"upload_refs": [ref]}}
     # consumers
     assert [d["raw_name"] for d in existing_documents(kb)] == ["a.pdf"]
     assert load_discipline_index(kb) == {}
     assert BookMetaIndex(tmp_path / "kbs")._bibs("kb1") == {}
     assert doc_multipliers(kb) == {}
-    job = ingest.IngestJob(kb_id="kb1", kb_base=tmp_path / "kbs", raw_name="a.pdf", sha256=sha(a), source_pdf=a,
-                           ocr_pages_path=tmp_path / "x.json", tags=[], discipline="", source_kind="upload",
-                           upload_refs=[{"kb": "KB-2", "file_id": "fid-2", "filename": "a.pdf"}], owner="test-admin")
+    entry = meta[document_id]
+    assert UploadRefs.read(entry) == [ref]
+    job = ingest.IngestJob(
+        kb_id="kb1",
+        kb_base=tmp_path / "kbs",
+        raw_name="a.pdf",
+        sha256=sha(a),
+        source_pdf=a,
+        ocr_pages_path=tmp_path / "x.json",
+        tags=[],
+        discipline="",
+        source_kind="upload",
+        upload_refs=[{"kb": "KB-2", "file_id": "fid-2", "filename": "a.pdf"}],
+        owner="test-admin",
+    )
     derive_classification(job, None)
     ingest.write_doc_meta(job)
-    merged = json.loads((kb / "doc_meta.json").read_text())["a.pdf"]
+    merged = json.loads((kb / "doc_meta.json").read_text())[document_id]
     assert [r["file_id"] for r in merged["upload_refs"]] == ["fid-1", "fid-2"]
     assert "tags" in merged and "source_kind" in merged
 
@@ -282,8 +316,17 @@ def test_low_queue_api_record_carries_duplicate_of():
     from deeptutor.services.ocr_incremental.intake import record_to_json
     from deeptutor.services.ocr_incremental.queue import QueuedFile
 
-    row = QueuedFile(file_id="f", kb_name="kb", sha256="a" * 64, name="x.pdf", state="ingested", batch_id=None,
-                     enqueued_at=0.0, updated_at=0.0, duplicate_of="orig.pdf")
+    row = QueuedFile(
+        file_id="f",
+        kb_name="kb",
+        sha256="a" * 64,
+        name="x.pdf",
+        state="ingested",
+        batch_id=None,
+        enqueued_at=0.0,
+        updated_at=0.0,
+        duplicate_of="orig.pdf",
+    )
     assert record_to_json(row)["duplicate_of"] == "orig.pdf"
 
 
@@ -299,31 +342,88 @@ def test_low_dryrun_refuses_tmp_and_reads_the_queue(tmp_path, on_disk_tmp, capsy
     (work / sha(b)[:16]).mkdir(parents=True)  # stale: no ocr_pages.json
     queue = tmp_path / "queue.json"
     rows = [
-        {"file_id": "f1", "kb_name": "kb1", "sha256": sha(a), "name": "dup.pdf", "state": "queued",
-         "staged_path": str(a), "upload_refs": [{"filename": "dup.pdf"}]},
-        {"file_id": "f2", "kb_name": "kb1", "sha256": sha(b), "name": "b.pdf", "state": "queued",
-         "staged_path": str(b), "upload_refs": []},
-        {"file_id": "f3", "kb_name": "kb1", "sha256": "0" * 64, "name": "gone.pdf", "state": "queued",
-         "staged_path": str(tmp_path / "missing.pdf"), "upload_refs": []},
-        {"file_id": "f4", "kb_name": "kb1", "sha256": sha(a), "name": "done.pdf", "state": "ingested",
-         "staged_path": str(a), "upload_refs": []},
+        {
+            "file_id": "f1",
+            "kb_name": "kb1",
+            "sha256": sha(a),
+            "name": "dup.pdf",
+            "state": "queued",
+            "staged_path": str(a),
+            "upload_refs": [{"filename": "dup.pdf"}],
+        },
+        {
+            "file_id": "f2",
+            "kb_name": "kb1",
+            "sha256": sha(b),
+            "name": "b.pdf",
+            "state": "queued",
+            "staged_path": str(b),
+            "upload_refs": [],
+        },
+        {
+            "file_id": "f3",
+            "kb_name": "kb1",
+            "sha256": "0" * 64,
+            "name": "gone.pdf",
+            "state": "queued",
+            "staged_path": str(tmp_path / "missing.pdf"),
+            "upload_refs": [],
+        },
+        {
+            "file_id": "f4",
+            "kb_name": "kb1",
+            "sha256": sha(a),
+            "name": "done.pdf",
+            "state": "ingested",
+            "staged_path": str(a),
+            "upload_refs": [],
+        },
     ]
     queue.write_text(json.dumps({"schema": "ocr_queue", "version": 1, "files": rows}))
-    args = ["--tmp-dir", str(on_disk_tmp), "--kb-base", str(base), "--work-root", str(work),
-            "--staged-from-queue", str(queue), "--json"]
+    args = [
+        "--tmp-dir",
+        str(on_disk_tmp),
+        "--kb-base",
+        str(base),
+        "--work-root",
+        str(work),
+        "--staged-from-queue",
+        str(queue),
+        "--json",
+    ]
     assert dryrun.main(args) == 0
-    got = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    got = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")
+    ]
     assert [(r["pdf"], r["decision"]) for r in got] == [
-        ("dup.pdf", "duplicate_of"), ("b.pdf", "needs OCR"), ("gone.pdf", "staged PDF is missing"),
+        ("dup.pdf", "duplicate_of"),
+        ("b.pdf", "needs OCR"),
+        ("gone.pdf", "staged PDF is missing"),
     ]
     assert got[1]["work_cache_stale_dir"] is True and got[2]["staged_exists"] is False
     # a replacement row of the duplicate's target: the duplicate path is skipped, as in the runner
-    rows.append({"file_id": "g1", "kb_name": "kb1", "sha256": sha(b), "name": "new.pdf", "state": "queued",
-                 "staged_path": str(b), "upload_refs": [], "replaces": "old-id", "replaces_name": "a.pdf"})
+    rows.append(
+        {
+            "file_id": "g1",
+            "kb_name": "kb1",
+            "sha256": sha(b),
+            "name": "new.pdf",
+            "state": "queued",
+            "staged_path": str(b),
+            "upload_refs": [],
+            "replaces": "old-id",
+            "replaces_name": "a.pdf",
+        }
+    )
     queue.write_text(json.dumps({"schema": "ocr_queue", "version": 1, "files": rows}))
     assert dryrun.main(args) == 0
-    got = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
-    assert got[0]["decision"] != "duplicate_of" and got[0]["duplicate_skipped_for_replacement"] == "a.pdf"
+    got = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")
+    ]
+    assert (
+        got[0]["decision"] != "duplicate_of"
+        and got[0]["duplicate_skipped_for_replacement"] == "a.pdf"
+    )
 
 
 def test_low_fallback_handler_binds_stderr_at_emit(monkeypatch):
@@ -334,7 +434,9 @@ def test_low_fallback_handler_binds_stderr_at_emit(monkeypatch):
     monkeypatch.setattr(sys, "stderr", buffer)
     lonely = logging.getLogger("stock_kb_adoption.lonely.test")
     lonely.propagate = False
-    record = lonely.makeRecord(lonely.name, logging.INFO, __file__, 1, "ocr_incremental: probe", (), None)
+    record = lonely.makeRecord(
+        lonely.name, logging.INFO, __file__, 1, "ocr_incremental: probe", (), None
+    )
     handler.emit(record)
     assert "ocr_incremental: probe" in buffer.getvalue()
 

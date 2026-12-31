@@ -18,7 +18,7 @@ export class UnknownLibraryError extends Error {
 
 /** The answer to "does this one book still exist?", independent of pagination. */
 export interface CatalogBookPresence {
-  bookId: string;
+  documentId: string;
   present: boolean;
 }
 
@@ -54,12 +54,12 @@ export class KnowledgeCatalogClient {
    */
   static async bookPresence(
     kbId: string,
-    documentKey: string,
+    documentId: string,
     signal?: AbortSignal,
   ): Promise<CatalogBookPresence | null> {
     const params = new URLSearchParams({
       kb: kbId,
-      document_key: documentKey,
+      document_id: documentId,
     });
     const response = await apiFetch(
       apiUrl(`/api/kb-catalog/book?${params.toString()}`),
@@ -67,12 +67,12 @@ export class KnowledgeCatalogClient {
     );
     if (!response.ok) return null;
     const payload = (await response.json()) as {
-      book_id?: unknown;
+      document_id?: unknown;
       present?: unknown;
     };
-    if (typeof payload.book_id !== "string" || !payload.book_id) return null;
+    if (typeof payload.document_id !== "string" || !payload.document_id) return null;
     return {
-      bookId: payload.book_id,
+      documentId: payload.document_id,
       present: payload.present === true,
     };
   }

@@ -26,7 +26,7 @@ const catalog = KnowledgeCatalog.fromResponse(
   rawCatalog({
     items: [
       rawBook({
-        document_key: null,
+        path: null,
         ocr: { state: "failed" },
       }),
     ],

@@ -42,7 +42,7 @@ BOOK = {
     "type": "rag",
     "title": "Synthetic Calculus",
     "kb_name": "kb-a",
-    "document_key": "doc-synthetic-a",
+    "document_id": "doc-synthetic-a",
     "page": 12,
     "chunk_id": "chunk-0001",
 }
@@ -55,10 +55,16 @@ def tutor_row(attachment_id: str, n: int = 1, title: str = "指导书.pdf") -> d
         "type": "rag",
         "title": title,
         "kb_name": "kb_textbooks",
-        "document_key": f"attachment:{attachment_id}",
+        "document_id": f"attachment:{attachment_id}",
         "page": 3,
         "chunk_id": f"attachment:{attachment_id}:2:0",
     }
+
+
+def test_cited_attachment_id_uses_document_id_only() -> None:
+    assert cited_attachments.cited_attachment_id(
+        {"document_key": "attachment:old-shape"}
+    ) is None
 
 
 def pdf(attachment_id: str, filename: str = "指导书.pdf") -> dict[str, Any]:

@@ -6,16 +6,12 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-import subprocess
-import sys
 
 import pytest
 
 from deeptutor.adapters.tm_service import retrieval_service as rs
 from deeptutor.services.rag import book_meta_publish as bp
 from deeptutor.services.rag.book_meta_index import BookMetaIndex
-
-ROOT = Path(__file__).resolve().parents[3]
 
 
 def _cell(v=None, s=None, c=None):
@@ -33,15 +29,6 @@ def _doc(path="s/a.pdf", sha="a" * 64, kb="k1", **fields):
         "discipline": "math",
         "display_label": "T",
         "fields": f,
-    }
-
-
-def _plan(kb, path, sha, fids):
-    return {
-        "kb": kb,
-        "source_path": path,
-        "sha256": sha,
-        "upload_refs": [{"file_id": i, "filename": "x.md"} for i in fids],
     }
 
 
@@ -156,7 +143,7 @@ def test_response_adds_book_title_and_bib_to_kb_sources_only(tmp_path):
         and first["bib"]["title"] == "T"
         and "file.pdf" not in first["book_title"]
     )
-    from deeptutor.adapters.tm_service.retrieval_search_v5_runtime import (
+    from deeptutor.adapters.tm_service.retrieval_search_v6_runtime import (
         classify_kb_search,
         finalize_search_response,
     )

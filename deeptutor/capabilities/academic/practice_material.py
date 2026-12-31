@@ -8,7 +8,7 @@ from typing import Any
 
 from deeptutor.adapters.tm_service import retrieval_endpoint
 from deeptutor.adapters.tm_service.capability import issue_academic_retrieval_grant
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.capabilities.academic.records import CourseRecords
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
 from deeptutor.learning.course_books import CourseBooks
@@ -99,13 +99,13 @@ class FindPracticeMaterialTool(BaseTool):
                 str(kwargs.get("_turn_id") or ""),
                 str(kwargs.get("_session_id") or ""),
             )
-            request = RetrievalSearchV5Request(
-                schema_version="dt.retrieval_search.v5",
+            request = RetrievalSearchV6Request(
+                schema_version="dt.retrieval_search.v6",
                 material_kind="reference",
                 kb_names=[],
                 turn_id=str(kwargs.get("_turn_id") or ""),
                 query=query,
-                prefer_document_keys=await asyncio.to_thread(
+                prefer_document_ids=await asyncio.to_thread(
                     _preferred_documents,
                     str(kwargs.get("course_id") or ""),
                     str(kwargs.get("_session_id") or ""),
@@ -139,8 +139,8 @@ class FindPracticeMaterialTool(BaseTool):
                     or source.book_title
                     or source.book_name
                     or source.book
+                    or getattr(source, "file_name", None)
                     or source.source
-                    or source.document_key
                     or source.url
                 ),
                 "page": source.page,

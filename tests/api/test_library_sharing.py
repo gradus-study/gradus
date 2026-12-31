@@ -101,7 +101,7 @@ def shared(library_api, monkeypatch):  # noqa: F811
             assert response.status_code == 200, response.text
             data = response.json()
             libraries = {row["kb_id"]: row for row in data["libraries"]}
-            return libraries, {(row["kb_id"], row["document_key"]) for row in data["items"]}
+            return libraries, {(row["kb_id"], row["document_id"]) for row in data["items"]}
 
     shared = Shared()
     shared.users = users
@@ -418,7 +418,16 @@ def test_a_failed_grant_lookup_hides_only_granted_libraries(shared, monkeypatch)
     kept = {"user:kb:mine", "admin:kb:textbooks"}
     before = seen()
     assert before["page"] == before["access"] == kept | {SHARED}
-    assert before["catalogue"] == (3, {"own.txt", "public.txt", "notes.txt"})
+    from deeptutor.knowledge.document_registry import document_id_for_path
+    from deeptutor.multi_user.paths import get_admin_path_service
+
+    admin_textbooks = get_admin_path_service().get_knowledge_bases_root() / "textbooks"
+    expected_ids = {
+        document_id_for_path(mine.parent / "metadata.json", "own.txt"),
+        document_id_for_path(admin_textbooks / "metadata.json", "public.txt"),
+        document_id_for_path(shared.root / "metadata.json", "notes.txt"),
+    }
+    assert before["catalogue"] == (3, expected_ids)
     assert SHARED in before["ids"]
 
     arguments = CasdoorClient._arguments
@@ -431,7 +440,10 @@ def test_a_failed_grant_lookup_hides_only_granted_libraries(shared, monkeypatch)
     monkeypatch.setattr(CasdoorClient, "_arguments", broken)
     assert seen() == {
         "page": kept,
-        "catalogue": (2, {"own.txt", "public.txt"}),
+        "catalogue": (
+            2,
+            expected_ids - {document_id_for_path(shared.root / "metadata.json", "notes.txt")},
+        ),
         "tutor": ["mine", "textbooks"],
         "tutor books": ["own.txt", "public.txt"],
         "access": kept,
@@ -546,7 +558,10 @@ def test_a_granted_library_serves_the_book_catalogue_and_retrieval(shared):
     libraries, books = shared.catalogue("bob")
     # "admin" is the page's group for every library the caller does not own.
     assert (libraries[SHARED]["source"], libraries[SHARED]["read_only"]) == ("admin", True)
-    assert books == {(SHARED, "notes.txt")}
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    notes_id = document_id_for_path(shared.root / "metadata.json", "notes.txt")
+    assert books == {(SHARED, notes_id)}
     with account_context("bob"):
         assert [library.knowledge_base for library in list_libraries()] == [SHARED]
         assert [book.document_key for book in list_books()] == ["notes.txt"]

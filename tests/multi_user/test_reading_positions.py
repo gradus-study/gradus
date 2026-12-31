@@ -15,6 +15,7 @@ import pytest
 
 from deeptutor.access import account
 from deeptutor.access.account import AccountEvent, account_context
+from deeptutor.knowledge.document_registry import document_id_for_path
 from tests.api.test_main_catalog_prebuild_lifespan import (
     FakeContainer,
     _patch_lifespan_dependencies,
@@ -33,7 +34,14 @@ NOW = 1_700_000_000.0
 async def call(catalog, user, method, path, book=None, **kwargs):
     catalog.installer.user = user
     if book is not None:
-        kwargs["params"] = {"kb": book[0], "document_key": book[1]}
+        root = catalog.root if book[0].startswith("admin:") else user.scope.root / "knowledge_bases"
+        try:
+            document_id = document_id_for_path(
+                root / book[0].rsplit(":kb:", 1)[-1] / "metadata.json", book[1]
+            )
+        except KeyError:
+            document_id = book[1]
+        kwargs["params"] = {"kb": book[0], "document_id": document_id}
     transport = httpx.ASGITransport(app=catalog.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         return await client.request(method, f"/api/kb-catalog{path}", **kwargs)
@@ -47,7 +55,12 @@ async def save(catalog, user, book, page, read_at):
 def item_of(user_id, book):
     from deeptutor.services.kb_catalog.books import BookCatalog, CatalogRequest
 
-    return BookCatalog(is_admin=False, user_id=user_id, request=CatalogRequest()).find(*book)[1]
+    catalog = BookCatalog(is_admin=False, user_id=user_id, request=CatalogRequest())
+    return next(
+        row
+        for row in catalog.build().items
+        if row.document_key == book[1] and row.kb_name == book[0].rsplit(":kb:", 1)[-1]
+    )
 
 
 async def position(catalog, user, book):
@@ -57,7 +70,7 @@ async def position(catalog, user, book):
 async def recent(catalog, user, **params):
     reply = await call(catalog, user, "GET", "/reading", params=params)
     assert reply.status_code == 200, reply.text
-    return [(row["book"]["document_key"], row["position"]["page"]) for row in reply.json()["books"]]
+    return [(row["book"]["path"], row["position"]["page"]) for row in reply.json()["books"]]
 
 
 @pytest.mark.asyncio
@@ -302,7 +315,7 @@ async def test_clearing_a_book_forgets_its_position(catalog) -> None:
     await save(catalog, catalog.alice, ("user:kb:alice-private", "mine.pdf"), 3, NOW - 10)
     books = (await call(catalog, catalog.alice, "GET", "/reading")).json()["books"]
     for row in books:
-        listed = (row["book"]["kb_id"], row["book"]["document_key"])
+        listed = (row["book"]["kb_id"], row["book"]["document_id"])
         for _ in range(2):
             reply = await call(catalog, catalog.alice, "DELETE", "/book/position", listed)
             assert (reply.status_code, reply.content) == (204, b"")

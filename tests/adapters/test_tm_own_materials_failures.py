@@ -18,7 +18,7 @@ import pytest
 from deeptutor.access import entry
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import LOCAL_READS, Denied
-from deeptutor.adapters.tm_service import retrieval_search_v5_runtime as runtime
+from deeptutor.adapters.tm_service import retrieval_search_v6_runtime as runtime
 from deeptutor.services.rag.hybrid import own_libraries
 from deeptutor.services.rag.hybrid import search as hybrid
 from tests._support.timing import HANG_GUARD_S
@@ -111,7 +111,7 @@ def test_own_passages_alone_can_be_exhausted(world):
     world.own("bob", "notes", {"lecture.md": LECTURE, "second.md": LECTURE + " Again."})
     first = world.ask(top_k=1)["sources"]
     second = world.ask(top_k=1, exclude_chunk_ids=[first[0]["chunk_id"]])["sources"]
-    assert {first[0]["document_key"], second[0]["document_key"]} == {"lecture.md", "second.md"}
+    assert {first[0]["file_name"], second[0]["file_name"]} == {"lecture.md", "second.md"}
     held = [item["chunk_id"] for item in first + second]
     assert outcome(world.ask(exclude_chunk_ids=held)) == ("weak", "no_more_sources")
 

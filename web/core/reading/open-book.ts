@@ -82,7 +82,7 @@ function placeOf(at: BookPlace): { bookId: string; page?: number; title: string 
   if ("bookId" in at) return { ...at, title: null };
   const { page, title } = at;
   const bookId = at.kind === "file" ? encodeReaderAttachmentId(at.attachment)
-    : encodeReaderBookId(at.library, at.document);
+    : encodeReaderBookId(at.library, at.document, at.documentId);
   return { bookId, page, title };
 }
 

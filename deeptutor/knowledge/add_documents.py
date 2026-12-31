@@ -646,6 +646,8 @@ class DocumentAdder:
         if self._hidden_raw_path(file_path):
             return
         try:
+            from deeptutor.knowledge.document_registry import register_library_document
+
             digest = self._get_file_hash(file_path)
             facts = DocMetaPageCount.pdf_facts(file_path)
             if facts.page_count is None and facts.has_text_layer is None:
@@ -657,7 +659,9 @@ class DocumentAdder:
                 return
             DocMetaPageCount.record(
                 self.kb_dir,
-                _raw_hash_key(file_path, self.raw_dir),
+                register_library_document(
+                    self.metadata_file, _raw_hash_key(file_path, self.raw_dir)
+                )[1],
                 facts.page_count,
                 create_missing=True,
                 text_layer=facts.has_text_layer,

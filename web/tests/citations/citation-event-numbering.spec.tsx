@@ -16,7 +16,7 @@ describe("sources events", () => {
           n: 1,
           type: "rag",
           kb_name: "math kb",
-          document_key: "unit/source.pdf",
+          document_id: "doc-synthetic-source",
           page: 12,
           file_name: "source.pdf",
         },
@@ -57,7 +57,7 @@ describe("sources events", () => {
         {
           type: "rag",
           kb_name: "math kb",
-          document_key: "unit/source.pdf",
+          document_id: "doc-synthetic-source",
           page: 12,
           file_name: "source.pdf",
         },
@@ -92,7 +92,7 @@ describe("sources events", () => {
         {
           type: "rag",
           kb_name: "math kb",
-          document_key: "unit/source.pdf",
+          document_id: "doc-synthetic-source",
           page: 12,
           file_name: "source.pdf",
         },
@@ -141,7 +141,7 @@ describe("sources events", () => {
     const legacyRow = (page: number) => ({
       type: "rag",
       kb_name: "math kb",
-      document_key: "unit/source.pdf",
+      document_id: "doc-synthetic-source",
       page,
       file_name: "source.pdf",
     });
@@ -189,7 +189,7 @@ describe("sources events", () => {
         {
           type: "rag",
           kb_name: "math kb",
-          document_key: "unit/source.pdf",
+          document_id: "doc-synthetic-source",
           page: 12,
           file_name: "source.pdf",
         },
@@ -225,7 +225,7 @@ describe("sources events", () => {
       type: "rag",
       kb_name: "math kb",
       file_name: "source.pdf",
-      document_key: "unit/source.pdf",
+          document_id: "doc-synthetic-source",
       title: "unit/source.pdf",
       content: `seeded passage on page ${page}`,
       source: "unit/source.pdf",
@@ -238,7 +238,7 @@ describe("sources events", () => {
       type: "rag",
       kb_name: "math kb",
       file_name: "source.pdf",
-      document_key: "unit/source.pdf",
+          document_id: "doc-synthetic-source",
       title: "unit/source.pdf",
       content: `retrieved passage on page ${page}`,
       source: "unit/source.pdf",
@@ -291,7 +291,7 @@ describe("sources events", () => {
     const seedChunk = {
       type: "rag",
       kb_name: "math kb",
-      document_key: "unit/source.pdf",
+      document_id: "doc-synthetic-source",
       file_name: "source.pdf",
       page: 12,
       chunk_id: "unit/source.pdf:12:3",

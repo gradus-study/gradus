@@ -24,7 +24,7 @@ def _row(index: int, title: str, **extra: Any) -> dict[str, Any]:
         "page": index,
         "chunk_type": "定理陈述",
         "chunk_id": f"chunk-{index}",
-        "document_key": f"{title}.pdf",
+        "document_id": f"{title}-document-id",
         "text": f"第 {index} 条教材正文。",
         **extra,
     }

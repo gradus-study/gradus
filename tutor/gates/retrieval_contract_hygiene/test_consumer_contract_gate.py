@@ -52,7 +52,7 @@ def _requests(query):
 
 
 def _versioned_search_response() -> dict:
-    return example("dt.retrieval_search.v5", "response.results.json")
+    return example("dt.retrieval_search.v6", "response.results.json")
 
 
 def _versioned_figures_response() -> dict:

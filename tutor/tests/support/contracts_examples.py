@@ -294,7 +294,7 @@ def build_examples() -> dict[str, Any]:
         )
         relay = TurnPointsRelay()
         assert relay.add({"type": "turn_points", "data": TURN_POINTS})
-        out["tm.stream_event.v9/event.turn_points.json"] = relay.flush()[0].model_dump()
+        out["tm.stream_event.v11/event.turn_points.json"] = relay.flush()[0].model_dump()
         out["tm.turn_request.v10/request.style_card.json"] = {
             **request,
             "style_card": dict(FILLED_STYLE_CARD),
@@ -309,12 +309,12 @@ def build_examples() -> dict[str, Any]:
             stream = _lines(client.post("/v1/turns", json=request, headers=headers))
         for kind in ("status", "content", "done"):
             event = next(e for e in stream if e["type"] == kind)
-            out[f"tm.stream_event.v9/event.{kind}.json"] = event
+            out[f"tm.stream_event.v11/event.{kind}.json"] = event
         bad = harness._request()
         bad["metadata"]["tm_params"] = "not-a-mapping"
         with TestClient(create_app(harness._config(), retrieval=harness._retrieval())) as client:
             failed = _lines(client.post("/v1/turns", json=bad, headers=headers))
-        out["tm.stream_event.v9/event.error.json"] = next(e for e in failed if e["type"] == "error")
+        out["tm.stream_event.v11/event.error.json"] = next(e for e in failed if e["type"] == "error")
         declared = harness._bound_course_block()
         declared["learning_ingest"] = {"schema": "tm.learning_event.v6"}
         declared_request = harness._request(deeptutor=declared)
@@ -324,7 +324,7 @@ def build_examples() -> dict[str, Any]:
             wire["created_at"] = 1800000000.5  # the only non-deterministic field
             out[f"tm.learning_event.v6/event.{kind}.json"] = wire
             if kind == "move_executed":
-                out["tm.stream_event.v9/event.learning_event.json"] = {
+                out["tm.stream_event.v11/event.learning_event.json"] = {
                     "type": "learning_event",
                     "data": wire,
                 }
@@ -389,17 +389,17 @@ def build_examples() -> dict[str, Any]:
                 "deeptutor": {**request["metadata"]["deeptutor"], "citation_sources": True},
             },
         }
-        out["tm.stream_event.v9/event.sources.json"] = _sources_example()
+        out["tm.stream_event.v11/event.sources.json"] = _sources_example()
         # Written here; tests/integration/test_dialogue_turn.py checks the turns that are really sent.
         handoff = StreamEvent(
             type="handoff",
             data=HandoffData(request="把学过的信号与系统串起来，看看还缺什么").model_dump(),
         )
-        out["tm.stream_event.v9/event.handoff.json"] = handoff.model_dump()
-        out["tm.stream_event.v9/turn.handoff.json"] = [
-            out["tm.stream_event.v9/event.status.json"],
+        out["tm.stream_event.v11/event.handoff.json"] = handoff.model_dump()
+        out["tm.stream_event.v11/turn.handoff.json"] = [
+            out["tm.stream_event.v11/event.status.json"],
             handoff.model_dump(),
-            out["tm.stream_event.v9/event.done.json"],
+            out["tm.stream_event.v11/event.done.json"],
         ]
     finally:
         harness.tearDown()
@@ -412,7 +412,7 @@ SOURCES_BUNDLE = {
     1: {
         "src": "Synthetic Calculus, p.12",
         "chunk_id": "chunk-0001",
-        "document_key": "doc-synthetic-a",
+        "document_id": "doc-synthetic-a",
         "library_ref": "kb-a",
         "page": 12,
         "title": "Synthetic Calculus",
@@ -422,7 +422,7 @@ SOURCES_BUNDLE = {
     2: {
         "src": "Synthetic Calculus, p.12",
         "chunk_id": "chunk-0002",
-        "document_key": "doc-synthetic-a",
+        "document_id": "doc-synthetic-a",
         "library_ref": "kb-a",
         "page": 12,
         "title": "Synthetic Calculus",
@@ -432,7 +432,7 @@ SOURCES_BUNDLE = {
     3: {
         "src": "Synthetic Algebra, p.40",
         "chunk_id": "chunk-0101",
-        "document_key": "doc-synthetic-b",
+        "document_id": "doc-synthetic-b",
         "library_ref": "kb-a",
         "page": 40,
         "title": "Synthetic Algebra",

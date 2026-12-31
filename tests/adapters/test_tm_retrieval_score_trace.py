@@ -20,7 +20,7 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
     RetrievalGrantSigner,
     RetrievalGrantVerifier,
 )
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.adapters.tm_service.retrieval_service import (
     KbSearchPort,
     TmRetrievalService,
@@ -84,6 +84,17 @@ def synthetic_kb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> KnowledgeRe
         encoding="utf-8",
     )
     (tmp_path / "kb-a").mkdir()
+    (tmp_path / "kb-a" / "metadata.json").write_text(
+        json.dumps(
+            {
+                "library_search_documents": {
+                    "id-book-a": {"document_id": "id-book-a", "path": "book-a.pdf"},
+                    "id-book-b": {"document_id": "id-book-b", "path": "book-b.pdf"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     (tmp_path / "kb-a" / "doc_meta.json").write_text(
         json.dumps({"book-a.pdf": {"discipline": "math"}}),
         encoding="utf-8",
@@ -134,6 +145,7 @@ def _kb_passed_result() -> dict[str, Any]:
         "sources": [
             {
                 "chunk_id": "chunk-a",
+                "document_id": "id-book-a",
                 "document_key": "book-a.pdf",
                 "chunk_type": "定理陈述",
                 "chunk_types": ["定理陈述"],
@@ -173,6 +185,7 @@ def _kb_failed_result(score: float) -> dict[str, Any]:
         "sources": [
             {
                 "chunk_id": "chunk-low",
+                "document_id": "id-book-a",
                 "text": FORBIDDEN_TEXT,
                 "document_key": "book-a.pdf",
                 "chunk_type": "定理陈述",
@@ -207,6 +220,7 @@ def _kb_only_backfill_result() -> dict[str, Any]:
         "sources": [
             {
                 "chunk_id": "chunk-out",
+                "document_id": "id-book-b",
                 "text": FORBIDDEN_TEXT,
                 "document_key": "book-b.pdf",
                 "chunk_type": "定理陈述",
@@ -261,9 +275,9 @@ def _ticket(*, turn_id: str = "turn-1") -> str:
     )
 
 
-def _request(**overrides: Any) -> RetrievalSearchV5Request:
+def _request(**overrides: Any) -> RetrievalSearchV6Request:
     body: dict[str, Any] = {
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "material_kind": "reference",
         "grant": _ticket(),
         "user_id": "test-admin",
@@ -279,7 +293,7 @@ def _request(**overrides: Any) -> RetrievalSearchV5Request:
         "top_k": 5,
     }
     body.update(overrides)
-    return RetrievalSearchV5Request(**body)
+    return RetrievalSearchV6Request(**body)
 
 
 def _service(searcher: KbSearchPort) -> TmRetrievalService:
