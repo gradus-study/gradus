@@ -15,7 +15,6 @@ import pytest
 
 from deeptutor.services.rag.library_search_readers import ServiceVisualBlockReader
 from deeptutor.services.rag.pipelines.library_search.figures import FigureCandidateBuilder
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.source_visuals import figure_references
 from deeptutor.services.rag.tm_blocks.caption_binding import (
     bind_page,

@@ -151,11 +151,12 @@ def make_kb(tmp_path: Path, *, entries: dict[str, dict] | None = None) -> tuple[
         encoding="utf-8",
     )
     ids = {
-        name: register_library_document(kb / "metadata.json", name)[1]
-        for name in (entries or {})
+        name: register_library_document(kb / "metadata.json", name)[1] for name in (entries or {})
     }
     (kb / "doc_meta.json").write_text(
-        json.dumps({ids[name]: value for name, value in (entries or {}).items()}, ensure_ascii=False),
+        json.dumps(
+            {ids[name]: value for name, value in (entries or {}).items()}, ensure_ascii=False
+        ),
         encoding="utf-8",
     )
     return base, kb
@@ -586,9 +587,7 @@ def test_write_takes_the_doc_meta_lock(tmp_path, monkeypatch):
 
     assert calls == [kb.parent]
     assert before_in_lock == [{_id(kb, "a.pdf"): {"bib": {"title": "A"}}}]
-    assert after_in_lock == [
-        {_id(kb, "a.pdf"): {"bib": {"title": "A", "page_count": 3}}}
-    ]
+    assert after_in_lock == [{_id(kb, "a.pdf"): {"bib": {"title": "A", "page_count": 3}}}]
     assert read_entry(kb, "a.pdf")["bib"] == {"title": "A", "page_count": 3}
 
 
@@ -896,7 +895,7 @@ def test_tree_catalog_resolves_a_reingested_key_to_the_parse_record_digest(
     )
     resource = SimpleNamespace(name=kb.name, base_dir=kb)
     document_id = next(iter(document_registry(kb / "metadata.json")))
-    documents, _storage, _database = TreeCatalogBuilder.build(resource)
+    documents, _storage = TreeCatalogBuilder.build(resource)
     keyed = [item for item in documents if item.document_key == document_id]
     assert [item.source_digest for item in keyed] == [CURRENT_DIGEST]
     assert keyed[0].max_page == 4
@@ -904,9 +903,7 @@ def test_tree_catalog_resolves_a_reingested_key_to_the_parse_record_digest(
     assert catalog is not None
     assert catalog.document.source_digest == CURRENT_DIGEST
     assert (
-        TreeCatalogBuilder.indexed_page_count(
-            resource, document_id, CURRENT_DIGEST, immutable=True
-        )
+        TreeCatalogBuilder.indexed_page_count(resource, document_id, CURRENT_DIGEST, immutable=True)
         == 5
     )
 
@@ -1123,9 +1120,9 @@ def test_ingest_records_the_digest_beside_facts_that_still_match(tmp_path):
     )
     _ensure_document(kb, "book.pdf")
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
-        pdf
-    )
+    DocumentAdder(
+        kb_name="kb", base_dir=str(base), rag_provider="library_search"
+    )._record_page_count(pdf)
 
     entry = read_entry(kb, "book.pdf")
     bib = entry["bib"]
@@ -1168,9 +1165,9 @@ def test_ingest_records_the_digest_when_only_the_page_count_was_measured(tmp_pat
         classmethod(lambda cls, path: PdfFacts(page_count=5)),
     )
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
-        pdf
-    )
+    DocumentAdder(
+        kb_name="kb", base_dir=str(base), rag_provider="library_search"
+    )._record_page_count(pdf)
 
     entry = read_entry(kb, "book.pdf")
     assert entry["sha256"] == digest
@@ -1185,9 +1182,9 @@ def test_ingest_records_the_digest_when_only_the_page_count_was_measured(tmp_pat
         classmethod(lambda cls, path: PdfFacts(page_count=7)),
     )
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
-        pdf
-    )
+    DocumentAdder(
+        kb_name="kb", base_dir=str(base), rag_provider="library_search"
+    )._record_page_count(pdf)
 
     entry = read_entry(kb, "book.pdf")
     assert entry["bib"]["page_count"] == 7
@@ -1213,9 +1210,9 @@ def test_ingest_re_measures_facts_it_cannot_attribute_to_the_current_file(tmp_pa
     )
     _ensure_document(kb, "book.pdf")
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
-        pdf
-    )
+    DocumentAdder(
+        kb_name="kb", base_dir=str(base), rag_provider="library_search"
+    )._record_page_count(pdf)
 
     entry = read_entry(kb, "book.pdf")
     bib = entry["bib"]

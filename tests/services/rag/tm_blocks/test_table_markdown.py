@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
 from deeptutor.services.rag.tm_blocks import (
     AdapterIdentity,
     AlignmentChunkKey,
@@ -82,10 +82,7 @@ def _page_view(*blocks: TmBlock) -> PageText:
 
 def test_plain_table_renders_markdown_header_and_rows() -> None:
     assert HtmlTableToMarkdown().render(PLAIN_TABLE) == (
-        "| 参数 | 数值 |\n"
-        "| --- | --- |\n"
-        "| 压力 | 10 kPa |\n"
-        "| 流量 | 2 L/min |"
+        "| 参数 | 数值 |\n| --- | --- |\n| 压力 | 10 kPa |\n| 流量 | 2 L/min |"
     )
 
 
@@ -117,9 +114,7 @@ def test_nonnumeric_and_zero_spans_keep_single_cell_boundaries() -> None:
         '<tr><td rowspan="bad" colspan="0">x</td><td>y</td></tr>'
         '<tr><td rowspan="" colspan="oops">z</td><td>w</td></tr></table>'
     )
-    assert HtmlTableToMarkdown().render(table) == (
-        "| A | B |\n| --- | --- |\n| x | y |\n| z | w |"
-    )
+    assert HtmlTableToMarkdown().render(table) == ("| A | B |\n| --- | --- |\n| x | y |\n| z | w |")
 
 
 def test_empty_table_keeps_caption_and_original_markup_in_writer_view() -> None:
@@ -155,10 +150,7 @@ def test_rowspan_and_colspan_repeat_the_value() -> None:
         "</table>"
     )
     assert HtmlTableToMarkdown().render(table) == (
-        "| A | B | C |\n"
-        "| --- | --- | --- |\n"
-        "| x | y | y |\n"
-        "| x | 1 | 2 |"
+        "| A | B | C |\n| --- | --- | --- |\n| x | y | y |\n| x | 1 | 2 |"
     )
 
 
@@ -166,16 +158,13 @@ def test_malformed_or_degenerate_tables_return_none() -> None:
     converter = HtmlTableToMarkdown()
     assert converter.render("<table><tr><td>a</td><td>b</td>") is None
     # Cut off in the last row: turning it into a table would drop that row without a word.
-    cut_off = (
-        "<table><tr><td>A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4"
-    )
+    cut_off = "<table><tr><td>A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4"
     assert converter.render(cut_off) is None
     assert converter.render("<table></table>") is None
     assert converter.render("<table><tr><td>only</td></tr></table>") is None
     assert (
         converter.render(
-            "<table><tr><th>a</th><th>b</th></tr>"
-            "<tr><td>1</td><td>2</td><td>3</td></tr></table>"
+            "<table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>"
         )
         is None
     )
@@ -210,19 +199,12 @@ def test_leading_whitespace_before_a_first_block_table_keeps_markdown() -> None:
     assert len(view.table_spans) == 1
     assert view.text == f"{PLAIN_TABLE}\n表 1 参数"
     assert view.writer_slice(0, len(view.text)) == (
-        "表 1 参数\n"
-        "| 参数 | 数值 |\n"
-        "| --- | --- |\n"
-        "| 压力 | 10 kPa |\n"
-        "| 流量 | 2 L/min |"
+        "表 1 参数\n| 参数 | 数值 |\n| --- | --- |\n| 压力 | 10 kPa |\n| 流量 | 2 L/min |"
     )
 
 
 def test_leading_whitespace_table_keeps_row_offsets_across_chunks() -> None:
-    rows = "".join(
-        f"<tr><td>项目 {index}</td><td>{index * 10}</td></tr>"
-        for index in range(1, 41)
-    )
+    rows = "".join(f"<tr><td>项目 {index}</td><td>{index * 10}</td></tr>" for index in range(1, 41))
     table = f"<table><tr><th>项目</th><th>数值</th></tr>{rows}</table>"
     view = _page_view(
         TmBlock(
@@ -341,7 +323,7 @@ def test_chunk_key_uses_plain_search_text_like_the_alignment_inventory() -> None
             }
 
     page = replace(view, chunk_locators={plain_key: _Locator()})
-    _catalog, chunks = FulltextIndex._chunk_documents([page])
+    _catalog, chunks = LibraryDocumentParser._chunk_documents([page])
     assert chunks[0]["page_source"] == "aligned"
     assert chunks[0]["page_index"] == 7
 
@@ -353,13 +335,8 @@ def test_table_without_caption_has_no_caption_line() -> None:
 
 
 def test_pipe_inside_a_cell_is_escaped() -> None:
-    table = (
-        "<table><tr><th>a|b</th><th>c</th></tr>"
-        "<tr><td>x|y</td><td>2</td></tr></table>"
-    )
-    assert HtmlTableToMarkdown().render(table) == (
-        "| a\\|b | c |\n| --- | --- |\n| x\\|y | 2 |"
-    )
+    table = "<table><tr><th>a|b</th><th>c</th></tr><tr><td>x|y</td><td>2</td></tr></table>"
+    assert HtmlTableToMarkdown().render(table) == ("| a\\|b | c |\n| --- | --- |\n| x\\|y | 2 |")
 
 
 def test_html_entities_and_inner_whitespace_are_cleaned_without_moving_boundaries() -> None:
@@ -374,11 +351,13 @@ def test_html_entities_and_inner_whitespace_are_cleaned_without_moving_boundarie
 
 
 def test_fts_text_for_a_table_page_is_byte_identical_to_plain_text() -> None:
-    document = _document(_page(
-        TmBlock(block_id="temporary", kind="text", text="下面给出参数表。", origin="mineru"),
-        _table(PLAIN_TABLE, caption=["表 1 参数"]),
-        TmBlock(block_id="temporary", kind="text", text="以上为全部参数。", origin="mineru"),
-    ))
+    document = _document(
+        _page(
+            TmBlock(block_id="temporary", kind="text", text="下面给出参数表。", origin="mineru"),
+            _table(PLAIN_TABLE, caption=["表 1 参数"]),
+            TmBlock(block_id="temporary", kind="text", text="以上为全部参数。", origin="mineru"),
+        )
+    )
     page = PageTextBuilder().build(document)[0]
     page_text = page.text
     views = TmBlocksChunker().views(page, include_reference=True)
@@ -388,42 +367,39 @@ def test_fts_text_for_a_table_page_is_byte_identical_to_plain_text() -> None:
     assert "| 参数 | 数值 |" in views[0].content
     # The FTS side must stay exactly the slice it always was.
     assert views[0].search_text == page_text
-    assert SearchViewBuilder().build(views[0].search_text) == (
-        SearchViewBuilder().build(page_text)
-    )
+    assert SearchViewBuilder().build(views[0].search_text) == (SearchViewBuilder().build(page_text))
 
 
 def test_chunk_documents_sends_markdown_to_writer_and_plain_to_fts() -> None:
-    document = _document(_page(
-        TmBlock(block_id="temporary", kind="text", text="下面给出参数表。", origin="mineru"),
-        _table(PLAIN_TABLE, caption=["表 1 参数"]),
-    ))
+    document = _document(
+        _page(
+            TmBlock(block_id="temporary", kind="text", text="下面给出参数表。", origin="mineru"),
+            _table(PLAIN_TABLE, caption=["表 1 参数"]),
+        )
+    )
     pages = PageTextBuilder().build(document)
-    _catalog, chunks = FulltextIndex._chunk_documents(pages)
+    _catalog, chunks = LibraryDocumentParser._chunk_documents(pages)
 
     assert len(chunks) == 1
     assert "| --- | --- |" in chunks[0]["content"]
-    assert chunks[0]["search_view"] == SearchViewBuilder().build(
-        pages[0].text
-    )
+    assert chunks[0]["search_view"] == SearchViewBuilder().build(pages[0].text)
     assert "|" not in chunks[0]["search_view"].replace("\\|", "")
 
 
 def test_table_split_by_a_chunk_boundary_keeps_header_and_rows() -> None:
-    rows = "".join(
-        f"<tr><td>项目 {index}</td><td>{index * 10}</td></tr>"
-        for index in range(1, 41)
-    )
+    rows = "".join(f"<tr><td>项目 {index}</td><td>{index * 10}</td></tr>" for index in range(1, 41))
     table = f"<table><tr><th>项目</th><th>数值</th></tr>{rows}</table>"
-    document = _document(_page(
-        TmBlock(
-            block_id="temporary",
-            kind="text",
-            text="前言。" * 150,
-            origin="mineru",
-        ),
-        _table(table, caption=["表 2 长表"]),
-    ))
+    document = _document(
+        _page(
+            TmBlock(
+                block_id="temporary",
+                kind="text",
+                text="前言。" * 150,
+                origin="mineru",
+            ),
+            _table(table, caption=["表 2 长表"]),
+        )
+    )
     page = PageTextBuilder().build(document)[0]
     views = TmBlocksChunker().views(page)
     touching = [view for view in views if "<td>" in view.search_text]

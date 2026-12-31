@@ -16,7 +16,7 @@ from deeptutor.knowledge.unfinished import unfinished_files
 from deeptutor.services.rag.doc_weights import kb_config_entry
 from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
 from deeptutor.services.rag.library_search_readers import read_documents
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.slides import SLIDE_SUFFIXES
+from deeptutor.services.rag.pipelines.library_search.slides import SLIDE_SUFFIXES
 from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
 SUPPORTED_SUFFIXES = SLIDE_SUFFIXES | {".pdf", ".md", ".markdown", ".txt", ".text", ".docx"}
@@ -205,13 +205,13 @@ def audit_kb_coverage(
     expected: Collection[str] | None = None,
     prepared_document_keys: Collection[str] | None = None,
 ) -> dict[str, Any]:
-    """Compare raw supported documents with the newest fulltext_index chunk inventory.
+    """Compare raw supported documents with the newest service chunk inventory.
 
     Files without text and files of a format the index cannot hold are counted, but the library
     is complete without them. ``expected`` limits which files must be in the index.
 
-    The audit deliberately reads only filenames and the SQLite chunk keys; it
-    never reads document bodies, calls OCR, or invokes a model.
+    The audit deliberately reads only filenames and the service document inventory; it never
+    reads document bodies, calls OCR, or invokes a model.
     """
 
     root = Path(kb_dir)

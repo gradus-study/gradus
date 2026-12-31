@@ -2507,7 +2507,7 @@ class BookTextReader(Protocol):
 
 
 class FulltextIndexBookText:
-    """Production reader over a library's published ``fulltext_index`` index and its chapter tree (read-only).
+    """Production reader over a library's published search index and its chapter tree (read-only).
 
     The libraries are the administrator's (question sources bind administrator books). The fingerprint is the
     document's source digest plus the parser signature of the OCR run, so a re-OCR of the same file changes it.
@@ -2528,7 +2528,9 @@ class FulltextIndexBookText:
 
     def fingerprint(self, kb_name: str, document_key: str) -> str | None:
         from deeptutor.services.rag.library_search_readers import read_document_inventory
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+        from deeptutor.services.rag.pipelines.library_search.parse_signatures import (
+            read_parse_signatures,
+        )
         from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
         kb_dir = self._kb_dir(kb_name)
@@ -2540,7 +2542,7 @@ class FulltextIndexBookText:
         ]
         if not digests:
             return None
-        record = storage.read_parse_signatures(parse_artifacts_dir(kb_dir)).get(document_key) or {}
+        record = read_parse_signatures(parse_artifacts_dir(kb_dir)).get(document_key) or {}
         digest = digests[0] if len(digests) == 1 else str(record.get("source_digest") or "")
         if digest not in digests:
             digest = sorted(digests)[0]

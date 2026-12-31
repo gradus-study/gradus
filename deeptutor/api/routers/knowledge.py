@@ -128,7 +128,7 @@ from deeptutor.services.rag.pipelines.library_search.coverage import (
     failed_documents,
     indexed_documents,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import NeedsReindexError
+from deeptutor.services.rag.pipelines.library_search.errors import NeedsReindexError
 from deeptutor.services.rag.provider_binding import resolve_bound_provider
 from deeptutor.services.rag.upload_submission import (
     UploadSubmission,
@@ -3146,9 +3146,7 @@ async def kb_book_catalog(
             status_code=409,
             detail=f"Knowledge base '{kb_name}' has no local files.",
         )
-    await asyncio.to_thread(
-        _resolve_document_path_or_404, raw_dir.parent, document_id
-    )
+    await asyncio.to_thread(_resolve_document_path_or_404, raw_dir.parent, document_id)
     if (await asyncio.to_thread(_overridden_kb_manager)) is None:
         # The multi-user resource is the authority the catalog build expects.
         resource = await asyncio.to_thread(resolve_kb, kb_name)

@@ -51,7 +51,7 @@ def slides_to_read_again(kb_dir: Path) -> set[str]:
         return set()
     # The index pipelines import this package.
     from deeptutor.services.rag.linked_kb import files_inside
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.slides import SLIDE_SUFFIXES
+    from deeptutor.services.rag.pipelines.library_search.slides import SLIDE_SUFFIXES
 
     raw = kb_dir / "raw"
     slides = [path for path in raw.rglob("*") if path.suffix.lower() in SLIDE_SUFFIXES]

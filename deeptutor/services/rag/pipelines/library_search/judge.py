@@ -22,7 +22,7 @@ from deeptutor.services.jev.client import (
 )
 from deeptutor.services.jev.cooldown import shared_cooldown
 from deeptutor.services.jev_thresholds import JevThresholds
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.tokenizer import tokenize
+from deeptutor.services.rag.pipelines.library_search.tokenizer import tokenize
 
 from .config import LibrarySearchConfig
 from .intent import ChunkType, RetrievalIntent
@@ -181,17 +181,13 @@ class TypeAnswerParser:
         has_valid_answer = False
         for label_index, label in enumerate(ChunkType.ALL):
             answer = answers.get(f"noul{index}_{label_index}")
-            raw_probability = (
-                answer.get("noul") if isinstance(answer, dict) else None
-            )
+            raw_probability = answer.get("noul") if isinstance(answer, dict) else None
             probability = self._probability(raw_probability)
             if probability is not None:
                 has_valid_answer = True
             scored.append((label, 0.0 if probability is None else probability))
         selected = [
-            (label, probability)
-            for label, probability in scored
-            if probability >= threshold
+            (label, probability) for label, probability in scored if probability >= threshold
         ]
         if not selected:
             if not has_valid_answer:
@@ -199,9 +195,7 @@ class TypeAnswerParser:
             maximum = max(probability for _label, probability in scored)
             selected = [
                 next(
-                    (label, probability)
-                    for label, probability in scored
-                    if probability == maximum
+                    (label, probability) for label, probability in scored if probability == maximum
                 )
             ]
         selected.sort(key=lambda item: (-item[1], self._LABEL_ORDER[item[0]]))
@@ -244,22 +238,13 @@ class TypeAnswerParser:
         pairs = [
             (
                 label,
-                decision.confidences[index]
-                if index < len(decision.confidences)
-                else 0.0,
+                decision.confidences[index] if index < len(decision.confidences) else 0.0,
             )
             for index, label in enumerate(decision.labels)
         ]
-        if (
-            ChunkType.OTHER not in decision.labels
-            or len(pairs) <= 1
-        ):
+        if ChunkType.OTHER not in decision.labels or len(pairs) <= 1:
             return decision
-        filtered = [
-            (label, confidence)
-            for label, confidence in pairs
-            if label != ChunkType.OTHER
-        ]
+        filtered = [(label, confidence) for label, confidence in pairs if label != ChunkType.OTHER]
         return TypeLabelDecision(
             [label for label, _confidence in filtered],
             [confidence for _label, confidence in filtered],
@@ -294,9 +279,7 @@ class JudgeError(RuntimeError):
         super().__init__(message)
         self.requests_used = max(0, int(requests_used))
         self.budget_exhausted = bool(budget_exhausted)
-        self.partial_scores = (
-            list(partial_scores) if partial_scores is not None else None
-        )
+        self.partial_scores = list(partial_scores) if partial_scores is not None else None
 
 
 class JudgeNotConfigured(JudgeError):
@@ -316,6 +299,7 @@ class JudgeResult:
     labels: list[list[str]] = field(default_factory=list)
     input_tokens: int = 0
     cost: float | None = 0.0
+
 
 @dataclass(frozen=True, slots=True)
 class FigureJudgeResult:
@@ -392,7 +376,9 @@ class FigureJudgeRequestBuilder:
             lines.append(
                 LibrarySearchPrompts.render(
                     prompts["types"],
-                    types="、".join(intent.required_types) if intent.required_types else prompts["no_types"],
+                    types="、".join(intent.required_types)
+                    if intent.required_types
+                    else prompts["no_types"],
                 )
             )
         return "\n".join(lines)
@@ -600,7 +586,9 @@ class JevJudge:
                     ),
                     LibrarySearchPrompts.render(
                         header["types"],
-                        types="、".join(intent.required_types) if intent.required_types else header["no_types"],
+                        types="、".join(intent.required_types)
+                        if intent.required_types
+                        else header["no_types"],
                     ),
                 ]
             )
@@ -643,14 +631,18 @@ class JevJudge:
                 candidate_text_chars,
             )
             trial = [*current, normalized]
-            if current and len(
-                cls._state(
-                    query,
-                    trial,
-                    intent,
-                    candidate_text_chars,
+            if (
+                current
+                and len(
+                    cls._state(
+                        query,
+                        trial,
+                        intent,
+                        candidate_text_chars,
+                    )
                 )
-            ) > cls._state_limit():
+                > cls._state_limit()
+            ):
                 batches.append((current, current_flags))
                 current = [normalized]
                 current_flags = [bool(flag)]
@@ -660,14 +652,17 @@ class JevJudge:
         if current:
             batches.append((current, current_flags))
         for batch, _batch_flags in batches:
-            if len(
-                cls._state(
-                    query,
-                    batch,
-                    intent,
-                    candidate_text_chars,
+            if (
+                len(
+                    cls._state(
+                        query,
+                        batch,
+                        intent,
+                        candidate_text_chars,
+                    )
                 )
-            ) > cls._state_limit():
+                > cls._state_limit()
+            ):
                 raise ValueError("A JEV candidate batch exceeded the 4000-character state limit")
         return batches
 
@@ -753,9 +748,7 @@ class JevJudge:
             scores.append(_round_score(answer.get("score")))
         flags = list(type_flags or [False] * count)
         type_indexes = [
-            index
-            for index in range(1, count + 1)
-            if index <= len(flags) and flags[index - 1]
+            index for index in range(1, count + 1) if index <= len(flags) and flags[index - 1]
         ]
         decisions = TypeAnswerParser().parse_labels(
             answers,
@@ -785,8 +778,7 @@ class JevJudge:
         raw_tokens = usage.get("input_tokens")
         input_tokens = (
             max(0, int(raw_tokens))
-            if isinstance(raw_tokens, (int, float))
-            and not isinstance(raw_tokens, bool)
+            if isinstance(raw_tokens, (int, float)) and not isinstance(raw_tokens, bool)
             else 0
         )
         raw_cost = usage.get("cost")
@@ -856,9 +848,7 @@ class JevJudge:
                     failed_attempts = max(0, int(exc.requests_used))
                     scores.extend([None] * (len(candidates) - len(scores)))
                     types.extend([None] * (len(candidates) - len(types)))
-                    labels.extend(
-                        [[] for _candidate in range(len(candidates) - len(labels))]
-                    )
+                    labels.extend([[] for _candidate in range(len(candidates) - len(labels))])
                     raise JudgeUnavailable(
                         str(exc),
                         requests_used=requests_used + failed_attempts,
@@ -913,16 +903,11 @@ class JevJudge:
         self._vision_plan = None
         env = self._env()
         if not self.config.jev_url or not self.config.jev_api_key(env):
-            raise JudgeNotConfigured(
-                "JEV endpoint or key environment variable is not configured"
-            )
+            raise JudgeNotConfigured("JEV endpoint or key environment variable is not configured")
         remaining = max(0, min(int(max_requests), 2))
         if vision_plan is None:
             batches = FigureJudgeRequestBuilder.build(query, candidates, intent)
-            image_batches = [
-                (state, indexed, {})
-                for state, indexed in batches
-            ]
+            image_batches = [(state, indexed, {}) for state, indexed in batches]
             image_fallbacks = 0
         else:
             selected_plan_batches = (
@@ -937,20 +922,13 @@ class JevJudge:
             image_batches = [
                 (
                     batch.state,
-                    {
-                        index: candidates[index - 1]
-                        for index in batch.indexes
-                    },
+                    {index: candidates[index - 1] for index in batch.indexes},
                     batch.assets,
                 )
                 for batch in selected_plan_batches
             ]
             image_fallbacks = int(
-                (
-                    vision_plan.image_fallbacks
-                    if remaining >= 2
-                    else vision_plan.single_fallbacks
-                )
+                (vision_plan.image_fallbacks if remaining >= 2 else vision_plan.single_fallbacks)
                 or 0
             )
         probabilities: list[float | None] = [None] * len(candidates)
@@ -970,15 +948,11 @@ class JevJudge:
                 body = {
                     "model": self.config.jev_model,
                     "state": state,
-                    "questions": FigureJudgeRequestBuilder.questions(
-                        sorted(indexed)
-                    ),
+                    "questions": FigureJudgeRequestBuilder.questions(sorted(indexed)),
                 }
                 if assets:
                     body["assets"] = dict(assets)
-                request_headers = (
-                    {"TypeSafe-Danger-Zone-Images": "true"} if assets else None
-                )
+                request_headers = {"TypeSafe-Danger-Zone-Images": "true"} if assets else None
                 try:
                     posted = await client.post(
                         body,
@@ -986,9 +960,7 @@ class JevJudge:
                         attempts=min(_MAX_ATTEMPTS, remaining),
                         retry_delays=(0.5, 1.0),
                         attempt_timeout=self.config.judge_timeout_seconds,
-                        on_attempt=lambda: self._count_attempt(
-                            "figure_requests_issued"
-                        ),
+                        on_attempt=lambda: self._count_attempt("figure_requests_issued"),
                     )
                 except JevTransportError as exc:
                     requests_used += exc.attempts
@@ -1014,11 +986,7 @@ class JevJudge:
                     except (ValueError, json.JSONDecodeError):
                         payload = None
                         batch_reason = "unavailable"
-                usage = (
-                    payload.get("usage")
-                    if isinstance(payload, dict)
-                    else None
-                )
+                usage = payload.get("usage") if isinstance(payload, dict) else None
                 if isinstance(usage, Mapping):
                     raw_tokens = usage.get("input_tokens")
                     if isinstance(raw_tokens, (int, float)) and not isinstance(
@@ -1037,11 +1005,7 @@ class JevJudge:
                             cost = None
                 elif cost is not None:
                     cost = None
-                answers = (
-                    payload.get("answers")
-                    if isinstance(payload, dict)
-                    else None
-                )
+                answers = payload.get("answers") if isinstance(payload, dict) else None
                 if not isinstance(answers, dict):
                     complete = False
                     failure_reason = batch_reason or "unavailable"
@@ -1050,9 +1014,7 @@ class JevJudge:
                 for index in sorted(indexed):
                     answer = answers.get(f"fig{index}")
                     probability = self._figure_probability(
-                        answer.get("noul")
-                        if isinstance(answer, dict)
-                        else None
+                        answer.get("noul") if isinstance(answer, dict) else None
                     )
                     probabilities[index - 1] = probability
                     batch_complete = batch_complete and probability is not None

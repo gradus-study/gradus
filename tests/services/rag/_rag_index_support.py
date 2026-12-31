@@ -14,7 +14,7 @@ from deeptutor.services.rag.library_search_readers import (
     _library_id,
     read_document_passages,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from tests._support.library_pipeline import FakeExpander, FakeJudge, pipeline_config
 from tests._support.library_seed import seed_library
@@ -31,7 +31,7 @@ def parsing_pipeline(base: str, *, kb_name: str = "books", **options: Any) -> Li
         )
     return LibrarySearchPipeline(
         base,
-        fts_pipeline=FulltextIndex(base, **options),
+        fts_pipeline=LibraryDocumentParser(base, **options),
         config=pipeline_config(),
         expander=FakeExpander([]),
         judge=FakeJudge(lambda _query, rows: [2.0] * len(rows)),

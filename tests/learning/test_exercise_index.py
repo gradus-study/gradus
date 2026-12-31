@@ -1452,8 +1452,8 @@ class TestFulltextIndexBookText:
 
         from deeptutor.learning.exercise_index import FulltextIndexBookText
         from deeptutor.services.rag import library_search_readers
+        from deeptutor.services.rag.pipelines.library_search import parse_signatures
         from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
         kb_dir = tmp_path / "kbs" / "books"
         kb_dir.mkdir(parents=True)
@@ -1472,7 +1472,7 @@ class TestFulltextIndexBookText:
             ],
         )
         monkeypatch.setattr(
-            storage,
+            parse_signatures,
             "read_parse_signatures",
             lambda path: {"doc-1": {"source_digest": "digest-a", "parser_signature": "sig-1"}},
         )

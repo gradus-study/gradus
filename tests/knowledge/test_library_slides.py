@@ -26,8 +26,8 @@ from deeptutor.knowledge.progress_tracker import ProgressTracker
 from deeptutor.knowledge.textless import textless_files
 from deeptutor.services import office_preview
 from deeptutor.services.rag.factory import get_pipeline
+from deeptutor.services.rag.pipelines.library_search import document_parsing as pipeline
 from deeptutor.services.rag.pipelines.library_search.coverage import audit_kb_coverage
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline
 from deeptutor.services.rag.source_pages import page_catalog
 from deeptutor.utils.document_extractor import (
     DocumentReaderBusyError,

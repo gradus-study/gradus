@@ -50,28 +50,28 @@ from deeptutor.utils.file_types import FileTypeRouter
 # Derivation entry carrying the sha256 of the imported ocr_pages a cached
 # tm_blocks document was converted from (stale-document check).
 OCR_PAGES_STAMP = "ocr_pages_sha256"
-from .section_view import SectionViewAnnotator
-from .slides import SLIDE_SUFFIXES, slide_documents
+from deeptutor.services.rag.pipelines.library_search.section_view import SectionViewAnnotator
+from deeptutor.services.rag.pipelines.library_search.slides import SLIDE_SUFFIXES, slide_documents
 
 _DocumentLoader = Callable[[Path, Path], list[Any]]
 
 
-class FulltextIndexCacheMiss(FileNotFoundError):
+class ParseCacheMiss(FileNotFoundError):
     """The page-located FTS pipeline found no reusable MinerU parse."""
 
 
-class FulltextIndexTextLost(RuntimeError):
+class ParseTextLost(RuntimeError):
     """A file whose text is in the index gave none this time; that text must stay."""
 
 
-class FulltextIndexNeedsMineruParse(ValueError):
+class NeedsMineruParse(ValueError):
     """A PDF produced no searchable physical page text."""
 
     reason = "needs_mineru_parse"
 
 
-class FulltextIndex:
-    """Manage a local FTS5 index with physical PDF page provenance."""
+class LibraryDocumentParser:
+    """Parse library files into page-located chunks for the search service."""
 
     def __init__(
         self,
@@ -94,7 +94,7 @@ class FulltextIndex:
         self._textless_keys: set[str] = set()
         #: What the current load could not read, by document key.
         self._unreadable: dict[str, tuple[Path, Exception]] = {}
-        self._empty_pdf_error: FulltextIndexNeedsMineruParse | None = None
+        self._empty_pdf_error: NeedsMineruParse | None = None
         self._alignment_manifest = alignment_manifest
         self._alignment_source_dir = (
             Path(alignment_source_dir)
@@ -139,7 +139,7 @@ class FulltextIndex:
             parser = get_parser(engine)
             signature = parser.signature(parser.resolve_config()).hash()
         except Exception as exc:
-            raise FulltextIndexCacheMiss(
+            raise ParseCacheMiss(
                 f"The current {engine} parser is unavailable for {path.name}: {exc}"
             ) from exc
         source_hash = cache.source_hash_from_path(path)
@@ -147,7 +147,7 @@ class FulltextIndex:
         if hit is not None:
             signature = hit.name  # The signature actually used
         if hit is None:
-            raise FulltextIndexCacheMiss(
+            raise ParseCacheMiss(
                 f"No {engine} parse cache for {path.name} at signature {signature}; "
                 f"{self._IMPORT_HINTS.get(engine, self._IMPORT_HINTS['mineru'])}"
             )
@@ -204,7 +204,7 @@ class FulltextIndex:
                     f"The {engine} parse-cache entry for {path.name} cannot be converted: {exc}"
                 )
                 self.logger.warning(message)
-                raise FulltextIndexCacheMiss(message) from exc
+                raise ParseCacheMiss(message) from exc
             if engine != "mineru":
                 document.derivations[OCR_PAGES_STAMP] = DerivationRule(
                     name=OCR_PAGES_STAMP, version=ocr_digest
@@ -234,7 +234,7 @@ class FulltextIndex:
                 "that does not match its manifest."
             )
             self.logger.warning(message)
-            raise FulltextIndexCacheMiss(message)
+            raise ParseCacheMiss(message)
 
     _IMPORT_HINTS = {
         "mineru": "import the read-only artifact with scripts/import_mineru_cache.py.",
@@ -292,7 +292,7 @@ class FulltextIndex:
             f"that is {problem}."
         )
         self.logger.warning(message)
-        raise FulltextIndexCacheMiss(message)
+        raise ParseCacheMiss(message)
 
     @staticmethod
     def _document_key(path: Path, kb_dir: Path) -> str:
@@ -391,11 +391,11 @@ class FulltextIndex:
         for engine in OcrAdapterRegistry.engine_order(configured):
             try:
                 return self._load_mineru_pages(path, kb_dir, engine)
-            except FulltextIndexCacheMiss as exc:
+            except ParseCacheMiss as exc:
                 reasons.append(str(exc))
                 self.logger.info("%s; trying the next engine", exc)
         if parse_policy == "cache_only":
-            raise FulltextIndexCacheMiss(
+            raise ParseCacheMiss(
                 f"{path.name} (sha256 {cache.source_hash_from_path(path)}): {' | '.join(reasons)}"
             )
         self.logger.info("no parse cache for %s; falling back to the active parser", path.name)
@@ -406,7 +406,7 @@ class FulltextIndex:
             parsed = self._parser().parse(path)
         except ParserError as exc:
             if "no content" in str(exc).casefold():
-                raise FulltextIndexNeedsMineruParse(
+                raise NeedsMineruParse(
                     f"No searchable text was extracted from {path.name}; "
                     "parse it with MinerU before indexing."
                 ) from exc
@@ -459,7 +459,7 @@ class FulltextIndex:
             )
         if suffix == ".docx":
             if parse_policy == "cache_only":
-                raise FulltextIndexCacheMiss(
+                raise ParseCacheMiss(
                     f"{path.name} (sha256 {cache.source_hash_from_path(path)}): a .docx "
                     "is always parsed live, which parse_policy cache_only forbids; "
                     "convert it to PDF or markdown first."
@@ -467,7 +467,7 @@ class FulltextIndex:
             parsed = self._parser().parse(path)
             text = str(parsed.markdown or "").strip() or self._block_text(parsed.blocks)
             return self._section_documents(path, kb_dir, text if has_words(text) else "")
-        self.logger.warning("fulltext_index skips unsupported source: %s", path.name)
+        self.logger.warning("library search parsing skips unsupported source: %s", path.name)
         return []
 
     @staticmethod
@@ -571,7 +571,7 @@ class FulltextIndex:
                 documents, page_documents, page_chunks = self._read_file(
                     path, kb_dir, document_key, parse_policy
                 )
-            except FulltextIndexCacheMiss as exc:
+            except ParseCacheMiss as exc:
                 if parse_policy != "cache_only":
                     self._leave_out(path, document_key, exc)
                     if not skip_unreadable:
@@ -579,7 +579,7 @@ class FulltextIndex:
                     continue
                 cache_misses.append(str(exc))  # every miss is reported at once
                 continue
-            except FulltextIndexNeedsMineruParse as exc:
+            except NeedsMineruParse as exc:
                 self._textless_keys.add(document_key)
                 self._empty_pdf_error = exc
                 self.logger.warning("%s", exc)
@@ -601,7 +601,7 @@ class FulltextIndex:
             if not page_chunks:
                 self._textless_keys.add(document_key)
             if path.suffix.lower() == ".pdf" and not page_chunks:
-                exc = FulltextIndexNeedsMineruParse(
+                exc = NeedsMineruParse(
                     f"No searchable text was extracted from {path.name}; "
                     "parse it with MinerU before indexing."
                 )
@@ -629,7 +629,7 @@ class FulltextIndex:
             key: value for key, value in self._parse_records.items() if key in self._loaded_keys
         }
         if cache_misses:
-            missed = FulltextIndexCacheMiss(
+            missed = ParseCacheMiss(
                 f"parse_policy cache_only: {len(cache_misses)} document(s) have no usable "
                 "parse cache; live parsing is disabled for this knowledge base.\n- "
                 + "\n- ".join(cache_misses)
@@ -665,7 +665,7 @@ class FulltextIndex:
             if found[2]:
                 return found
             error = None
-        except (FulltextIndexNeedsMineruParse, FulltextIndexCacheMiss) as exc:
+        except (NeedsMineruParse, ParseCacheMiss) as exc:
             error = exc
         if path.suffix.lower() == ".pdf" and was_indexed(kb_dir, document_key, path):
             # The same content had text: its recognized text was lost, and may have been paid for.
@@ -676,10 +676,8 @@ class FulltextIndex:
             preserved = self._read_indexed_passages(kb_dir, document_key)
             if preserved:
                 return [], [], preserved
-            if not isinstance(error, FulltextIndexCacheMiss):
-                raise FulltextIndexTextLost(
-                    f"The text of {path.name}, indexed before, could not be read."
-                )
+            if not isinstance(error, ParseCacheMiss):
+                raise ParseTextLost(f"The text of {path.name}, indexed before, could not be read.")
         if error is not None:
             raise error
         return found
@@ -713,11 +711,6 @@ class FulltextIndex:
             textless=self._textless_keys,
         )
 
-    def _took_in_text(self) -> bool:
-        if not self._loaded_keys and self._empty_pdf_error is not None:
-            raise self._empty_pdf_error
-        return bool(self._loaded_keys)
-
     def _with_section_titles(
         self,
         chunks: list[dict[str, Any]],
@@ -732,8 +725,8 @@ class FulltextIndex:
 
 
 __all__ = [
-    "FulltextIndexCacheMiss",
-    "FulltextIndexNeedsMineruParse",
-    "FulltextIndex",
-    "FulltextIndexTextLost",
+    "LibraryDocumentParser",
+    "NeedsMineruParse",
+    "ParseCacheMiss",
+    "ParseTextLost",
 ]

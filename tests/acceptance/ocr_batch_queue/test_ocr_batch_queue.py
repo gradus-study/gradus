@@ -66,6 +66,7 @@ class RecordingRunner:
 
 def make_pdf(path: Path, pages: int = 1, tag: str = "A") -> Path:
     from tests._support.pdf_fixtures import PDFBuilder
+
     doc = PDFBuilder()
     for i in range(pages):
         doc.add_page().text((72, 770), f"SYNTH {tag} page {i}")
@@ -454,7 +455,7 @@ class _Stub:
 
 
 def test_queue_v1_entry_is_read_unchanged_and_digest_is_pinned(tmp_path):
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as tm
+    from deeptutor.services.rag.pipelines.library_search import document_parsing as tm
     from deeptutor.services.rag.tm_blocks.ocr_adapters import ocr_pages_digest
 
     entry = tmp_path / "entry"
@@ -462,14 +463,16 @@ def test_queue_v1_entry_is_read_unchanged_and_digest_is_pinned(tmp_path):
     raw = json.dumps(_v1_doc(), ensure_ascii=False, indent=1).encode("utf-8")
     (entry / "ocr_pages.json").write_bytes(raw)
     before = hashlib.sha256(raw).hexdigest()
-    got = tm.FulltextIndex._read_ocr_pages(_Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf")
+    got = tm.LibraryDocumentParser._read_ocr_pages(
+        _Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf"
+    )
     assert got == _v1_doc()
     assert ocr_pages_digest(got) == GOLDEN_V1_DIGEST
     assert hashlib.sha256((entry / "ocr_pages.json").read_bytes()).hexdigest() == before
 
 
 def test_queue_v2_entry_is_accepted_by_the_fulltext_index_reader(tmp_path):
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as tm
+    from deeptutor.services.rag.pipelines.library_search import document_parsing as tm
 
     doc = _v1_doc()
     doc["version"] = 2
@@ -481,20 +484,24 @@ def test_queue_v2_entry_is_accepted_by_the_fulltext_index_reader(tmp_path):
     entry = tmp_path / "entry"
     entry.mkdir()
     (entry / "ocr_pages.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-    got = tm.FulltextIndex._read_ocr_pages(_Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf")
+    got = tm.LibraryDocumentParser._read_ocr_pages(
+        _Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf"
+    )
     assert got["version"] == 2
 
 
 def test_unknown_versions_are_still_refused_by_the_fulltext_index_reader(tmp_path):
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as tm
+    from deeptutor.services.rag.pipelines.library_search import document_parsing as tm
 
     doc = _v1_doc()
     doc["version"] = 3
     entry = tmp_path / "entry"
     entry.mkdir()
     (entry / "ocr_pages.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-    with pytest.raises(tm.FulltextIndexCacheMiss):
-        tm.FulltextIndex._read_ocr_pages(_Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf")
+    with pytest.raises(tm.ParseCacheMiss):
+        tm.LibraryDocumentParser._read_ocr_pages(
+            _Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf"
+        )
 
 
 def test_cache_key_formula_is_unchanged(tmp_path):

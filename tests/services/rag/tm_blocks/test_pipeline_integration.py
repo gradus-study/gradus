@@ -10,7 +10,7 @@ import pytest
 
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
 from deeptutor.services.rag.tm_blocks import MinerUBlockAdapter
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.services.rag._rag_index_support import parsing_pipeline, stored_rows
@@ -71,7 +71,7 @@ def test_mineru_page_load_reuses_tm_blocks_cache(
         },
     )
 
-    pipeline = FulltextIndex(
+    pipeline = LibraryDocumentParser(
         str(tmp_path / "knowledge_bases"),
         cache_root=cache_root,
     )

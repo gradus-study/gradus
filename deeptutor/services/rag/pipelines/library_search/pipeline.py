@@ -1,4 +1,4 @@
-"""Hybrid KB recall with independent JEV figure retrieval and fulltext_index lifecycle."""
+"""Hybrid KB recall with independent JEV figure retrieval and library-search indexing."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
@@ -9,7 +9,6 @@ import hashlib
 import logging
 import os
 from pathlib import Path
-import sqlite3
 import time
 from typing import Any, Literal, Mapping
 from uuid import uuid4
@@ -20,7 +19,11 @@ from deeptutor.knowledge.document_registry import (
     register_library_document,
 )
 from deeptutor.knowledge.textless import forget_hashes
+from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
+from deeptutor.services.rag.library_search_client import (
+    LibrarySearchServiceError,
+)
 from deeptutor.services.rag.library_search_client import (
     from_env as library_search_client,
 )
@@ -30,8 +33,12 @@ from deeptutor.services.rag.library_search_readers import (
     read_documents_passages,
     read_library_statuses,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.document_parsing import (
+    LibraryDocumentParser,
+)
+from deeptutor.services.rag.pipelines.library_search.parse_signatures import (
+    write_parse_signatures,
+)
 from deeptutor.services.rag.source_pages import (
     parse_artifacts_dir,
     parse_artifacts_lock,
@@ -87,7 +94,7 @@ from .query_expander import (
 from .row_scope import RowScope
 from .writer_llm import DeepSeekResponsesClient
 
-PROVIDER = storage.PROVIDER
+PROVIDER = LIBRARY_SEARCH_PROVIDER
 
 
 class _FigureDeadline(Exception):
@@ -226,7 +233,7 @@ def _error_result(
 
 
 class LibrarySearchPipeline:
-    """A query layer over ``fulltext_index``; lifecycle/index writes are delegated."""
+    """A query layer over the library search service; lifecycle/index writes are delegated."""
 
     FIGURE_SELECTION_MIN_REMAINING_SECONDS = 1.0
     # Figures use the top of the text ranking, before the requested top-k cut.
@@ -249,7 +256,7 @@ class LibrarySearchPipeline:
         expander: QueryExpander | None = None,
         lane_writers: Mapping[str, LaneQueryWriter] | None = None,
         judge: Any | None = None,
-        fts_pipeline: FulltextIndex | None = None,
+        fts_pipeline: LibraryDocumentParser | None = None,
         concept_client: Any | None = None,
         discipline_classifier: Any | None = None,
     ) -> None:
@@ -259,7 +266,7 @@ class LibrarySearchPipeline:
         self._expander = expander
         self._lane_writers = dict(lane_writers or {})
         self._judge = judge
-        self._fts = fts_pipeline or FulltextIndex(self.kb_base_dir or None)
+        self._fts = fts_pipeline or LibraryDocumentParser(self.kb_base_dir or None)
         self._concept_client = concept_client
         # Optional ``async (question, known_disciplines) -> list[str] | None`` (tests).
         self._discipline_classifier = discipline_classifier
@@ -439,10 +446,6 @@ class LibrarySearchPipeline:
                 metadata["document_key"] = document_ids[path_key]
                 document.metadata = metadata
             page_documents.append(document)
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
-            write_parse_signatures,
-        )
-
         with parse_artifacts_lock(parse_dir):
             replaced = set(document_ids.values())
             write_parse_signatures(parse_dir, signatures, replaced=replaced, merge=True)
@@ -568,8 +571,6 @@ class LibrarySearchPipeline:
             stored_document_id = document_id_for_path(kb_dir / "metadata.json", document_key)
         except KeyError:
             return True
-        from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
-
         try:
             await library_search_client().remove_document(
                 {
@@ -583,10 +584,6 @@ class LibrarySearchPipeline:
             if error.code != "library_not_found":
                 raise
         parse_dir = parse_artifacts_dir(kb_dir)
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
-            write_parse_signatures,
-        )
-
         with parse_artifacts_lock(parse_dir):
             write_parse_signatures(parse_dir, {}, replaced={stored_document_id}, merge=True)
             remove_page_catalog_documents({stored_document_id}, parse_dir)
@@ -1325,9 +1322,11 @@ class LibrarySearchPipeline:
         storage_dir = kb_dir
         try:
             chunks = await asyncio.to_thread(ChunkRefReader.read, storage_dir, list(ref_chunk_ids))
-        except storage.FtsSchemaMismatch:
-            return {"error_type": "fts_schema_mismatch", "needs_reindex": True}
-        except (storage.FtsStorageError, sqlite3.Error, OSError):
+        except LibrarySearchServiceError as exc:
+            if exc.code == "library_not_found":
+                return {"error_type": "fts_index_missing", "needs_reindex": True}
+            return {"error_type": "fts_query_failed", "needs_reindex": False}
+        except OSError:
             return {"error_type": "fts_query_failed", "needs_reindex": False}
         if not any(chunks):
             return {"error_type": "unknown_chunk_id", "unknown_chunk_ids": [str(ref_chunk_ids[0])]}
@@ -1575,26 +1574,6 @@ class LibrarySearchPipeline:
                         if kwargs.get(key)
                     },
                 )
-        except (storage.FtsStorageError, sqlite3.Error) as exc:
-            index_failure = isinstance(exc, storage.FtsStorageError) or getattr(
-                exc, "sqlite_errorcode", None
-            ) in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_SCHEMA}
-            coverage = await asyncio.to_thread(
-                audit_kb_coverage, resolve_kb_dir(self.kb_base_dir, kb_name)
-            )
-            return _error_result(
-                str(query),
-                error_type="fts_schema_mismatch"
-                if isinstance(exc, storage.FtsSchemaMismatch)
-                else "fts_index_missing"
-                if index_failure
-                else "fts_query_failed",
-                message="Knowledge base FTS index needs rebuilding.",
-                coverage=coverage,
-                needs_reindex=index_failure,
-                requested_top_k=top_k,
-                intent=intent,
-            )
         except TimeoutError:
             kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
             coverage = await asyncio.to_thread(audit_kb_coverage, kb_dir)

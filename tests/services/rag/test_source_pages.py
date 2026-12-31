@@ -110,7 +110,7 @@ def test_reference_lists_are_indexed_and_page_furniture_is_not(tmp_path: Path) -
     assert "Proceedings of NIPS 2017" not in joined
     assert "Unlocated markdown must not replace located pages." not in joined
 
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import chunk_page
+    from deeptutor.services.rag.pipelines.library_search.chunking import chunk_page
 
     contents = [chunk for doc in documents for chunk in chunk_page(doc.text)]
     assert any("Vaswani" in content for content in contents)
@@ -127,7 +127,7 @@ def test_page_number_block_does_not_return_through_the_text_layer(tmp_path: Path
     assert [doc.metadata.get("page_index") for doc in documents] == [0]
     assert documents[0].text != "11"
     assert documents[0].metadata["page_status"] == "needs_ocr"
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import chunk_page
+    from deeptutor.services.rag.pipelines.library_search.chunking import chunk_page
 
     contents = [chunk for doc in documents for chunk in chunk_page(doc.text)]
     assert not any(content.strip().isdigit() for content in contents)

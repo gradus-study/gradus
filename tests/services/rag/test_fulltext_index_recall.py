@@ -21,8 +21,7 @@ from deeptutor.services.rag.pipelines.library_search.config import (
     LEGACY_BM25_NEIGHBOURS_ENV,
     LibrarySearchConfig,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.document_parsing import LibraryDocumentParser
 from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
@@ -223,7 +222,7 @@ def _pipeline(
     (base / "books" / "metadata.json").write_text(
         json.dumps({"library_search_label": path_label(base / "books")}), encoding="utf-8"
     )
-    fts = FulltextIndex(str(base), document_loader=lambda _p, _k: list(docs))
+    fts = LibraryDocumentParser(str(base), document_loader=lambda _p, _k: list(docs))
     values: dict[str, Any] = {
         "jev_url": "http://127.0.0.1:1/decisions",
         "jev_api_key_env": "TEST_KEY",
@@ -312,7 +311,7 @@ def test_config_ranges_raise_like_existing_fields() -> None:
 
 
 def test_markdown_chunk_keeps_its_own_section_when_sections_share_a_page() -> None:
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.section_view import (
+    from deeptutor.services.rag.pipelines.library_search.section_view import (
         SectionViewAnnotator,
     )
 

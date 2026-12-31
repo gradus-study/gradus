@@ -8,6 +8,7 @@
 |---|---|
 | `pipelines/` | 后端的检索编排、解析与切段；全文检索和排序由独立的资料库检索服务执行 |
 | `pipelines/library_search/search.py`、`own_libraries.py`、`recall.py`、`other_language.py` | 后端的检索编排，见[编排说明](../../../library_search_service/integration.md) |
+| `pipelines/library_search/document_parsing.py`、`chunking.py`、`parse_signatures.py`、`tokenizer.py`、`slides.py`、`section_view.py`、`errors.py` | 解析、切段、解析签名、分词、幻灯片和章节标题等后端仍要用的部分；全文索引只由检索服务读写，后端不打开索引文件 |
 | `visual_assets.py`、`visual_asset_index.py`、`source_visuals.py`、`source_pages.py` | 课本里的图和原页 |
 | `attachment*.py` | 对话附件 |
 | `opening_index.py` | 让大的 PDF 很快打开的“打开索引”，和检索索引无关 |

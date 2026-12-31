@@ -33,10 +33,10 @@ class TmBlocksChunker:
         size: int | None = None,
         overlap: int | None = None,
     ) -> None:
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+        from deeptutor.services.rag.pipelines.library_search import chunking
 
-        self.size = storage.CHUNK_SIZE if size is None else size
-        self.overlap = storage.CHUNK_OVERLAP if overlap is None else overlap
+        self.size = chunking.CHUNK_SIZE if size is None else size
+        self.overlap = chunking.CHUNK_OVERLAP if overlap is None else overlap
         self.step = max(1, self.size - self.overlap)
 
     def chunks(
@@ -48,10 +48,7 @@ class TmBlocksChunker:
         """Return ``(plain_text, block_ids[, reference_text])`` for each chunk."""
         views = self.views(page, include_reference=include_reference)
         if include_reference:
-            return [
-                (view.search_text, list(view.block_ids), view.reference_text)
-                for view in views
-            ]
+            return [(view.search_text, list(view.block_ids), view.reference_text) for view in views]
         return [(view.search_text, list(view.block_ids)) for view in views]
 
     def views(
@@ -69,9 +66,9 @@ class TmBlocksChunker:
         citation/position heuristics) sees the same changed value the writer
         does, while FTS tokenisation stays on ``search_text``.
         """
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+        from deeptutor.services.rag.pipelines.library_search import chunking
 
-        values = storage.chunk_page(
+        values = chunking.chunk_page(
             page.text,
             size=self.size,
             overlap=self.overlap,
@@ -95,24 +92,18 @@ class TmBlocksChunker:
             block_ids = [
                 block_id
                 for block_id, block_start, block_end in spans
-                if block_start < block_end
-                and max(start, block_start) < min(end, block_end)
+                if block_start < block_end and max(start, block_start) < min(end, block_end)
             ]
             reference_text = ""
             if include_reference:
                 reference_text = "\n".join(
                     page.text[max(start, block_start) : min(end, block_end)]
                     for block_id, block_start, block_end in reference_spans
-                    if block_start < block_end
-                    and max(start, block_start) < min(end, block_end)
+                    if block_start < block_end and max(start, block_start) < min(end, block_end)
                 )
             chunks.append(
                 TmChunkText(
-                    content=(
-                        writer_slice(start, end)
-                        if callable(writer_slice)
-                        else value
-                    ),
+                    content=(writer_slice(start, end) if callable(writer_slice) else value),
                     search_text=value,
                     block_ids=tuple(block_ids),
                     reference_text=reference_text,

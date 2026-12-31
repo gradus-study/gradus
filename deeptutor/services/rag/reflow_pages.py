@@ -661,7 +661,7 @@ class ReflowPageReader:
     ) -> dict[str, Any]:
         from deeptutor.knowledge.document_registry import document_id_for_path
         from deeptutor.multi_user.paths import current_workspace_id
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+        from deeptutor.services.rag.pipelines.library_search.parse_signatures import (
             read_parse_signatures,
         )
         from deeptutor.services.rag.source_pages import parse_artifacts_dir

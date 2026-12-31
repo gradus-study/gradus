@@ -13,9 +13,9 @@ from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.parsing.service import ParseService
 from deeptutor.services.parsing.types import ParserError
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-    FulltextIndex,
-    FulltextIndexCacheMiss,
+from deeptutor.services.rag.pipelines.library_search.document_parsing import (
+    LibraryDocumentParser,
+    ParseCacheMiss,
 )
 from scripts import import_ocr_cache as importer
 from tests._support.pdf_fixtures import PDFBuilder
@@ -34,7 +34,9 @@ def _pdf(path: Path) -> Path:
     return path
 
 
-def _entry(root: Path, pdf: Path, signature: str, engine: str, created_at: str, text="SYNTH OLD") -> Path:
+def _entry(
+    root: Path, pdf: Path, signature: str, engine: str, created_at: str, text="SYNTH OLD"
+) -> Path:
     target = cache.signature_dir(root, cache.source_hash_from_path(pdf), signature)
     target.mkdir(parents=True)
     (target / "doc.md").write_text(text, encoding="utf-8")
@@ -63,17 +65,26 @@ def test_b_newest_of_two_old_entries(tmp_path):
     _entry(root, pdf, "aaaa000000000000", "mineru", "2026-01-01T00:00:00Z")
     new = _entry(root, pdf, "bbbb000000000000", "mineru", "2026-03-01T00:00:00Z")
     _entry(root, pdf, "cccc000000000000", "mineru", "2026-02-01T00:00:00Z")
-    found = cache.lookup_with_fallback(root, cache.source_hash_from_path(pdf), "zzzz000000000000", "mineru")
+    found = cache.lookup_with_fallback(
+        root, cache.source_hash_from_path(pdf), "zzzz000000000000", "mineru"
+    )
     assert found == new
     tie = _entry(root, pdf, "dddd000000000000", "mineru", "2026-03-01T00:00:00Z")
-    assert cache.lookup_with_fallback(root, cache.source_hash_from_path(pdf), "zzzz000000000000", "mineru") == tie
+    assert (
+        cache.lookup_with_fallback(
+            root, cache.source_hash_from_path(pdf), "zzzz000000000000", "mineru"
+        )
+        == tie
+    )
 
 
 def test_c_other_engine_entry_is_not_used(tmp_path):
     pdf = _pdf(tmp_path / "a.pdf")
     root = tmp_path / "cache"
     _entry(root, pdf, "aaaa000000000000", "ovisocr", "2026-01-01T00:00:00Z")
-    _entry(root, pdf, "bbbb000000000000", "mineru", "2026-01-01T00:00:00Z").joinpath("manifest.json").unlink()
+    _entry(root, pdf, "bbbb000000000000", "mineru", "2026-01-01T00:00:00Z").joinpath(
+        "manifest.json"
+    ).unlink()
     h = cache.source_hash_from_path(pdf)
     assert cache.lookup_with_fallback(root, h, "zzzz000000000000", "mineru") is None
 
@@ -82,9 +93,20 @@ def test_d_non_default_ovisocr_import_found_with_default_config(tmp_path, caplog
     kb = tmp_path / "kb"
     pdf = _pdf(kb / "raw" / "s.pdf")
     root = tmp_path / "cache"
-    payload = {"schema": "ocr_pages", "version": 1, "engine": "ovisocr", "pages": [
-        {"page_index": 0, "bbox_space": "norm1000", "elements": [
-            {"category": "text", "content": "SYNTH FOUND", "bbox": [1, 1, 500, 100]}]}]}
+    payload = {
+        "schema": "ocr_pages",
+        "version": 1,
+        "engine": "ovisocr",
+        "pages": [
+            {
+                "page_index": 0,
+                "bbox_space": "norm1000",
+                "elements": [
+                    {"category": "text", "content": "SYNTH FOUND", "bbox": [1, 1, 500, 100]}
+                ],
+            }
+        ],
+    }
     src = tmp_path / "o.json"
     src.write_text(json.dumps(payload), encoding="utf-8")
     assert importer.import_ocr_cache(pdf, src, root, signature="custom-sig")["status"] == "imported"
@@ -93,13 +115,13 @@ def test_d_non_default_ovisocr_import_found_with_default_config(tmp_path, caplog
         def active_engine(self):
             return ""
 
-    pipeline = FulltextIndex(str(kb), cache_root=root, parse_service=Stub())
+    pipeline = LibraryDocumentParser(str(kb), cache_root=root, parse_service=Stub())
     with caplog.at_level(logging.WARNING):
         pages = pipeline._load_mineru_pages(pdf, kb, "ovisocr")
     assert any("SYNTH FOUND" in page.text for page in pages)
     assert pipeline._parse_records["s.pdf"]["parser_signature"] == "custom-sig"
     assert "custom-sig" in caplog.text
-    with pytest.raises(FulltextIndexCacheMiss):
+    with pytest.raises(ParseCacheMiss):
         pipeline._load_mineru_pages(pdf, kb, "paddlevl")
 
 
@@ -118,5 +140,7 @@ def test_fallback_hit_is_never_unlinked_when_invalid(tmp_path):
     old = _entry(root, pdf, "oldsig0000000000", "mineru", "2026-01-01T00:00:00Z", text="")
     service = ParseService(cache_root=root)
     with pytest.raises(ParserError, match="engine is cache-only"):
-        service.parse(pdf, engine="mineru")  # empty entry -> falls through to live parse, which fails here
+        service.parse(
+            pdf, engine="mineru"
+        )  # empty entry -> falls through to live parse, which fails here
     assert (old / "manifest.json").is_file()

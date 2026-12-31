@@ -16,17 +16,16 @@ from deeptutor.services.rag.factory import (
     list_pipelines,
     normalize_provider_name,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-    FulltextIndex,
-    FulltextIndexNeedsMineruParse,
-)
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+from deeptutor.services.rag.pipelines.library_search.chunking import (
     CHUNK_OVERLAP,
     CHUNK_SIZE,
-    SCHEMA_VERSION,
     chunk_page,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.tokenizer import tokenize
+from deeptutor.services.rag.pipelines.library_search.document_parsing import (
+    LibraryDocumentParser,
+    NeedsMineruParse,
+)
+from deeptutor.services.rag.pipelines.library_search.tokenizer import tokenize
 from deeptutor.services.rag.service import RAGService
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.services.rag._rag_index_support import parsing_pipeline, stored_rows
@@ -108,6 +107,35 @@ def test_the_fulltext_index_is_not_an_engine_of_its_own(tmp_path: Path) -> None:
     assert normalize_provider_name("fulltext_index") == "library_search"
     with pytest.raises(ValueError, match="Unknown RAG provider"):
         get_pipeline("fulltext_index", kb_base_dir=str(tmp_path))
+
+
+@pytest.mark.parametrize("raises_parse_error", [False, True])
+def test_textless_pdf_keeps_the_retry_error_and_next_load_clears_it(
+    tmp_path: Path, raises_parse_error: bool
+) -> None:
+    kb_dir = tmp_path / "books"
+    source = kb_dir / "raw" / "scan.pdf"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"%PDF synthetic source")
+
+    def load(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
+        if raises_parse_error:
+            raise NeedsMineruParse(
+                f"No searchable text was extracted from {path.name}; use MinerU."
+            )
+        return []
+
+    parser = LibraryDocumentParser(str(tmp_path), document_loader=load)
+    assert parser._load_chunks([str(source)], kb_dir) == ([], [], [], [])
+    # Recognition callers propagate this error instead of reporting an add receipt.
+    error = parser._empty_pdf_error
+    assert isinstance(error, NeedsMineruParse)
+    assert "scan.pdf" in str(error) and "MinerU" in str(error)
+    assert parser._textless_keys == {"scan.pdf"}
+
+    assert parser._load_chunks([], kb_dir) == ([], [], [], [])
+    assert parser._empty_pdf_error is None
+    assert parser._textless_keys == set()
 
 
 def test_tokenizer_uses_chinese_bigrams_and_lowercase_words() -> None:
@@ -359,7 +387,7 @@ def test_fulltext_index_delete_removes_storage(
     assert asyncio.run(pipeline.search("linear", "books"))["provider"] == "library_search"
     status = service_status(kb_dir)
     assert status["fulltext_available"] is True
-    assert status["fulltext_schema_version"] == SCHEMA_VERSION
+    assert status["fulltext_schema_version"] == 9
 
     assert asyncio.run(pipeline.delete("books")) is True
     assert service_status(kb_dir)["document_count"] == 0
@@ -438,7 +466,7 @@ def test_mineru_cache_hit_is_loaded_without_reparsing(
         lambda *_args, **_kwargs: pytest.fail("cache hit reparsed the PDF"),
     )
 
-    pipeline = FulltextIndex(str(tmp_path / "knowledge_bases"), cache_root=cache_root)
+    pipeline = LibraryDocumentParser(str(tmp_path / "knowledge_bases"), cache_root=cache_root)
     documents = pipeline._load_mineru_pages(pdf_path, kb_dir)
     assert len(documents) == 1
     assert "cached page evidence" in documents[0].text
@@ -508,7 +536,7 @@ def test_pdf_without_searchable_text_needs_mineru(tmp_path: Path, library_search
     source = base / "books" / "raw" / "scan.pdf"
     source.parent.mkdir()
     source.write_bytes(b"%PDF synthetic scanned source")
-    with pytest.raises(FulltextIndexNeedsMineruParse, match="MinerU"):
+    with pytest.raises(NeedsMineruParse, match="MinerU"):
         asyncio.run(pipeline.add_documents("books", [str(source)]))
     assert asyncio.run(pipeline.initialize("books", [str(source)]))
     assert asyncio.run(pipeline.search("Unsearchable", "books"))["sources"] == []

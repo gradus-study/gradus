@@ -19,9 +19,13 @@ if str(ROOT) not in sys.path:
 
 from deeptutor.knowledge.document_registry import document_registry  # noqa: E402
 from deeptutor.services.rag import source_pages  # noqa: E402
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.parse_signatures import (  # noqa: E402
+    PARSE_SIGNATURES_FILENAME,
+    read_parse_signatures,
+    write_parse_signatures,
+)
 
-FILES = (storage.PARSE_SIGNATURES_FILENAME, source_pages.CATALOG_FILENAME)
+FILES = (PARSE_SIGNATURES_FILENAME, source_pages.CATALOG_FILENAME)
 
 
 def _sha256(path: Path) -> str:
@@ -61,9 +65,9 @@ def _registry_paths(metadata_file: Path) -> dict[str, str]:
 
 
 def _load_sources(version_dir: Path) -> tuple[dict[str, dict[str, str]], list[dict[str, Any]]]:
-    signatures = storage.read_parse_signatures(version_dir)
-    if not signatures and not (version_dir / storage.PARSE_SIGNATURES_FILENAME).is_file():
-        raise ValueError(f"Missing {storage.PARSE_SIGNATURES_FILENAME}.")
+    signatures = read_parse_signatures(version_dir)
+    if not signatures and not (version_dir / PARSE_SIGNATURES_FILENAME).is_file():
+        raise ValueError(f"Missing {PARSE_SIGNATURES_FILENAME}.")
     pages = source_pages.page_catalog(version_dir)
     if not pages and not (version_dir / source_pages.CATALOG_FILENAME).is_file():
         raise ValueError(f"Missing {source_pages.CATALOG_FILENAME}.")
@@ -98,7 +102,7 @@ def _writer_bytes(
 ) -> dict[str, bytes]:
     with tempfile.TemporaryDirectory(prefix="copy-parse-artifacts-") as temporary:
         directory = Path(temporary)
-        storage.write_parse_signatures(directory, parse_signatures)
+        write_parse_signatures(directory, parse_signatures)
 
         class Page:
             def __init__(self, metadata: dict[str, Any]) -> None:
@@ -109,10 +113,10 @@ def _writer_bytes(
 
 
 def _entry_counts(files: Mapping[str, bytes]) -> dict[str, int]:
-    signatures = json.loads(files[storage.PARSE_SIGNATURES_FILENAME])
+    signatures = json.loads(files[PARSE_SIGNATURES_FILENAME])
     pages = json.loads(files[source_pages.CATALOG_FILENAME])
     return {
-        storage.PARSE_SIGNATURES_FILENAME: len(signatures["documents"]),
+        PARSE_SIGNATURES_FILENAME: len(signatures["documents"]),
         source_pages.CATALOG_FILENAME: len(pages["pages"]),
     }
 
@@ -125,7 +129,7 @@ def _target_counts(target_dir: Path) -> dict[str, int]:
             counts[name] = 0
             continue
         payload = json.loads(path.read_bytes())
-        key = "documents" if name == storage.PARSE_SIGNATURES_FILENAME else "pages"
+        key = "documents" if name == PARSE_SIGNATURES_FILENAME else "pages"
         records = payload.get(key)
         if not isinstance(records, (dict, list)):
             raise ValueError(f"{name} has no valid {key} collection.")
@@ -172,7 +176,7 @@ def _plan(version_dir: Path, path_to_id: Mapping[str, str] | None = None) -> dic
             "missing": missing,
             "files": {},
             "source_counts": {
-                storage.PARSE_SIGNATURES_FILENAME: len(signatures),
+                PARSE_SIGNATURES_FILENAME: len(signatures),
                 source_pages.CATALOG_FILENAME: len(pages),
             },
         }
@@ -183,7 +187,7 @@ def _plan(version_dir: Path, path_to_id: Mapping[str, str] | None = None) -> dic
         "files": _writer_bytes(mapped_signatures, mapped_pages),
         "dropped_pages": _dropped_pages(pages),
         "source_counts": {
-            storage.PARSE_SIGNATURES_FILENAME: len(signatures),
+            PARSE_SIGNATURES_FILENAME: len(signatures),
             source_pages.CATALOG_FILENAME: len(pages),
         },
     }
