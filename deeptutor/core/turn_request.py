@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class LLMSelection(BaseModel):
@@ -59,48 +59,6 @@ TurnAttachment = Annotated[
 ]
 
 
-class MasteryCardAnswer(BaseModel):
-    """An answer submitted from a mastery question card.
-
-    The card outlives the turn that posed it — posing a question ends that
-    turn — so the answer arrives as the next turn's message. This says which
-    question the message is answering, letting the runtime commit it to the
-    engine before the tutor's first token instead of asking the model to
-    recover the pairing from prose.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    question_id: str = Field(min_length=1)
-    text: str = Field(min_length=1)
-    answers: dict[str, StrictStr] | None = Field(default=None, min_length=1, max_length=4)
-
-    @field_validator("answers")
-    @classmethod
-    def validate_group_answers(cls, value: dict[str, str] | None) -> dict[str, str] | None:
-        if value is not None:
-            for question_id, answer in value.items():
-                if not question_id.strip() or len(question_id) > 200:
-                    raise ValueError("group answers require bounded nonempty question IDs")
-                if not answer.strip() or len(answer) > 8000:
-                    raise ValueError("group answers require bounded nonempty answer text")
-        return value
-
-
-class MasteryCardSkip(BaseModel):
-    """A question the learner dropped instead of answering.
-
-    The same shape of problem as :class:`MasteryCardAnswer`: the card outlives
-    the turn that posed it, so "not this one" also arrives as the next turn's
-    message. Naming the question is what keeps the runtime from abandoning
-    whatever happens to be open by the time the turn starts.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    question_id: str = Field(min_length=1)
-
-
 MemoryReference = Literal["recent", "profile", "scope", "preferences", "summary"]
 
 
@@ -151,8 +109,6 @@ class TurnRequest(BaseModel):
     #: before kinds existed.
     mastery_session_mode: str | None = None
     mastery_path_lease_managed: bool = False
-    mastery_answer: MasteryCardAnswer | None = None
-    mastery_skip: MasteryCardSkip | None = None
     # The last message the sender had on screen. A send whose parent already has
     # later turns continues after the newest of them; it never discards any.
     parent_message_id: int | None = None
@@ -207,8 +163,6 @@ class TurnRequest(BaseModel):
 
 __all__ = [
     "LLMSelection",
-    "MasteryCardAnswer",
-    "MasteryCardSkip",
     "MemoryReference",
     "NewAttachment",
     "QUOTE_MAX_CHARS",

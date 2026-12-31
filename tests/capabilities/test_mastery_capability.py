@@ -14,7 +14,6 @@ from deeptutor.capabilities.mastery.loop import MasteryLoopCapability
 from deeptutor.capabilities.mastery.pipeline import MasteryLoopPipeline
 from deeptutor.core.context import UnifiedContext
 from deeptutor.learning.models import (
-    InteractionStatus,
     KnowledgePoint,
     KnowledgeType,
     LearningModule,
@@ -66,8 +65,6 @@ def _progress_with_objective() -> LearningProgress:
     )
 
 
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("changed", [None, "path", "session", "turn"])
 async def test_mastery_source_presentation_callback_is_server_bound(changed, monkeypatch):
@@ -111,22 +108,6 @@ _GRADED_REVIEW = """回答正确！你选择的 C 正是 Agentic RAG 的核心�
 - D. goto 语句与 Agentic 架构无关，是干扰项。
 
 接下来我们看下一个知识点。"""
-
-
-def test_graded_review_may_finish_in_prose():
-    """Feedback on a graded answer is the reply, not a question in disguise.
-
-    Reviewing the options one by one matches the plain-text-quiz heuristic
-    exactly, and a rejected finish is discarded — so guarding it here left the
-    learner with a mastery_grade card and no explanation at all.
-    """
-    capability = MasteryLoopCapability()
-    context = _context()
-
-    context.extension("mastery")["quiz_awaiting_grade"] = True
-    capability.augment_kwargs("mastery_grade", {}, context)
-
-    assert capability.finish_instruction(context, _GRADED_REVIEW) is None
 
 
 def test_open_question_still_allows_answering_the_learner():
@@ -193,33 +174,6 @@ def test_existing_question_can_remind_learner_to_choose() -> None:
 @pytest.mark.parametrize(
     "reply",
     [
-        "按老规矩先探一题：凭印象选就行——这题考的是它俩的区别。",
-        "那就先把探底那道题放上来——凭印象选就好。",
-        "这次的卡片我直接开出来——就是探底那道。",
-        "卡片这次重开一遍，题面我直接写在题干里了。",
-        "好，这次的卡片我直接重开一遍，一步一步来。",
-        "卡片这次真挂上了。" + "冒泡排序比较相邻两个元素。" * 25,
-        "卡片就在下面，选一个字母就行。",
-        "卡片已经生成了，直接作答就行。",
-        "这次把卡片放好了，请选择答案。",
-        "上次卡片没有生成，这次我把卡片重新发出来。",
-        "I've posted the question card below. Choose an option.",
-        "The quiz card is ready below. Choose an option.",
-        "I have reopened the card. Choose an option.",
-    ],
-)
-def test_card_wording_does_not_control_turn_completion(reply: str) -> None:
-    """Mentioning a card cannot force the tutor away from a discussion."""
-    context = _context()
-    # A previous grade must not exempt a promise to pose the next question.
-    context.metadata["mastery_card_grade"] = {"is_correct": True}
-    instruction = MasteryLoopCapability().finish_instruction(context, reply)
-    assert instruction is None
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
         "上次卡片没有生成，这次先讲冒泡排序。",
         "卡片没有放上来，我先说明原因。",
         "这次不会把卡片放上来，先讲概念。",
@@ -245,99 +199,24 @@ def test_card_discussion_is_not_a_delivery_claim(reply: str) -> None:
     assert MasteryLoopCapability().finish_instruction(_context(), reply) is None
 
 
-
-
-
-
 def test_card_delivery_claim_does_not_guard_plain_chat() -> None:
     assert MasteryLoopCapability().finish_instruction(UnifiedContext(), "卡片就在下面。") is None
-
-
 
 
 def test_quiz_obligation_does_not_leak_into_another_turn() -> None:
     """A failed quiz in one context does not require a quiz in another."""
     capability = MasteryLoopCapability()
-    capability.augment_kwargs("mastery_quiz", {"pending_action": "resume", "resume_question_id": "card"}, _context())
+    capability.augment_kwargs(
+        "mastery_quiz", {"pending_action": "resume", "resume_question_id": "card"}, _context()
+    )
     other_turn = _context()
     other_turn.metadata["turn_id"] = "turn-3"
     capability.augment_kwargs("mastery_status", {}, other_turn)
     assert capability.finish_instruction(other_turn, "先解释一下冒泡排序。") is None
 
 
-def test_runtime_grading_also_frees_the_review_to_finish():
-    """A ruling the runtime made counts as this turn having graded.
-
-    A card answer is graded before the turn starts, so the tutor never calls
-    ``mastery_grade`` for it — and reading only the tool-call flag put the
-    option-by-option review that follows back under the plain-text-quiz guard,
-    which discards it.
-    """
-    context = _context()
-    context.metadata["mastery_card_grade"] = {"is_correct": True, "result": {}}
-
-    assert MasteryLoopCapability().finish_instruction(context, _GRADED_REVIEW) is None
-
-
-def test_reviewing_a_graded_attempt_is_not_an_announcement():
-    """Discussing the question just graded must not be read as promising one."""
-    capability = MasteryLoopCapability()
-    context = _context()
-
-    context.extension("mastery")["quiz_awaiting_grade"] = True
-    capability.augment_kwargs("mastery_grade", {}, context)
-
-    assert capability.finish_instruction(context, "这道题的关键在于闭环反馈，你抓住了。") is None
-
-
-def test_seed_hands_the_tutor_a_ruling_it_did_not_have_to_make():
-    """The turn opens with the verdict already reached.
-
-    A card answer is graded at turn start, so without this the tutor would
-    open on a bare "C" with no open question to pair it with — and nothing
-    left to grade.
-    """
-    context = _context()
-    context.metadata["mastery_card_grade"] = {
-        "is_correct": True,
-        "mastered": False,
-        "result": {"question_id": "q-1", "learner_answer": "C", "explanation": "why"},
-    }
-
-    seed = MasteryLoopCapability().pre_loop_seed(context)
-
-    assert "already graded" in seed
-    assert "correct" in seed
-    assert "do not call mastery_grade" in seed
-    assert "mastery_quiz" in seed
-
-
 def test_seed_is_silent_when_the_turn_graded_nothing():
     assert MasteryLoopCapability().pre_loop_seed(_context()) == ""
-
-
-def test_seed_tells_the_tutor_the_declined_question_is_already_gone():
-    """A skipped card is settled before the turn starts, like a graded one.
-
-    The tutor otherwise reads "let's skip this question", calls
-    ``mastery_skip_question`` to find nothing open, and — not knowing the
-    question was dropped — is liable to pose it again.
-    """
-    context = _context()
-    context.metadata["mastery_card_skip"] = {"skipped": True, "question_id": "q-1"}
-
-    seed = MasteryLoopCapability().pre_loop_seed(context)
-
-    assert "already dropped it" in seed
-    assert "do not call mastery_skip_question" in seed
-    assert "no mastery credit" in seed
-
-
-def test_seed_ignores_a_skip_that_dropped_nothing():
-    context = _context()
-    context.metadata["mastery_card_skip"] = {"skipped": False, "question_id": "q-1"}
-
-    assert MasteryLoopCapability().pre_loop_seed(context) == ""
 
 
 def test_ask_user_is_left_alone_in_mastery_mode(tmp_path, monkeypatch):
@@ -564,18 +443,6 @@ async def test_status_reports_no_paths_at_all_when_the_learner_has_none(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_recording_tools_refuse_an_unbuilt_path_without_creating_it(tmp_path, monkeypatch):
-    """Grading an unbuilt path must not create it."""
-    from deeptutor.capabilities.mastery.tools import MasteryGradeTool
-
-    _use_store_root(monkeypatch, tmp_path)
-    grade = await MasteryGradeTool().execute(_mastery_path_id="ghost", answer="a")
-    assert grade.success is False
-    assert "mastery_paths" in grade.content
-    assert LearningStore().list_all() == []
-
-
-@pytest.mark.asyncio
 async def test_a_switch_and_a_build_in_one_round_land_on_the_switched_path(tmp_path, monkeypatch):
     """The regression behind "my paths contaminate each other".
 
@@ -610,7 +477,14 @@ async def test_a_switch_and_a_build_in_one_round_land_on_the_switched_path(tmp_p
                         "modules": [
                             {
                                 "name": "Rebuilt module",
-                                "knowledge_points": [{"name": "New objective", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
+                                "knowledge_points": [
+                                    {
+                                        "name": "New objective",
+                                        "kind": "concept",
+                                        "weight": "normal",
+                                        "learning_objective": "Explain this idea in your own words.",
+                                    }
+                                ],
                             }
                         ],
                     }
@@ -659,8 +533,14 @@ async def test_failed_build_validation_reaches_model_through_real_dispatch(tmp_p
                                 "name": "Complex analysis",
                                 "objective": "Solve standard complex analysis problems.",
                                 "knowledge_points": [
-                                    {"name": "Residues", "learning_objective": "Calculate residues."},
-                                    {"name": "Contour integration", "learning_objective": "Integrate on contours."},
+                                    {
+                                        "name": "Residues",
+                                        "learning_objective": "Calculate residues.",
+                                    },
+                                    {
+                                        "name": "Contour integration",
+                                        "learning_objective": "Integrate on contours.",
+                                    },
                                 ],
                             }
                         ]
@@ -681,64 +561,3 @@ async def test_failed_build_validation_reaches_model_through_real_dispatch(tmp_p
     message = outcome.tool_messages[0]["content"]
     assert "Residues" in message and "Contour integration" in message
     assert message.count("kind and weight are required") == 2
-
-
-
-
-@pytest.mark.parametrize(
-    "extra, expected",
-    [
-        ({}, False),
-        ({"mastery_card_answered": True}, True),
-        ({"mastery_card_grade": {"is_correct": True, "result": {"learner_answer": "A"}}}, True),
-        ({"mastery_card_grade": {}}, False),
-        ({"mastery_card_skip": {"skipped": True}}, True),
-        ({"mastery_card_skip": {}}, False),
-    ],
-)
-def test_card_turns_skip_the_kb_seed(extra: dict, expected: bool) -> None:
-    """#1624: a card pick ("A") must not be sent to the KB as a search query."""
-    context = _context()
-    context.metadata.update(extra)
-    assert MasteryLoopCapability().skip_kb_seed(context) is expected
-
-
-def test_kb_seed_is_left_alone_outside_mastery_mode() -> None:
-    context = UnifiedContext(
-        user_message="A",
-        session_id="session-1",
-        metadata={"mastery_card_answered": True},
-    )
-    assert MasteryLoopCapability().skip_kb_seed(context) is False
-
-
-def test_seed_names_the_option_the_learner_picked_not_just_its_letter():
-    """A bare letter is ambiguous once the card shuffles the options.
-
-    The tutor registered the options in its own order; the card shows (and the
-    engine persists) a shuffled one. "D" therefore means a different option in
-    the tutor's context than on the learner's screen (HKUDS/DeepTutor#1993),
-    so the picked option's body has to travel with the letter.
-    """
-    from deeptutor.learning.question_card import build_grade_result
-
-    shuffled = {
-        "A": "Each instance remembers request ids in local memory",
-        "B": "Disable the send button while waiting",
-        "C": "SELECT first, then INSERT",
-        "D": "Idempotency key plus an atomic claim in the backend",
-    }
-    result = build_grade_result(
-        question_id="q-1",
-        is_correct=True,
-        learner_answer="D",
-        correct_label="D",
-        choice_options=shuffled,
-        explanation="why",
-    )
-    context = _context()
-    context.metadata["mastery_card_grade"] = {"is_correct": True, "result": result}
-
-    seed = MasteryLoopCapability()._grade_seed(context)
-
-    assert "Idempotency key plus an atomic claim in the backend" in seed

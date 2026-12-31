@@ -39,6 +39,10 @@ class ConversationChanged(RuntimeError):
     """The page acted on a turn that another page has since replaced or continued."""
 
 
+class SubmissionRecoveryPending(RuntimeError):
+    """Admission is known but its live turn must settle before safe recovery."""
+
+
 @runtime_checkable
 class SessionRepository(Protocol):
     async def migrate_workspace_preferences(self) -> int: ...

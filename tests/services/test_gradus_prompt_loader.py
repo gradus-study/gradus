@@ -46,8 +46,8 @@ def test_the_gradus_learning_pack_loads_single_en_pack_for_all_languages() -> No
 def test_learning_pack_missing_section_and_key_are_errors() -> None:
     with pytest.raises(KeyError, match="no mapping|missing"):
         LearningPrompts.section("not_a_call")
-    with pytest.raises(KeyError, match="semantic_assessment_judge.missing"):
-        LearningPrompts.text(("semantic_assessment_judge", "missing"))
+    with pytest.raises(KeyError, match="outline_classifier.missing"):
+        LearningPrompts.text(("outline_classifier", "missing"))
 
 
 def test_library_search_missing_section_key_and_mapping_are_errors() -> None:
@@ -97,7 +97,6 @@ def test_gradus_modules_do_not_read_a_pack_while_importing() -> None:
             import deeptutor.learning.exercise_index
             import deeptutor.learning.fill_blank_jev
             import deeptutor.learning.outline_classifier
-            import deeptutor.learning.semantic_assessment
             import deeptutor.services.jev.client
             import deeptutor.services.jev.prompt_pack
             import deeptutor.services.rag.pipelines.library_search.judge

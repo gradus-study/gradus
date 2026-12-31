@@ -1021,49 +1021,6 @@ class TeachingRepository:
             parameters,
         )
 
-    def teaching_record_attempts_insert_attempt_meta(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            """
-                    INSERT OR IGNORE INTO tm_attempt_meta (
-                        attempt_ref, path_id, kp_id, session_id, turn_id, binding_id, course_id,
-                        question_id, interaction_id, independent, attempt_index, closed_book,
-                        answer_status, verifiability, question_snapshot_json, exercise_id, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', '', ?, ?, ?)
-                    """,
-            parameters,
-        )
-
-    def teaching_record_attempts_update_events(
-        self, placeholders: Any, parameters: Any = ()
-    ) -> sqlite3.Cursor:
-        return self._connection.execute(
-            f"""
-                            UPDATE tm_events SET supersede_keep = 1
-                            WHERE id = (
-                                SELECT id FROM tm_events
-                                WHERE event_type = 'practice_requested' AND session_id = ? AND voided = 0
-                                  AND (json_extract(payload_json, '$.question_id') IN ({placeholders})
-                                       OR json_extract(payload_json, '$.interaction_id') IN ({placeholders}))
-                                ORDER BY created_at DESC, id DESC LIMIT 1
-                            )
-                            """,
-            parameters,
-        )
-
-    def teaching_record_exercise_skips_insert_attempt_meta(
-        self, parameters: Any = ()
-    ) -> sqlite3.Cursor:
-        return self._connection.execute(
-            """
-                    INSERT OR IGNORE INTO tm_attempt_meta (
-                        attempt_ref, path_id, kp_id, session_id, turn_id, binding_id, course_id,
-                        question_id, interaction_id, independent, attempt_index, closed_book,
-                        answer_status, verifiability, question_snapshot_json, exercise_id, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, '', '', NULL, ?, ?)
-                    """,
-            parameters,
-        )
-
     def teaching_void_failed_turn_select_events(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
             "SELECT id, event_id FROM tm_events WHERE turn_id = ? AND producer = 'tm' AND voided = 1",

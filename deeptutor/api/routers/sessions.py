@@ -9,7 +9,7 @@ import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from deeptutor.core.turn_request import TurnRequest
 from deeptutor.services.i18n import t
@@ -21,7 +21,11 @@ from deeptutor.services.session.organization import (
     list_all_sessions_snapshot,
     validate_parent_assignment,
 )
-from deeptutor.services.session.protocol import ConversationChanged
+from deeptutor.services.session.protocol import (
+    ActiveTurnConflict,
+    ConversationChanged,
+    SubmissionRecoveryPending,
+)
 from deeptutor.services.session.provider_response_state import (
     redact_private_message_metadata as _redact_provider_state_metadata,
 )
@@ -45,23 +49,30 @@ def _turn_application_service():
 
 class SessionStoreCapabilities(BaseModel):
     submission_replacement: bool
+    submission_retry: bool
 
 
 @router.get("/capabilities", response_model=SessionStoreCapabilities)
 async def session_store_capabilities():
     """Expose operations the configured store can perform atomically."""
     return SessionStoreCapabilities(
-        submission_replacement=callable(getattr(get_session_store(), "replace_submission", None))
+        submission_replacement=callable(getattr(get_session_store(), "replace_submission", None)),
+        submission_retry=callable(getattr(get_session_store(), "retry_submission", None)),
     )
 
 
 class SubmissionReplacementRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     original_submission_id: str = Field(min_length=1, max_length=100)
     request: TurnRequest
 
 
+class SubmissionRetryRequest(SubmissionReplacementRequest):
+    predecessor_submission_id: str | None = Field(default=None, min_length=1, max_length=100)
+
+
 class SubmissionReplacementResponse(BaseModel):
-    status: Literal["started"]
+    status: Literal["started", "adopted"]
     session_id: str
     submission_id: str
     turn: dict[str, Any]
@@ -72,7 +83,7 @@ async def replace_submission(body: SubmissionReplacementRequest):
     """Resolve admission atomically before an edited retry is sent."""
     try:
         return await _turn_application_service().replace_submission(
-            body.original_submission_id, body.request, start=True
+            body.original_submission_id, body.request, start=True,
         )
     except NotImplementedError as exc:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
@@ -85,6 +96,31 @@ async def replace_submission(body: SubmissionReplacementRequest):
         raise HTTPException(status_code=409, detail=detail) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/submission-retry", response_model=SubmissionReplacementResponse)
+async def retry_submission(body: SubmissionRetryRequest):
+    """Recover an uncertain send without authorizing cancellation or history edits."""
+    try:
+        return await _turn_application_service().replace_submission(
+            body.original_submission_id, body.request, start=True, intent="retry",
+            predecessor_id=body.predecessor_submission_id,
+        )
+    except NotImplementedError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except (SubmissionRecoveryPending, ActiveTurnConflict) as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "submission_recovery_pending"},
+        ) from exc
+    except AttachmentRefused as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": exc.error_code, "message": str(exc), "attachments": exc.items},
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "submission_recovery_review_required"},
+        ) from exc
 
 
 class SessionRenameRequest(BaseModel):

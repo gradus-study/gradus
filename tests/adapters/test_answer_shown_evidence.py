@@ -17,10 +17,8 @@ from typing import Any
 
 import pytest
 
-from deeptutor.access import knowledge as knowledge_access
-from deeptutor.access.account import get_current_user
 from deeptutor.adapters.tm_service.snapshot import MasterySnapshotBuilder
-from deeptutor.learning.learning_data import AttemptRecord, LearningDataStore
+from deeptutor.learning.learning_data import LearningDataStore
 from deeptutor.learning.learning_ingest import IngestRequest, LearningPayloadFilter
 from deeptutor.learning.models import PendingOption, PendingQuestion
 from deeptutor.learning.qbank.store import QuestionBankStore, item_id_for
@@ -142,31 +140,6 @@ def _exposures(store: LearningStore) -> list[tuple[str, str, str, str, str]]:
         ).fetchall()
 
 
-def _attempt_independent(store: LearningStore, exercise_id: str, *, path_id: str = "path-x") -> int:
-    LearningDataStore(store).record_attempts(
-        session_id="session-9",
-        turn_id=f"turn-{exercise_id[:4]}-{path_id}",
-        path_id=path_id,
-        attempts=[
-            AttemptRecord(
-                question_id=f"q-{exercise_id[:4]}",
-                interaction_id=f"int-{exercise_id[:4]}",
-                kp_id="kp1",
-                result="correct",
-                exercise_id=exercise_id,
-            )
-        ],
-        user_id=LEARNER,
-        workspace_id="",
-    )
-    with sqlite3.connect(store.db_path) as conn:
-        row = conn.execute(
-            "SELECT independent FROM tm_attempt_meta WHERE exercise_id = ? AND path_id = ?",
-            (exercise_id, path_id),
-        ).fetchone()
-    return int(row[0])
-
-
 def _bank_card(
     exercise_id: str, *, question_id: str = "qb-card", practice_only: bool = False
 ) -> PendingQuestion:
@@ -240,31 +213,6 @@ def test_seen_ids_still_include_this_paths_attempts(store: LearningStore) -> Non
 # ---- a later attempt on the shown item is not independent; other items are unaffected -------------------------
 
 
-def test_attempt_meta_marks_only_the_shown_item_not_independent(store: LearningStore) -> None:
-    _ingest(store, [SHOWN])
-    data = LearningDataStore(store)
-    for index, exercise_id in enumerate((SHOWN, OTHER)):
-        data.record_attempts(
-            session_id=f"session-{index + 2}",
-            turn_id=f"turn-{index}",
-            path_id=f"path-{index}",
-            attempts=[
-                AttemptRecord(
-                    question_id=f"q-{index}",
-                    interaction_id=f"int-{index}",
-                    kp_id="kp1",
-                    result="correct",
-                    exercise_id=exercise_id,
-                )
-            ],
-            user_id=LEARNER,
-            workspace_id="",
-        )
-    with sqlite3.connect(store.db_path) as conn:
-        rows = dict(conn.execute("SELECT exercise_id, independent FROM tm_attempt_meta").fetchall())
-    assert rows == {SHOWN: 0, OTHER: 1}
-
-
 # ---- per-user isolation ------------------------------------------------------------------------------------
 
 
@@ -307,36 +255,6 @@ def test_snapshot_does_not_add_exercise_details_without_provenance() -> None:
 
 
 # ---- exposures are facts: kept in tm_answer_exposures, never voided -----------------------------------------
-
-
-def test_exposure_survives_void_and_supersede(store: LearningStore) -> None:
-    _ingest_events(store, [_answer_shown(0, [SHOWN], turn_id="turn-a")], turn_id="turn-a")
-    _ingest_events(store, [_answer_shown(0, [OTHER], turn_id="turn-b")], turn_id="turn-b")
-    with store._connect() as conn:
-        from deeptutor.services.workspace.context import current_workspace_id
-
-        LearningDataStore.void_failed_turn(
-            conn,
-            turn_id="turn-a",
-            status="cancelled",
-            user_id=get_current_user().id,
-            workspace_id=current_workspace_id(),
-        )
-        LearningDataStore.supersede_turns(
-            conn, session_id="session-1", turn_ids=["turn-b"], by_turn_id="turn-c"
-        )
-        conn.commit()
-        live = conn.execute(
-            "SELECT COUNT(*) FROM tm_events_effective WHERE producer = 'tm'"
-        ).fetchone()[0]
-        voided = conn.execute(
-            "SELECT COUNT(*) FROM tm_events WHERE producer = 'tm' AND voided = 1"
-        ).fetchone()[0]
-    assert (live, voided) == (0, 2)  # both events are voided in tm_events ...
-    assert {row[1] for row in _exposures(store)} == {SHOWN, OTHER}  # ... their exposures are not
-    assert seen_exercise_ids(store, "path1") == {SHOWN, OTHER}
-    assert _attempt_independent(store, SHOWN, path_id="path-a") == 0
-    assert _attempt_independent(store, OTHER, path_id="path-b") == 0
 
 
 def test_exposure_of_an_already_superseded_turn_is_kept(store: LearningStore) -> None:
@@ -390,13 +308,6 @@ def test_exclusion_applies_across_paths_and_to_chat_turns(store: LearningStore) 
     assert seen_exercise_ids(store, "path-new") == {SHOWN}
     # No path: every path of this learner.
     assert seen_exercise_ids(store) == {SHOWN, OTHER, "c" * 32}
-
-
-def test_rows_of_another_user_in_the_store_are_left_out(store: LearningStore) -> None:
-    _ingest(store, [SHOWN], user_id="someone-else")
-    assert seen_exercise_ids(store, "path1", user_id=LEARNER) == set()
-    assert seen_exercise_ids(store, "path1", user_id="someone-else") == {SHOWN}
-    assert _attempt_independent(store, SHOWN) == 1  # record_attempts reads as student-1
 
 
 # ---- chapter scope: excluded from later cards, scoring unchanged ---------------------------------------------

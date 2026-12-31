@@ -775,33 +775,6 @@ def _ingest_example(tmp_path: Any, name: str) -> tuple[Any, Any]:
     return store, event
 
 
-def test_published_answer_shown_example_is_stored_as_an_exposure(tmp_path: Any) -> None:
-    from deeptutor.access.account import get_current_user
-    from deeptutor.learning.learning_data import AttemptRecord, LearningDataStore
-    from deeptutor.learning.service import LearningService
-
-    store, event = _ingest_example(tmp_path, "event.hint_given_answer_shown.json")
-    ids = set(event["payload"]["exercise_ids"])
-    seen, _chapters = LearningService(store).seen_exercises(path_id="any-path")
-    assert ids and seen == ids
-    LearningDataStore(store).record_attempts(
-        session_id="session-2",
-        turn_id="turn-2",
-        path_id="path-1",
-        attempts=[
-            AttemptRecord(
-                question_id="q",
-                interaction_id="i",
-                kp_id="kp1",
-                result="correct",
-                exercise_id=sorted(ids)[0],
-            )
-        ],
-        user_id=get_current_user().id,
-        workspace_id="",
-    )
-    with store._connect() as conn:
-        assert conn.execute("SELECT independent FROM tm_attempt_meta").fetchone()[0] == 0
 
 
 def test_published_chapter_answers_seen_example_excludes_that_chapter_only(tmp_path: Any) -> None:

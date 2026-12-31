@@ -21,8 +21,8 @@ const healthyPayload = {
   lease_ttl_seconds: 30,
   renew_interval_seconds: 10,
   recovery_interval_seconds: 5,
-  protocol_version: "8.0",
-  minimum_web_protocol_version: "8.0",
+  protocol_version: "9.0",
+  minimum_web_protocol_version: "9.0",
 };
 
 test("runtime status parses only the public operational contract", () => {
@@ -43,8 +43,8 @@ test("runtime status parses only the public operational contract", () => {
     leaseTtlSeconds: 30,
     renewIntervalSeconds: 10,
     recoveryIntervalSeconds: 5,
-    protocolVersion: "8.0",
-    minimumWebProtocolVersion: "8.0",
+    protocolVersion: "9.0",
+    minimumWebProtocolVersion: "9.0",
   });
 });
 

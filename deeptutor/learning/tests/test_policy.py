@@ -11,8 +11,6 @@ These assert the two Alpha-style principles the old engine violated:
 
 from __future__ import annotations
 
-import time
-
 from deeptutor.learning import policy
 from deeptutor.learning.models import (
     DeferredObjective,
@@ -74,31 +72,6 @@ def test_concept_gate_is_theta_and_a_qualitative_pass_is_feedback_only():
     progress.mastery_theta["kp1"] = 1400.0
     assert policy.is_mastered(progress, kp) is True
     assert policy.gate_kind(kp) == "quantitative"
-
-
-def test_qualitative_pass_then_one_correct_answer_does_not_master_or_loop_to_assess(tmp_path):
-    from deeptutor.learning.service import LearningService
-    from deeptutor.learning.storage import LearningStore
-
-    service = LearningService(LearningStore(root=tmp_path))
-    kp = _kp("kp1", KnowledgeType.CONCEPT)
-    progress = _progress(kp)
-    progress.qualitative_mastery["kp1"] = True
-    assert policy.is_mastered(progress, kp) is False
-    assert policy.next_objective(progress).action != "assess"
-    service._apply_grade(
-        progress,
-        question_id="q1",
-        knowledge_point_id="kp1",
-        module_id="m1",
-        user_answer="A",
-        expected_answer="A",
-        question_type="choice",
-        difficulty_level=3,
-    )
-    assert progress.mastery_theta["kp1"] > 1000.0
-    assert policy.is_mastered(progress, kp) is False
-    assert policy.next_objective(progress).action == "practice"
 
 
 def test_objective_status_new_learning_mastered():

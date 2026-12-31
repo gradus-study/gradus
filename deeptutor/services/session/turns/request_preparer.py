@@ -66,8 +66,6 @@ _REPLAY_SNAPSHOT_FIELDS: dict[str, str] = {
     "workspace_id": "workspaceId",
     "mastery_path_id": "masteryPathId",
     "mastery_session_mode": "masterySessionMode",
-    "mastery_answer": "masteryAnswer",
-    "mastery_skip": "masterySkip",
     "auto_route": "autoRoute",
 }
 
@@ -958,9 +956,7 @@ class TurnRequestPreparer:
         hooks = lifecycle.hooks
         if hooks is None:
             return None
-        # A card answer or skip is not a message to match or check for a course shift.
-        card_turn = bool(payload.get("mastery_answer") or payload.get("mastery_skip"))
-        content = "" if card_turn else str(payload.get("content") or "")
+        content = str(payload.get("content") or "")
         try:
             if not await lifecycle.worker(lifecycle.deliver, session_id, immediate=True):
                 logger.warning("Pending turn voids for %s; running unbound", session_id)
@@ -1006,15 +1002,13 @@ class TurnRequestPreparer:
         payload: dict[str, Any],
         mode: str | None,
     ) -> None:
-        """Steps 3–4: record a card answer, then publish the course before execution.
+        """Publish the course before execution.
 
-        A card answer sent while the academic side is unavailable fails the turn so
-        the answer is not lost. An unbound teaching turn still
+        An unbound teaching turn still
         publishes ``SESSION_META {tm_course: status=none}``. An outline turn that names
         a course is refused instead: it writes, and only to that course.
         """
         from deeptutor.learning.service import course_session_metadata, empty_course_block
-        from deeptutor.learning.turn_hooks import CardAnswer
 
         named = str(payload.get("mastery_path_id") or "")
         # A conversation without a course remembers the path of its own, under its own id.
@@ -1031,23 +1025,6 @@ class TurnRequestPreparer:
             execution.payload["_tm_course"] = (
                 context.course_block if context is not None else empty_course_block()
             )
-        card_answer = payload.get("mastery_answer") or {}
-        if isinstance(card_answer, dict) and card_answer.get("question_id"):
-            if context is None:
-                raise RuntimeError("Academic service unavailable; retry the answer")
-            if path_id:
-                # Before the first context build, so the tutor's first mastery
-                # status already reports this answer.
-                await lifecycle.hooks.record_answer(
-                    path_id=path_id,
-                    session_id=session_id,
-                    turn_id=turn_id,
-                    answer=CardAnswer(
-                        question_id=str(card_answer["question_id"]),
-                        text=str(card_answer.get("text") or ""),
-                        answers=card_answer.get("answers"),
-                    ),
-                )
         if path_id and not payload.get("preserve_session_preferences"):
             update: dict[str, Any] = {"mastery_path_id": path_id}
             if mode:

@@ -29,8 +29,8 @@ const snapshot: RuntimeStatusSnapshot = {
     leaseTtlSeconds: 30,
     renewIntervalSeconds: 10,
     recoveryIntervalSeconds: 5,
-    protocolVersion: "8.0",
-    minimumWebProtocolVersion: "8.0",
+    protocolVersion: "9.0",
+    minimumWebProtocolVersion: "9.0",
   },
 };
 

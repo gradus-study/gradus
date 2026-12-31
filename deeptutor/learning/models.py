@@ -444,12 +444,9 @@ class PendingOption(BaseModel):
 
 
 class PendingQuestion(BaseModel):
-    """A question posed to the learner and awaiting their answer.
+    """Stored historical question, retained for reading and deletion cascades.
 
-    Persisted so grading is deterministic across turns: the expected answer
-    lives here server-side and never round-trips through the model. The tutor
-    poses a question with ``mastery_quiz`` (storing this), the learner answers
-    on a later turn, and ``mastery_grade`` scores the stored answer.
+    The expected answer stays server-side; old rows keep their original shape.
     """
 
     model_config = ConfigDict(extra="forbid")

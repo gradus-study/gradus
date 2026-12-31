@@ -1787,22 +1787,6 @@ async def delete_progress(book_id: str):
     return {"status": "ok"}
 
 
-@router.post("/progress/{book_id}/skip-question")
-async def skip_pending_question(book_id: str):
-    """Drop an outstanding question the learner can no longer answer.
-
-    The narrow escape hatch for a path stalled on ``answer_pending``; unlike
-    ``redo`` it keeps every mastery level and review the learner has earned.
-    """
-    _validate_book_id(book_id)
-    store = LearningStore()
-    if not await asyncio.to_thread(store.exists, book_id):
-        raise HTTPException(status_code=404, detail="Progress not found")
-    async with _exclusive_path_mutation(book_id):
-        progress, skipped = await asyncio.to_thread(
-            LearningService(store).skip_active_question, book_id
-        )
-    return {"status": "ok", "skipped": skipped, "path_revision": progress.version}
 
 
 @router.post("/progress/{book_id}/redo")

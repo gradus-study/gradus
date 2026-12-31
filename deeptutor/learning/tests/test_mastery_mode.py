@@ -80,17 +80,6 @@ def test_changing_the_map_belongs_to_outline_alone():
         assert not SessionMode.tool_is_allowed(tool, REVIEW)
 
 
-def test_grading_and_skipping_tm_cards_belong_to_study_and_review():
-    for tool in (
-        "mastery_grade",
-        "mastery_skip_question",
-    ):
-        assert SessionMode.owning_modes(tool) == (STUDY, REVIEW), tool
-        assert not SessionMode.tool_is_allowed(tool, OUTLINE)
-
-
-
-
 @pytest.mark.asyncio
 async def test_book_toc_execute_refuses_non_outline_and_none_modes():
     from deeptutor.tools.builtin import BookTocTool

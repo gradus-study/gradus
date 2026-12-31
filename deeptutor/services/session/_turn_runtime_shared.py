@@ -562,13 +562,6 @@ def _request_snapshot_metadata(
         snapshot["capabilityRoute"] = dict(capability_route)
     mastery_path_id = _mastery_path_id(payload.get("mastery_path_id"))
     snapshot["masteryPathId"] = mastery_path_id
-    for payload_key, snapshot_key in (
-        ("mastery_answer", "masteryAnswer"),
-        ("mastery_skip", "masterySkip"),
-    ):
-        value = payload.get(payload_key)
-        if isinstance(value, dict) and value.get("question_id"):
-            snapshot[snapshot_key] = dict(value)
     # The create-mode lead chip, so a regenerate/resend keeps authoring the
     # same kind of draft instead of silently dropping back to plain chat.
     create_target = str(payload.get("create_target") or "")

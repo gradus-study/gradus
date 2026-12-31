@@ -175,15 +175,19 @@ it('replaces a message stored by an older page instead of repeating its request'
       submissionRequest: { protocol_version: '7.0', client_submission_id: 'old' },
     },
   })
-  fixture.replace.mockResolvedValue({ session_id: 's1', turn: { id: 't1', status: 'running' } })
+  fixture.replace.mockImplementation(async (_id, request) => ({
+    status: 'started', session_id: 's1', submission_id: request.client_submission_id,
+    turn: { id: 't1', status: 'running' },
+  }))
   await open()
   const row = page.current.state.messages.at(-1)!
   await act(async () => void (await page.current.retryFailedSubmission(row.id!)))
   expect(starts()).toEqual([])
   expect(fixture.replace).toHaveBeenCalledExactlyOnceWith(
     'old',
-    expect.objectContaining({ protocol_version: '8.0', content: 'unsent' }),
-    expect.any(AbortSignal)
+    expect.objectContaining({ protocol_version: '9.0', content: 'unsent' }),
+    expect.any(AbortSignal),
+    { intent: 'retry', predecessorId: undefined }
   )
 })
 

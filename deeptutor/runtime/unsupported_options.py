@@ -13,6 +13,10 @@ def validate_supported_options(options: Mapping[str, Any]) -> None:
         "partner_group_references",
         "answer_by",
         "subagent_consult_budget",
+        "mastery_answer",
+        "mastery_skip",
+        "masteryAnswer",
+        "masterySkip",
     ):
         if name in options:
             raise RuntimeError(f"Unsupported option: {name}")

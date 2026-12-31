@@ -90,10 +90,10 @@ function toStreamEvent(event: ServerEvent): StreamEvent | null {
 type OutboundTurnCommand = ChatMessage | ClientCommand;
 
 function command(message: OutboundTurnCommand): ClientCommand {
-  if ("protocol_version" in message && message.protocol_version === "8.0") {
+  if ("protocol_version" in message && message.protocol_version === "9.0") {
     return message as ClientCommand;
   }
-  return { ...message, protocol_version: "8.0" } as ClientCommand;
+  return { ...message, protocol_version: "9.0" } as ClientCommand;
 }
 
 /** Transitional surface API backed entirely by the validated v3 runtime. */

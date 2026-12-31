@@ -13,14 +13,12 @@ import pytest
 from deeptutor.access.account import get_current_user
 from deeptutor.capabilities.mastery.tools import (
     MasteryBuildTool,
-    MasteryGradeTool,
     MasteryLeaveTool,
     MasteryPathsTool,
-    MasterySkipQuestionTool,
     MasteryStatusTool,
     MasterySwitchTool,
 )
-from deeptutor.learning.models import InteractionStatus, PendingQuestion
+from deeptutor.learning.models import PendingQuestion
 from deeptutor.learning.storage import LearningStore
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.workspace.context import current_workspace_id
@@ -46,32 +44,6 @@ def posed_card(result):
 def path_id(tmp_path, monkeypatch):
     """Point the LearningStore at a temp workspace and yield a stable path id."""
     monkeypatch.setattr(LearningStore, "__init__", _store_init_factory(tmp_path))
-    from deeptutor.learning import semantic_assessment
-
-    async def judge(_config, items):
-        verdicts = {}
-        for item in items:
-            if (item.get("expected_answer"), item["answer"]) in {("4", "5"), ("0", "1")}:
-                result = "incorrect"
-            elif item["answer"] == "XOR is exclusive or.":
-                result = "correct"
-            elif (item.get("expected_answer"), item["answer"]) in {
-                ("4", "4"),
-                ("a", "a"),
-                ("alpha", "alpha"),
-                ("yes", "yes"),
-                ("it is not linearly separable", "it is not linearly separable"),
-            }:
-                # Verbatim short answers reach the judge too; the stub rules them correct.
-                result = "correct"
-            else:
-                raise AssertionError(f"Add an explicit offline assessment case: {item!r}")
-            verdicts[item["question_id"]] = semantic_assessment.Verdict(
-                result=result, confidence=0.99, feedback="Checked the supplied explanation."
-            )
-        return verdicts
-
-    monkeypatch.setattr(semantic_assessment, "judge_answers", judge)
     return "test_path"
 
 
@@ -104,14 +76,24 @@ async def _build_basic(path_id):
             {
                 "name": "Module 1",
                 "knowledge_points": [
-                    {"name": "Truth tables", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
-                    {"name": "Why XOR matters", "type": "concept", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
+                    {
+                        "name": "Truth tables",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
+                    {
+                        "name": "Why XOR matters",
+                        "type": "concept",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
                 ],
             }
         ],
     )
-
-
 
 
 # ── naming ──────────────────────────────────────────────────────────────────
@@ -129,7 +111,19 @@ async def test_build_names_the_path_and_a_rebuild_keeps_that_name(path_id):
     first = await build.execute(
         _mastery_path_id=path_id,
         path_name="一元二次方程基础",
-        modules=[{"name": "模块一：定义", "knowledge_points": [{"name": "标准形式", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
+        modules=[
+            {
+                "name": "模块一：定义",
+                "knowledge_points": [
+                    {
+                        "name": "标准形式",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
     )
     assert json.loads(first.content)["path_name"] == "一元二次方程基础"
 
@@ -137,7 +131,19 @@ async def test_build_names_the_path_and_a_rebuild_keeps_that_name(path_id):
         _mastery_path_id=path_id,
         mode="replace",
         path_name="配方法",
-        modules=[{"name": "模块一：配方法", "knowledge_points": [{"name": "配方法解方程", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
+        modules=[
+            {
+                "name": "模块一：配方法",
+                "knowledge_points": [
+                    {
+                        "name": "配方法解方程",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
     )
     payload = json.loads(rebuilt.content)
     assert payload["path_name"] == "一元二次方程基础"
@@ -149,7 +155,19 @@ async def test_build_names_the_path_and_a_rebuild_keeps_that_name(path_id):
 async def test_build_without_a_name_still_reports_the_derived_one(path_id):
     result = await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
-        modules=[{"name": "Module 1", "knowledge_points": [{"name": "Truth tables", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
+        modules=[
+            {
+                "name": "Module 1",
+                "knowledge_points": [
+                    {
+                        "name": "Truth tables",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
     )
     assert json.loads(result.content)["path_name"] == "Module 1"
     assert LearningStore().load(path_id).name == ""
@@ -161,12 +179,36 @@ async def test_paths_listing_shows_the_stable_name(path_id):
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
         path_name="Quadratics",
-        modules=[{"name": "Module 1", "knowledge_points": [{"name": "Standard form", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
+        modules=[
+            {
+                "name": "Module 1",
+                "knowledge_points": [
+                    {
+                        "name": "Standard form",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
     )
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
         mode="replace",
-        modules=[{"name": "Completing the square", "knowledge_points": [{"name": "Method", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
+        modules=[
+            {
+                "name": "Completing the square",
+                "knowledge_points": [
+                    {
+                        "name": "Method",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
     )
 
     payload = json.loads((await MasteryPathsTool().execute(_mastery_path_id=path_id)).content)
@@ -198,7 +240,18 @@ async def test_build_append_keeps_existing(path_id):
         _mastery_path_id=path_id,
         mode="append",
         modules=[
-            {"name": "Module 2", "knowledge_points": [{"name": "Adders", "type": "procedure", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}
+            {
+                "name": "Module 2",
+                "knowledge_points": [
+                    {
+                        "name": "Adders",
+                        "type": "procedure",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
         ],
     )
     payload = json.loads(result.content)
@@ -209,7 +262,20 @@ async def test_build_append_keeps_existing(path_id):
 async def test_build_unknown_type_defaults_to_concept(path_id):
     result = await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
-        modules=[{"name": "M", "knowledge_points": [{"name": "Thing", "kind": "concept", "weight": "normal", "type": "nonsense", "learning_objective": "Explain this idea in your own words."}]}],
+        modules=[
+            {
+                "name": "M",
+                "knowledge_points": [
+                    {
+                        "name": "Thing",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "type": "nonsense",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
     )
     kp = json.loads(result.content)["map"]["modules"][0]["knowledge_points"][0]
     assert kp["type"] == "concept"
@@ -242,123 +308,7 @@ async def test_no_path_id_fails_closed():
 # ── quiz + grade: the deterministic objective gate ───────────────────────────
 
 
-
-
-
-
-
-
-
-
-@pytest.mark.asyncio
-async def test_grade_without_pending_fails(path_id):
-    await _build_basic(path_id)
-    result = await MasteryGradeTool().execute(_mastery_path_id=path_id, answer="x")
-    assert result.success is False
-
-
-
-
-@pytest.mark.asyncio
-async def test_skip_question_without_open_question_is_no_op(path_id):
-    await _build_basic(path_id)
-    before = LearningStore().load(path_id)
-    assert before is not None
-
-    result = await MasterySkipQuestionTool().execute(_mastery_path_id=path_id)
-    payload = json.loads(result.content)
-    after = LearningStore().load(path_id)
-
-    assert result.success is True
-    assert payload["skipped"] is False
-    assert payload["question_id"] == ""
-    assert after is not None
-    assert after.version == before.version
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-@pytest.mark.asyncio
-async def test_choice_grade_keeps_legacy_bare_label_pending_compatible(path_id):
-    await _build_basic(path_id)
-    progress = LearningStore().load(path_id)
-    assert progress is not None
-    kp_id = progress.modules[0].knowledge_points[0].id
-    progress.pending_question = PendingQuestion(
-        question_id="legacy-question",
-        knowledge_point_id=kp_id,
-        module_id=progress.modules[0].id,
-        prompt="Legacy choice",
-        question_type="choice",
-        expected_answer="B",
-        options=["A", "B"],
-    )
-    LearningStore().save(progress)
-
-    grade = json.loads(
-        (
-            await MasteryGradeTool().execute(
-                _mastery_path_id=path_id,
-                question_id="legacy-question",
-                answer="B",
-            )
-        ).content
-    )
-
-    assert grade["is_correct"] is True
-
-
-
-
-
-
-
-
-
-
-
-
 # ── assess: the qualitative gate ─────────────────────────────────────────────
-
-
-
-
-
-
 
 
 # ── path switching: a conversation is not bound to one path ───────────────
@@ -371,7 +321,15 @@ async def _build_named(path_id: str, module_name: str) -> None:
         modules=[
             {
                 "name": module_name,
-                "knowledge_points": [{"name": f"{module_name} basics", "type": "concept", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
+                "knowledge_points": [
+                    {
+                        "name": f"{module_name} basics",
+                        "type": "concept",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
             }
         ],
     )
@@ -514,12 +472,16 @@ async def test_leave_makes_the_conversation_own_its_scratch_path(path_id, sessio
         _turn_id="turn-1",
         _bind_active_path=lambda _path_id: None,
     )
-    removed = store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="session-1", delete_owned_orphans=True)
+    removed = store.detach_session(
+        user_id=get_current_user().id,
+        workspace_id=current_workspace_id(),
+        session_id="session-1",
+        delete_owned_orphans=True,
+    )
 
     assert removed == ["session-1"]
     assert store.exists("session-1") is False
     assert store.exists("calculus") is True
-
 
 
 @pytest.mark.asyncio
@@ -550,8 +512,20 @@ async def _build_with_objective(path_id):
                 "name": "布尔基础",
                 "objective": "读懂一个真值表并判断两个命题是否等价",
                 "knowledge_points": [
-                    {"name": "真值表", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
-                    {"name": "XOR 的意义", "type": "concept", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
+                    {
+                        "name": "真值表",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
+                    {
+                        "name": "XOR 的意义",
+                        "type": "concept",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
                 ],
             }
         ],
@@ -582,7 +556,9 @@ async def test_revise_rewrites_a_waypoint_and_resets_only_its_progress(path_id):
             {
                 "knowledge_point_id": target["id"],
                 "name": "用 XOR 判断两个命题何时等价",
-                "type": "procedure", "kind": "concept", "weight": "normal",
+                "type": "procedure",
+                "kind": "concept",
+                "weight": "normal",
             }
         ],
     )
@@ -607,7 +583,19 @@ async def test_build_append_resolves_client_refs_to_final_map_ids(path_id):
 
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
-        modules=[{"name": "Foundations", "knowledge_points": [{"name": "Vectors", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
+        modules=[
+            {
+                "name": "Foundations",
+                "knowledge_points": [
+                    {
+                        "name": "Vectors",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
     )
 
     built = await MasteryBuildTool().execute(
@@ -620,7 +608,9 @@ async def test_build_append_resolves_client_refs_to_final_map_ids(path_id):
                     {
                         "client_ref": "dot-product",
                         "name": "Dot product",
-                        "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
                         "prerequisite_refs": ["test_path_m0_kp0"],
                     }
                 ],
@@ -643,8 +633,28 @@ async def test_revise_rewrites_edges_across_modules(path_id):
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
         modules=[
-            {"name": "Foundations", "knowledge_points": [{"name": "Sets", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]},
-            {"name": "Relations", "knowledge_points": [{"name": "Functions", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]},
+            {
+                "name": "Foundations",
+                "knowledge_points": [
+                    {
+                        "name": "Sets",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            },
+            {
+                "name": "Relations",
+                "knowledge_points": [
+                    {
+                        "name": "Functions",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            },
         ],
     )
     await MasteryBuildTool().execute(
@@ -656,7 +666,9 @@ async def test_revise_rewrites_edges_across_modules(path_id):
                 "knowledge_points": [
                     {
                         "name": "Composition",
-                        "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
                         "prerequisite_refs": ["test_path_m0_kp0"],
                     }
                 ],
@@ -684,8 +696,28 @@ async def test_revise_remove_reports_every_dependent_across_modules(path_id):
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
         modules=[
-            {"name": "Foundations", "knowledge_points": [{"name": "Sets", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]},
-            {"name": "Relations", "knowledge_points": [{"name": "Functions", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]},
+            {
+                "name": "Foundations",
+                "knowledge_points": [
+                    {
+                        "name": "Sets",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            },
+            {
+                "name": "Relations",
+                "knowledge_points": [
+                    {
+                        "name": "Functions",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            },
         ],
     )
     await MasteryBuildTool().execute(
@@ -695,8 +727,20 @@ async def test_revise_remove_reports_every_dependent_across_modules(path_id):
             {
                 "name": "Applications",
                 "knowledge_points": [
-                    {"name": "Composition", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.", "prerequisite_refs": ["test_path_m0_kp0"]},
-                    {"name": "Inverses", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.", "prerequisite_refs": ["test_path_m0_kp0"]},
+                    {
+                        "name": "Composition",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                        "prerequisite_refs": ["test_path_m0_kp0"],
+                    },
+                    {
+                        "name": "Inverses",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                        "prerequisite_refs": ["test_path_m0_kp0"],
+                    },
                 ],
             }
         ],
@@ -724,10 +768,18 @@ async def test_revise_relation_omission_inherits_and_empty_clears(path_id):
             {
                 "name": "Logic",
                 "knowledge_points": [
-                    {"client_ref": "truth-tables", "name": "Truth tables", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
+                    {
+                        "client_ref": "truth-tables",
+                        "name": "Truth tables",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
                     {
                         "name": "Equivalence",
-                        "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
                         "prerequisite_refs": ["truth-tables"],
                     },
                 ],
@@ -750,7 +802,8 @@ async def test_revise_relation_omission_inherits_and_empty_clears(path_id):
             {
                 "knowledge_point_id": inherited_point["id"],
                 "name": "Logical equivalence without a required prerequisite",
-                "kind": "concept", "weight": "normal",
+                "kind": "concept",
+                "weight": "normal",
                 "prerequisite_ids": [],
             }
         ],
@@ -770,13 +823,19 @@ async def test_revise_adds_and_removes_within_one_module(path_id):
         _mastery_path_id=path_id,
         module_id=module["id"],
         remove=[module["knowledge_points"][0]["id"]],
-        add=[{"name": "德摩根定律", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
+        add=[
+            {
+                "name": "德摩根定律",
+                "type": "memory",
+                "kind": "concept",
+                "weight": "normal",
+                "learning_objective": "Explain this idea in your own words.",
+            }
+        ],
     )
     payload = json.loads(revised.content)
     assert [kp["name"] for kp in payload["knowledge_points"]] == ["XOR 的意义", "德摩根定律"]
     assert payload["progress_reset"] == []
-
-
 
 
 @pytest.mark.asyncio

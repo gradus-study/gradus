@@ -9,7 +9,7 @@ import contextlib
 import hashlib
 import json
 import time
-from typing import Any
+from typing import Any, Literal
 
 from deeptutor.core.turn_request import TurnRequest
 from deeptutor.runtime.coordination import RuntimeCoordinator
@@ -35,7 +35,13 @@ class TurnApplicationService:
         ).hexdigest()
 
     async def replace_submission(
-        self, original_id: str, payload: TurnRequest | dict[str, Any], *, start: bool = False
+        self,
+        original_id: str,
+        payload: TurnRequest | dict[str, Any],
+        *,
+        start: bool = False,
+        intent: Literal["edit", "retry"] = "edit",
+        predecessor_id: str | None = None,
     ) -> dict[str, Any]:
         request = (
             payload if isinstance(payload, TurnRequest) else TurnRequest.model_validate(payload)
@@ -51,16 +57,60 @@ class TurnApplicationService:
         ):
             raise RuntimeError("An edited submission requires a new user message identity.")
         wire = request.to_payload()
+        if intent == "retry":
+            # Recovery is never authorization to discard a saved question or its descendants.
+            wire.pop("edited_message_id", None)
+            wire.pop("superseded_turn_id", None)
+            wire.pop("regenerated_from_message_id", None)
+            wire.pop("newest_seen_message_id", None)
+            if predecessor_id or request.edited_message_id is not None:
+                wire.pop("parent_message_id", None)
         store, _ = self._resolve()
-        replace = getattr(store, "replace_submission", None)
+        if intent == "retry" and predecessor_id and wire.get("attachments"):
+            # An old edit may still name an upload already saved by its
+            # predecessor. Only that causal user's files may become sent refs.
+            previous = await store.submission_turn(predecessor_id)
+            if previous is not None and (
+                not request.session_id or previous["session_id"] == request.session_id
+            ):
+                from deeptutor.services.session.message_files import saved_records
+
+                messages = await store.get_messages(previous["session_id"])
+                user = next(
+                    (
+                        row for row in messages
+                        if row["role"] == "user"
+                        and (row.get("metadata") or {}).get("client_submission_id") == predecessor_id
+                    ),
+                    None,
+                )
+                saved = {item["id"] for item in saved_records(user)} if user else set()
+                wire["attachments"] = [
+                    {"type": "sent", "id": item["upload_id"]}
+                    if item.get("type") == "upload" and item.get("upload_id") in saved else item
+                    for item in wire["attachments"]
+                ]
+        replace = getattr(store, "retry_submission" if intent == "retry" else "replace_submission", None)
         if not callable(replace):
             raise NotImplementedError("This session store does not support submission replacement.")
+        extra = {"predecessor_id": predecessor_id} if intent == "retry" else {}
         receipt = await replace(
             original_id,
             request.client_submission_id,
             self._submission_digest(wire),
             request.session_id,
+            **extra,
         )
+        if intent == "retry" and receipt["status"] == "admitted":
+            # An uncertain send is not permission to cancel or edit an admitted turn.
+            if not start:
+                return receipt
+            return {
+                "status": "adopted",
+                "session_id": receipt["session_id"],
+                "submission_id": receipt["submission_id"],
+                "turn": receipt["turn"],
+            }
         if (
             receipt["status"] == "admitted"
             and receipt["turn"]["status"] in self._ACTIVE_TURN_STATUSES
@@ -103,7 +153,11 @@ class TurnApplicationService:
                 raise RuntimeError("The admitted message is not yet available for editing.")
         session, turn = await self.start_turn(wire)
         return {
-            "status": "started",
+            "status": (
+                "adopted"
+                if intent == "retry" and turn["status"] not in self._ACTIVE_TURN_STATUSES
+                else "started"
+            ),
             "session_id": session["id"],
             "submission_id": request.client_submission_id,
             "turn": turn,

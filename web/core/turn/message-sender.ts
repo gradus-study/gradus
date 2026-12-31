@@ -15,12 +15,18 @@ import type {
 } from "./conversation-state";
 import {
   clearFailedSubmission,
+  clearFailedSubmissionChain,
+  moveFailedSubmissions,
   readFailedSubmissions,
   storeFailedSubmission,
   type FailedSubmissionRecord,
 } from "./failed-submissions";
 import { newestSeenBelow } from "./message-branches";
-import { ConversationChangedError, type SubmissionReplacementReceipt } from "./session-message";
+import {
+  ConversationChangedError,
+  SubmissionRecoveryError,
+  type SubmissionReplacementReceipt,
+} from "./session-message";
 import type { TurnConnections } from "./turn-connections";
 import type { TurnQueue } from "./turn-queue";
 import type { TurnReport } from "./turn-report";
@@ -51,6 +57,7 @@ export interface MessageSenderServer {
     submissionId: string,
     request: Record<string, unknown>,
     signal?: AbortSignal,
+    recovery?: { intent: "retry"; predecessorId?: string },
   ): Promise<SubmissionReplacementReceipt>;
   supportsSubmissionReplacement(signal?: AbortSignal): Promise<boolean>;
   /** Upload the files that older pages kept inside the message. */
@@ -112,8 +119,8 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
   const server: MessageSenderServer = {
     uploadInlineFiles: options.server.uploadInlineFiles,
     // One that was taken without an answer is recognised when it comes again.
-    replaceSubmission: (id, request) =>
-      askInTime((signal) => options.server.replaceSubmission(id, request, signal)),
+    replaceSubmission: (id, request, _signal, recovery) =>
+      askInTime((signal) => options.server.replaceSubmission(id, request, signal, recovery)),
     supportsSubmissionReplacement: () =>
       askInTime((signal) => options.server.supportsSubmissionReplacement(signal))
         .catch(() => false),
@@ -268,6 +275,8 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       replacesSubmissionId: replaces,
       replacementRootSubmissionId: rootId,
       replacementRequest: { ...command },
+      replacementIntent: how.replacementIntent ?? replayed?.replacementIntent,
+      replacementPredecessorId: how.replacementPredecessorId ?? replayed?.replacementPredecessorId,
     };
     // The copy comes first: when the answer to the request is lost, only the copy can repeat it.
     if (!keep(snapshot)) return false;
@@ -280,17 +289,40 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     }
     // Only once the server has answered is it certain that no earlier wording will run.
     const forgetReplaced = () => {
-      const wordings = readFailedSubmissions(storageKey, true).filter(rewords(rootId))
-        .flatMap((record) => record.submissionId || []);
-      for (const id of new Set([rootId, replaces, ...wordings])) {
-        // The copy of this one stays until the server is seen to have it.
-        if (id !== submissionId) clearFailedSubmission(storageKey, id);
-      }
+      // Sibling edits can share a root without belonging to this causal chain.
+      // The current copy stays until the server is seen to have it.
+      clearFailedSubmissionChain(storageKey, replaces);
+      if (rootId !== submissionId) clearFailedSubmissionChain(storageKey, rootId);
     };
     try {
-      const receipt = await server.replaceSubmission(replaces, { ...command });
+      const receipt = await server.replaceSubmission(
+        replaces, { ...command }, undefined,
+        snapshot.replacementIntent === "retry" ? {
+          intent: "retry", predecessorId: snapshot.replacementPredecessorId,
+        } : undefined,
+      );
       if (isVoid()) return true;
       forgetReplaced();
+      if (snapshot.replacementIntent === "retry" &&
+          (receipt.status === "adopted" || receipt.submission_id !== submissionId)) {
+        // This is the saved original, not the optimistic successor. In particular,
+        // do not invent a second question under the successor's identity.
+        clearFailedSubmissionChain(storageKey, submissionId);
+        discardRow(key, replacedRow);
+        if (!session.sessionId) {
+          const ids = session.messages.flatMap(({ failedSubmissionId: id }) =>
+            id && id !== replacedRow && id !== rootId && id !== replaces ? [id] : []);
+          if (moveFailedSubmissions(storageKey, receipt.session_id, ids).length < ids.length) {
+            report.onProblem({ code: "unsentNotMoved" });
+          }
+          dispatch({ type: "BIND_SERVER_SESSION", key, sessionId: receipt.session_id });
+          connections.move(key, receipt.session_id);
+        }
+        // A background read cannot select this conversation over one opened
+        // while HTTP was pending. Only its real active turn needs following.
+        await reader.read(receipt.session_id, { revalidate: true });
+        return true;
+      }
       step(() => {
         discardRow(key, replacedRow);
         begin(snapshot);
@@ -302,6 +334,20 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       return true;
     } catch (error) {
       if (isVoid()) return true;
+      if (snapshot.replacementIntent === "retry" &&
+          (error instanceof SubmissionRecoveryError || error instanceof AttachmentsRefusedError)) {
+        if (error instanceof AttachmentsRefusedError || error.reason === "review") {
+          storeFailedSubmission(storageKey, {
+            content, capability: request.capability, requestSnapshot: snapshot,
+            submissionId, retryRequiresReview: true,
+          });
+          dispatch({ type: "REVIEW_FAILED_SUBMISSION", key, submissionId: replacedRow ?? replaces });
+          report.onProblem({ code: "submissionRecoveryReview" });
+        } else {
+          report.onProblem({ code: "submissionRecoveryPending" });
+        }
+        return false;
+      }
       const isRefusal = error instanceof AttachmentsRefusedError;
       const isOpen = key === conversations.get().selectedKey;
       if (isRefusal && isOpen) {
@@ -316,7 +362,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
         return true;
       }
       const changed = error instanceof ConversationChangedError && session.sessionId;
-      if (!isRefusal && !changed) return false;
+      if (snapshot.replacementIntent === "retry" || (!isRefusal && !changed)) return false;
       // The server has dropped the original and did not take the new wording. From here on that is
       // an ordinary unsent message with its own id.
       const {
@@ -391,6 +437,11 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     const unsent = findUnsent(messageId);
     if (unsent?.requestSnapshot && !unsent.message.failedSubmissionNeedsReview) {
       const { message, failedSubmissionId, requestSnapshot, rootId } = unsent;
+      // Settle the saved wording first. Rewording an uncertain migrated request
+      // cannot be allowed to drop its predecessor or turn a retry into an edit.
+      if (requestSnapshot.upgradedSubmission || requestSnapshot.replacementIntent === "retry") {
+        return false;
+      }
       if (!(await server.supportsSubmissionReplacement()) || !canStillSend(key, asked)) return false;
       const pending = readFailedSubmissions(copiesOf(session)).find(rewords(rootId));
       const prior = snapshotIn(pending);
@@ -401,7 +452,12 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
         // replacing only its id would leave the delayed request free to run.
         // One of an older page is refused whenever it arrives.
         if (isRepeatable(prior.replacementRequest)) try {
-          await server.replaceSubmission(prior.replacesSubmissionId, prior.replacementRequest);
+          await server.replaceSubmission(
+            prior.replacesSubmissionId, prior.replacementRequest, undefined,
+            prior.replacementIntent === "retry" ? {
+              intent: "retry", predecessorId: prior.replacementPredecessorId,
+            } : undefined,
+          );
           if (!canStillSend(key, asked)) return false;
         } catch (error) {
           // A refusal settles it as well: it will not run.
@@ -417,6 +473,9 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       }
       return send(content, undefined, undefined, undefined, {
         requestSnapshotOverride: snapshot,
+        replacementIntent: prior?.replacementIntent ?? requestSnapshot.replacementIntent,
+        replacementPredecessorId: prior?.replacementPredecessorId ??
+          requestSnapshot.replacementPredecessorId,
         retrySubmissionId: isSame ? pending!.submissionId : undefined,
         replacesSubmissionId: isSame
           ? prior!.replacesSubmissionId : pending?.submissionId ?? failedSubmissionId,
@@ -461,6 +520,32 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
   ): Promise<boolean> {
     const asked = generation();
     const { key, session, message, failedSubmissionId, rootId } = unsent;
+    if (requestSnapshot.upgradedSubmission) {
+      const { upgradedSubmission: upgraded, ...snapshot } = requestSnapshot;
+      const id = upgraded.request.client_submission_id;
+      if (typeof id !== "string") return false;
+      return send(message.content, undefined, undefined, undefined, {
+        requestSnapshotOverride: {
+          ...snapshot, replacementRequest: upgraded.request,
+          submissionRequest: upgraded.request,
+        },
+        retrySubmissionId: id,
+        replacesSubmissionId: failedSubmissionId,
+        replacementIntent: "retry",
+        replacementPredecessorId: upgraded.predecessorId,
+        replacementRootSubmissionId: rootId,
+        replacedMessageId: message.id,
+      });
+    }
+    if (requestSnapshot.replacementIntent === "retry" && requestSnapshot.replacesSubmissionId) {
+      // Keep the visible copy until recovery is settled, including after a refresh.
+      return send(message.content, undefined, undefined, undefined, {
+        requestSnapshotOverride: requestSnapshot,
+        retrySubmissionId: failedSubmissionId,
+        replacesSubmissionId: requestSnapshot.replacesSubmissionId,
+        replacedMessageId: message.id,
+      });
+    }
     if (requestSnapshot.replacesSubmissionId) {
       if (!(await server.supportsSubmissionReplacement()) || !canStillSend(key, asked)) return false;
     }
@@ -483,6 +568,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       return send(message.content, undefined, undefined, undefined, {
         ...again,
         replacesSubmissionId: failedSubmissionId,
+        replacementIntent: "retry",
         replacementRootSubmissionId: rootId,
         replacedMessageId: unsentRow(key, failedSubmissionId)?.id,
       });
@@ -505,11 +591,8 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     if (!unsent) return false;
     const { key, session, message, failedSubmissionId, rootId } = unsent;
     const storageKey = copiesOf(session);
-    for (const { submissionId } of readFailedSubmissions(storageKey, true).filter(rewords(rootId))) {
-      if (submissionId && !clearFailedSubmission(storageKey, submissionId)) return false;
-    }
-    if (rootId !== failedSubmissionId && !clearFailedSubmission(storageKey, rootId)) return false;
-    if (!clearFailedSubmission(storageKey, failedSubmissionId) &&
+    if (rootId !== failedSubmissionId && !clearFailedSubmissionChain(storageKey, rootId)) return false;
+    if (!clearFailedSubmissionChain(storageKey, failedSubmissionId) &&
         !message.failedSubmissionNotSaved) return false;
     discardRow(key, failedSubmissionId);
     return true;

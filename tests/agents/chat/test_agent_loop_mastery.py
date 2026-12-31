@@ -10,7 +10,7 @@ import pytest
 
 from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
 from deeptutor.capabilities.mastery import MASTERY_TOOL_NAMES
-from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
+from deeptutor.core.context import UnifiedContext
 from deeptutor.core.tool_protocol import ToolResult
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from tests._support.agent_loop import (  # noqa: F401 - fixtures
@@ -122,71 +122,6 @@ async def test_mastery_choice_explanation_is_not_redirected(
     assert _answer_text(events) == plain_quiz
 
 
-class _MasteryGradeRegistry(_Registry):
-    def build_openai_schemas(self, enabled):
-        schemas = super().build_openai_schemas(enabled)
-        schemas.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": "mastery_grade",
-                    "description": "Grade the open question",
-                    "parameters": {"type": "object", "properties": {}},
-                },
-            }
-        )
-        return schemas
-
-
-@pytest.mark.asyncio
-async def test_graded_review_reaches_the_learner(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Feedback on a graded answer must not read as a plain-text quiz.
-
-    Walking the options after grading ("you picked C; A fails because…") is
-    the whole point of the round, and it matches the plain-text-quiz shape
-    exactly. Guarding it there discarded the explanation twice and ended the
-    turn silent behind a card that only said "correct".
-    """
-
-    review = (
-        "回答正确！你选择的 C 正是 Agentic RAG 的核心做法。\n\n"
-        "其他选项为什么不对：\n"
-        "- A. 直接返回“没找到”就结束，等于放弃了自愈能力。\n"
-        "- B. 无脑降低相似度阈值，会把噪声一起召回。\n"
-        "- D. goto 与 Agentic 架构无关，是干扰项。"
-    )
-    registry = _MasteryGradeRegistry()
-    client = _ScriptedChatClient(
-        [
-            [
-                _llm_chunk(
-                    tool_calls=[{"id": "grade-1", "name": "mastery_grade", "arguments": "{}"}]
-                )
-            ],
-            [_llm_chunk(content=review)],
-        ]
-    )
-    pipeline = AgenticChatPipeline(language="zh")
-    pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
-
-    events = await _run(
-        pipeline,
-        UnifiedContext(
-            session_id="s1",
-            user_message="C",
-            enabled_tools=["mastery_grade"],
-            metadata={"mastery_mode": True, "mastery_path_id": ""},
-        ),
-    )
-
-    assert client.call_count == 2
-    assert review in "".join(_contents(events))
-    assert _result(events).metadata["completed"] is True
-
-
 @pytest.mark.asyncio
 async def test_choice_prose_does_not_trigger_repeated_model_calls(
     monkeypatch: pytest.MonkeyPatch,
@@ -275,137 +210,6 @@ async def test_mastery_labelled_teaching_examples_stay_direct(
     assert client.call_count == 1
     assert "".join(_contents(events)) == teaching
     assert _result(events).metadata["completed"] is True
-
-
-class _SettlementMasteryRegistry(_Registry):
-    def build_openai_schemas(self, _enabled):
-        schemas = super().build_openai_schemas(_enabled)
-        schemas.extend(
-            [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": name,
-                        "description": name,
-                        "parameters": {
-                            "type": "object",
-                            "properties": {},
-                            "additionalProperties": True,
-                        },
-                    },
-                }
-                for name in ("mastery_quiz", "mastery_grade")
-            ]
-        )
-        return schemas
-
-    async def execute(self, name: str, **kwargs):
-        self.executed.append({"name": name, "kwargs": kwargs})
-        if name == "ask_user":
-            return ToolResult(
-                content="Asked the learner.",
-                success=True,
-                pause_for_user={"questions": kwargs["questions"]},
-            )
-        if name == "mastery_quiz":
-            return ToolResult(content="Quiz q1 registered.", success=True)
-        if name == "mastery_grade":
-            return ToolResult(content="Correct; objective mastered.", success=True)
-        raise AssertionError(f"unexpected tool: {name}")
-
-
-def _quiz_settlement_scenario():
-    client = _ScriptedChatClient(
-        [
-            [
-                _llm_chunk(
-                    tool_calls=[
-                        {
-                            "id": "quiz-1",
-                            "name": "mastery_quiz",
-                            "arguments": json.dumps(
-                                {"pending_action": "resume", "resume_question_id": "card"}
-                            ),
-                        }
-                    ]
-                )
-            ],
-            [
-                _llm_chunk(
-                    tool_calls=[
-                        {
-                            "id": "ask-1",
-                            "name": "ask_user",
-                            "arguments": json.dumps(
-                                {"questions": [{"id": "q1", "prompt": "Which answer?"}]}
-                            ),
-                        }
-                    ]
-                )
-            ],
-            [
-                _llm_chunk(
-                    tool_calls=[
-                        {
-                            "id": "grade-1",
-                            "name": "mastery_grade",
-                            "arguments": json.dumps({"question_id": "q1", "answer": "B"}),
-                        }
-                    ]
-                )
-            ],
-            [_llm_chunk(content="Correct — here is why B is the right answer.")],
-        ]
-    )
-    pipeline = AgenticChatPipeline(language="en")
-    return client, pipeline
-
-
-@pytest.mark.asyncio
-async def test_budget_settlement_completes_quiz_ask_grade_and_feedback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A quiz registered on the final exploration round still gets shown,
-    answered, graded, and followed by deterministic learner feedback."""
-
-    registry = _SettlementMasteryRegistry()
-    client, pipeline = _quiz_settlement_scenario()
-    pipeline.registry = registry
-    pipeline._max_rounds = 1
-    monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
-
-    async def _waiter():
-        return {"text": "B"}
-
-    events = await _run(
-        pipeline,
-        UnifiedContext(
-            session_id="s1",
-            user_message="Quiz me",
-            enabled_tools=["mastery_quiz", "ask_user", "mastery_grade"],
-            runtime=TurnRuntimeContext(wait_for_user_reply=_waiter),
-        ),
-    )
-
-    assert [entry["name"] for entry in registry.executed] == [
-        "mastery_quiz",
-        "ask_user",
-        "mastery_grade",
-    ]
-    assert client.call_count == 4
-    # All three settlement rounds retain the tool contract; the final one
-    # chooses to finish without calling another tool.
-    assert all("tools" in call for call in client.calls)
-    grade_round = client.calls[2]["messages"]
-    assert any(
-        message.get("role") == "tool" and "User answered" in str(message.get("content"))
-        for message in grade_round
-    )
-    result = _result(events)
-    assert result.metadata["response"] == "Correct — here is why B is the right answer."
-    assert result.metadata["completed"] is True
-    assert result.metadata["rounds"] == 4
-    assert result.metadata["settlement_rounds"] == 3
 
 
 def test_compose_enabled_tools_mounts_mastery_plugin_only_in_mastery_mode(

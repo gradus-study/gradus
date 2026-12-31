@@ -7,8 +7,6 @@ Interface assumptions beyond harness.py B9, B13, B14:
   L4  The concurrency test starts two turns without draining them. The fake orchestrator blocks on env.turns.gate.
       A turn in a second conversation of the same course must start (no mastery_path_busy). A second turn in the
       same conversation must be refused.
-  L5  Lost-update check: two threads record card answers on the same path. Each call either succeeds or raises.
-      The state must hold exactly the answers that succeeded.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
 
@@ -16,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
 
 import pytest
 
@@ -34,8 +31,8 @@ from tests.acceptance.learning_data.harness import (
     learning_line,
     q,
     q1,
-    record_answered_card,
     run_tm_turn,
+    seed_historical_answer,
     status_line,
 )
 
@@ -106,8 +103,9 @@ async def test_correct_rekeys_by_binding_and_moves_no_mastery_evidence(
     await run_tm_turn(
         monkeypatch, env, tid, _script(sid, tid, learning_line(sid, tid, cid, 0, "move_executed"))
     )
-    record_answered_card(env, pid, "q-1", "kp-eigen", is_correct=True)
+    seed_historical_answer(env, pid, session_id=sid, turn_id=tid)
     evidence_before = _count(env, "mastery_learning_evidence", "path_id = ?", (pid,))
+    assert evidence_before == 1, "historical evidence must exist before re-filing"
 
     other = await env.create_course("线性代数进阶", "math")
     response = await env.api.put(
@@ -118,7 +116,7 @@ async def test_correct_rekeys_by_binding_and_moves_no_mastery_evidence(
     assert body.get("mastery_rows_left_on_previous_path") is not None, body
     rekeyed = q(env, "SELECT course_id FROM tm_events WHERE turn_id = ?", (tid,))
     assert rekeyed and rekeyed[0]["course_id"] == other["course_id"], (
-        "correct re-keys tm_events (G8, L5)"
+        "correct re-keys tm_events (G8)"
     )
     assert _count(env, "mastery_learning_evidence", "path_id = ?", (pid,)) == evidence_before, (
         "evidence does not move"
@@ -224,10 +222,12 @@ async def test_deleting_a_conversation_removes_learning_evidence_but_keeps_maste
     anchor = q1(env, "SELECT id FROM tm_events WHERE turn_id = ? ORDER BY seq LIMIT 1", (tid,))
     assert anchor is not None
     mid = insert_fixture_misconception(env, cid, pid, "kp-eigen", l1_code(env), str(anchor["id"]))
-    record_answered_card(env, pid, "q-1", "kp-eigen", is_correct=False)
+    seed_historical_answer(env, pid, session_id=sid, turn_id=tid, is_correct=False)
+    assert _count(env, "mastery_learning_evidence", "session_id = ?", (sid,)) == 1
     mastery_before = json.loads(
         q1(env, "SELECT state_json FROM mastery_paths WHERE path_id = ?", (pid,))["state_json"]
     )["mastery_levels"]
+    assert mastery_before == {"kp-eigen": 0.5}
 
     from deeptutor.learning.storage import LearningStore
 
@@ -281,33 +281,3 @@ async def test_two_conversations_of_one_course_run_concurrently(course_env: Cour
     finally:
         env.turns.gate.set()
     assert created["course_id"]
-
-
-async def test_concurrent_card_answers_on_one_path_do_not_lose_updates(course_env: CourseEnv):
-    env = course_env
-    bound = await bound_turn(env, LEARNER)
-    pid = bound["path_id"]
-    results: dict[str, bool] = {}
-    lock = threading.Lock()
-
-    def worker(question_id: str) -> None:
-        try:
-            record_answered_card(env, pid, question_id, "kp-eigen", is_correct=True)
-            ok = True
-        except Exception:
-            ok = False
-        with lock:
-            results[question_id] = ok
-
-    threads = [threading.Thread(target=worker, args=(f"q-{i}",)) for i in range(4)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=30)
-    state = json.loads(
-        q1(env, "SELECT state_json FROM mastery_paths WHERE path_id = ?", (pid,))["state_json"]
-    )
-    stored = {a.get("question_id") for a in state.get("quiz_attempts", [])}
-    succeeded = {qid for qid, ok in results.items() if ok}
-    assert succeeded <= stored, f"a successful answer was lost: {succeeded - stored}"
-    assert len(results) == 4, results
