@@ -56,7 +56,7 @@ def test_relay_preserves_last_focus_and_rejects_duplicates_immediate_and_old_ing
 
     harness = svc.TmServiceTests()
     declared = harness._bound_course_block()
-    declared["learning_ingest"] = {"schema": "tm.learning_event.v5"}
+    declared["learning_ingest"] = {"schema": "tm.learning_event.v6"}
     request = harness._request(deeptutor=declared)
     relay = LearningEventRelay(TurnRequest.model_validate(request))
     focus = {
@@ -149,7 +149,7 @@ def test_qa_before_teach_selector_mixed_coverage_and_envelope_validator():
     ]
     assert event["kp_id"] == "kp-mean"
     envelope = dict(
-        schema="tm.learning_event.v5", session_id="s", turn_id="t", course_id="course-1", seq=1, **event
+        schema="tm.learning_event.v6", session_id="s", turn_id="t", course_id="course-1", seq=1, **event
     )
     LearningEvent.model_validate(envelope)
     with pytest.raises(ValueError):

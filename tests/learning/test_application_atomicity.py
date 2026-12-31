@@ -58,7 +58,7 @@ def event(course, seq, event_type="move_executed", **payload):
             "navigation": payload["navigation"],
         }
     return {
-        "schema": "tm.learning_event.v5",
+        "schema": "tm.learning_event.v6",
         "session_id": "session",
         "turn_id": "first",
         "course_id": course.course_id,

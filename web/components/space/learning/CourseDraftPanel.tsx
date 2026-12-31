@@ -56,8 +56,6 @@ import {
   BookPicker,
   bookKey,
   formatAuthors,
-  hasKbPrefix,
-  stripKbPrefix,
   type PickerBook,
 } from "@/components/knowledge/BookPicker";
 import { ConfirmDialog } from "@/components/space/learning/ConfirmDialog";
@@ -217,29 +215,11 @@ export function CourseDraftPanel({
   const listedTextbooks = textbooks.filter((candidate) => checked[candidate.id] ?? candidate.checked);
   const listedUploads = uploads.filter((candidate) => checked[candidate.id] ?? candidate.checked);
   const attachedBooks = attachedFileSources(draft.attached, removedSources);
-  const listedBookKeys = [
-    ...listedTextbooks.map((candidate) =>
-      bookKey({
-        kb_id: candidate.kb_id,
-        kb_name: candidate.kb_name,
-        document_key: candidate.source_id,
-      }),
-    ),
-    ...listedUploads.map((candidate) =>
-      bookKey({
-        kb_id: candidate.kb_id,
-        kb_name: candidate.kb_name,
-        document_key: candidate.source_id,
-      }),
-    ),
-    ...attachedBooks.map((source) =>
-      bookKey({
-        kb_id: source.kb_id,
-        kb_name: source.kb_name ?? "",
-        document_key: source.source_id,
-      }),
-    ),
-    ...addedBooks.map((book) => bookKey(book)),
+  const listedDocumentIds = [
+    ...listedTextbooks.map((candidate) => candidate.source_id),
+    ...listedUploads.map((candidate) => candidate.source_id),
+    ...attachedBooks.map((source) => source.source_id),
+    ...addedBooks.map((book) => book.document_id),
   ];
   const listedLibraries = libraries.filter((candidate) => checked[candidate.id] ?? candidate.checked);
   const listedLibraryIds = listedLibraries.map((candidate) => candidate.id);
@@ -481,7 +461,7 @@ export function CourseDraftPanel({
         revision = (
           await addCourseDraftSource(draft.path_id, {
             kb_id: kbId,
-            document_key: book.document_key,
+            document_id: book.document_id,
             title: book.title,
           })
         ).path_revision;
@@ -873,77 +853,45 @@ export function CourseDraftPanel({
     </li>
   );
 
-  const sameBookLibrary = (
-    aKbId: string | undefined,
-    aKbName: string | undefined,
-    bKbId: string | undefined,
-    bKbName: string | undefined,
-  ) => {
-    const aId = aKbId || "";
-    const bId = bKbId || "";
-    if (hasKbPrefix(aId) && hasKbPrefix(bId)) return aId === bId;
-    return stripKbPrefix(aId || aKbName || "") === stripKbPrefix(bId || bKbName || "");
+  const findLibraryBook = (documentId: string) => {
+    if (!documentId) return undefined;
+    const matches = libraryBooks.filter((book) => book.document_id === documentId);
+    return matches.length === 1 ? matches[0] : undefined;
   };
-
-  const findLibraryBook = (
-    kbId: string | undefined,
-    kbName: string | undefined,
-    documentKey: string,
-  ) =>
-    documentKey
-      ? libraryBooks.find(
-          (book) =>
-            book.document_key === documentKey &&
-            sameBookLibrary(book.kb_id, book.kb_name, kbId, kbName),
-        )
-      : undefined;
 
   const textbookAuthorsLabel = (source: {
     kb_id?: string;
     kb_name?: string;
-    document_key: string;
+    document_id: string;
     authors?: string[];
     authors_et_al?: boolean;
   }) => {
     const own = formatAuthors(source.authors, source.authors_et_al, t);
     if (own) return own;
-    const match = findLibraryBook(source.kb_id, source.kb_name, source.document_key);
+    const match = findLibraryBook(source.document_id);
     return match ? formatAuthors(match.authors, match.authors_et_al, t) : "";
   };
 
-  const courseBookReason = (kbName: string | undefined, documentKey: string) =>
+  const courseBookReason = (documentId: string) =>
     courseBookUnavailableLabel(
-      findCourseBook(draft.course?.books ?? [], { kb_name: kbName, document_key: documentKey })
-        ?.unavailable_reason,
+      findCourseBook(draft.course?.books ?? [], { document_id: documentId })?.unavailable_reason,
       t,
     );
 
   const addTextbook = (book: PickerBook) => {
-    const candidate = [...textbooks, ...uploads].find(
-      (item) =>
-        item.source_kind === "file" &&
-        item.source_id === book.document_key &&
-        sameBookLibrary(item.kb_id, item.kb_name, book.kb_id, book.kb_name),
+    if (!findLibraryBook(book.document_id)) return;
+    const candidatesForDocument = [...textbooks, ...uploads].filter(
+      (item) => item.source_kind === "file" && item.source_id === book.document_id,
     );
-    if (candidate) {
+    if (candidatesForDocument.length > 1) return;
+    if (candidatesForDocument.length === 1) {
+      const [candidate] = candidatesForDocument;
       setChecked((current) => ({ ...current, [candidate.id]: true }));
       return;
     }
-    if (
-      attachedBooks.some(
-        (source) =>
-          source.source_id === book.document_key &&
-          sameBookLibrary(source.kb_id, source.kb_name, book.kb_id, book.kb_name),
-      )
-    ) {
-      return;
-    }
+    if (attachedBooks.some((source) => source.source_id === book.document_id)) return;
     setAddedBooks((current) =>
-      current.some(
-        (item) =>
-          item.document_key === book.document_key &&
-          sameBookLibrary(item.kb_id, item.kb_name, book.kb_id, book.kb_name),
-      )
+      current.some((item) => item.document_id === book.document_id)
         ? current
         : [...current, book],
     );
@@ -1197,13 +1145,13 @@ export function CourseDraftPanel({
                                 textbookAuthorsLabel({
                                   kb_id: candidate.kb_id,
                                   kb_name: candidate.kb_name,
-                                  document_key: candidate.source_id,
+                                  document_id: candidate.source_id,
                                   authors: candidate.authors,
                                   authors_et_al: candidate.authors_et_al,
                                 }) || undefined,
                               unavailable,
                               unavailableLabel: unavailable
-                                ? courseBookReason(candidate.kb_name, candidate.source_id) || t("Unavailable")
+                                ? courseBookReason(candidate.source_id) || t("Unavailable")
                                 : "",
                               recommended: Boolean(
                                 candidate.recommended && candidate.group !== "upload",
@@ -1223,13 +1171,13 @@ export function CourseDraftPanel({
                                 textbookAuthorsLabel({
                                   kb_id: source.kb_id,
                                   kb_name: source.kb_name,
-                                  document_key: source.source_id,
+                                  document_id: source.source_id,
                                   authors: source.authors,
                                   authors_et_al: source.authors_et_al,
                                 }) || undefined,
                               unavailable: !source.available,
                               unavailableLabel: !source.available
-                                ? courseBookReason(source.kb_name, source.source_id) || t("Unavailable")
+                                ? courseBookReason(source.source_id) || t("Unavailable")
                                 : "",
                               onRemove: () =>
                                 setRemovedSources((current) => [...current, source.id]),
@@ -1276,7 +1224,7 @@ export function CourseDraftPanel({
                                 label={t("Choose a book")}
                                 loading={booksLoading}
                                 error={booksError}
-                                exclude={listedBookKeys}
+                                excludeDocumentIds={listedDocumentIds}
                                 onPick={addTextbook}
                                 onClose={() => setBookPickerOpen(false)}
                               />

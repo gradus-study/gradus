@@ -39,7 +39,10 @@ def _catalog_books(monkeypatch: pytest.MonkeyPatch, keys: list[str]) -> None:
     monkeypatch.setattr(
         catalog,
         "list_books",
-        lambda: [catalog.BookEntry("admin:kb:course-kb", key, key) for key in keys],
+        lambda: [
+            catalog.BookEntry("admin:kb:course-kb", key, key, document_id=f"doc-{key}")
+            for key in keys
+        ],
     )
 
 
@@ -163,7 +166,7 @@ async def test_the_libraries_file_list_reaches_the_prompt(
     )
     complete = AsyncMock(
         return_value=_draft_response(
-            [_region("Weeks 1-3", ["week00.pdf", "week01.pdf", "week02.pdf"])]
+            [_region("Weeks 1-3", ["doc-week00.pdf", "doc-week01.pdf", "doc-week02.pdf"])]
         )
     )
     monkeypatch.setattr("deeptutor.learning.topic_generation.complete", complete)
@@ -178,9 +181,13 @@ async def test_the_libraries_file_list_reaches_the_prompt(
     prompt = complete.await_args.kwargs["prompt"]
     # Retrieval cannot answer "what is in this library?", so the names travel
     # separately — this is what stops a route from covering two files of ten.
-    assert "week07.pdf" in prompt
+    assert "doc-week07.pdf" in prompt
     assert result["module_limit"] == 11
-    assert result["sources"][0]["metadata"]["documents"][0] == "week00.pdf"
+    assert result["sources"][0]["metadata"]["documents"][0] == "doc-week00.pdf"
+    assert result["coverage"]["covered"] == 3
+    assert result["coverage"]["missing"] == [
+        {"label": "Course KB", "document": f"doc-week{i:02d}.pdf"} for i in range(3, 11)
+    ]
 
 
 @pytest.mark.asyncio
@@ -220,13 +227,21 @@ async def test_a_single_selected_file_is_read_rather_than_retrieved(
     lesson = tmp_path / "lecture03.md"
     lesson.write_text("# Hypothesis testing\nType I and Type II error.", encoding="utf-8")
     monkeypatch.setattr(
-        "deeptutor.evidence.catalog.resolve_kb_document_path",
-        lambda kb, rel: lesson,
+        catalog,
+        "list_books",
+        lambda: [
+            catalog.BookEntry("course-kb", "lecture03.md", "Lecture", document_id="doc-lecture")
+        ],
+    )
+    monkeypatch.setattr(
+        catalog,
+        "document_text_by_id",
+        lambda kb, identity, **kwargs: lesson.read_text() if identity == "doc-lecture" else "",
     )
     rag_search = AsyncMock()
     monkeypatch.setattr("deeptutor.evidence.catalog.rag_search", rag_search)
     complete = AsyncMock(
-        return_value=_draft_response([_region("Hypothesis testing", ["lecture03.md"])])
+        return_value=_draft_response([_region("Hypothesis testing", ["doc-lecture"])])
     )
     monkeypatch.setattr("deeptutor.learning.topic_generation.complete", complete)
 
@@ -237,7 +252,7 @@ async def test_a_single_selected_file_is_read_rather_than_retrieved(
             TopicSource(
                 id="file-source",
                 kind=TopicSourceKind.FILE,
-                source_id="lecture03.md",
+                source_id="doc-lecture",
                 label="lecture03.md",
                 metadata={"kb_name": "course-kb", "path": "lecture03.md"},
             )
@@ -250,7 +265,7 @@ async def test_a_single_selected_file_is_read_rather_than_retrieved(
     rag_search.assert_not_awaited()
     assert "Type I and Type II error" in complete.await_args.kwargs["prompt"]
     assert result["sources"][0]["available"] is True
-    assert result["sources"][0]["metadata"]["documents"] == ["lecture03.md"]
+    assert result["sources"][0]["metadata"]["documents"] == ["doc-lecture"]
     assert result["coverage"]["missing"] == []
 
 
@@ -302,8 +317,9 @@ async def test_uncovered_documents_are_reported_back(
     )
     monkeypatch.setattr(
         "deeptutor.learning.topic_generation.complete",
-        # "b.pdf" for a document listed as "slides/b.pdf" is a match, not a miss.
-        AsyncMock(return_value=_draft_response([_region("Start", ["a.pdf", "b.pdf"])])),
+        AsyncMock(
+            return_value=_draft_response([_region("Start", ["doc-a.pdf", "doc-slides/b.pdf"])])
+        ),
     )
 
     result = await generate_topic_draft(
@@ -313,7 +329,7 @@ async def test_uncovered_documents_are_reported_back(
     coverage = result["coverage"]
     assert coverage["documents"] == 3
     assert coverage["covered"] == 2
-    assert [item["document"] for item in coverage["missing"]] == ["c.pdf"]
+    assert [item["document"] for item in coverage["missing"]] == ["doc-c.pdf"]
     assert coverage["reported"] is True
 
 

@@ -31,8 +31,8 @@ private names. A wrong assumption fails the gate and the message names the assum
          group "mastery". With no override it inherits the main model (task_override -> None).
   A9  Confirm. POST /api/courses/{course_id}/confirm moves designing -> final. Confirming a draft course
          (no outline yet) is refused with a 4xx, and the course stays draft.
-  A10 course.books. Filled from book and file sources only. Each entry retains kb_name and document_key.
-         These gates project document_key; KB identity and unresolved rows have separate regression tests.
+  A10 course.books. Filled from file sources only. Each entry retains kb_name and document_id.
+         These gates project document_id; identity and unavailable rows have separate regression tests.
   A11 Map concurrency. Either a stale mastery_revise commit is refused, or the learner's
          PUT /map edit is still present afterwards. A lost update (commit succeeds and the PUT edit is gone)
          is the failing case.
@@ -80,7 +80,12 @@ ORPHAN = ("orphan_dir", {"orph-1": ("book", "Unregistered Book")})
 # Positive evidence for the matcher: the bib discipline of each fixture textbook, keyed by document
 # key. tb_a and tb_b are math (the course discipline); tb_c is a known different discipline and must not be recommended.
 # up-1 (my_upload) is math too: an upload is recommended only with positive evidence.
-DOC_DISCIPLINE: dict[str, str] = {"doc-a": "math", "doc-b": "math", "doc-c": "physics", "up-1": "math"}
+DOC_DISCIPLINE: dict[str, str] = {
+    "doc-a": "math",
+    "doc-b": "math",
+    "doc-c": "physics",
+    "up-1": "math",
+}
 
 PREVIEW_RE = re.compile(r"preview_id[\"']?\s*[:=]\s*[\"']?([A-Za-z0-9_\-:.]+)")
 
@@ -107,7 +112,9 @@ def write_library(tmp_path: Path, library: dict | None = None, orphan: bool = Tr
             }
             for key, (kind, label) in docs.items()
         }
-        (kb_dir / "doc_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        (kb_dir / "doc_meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False), encoding="utf-8"
+        )
         entry: dict[str, Any] = {"source": source}
         if purpose:
             entry["purpose"] = purpose
@@ -119,8 +126,13 @@ def write_library(tmp_path: Path, library: dict | None = None, orphan: bool = Tr
         name, docs = ORPHAN
         kb_dir = root / name
         kb_dir.mkdir(parents=True, exist_ok=True)
-        meta = {key: {"bib": {"kind": kind, "display_label": label}} for key, (kind, label) in docs.items()}
-        (kb_dir / "doc_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        meta = {
+            key: {"bib": {"kind": kind, "display_label": label}}
+            for key, (kind, label) in docs.items()
+        }
+        (kb_dir / "doc_meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False), encoding="utf-8"
+        )
     return root
 
 
@@ -140,7 +152,11 @@ def tool_named(name: str) -> Any:
     from deeptutor.capabilities.mastery import tools as module
 
     for obj in vars(module).values():
-        if not (inspect.isclass(obj) and obj.__module__ == module.__name__ and hasattr(obj, "get_definition")):
+        if not (
+            inspect.isclass(obj)
+            and obj.__module__ == module.__name__
+            and hasattr(obj, "get_definition")
+        ):
             continue
         try:
             instance = obj()
@@ -203,8 +219,20 @@ def build_modules() -> list[dict[str, Any]]:
         {
             "name": "Module 1",
             "knowledge_points": [
-                {"name": "Truth tables", "type": "memory", "kind": "concept", "weight": "light", "learning_objective": "Explain this idea in your own words."},
-                {"name": "Why XOR matters", "type": "concept", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
+                {
+                    "name": "Truth tables",
+                    "type": "memory",
+                    "kind": "concept",
+                    "weight": "light",
+                    "learning_objective": "Explain this idea in your own words.",
+                },
+                {
+                    "name": "Why XOR matters",
+                    "type": "concept",
+                    "kind": "concept",
+                    "weight": "normal",
+                    "learning_objective": "Explain this idea in your own words.",
+                },
             ],
         }
     ]
@@ -255,7 +283,7 @@ async def course_of(env: Any, path_id: str) -> dict[str, Any]:
 
 
 def book_entries(course: dict[str, Any]) -> list[str]:
-    return [str(item["document_key"]) for item in course.get("books", [])]
+    return [str(item["document_id"]) for item in course.get("books", [])]
 
 
 async def build_outline(path_id: str, *, mode: str = "replace") -> Any:
@@ -279,4 +307,9 @@ def load_study_review() -> tuple[str, str]:
 def mastery_prompt_pack(language: str = "zh") -> dict[str, Any]:
     from deeptutor.services.prompt import get_prompt_manager
 
-    return get_prompt_manager().load_prompts(module_name="mastery", agent_name="mastery_loop", language=language) or {}
+    return (
+        get_prompt_manager().load_prompts(
+            module_name="mastery", agent_name="mastery_loop", language=language
+        )
+        or {}
+    )

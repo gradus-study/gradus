@@ -1054,7 +1054,7 @@ class TeachingRepository:
         return self._connection.execute(
             """
                     INSERT OR IGNORE INTO tm_answer_exposures (
-                        event_id, kind, exercise_id, document_key, chapter_key, user_id, workspace_id,
+                        event_id, kind, exercise_id, document_id, chapter_key, user_id, workspace_id,
                         course_id, path_id, session_id, turn_id, created_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
@@ -1410,10 +1410,10 @@ class TeachingRepository:
 
     @classmethod
     def exposures_of(cls, row: Mapping[str, Any]) -> list[tuple[str, str, str, str]]:
-        """``(kind, exercise_id, document_key, chapter_key)`` of one validated ``hint_given`` row.
+        """``(kind, exercise_id, document_id, chapter_key)`` of one validated ``hint_given`` row.
 
         The kind is ``payload.kind`` when it is an exposure kind, else ``move_subtype``. ``answer_shown`` names bank
-        items (``payload.exercise_ids``); ``chapter_answers_seen`` names one chapter (``payload.document_key`` and
+        items (``payload.exercise_ids``); ``chapter_answers_seen`` names one chapter (``payload.document_id`` and
         ``payload.chapter_key``, both required). Any other row has no exposure.
         """
         if row.get("event_type") != "hint_given":
@@ -1437,14 +1437,14 @@ class TeachingRepository:
                 if isinstance(item, str) and item
             ]
         if kind == "chapter_answers_seen":
-            document_key, chapter_key = (payload.get("document_key"), payload.get("chapter_key"))
+            document_id, chapter_key = (payload.get("document_id"), payload.get("chapter_key"))
             if (
-                isinstance(document_key, str)
-                and document_key
+                isinstance(document_id, str)
+                and document_id
                 and isinstance(chapter_key, str)
                 and chapter_key
             ):
-                return [(kind, "", document_key, chapter_key)]
+                return [(kind, "", document_id, chapter_key)]
         return []
 
     def record_answer_exposures(
@@ -1459,7 +1459,7 @@ class TeachingRepository:
         now = time.time()
         for row in rows:
             event_id = f"tm:{request.turn_id}:{row['seq']}"
-            for kind, exercise_id, document_key, chapter_key in self.exposures_of(row):
+            for kind, exercise_id, document_id, chapter_key in self.exposures_of(row):
                 cursor = TeachingRepository(
                     self._connection
                 ).teaching_record_answer_exposures_insert_answer_exposures(
@@ -1467,7 +1467,7 @@ class TeachingRepository:
                         event_id,
                         kind,
                         exercise_id,
-                        document_key,
+                        document_id,
                         chapter_key,
                         request.user_id,
                         request.workspace_id,
@@ -1488,7 +1488,7 @@ class TeachingRepository:
         workspace), not from this filter: ``user_id IN (?, '')`` only leaves out rows recorded for another non-empty
         user, and keeps rows written without a user id, which in a per-user store can only be this learner's."""
         sql = (
-            "SELECT exercise_id, document_key, chapter_key FROM tm_answer_exposures WHERE kind = ?"
+            "SELECT exercise_id, document_id, chapter_key FROM tm_answer_exposures WHERE kind = ?"
         )
         params: list[Any] = [kind]
         if user_id:
@@ -1503,7 +1503,7 @@ class TeachingRepository:
         return {str(row[0]) for row in self._exposure_rows("answer_shown", user_id) if row[0]}
 
     def answers_seen_chapters(self, *, user_id: str = "") -> set[tuple[str, str]]:
-        """``(document_key, chapter_key)`` of chapters whose answers this learner saw (``chapter_answers_seen``):
+        """``(document_id, chapter_key)`` of chapters whose answers this learner saw (``chapter_answers_seen``):
         their items are not served again as new cards; scoring is unchanged."""
         return {
             (str(row[1]), str(row[2]))

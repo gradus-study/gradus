@@ -78,7 +78,7 @@ class StubSearcher(KbSearchPort):
 
 
 def _books(*keys: str) -> list[dict[str, Any]]:
-    return [{"kb_name": "kb-a", "document_key": key, "unresolved": False} for key in keys]
+    return [{"kb_name": "kb-a", "document_id": key, "unresolved": False} for key in keys]
 
 
 class FakeCourseBooks:
@@ -552,7 +552,7 @@ def test_lookup_never_calls_v1_to_v2_migration(
 
 def test_course_preference_distinguishes_equal_document_keys_in_two_libraries():
     sources = [
-        {**_source("other-kb", COURSE_DOC, 2.0), "kb_name": "kb-b"},
+        {**_source("other-kb", COURSE_DOC, 2.0), "kb_name": "kb-b", "document_id": "different-id"},
         _source("course-kb", COURSE_DOC, 2.0),
     ]
     assert _chunk_ids(CourseBookOrdering.order(sources, _books(COURSE_DOC))) == [
@@ -561,7 +561,7 @@ def test_course_preference_distinguishes_equal_document_keys_in_two_libraries():
     ]
     assert (
         CourseBookOrdering.order(
-            sources, [{"kb_name": None, "document_key": COURSE_DOC, "unresolved": True}]
+            sources, [{"kb_name": None, "document_id": COURSE_DOC, "unresolved": True}]
         )
         == sources
     )
@@ -573,14 +573,15 @@ def test_course_preference_distinguishes_equal_document_keys_in_two_libraries():
 )
 @pytest.mark.parametrize("course_kb", ["kb-a", "admin:kb:kb-a"])
 @pytest.mark.parametrize("source_kb", ["kb-b", " kb-b "])
-def test_explicit_source_kb_does_not_inherit_fallback_boost(kb_id, kb_name, course_kb, source_kb):
+def test_stable_document_preference_survives_library_move(kb_id, kb_name, course_kb, source_kb):
     sources = [
         _source("other", OTHER_DOC, 2.0),
         {**_source("different-kb", COURSE_DOC, 2.0), "kb_name": source_kb},
     ]
-    books = [{"kb_name": course_kb, "document_key": COURSE_DOC, "unresolved": False}]
+    books = [{"kb_name": course_kb, "document_id": COURSE_DOC, "unresolved": False}]
 
-    assert CourseBookOrdering.order(sources, books, kb_id=kb_id, kb_name=kb_name) == sources
+    ordered = CourseBookOrdering.order(sources, books, kb_id=kb_id, kb_name=kb_name)
+    assert _chunk_ids(ordered) == ["different-kb", "other"]
 
 
 @pytest.mark.parametrize("source_kb", ["kb-a", " kb-a ", "", None, "   "])
@@ -590,7 +591,7 @@ def test_source_kb_uses_only_matching_fallback_aliases(source_kb, course_kb):
         _source("other", OTHER_DOC, 2.0),
         {**_source("course", COURSE_DOC, 2.0), "kb_name": source_kb},
     ]
-    books = [{"kb_name": course_kb, "document_key": COURSE_DOC, "unresolved": False}]
+    books = [{"kb_name": course_kb, "document_id": COURSE_DOC, "unresolved": False}]
 
     ordered = CourseBookOrdering.order(sources, books, kb_id="admin:kb:kb-a", kb_name="kb-a")
 

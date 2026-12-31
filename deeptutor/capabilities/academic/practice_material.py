@@ -24,7 +24,7 @@ def _preferred_documents(course_id: str, session_id: str, path_id: str) -> list[
     return (
         list(
             dict.fromkeys(
-                book["document_key"]
+                book["document_id"]
                 for book in CourseBooks.entries(course.books)
                 if not book["unresolved"]
             )

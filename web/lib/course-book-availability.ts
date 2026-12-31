@@ -1,17 +1,15 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import type { CourseBook } from "./course-api";
 
-type CourseBookSource = Pick<CourseBook, "document_key" | "kb_name">;
+type CourseBookSource = Pick<CourseBook, "document_id">;
 
 export function findCourseBook(
   courseBooks: readonly CourseBook[],
   source: CourseBookSource,
 ): CourseBook | undefined {
-  return courseBooks.find(
-    (book) =>
-      book.document_key === source.document_key &&
-      (book.kb_name ?? "") === (source.kb_name ?? ""),
-  );
+  if (!source.document_id) return undefined;
+  const matches = courseBooks.filter((book) => book.document_id === source.document_id);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 export function courseBookUnavailableLabel(

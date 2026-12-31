@@ -376,8 +376,14 @@ def test_a_failed_ranking_costs_only_its_own_side(world, monkeypatch, failing):
 @pytest.mark.parametrize("kb_name", ["account:kb:notes", None])
 def test_one_text_on_both_sides_is_not_lost_when_the_own_ranking_fails(world, monkeypatch, kb_name):
     world.textbook({"book.md": TEXTBOOK, "other.md": "Other spectral leakage."})
-    world.own("bob", "notes", {"copy.md": TEXTBOOK, "lecture.md": LECTURE})
-    world.books.append({"kb_name": kb_name, "document_key": "copy.md"})
+    own_library = world.own("bob", "notes", {"copy.md": TEXTBOOK, "lecture.md": LECTURE})
+    world.books.append(
+        {
+            "kb_name": kb_name,
+            "document_id": own_library.document_id("copy.md"),
+            "unresolved": kb_name is None,
+        }
+    )
     world.reranker.scores = scores(spreads=0.9, Other=0.1)
 
     score = world.reranker.models.score

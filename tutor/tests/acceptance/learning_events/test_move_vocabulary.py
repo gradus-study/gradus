@@ -16,7 +16,7 @@ from tm.services.moves import (
     MOVES_D44_V1,
 )
 
-EXAMPLE = CONTRACTS / "examples" / "tm.learning_event.v5" / "event.move_executed.json"
+EXAMPLE = CONTRACTS / "examples" / "tm.learning_event.v6" / "event.move_executed.json"
 
 
 def test_vocabulary_v1_stays_the_frozen_sixteen_move_vocabulary() -> None:
@@ -67,7 +67,7 @@ def test_only_two_moves_carry_subtypes_with_five_each() -> None:
 def test_schema_annotation_equals_the_vocabulary_constants() -> None:
     """The schema carries x-move-vocab for d44.v1 and d44.v2, equal to the constants."""
     definition = load_schema(L.LEARNING_SCHEMA)["$defs"]["LearningEvent"]
-    assert "x-move-vocab" in definition, "tm.learning_event.v5 must annotate x-move-vocab"
+    assert "x-move-vocab" in definition, "tm.learning_event.v6 must annotate x-move-vocab"
     expected = {
         version: {
             "moves": dict(moves),

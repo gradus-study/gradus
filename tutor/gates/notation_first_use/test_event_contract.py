@@ -29,7 +29,7 @@ def _relay():
         "user": {"id": "u-notation"},
         "messages": [{"role": "user", "content": "合成提问"}],
         "metadata": {
-            "deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v5"},
+            "deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v6"},
                           "course_id": "c-notation"},
         },
     })

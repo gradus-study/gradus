@@ -37,10 +37,10 @@ SOURCES = "mastery_topic_sources"
 
 
 @pytest.mark.asyncio
-async def test_course_api_keeps_kb_pairs_and_flags_legacy_rows(env: CourseEnv):
+async def test_course_api_keeps_distinct_ids_and_rejects_legacy_paths(env: CourseEnv):
     books = [
-        {"kb_name": kb, "document_key": "nested/book.pdf", "unresolved": False}
-        for kb in ("admin:kb:a", "user:kb:a")
+        {"kb_name": kb, "document_id": identity, "unresolved": False}
+        for kb, identity in (("admin:kb:a", "doc-a"), ("user:kb:a", "doc-b"))
     ]
     response = await env.api.post(
         "/api/courses",
@@ -60,20 +60,13 @@ async def test_course_api_keeps_kb_pairs_and_flags_legacy_rows(env: CourseEnv):
             "books": ["missing.pdf"],
         },
     )
-    assert response.status_code == 201, response.text
-    assert response.json()["course"]["books"] == [
-        {
-            "kb_name": None,
-            "document_key": "missing.pdf",
-            "unresolved": True,
-        }
-    ]
+    assert response.status_code == 422, response.text
     response = await env.api.get("/api/courses")
     listed = {course["canonical_name"]: course["books"] for course in response.json()["courses"]}
     assert listed["Synthetic references"] == [
         {**book, "available": False, "unavailable_reason": "revoked"} for book in books
     ]
-    assert listed["Legacy references"][0]["unresolved"] is True
+    assert "Legacy references" not in listed
 
 
 @pytest.mark.asyncio
@@ -89,15 +82,15 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
         ],
     )
     created = CourseDraft.build_draft(LearningStore(), path_id)["course"]
-    assert created["books"] == [{
-        "kb_name": None,
-        "document_key": "bk-a",
-        "unresolved": True,
-        "available": False,
-        "unavailable_reason": "unresolved",
-    }], (
-        "creation attaches nothing beyond the wizard's sources"
-    )
+    assert created["books"] == [
+        {
+            "kb_name": None,
+            "document_id": "bk-a",
+            "unresolved": True,
+            "available": False,
+            "unavailable_reason": "unresolved",
+        }
+    ], "creation attaches nothing beyond the wizard's sources"
     built = await MasteryBuildTool().execute(
         **tool_kwargs(
             path_id,
@@ -109,16 +102,25 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
     assert course["path_status"] == "designing"
     topic = (await env.api.get(f"/api/mastery-paths/topics/{path_id}")).json()
     attached = {(s["kind"], s["source_id"]) for s in topic["sources"]}
-    assert ("file", "la") in attached and ("file", "la2") in attached
-    assert ("file", "u1") not in attached, "uploads stay unchecked unless the learner checks them"
-    assert {book["document_key"] for book in course["books"]} >= {"bk-a", "la", "la2"}
+    assert ("file", env.shelf["math_tb"].document_id("la")) in attached and (
+        "file",
+        env.shelf["math_tb2"].document_id("la2"),
+    ) in attached
+    assert ("file", env.shelf["mine"].document_id("u1")) not in attached, (
+        "uploads stay unchecked unless the learner checks them"
+    )
+    assert {book["document_id"] for book in course["books"]} >= {
+        "bk-a",
+        env.shelf["math_tb"].document_id("la"),
+        env.shelf["math_tb2"].document_id("la2"),
+    }
 
     await build(path_id, [chapter("M2", "行列式")])
     toggled = next(
         c
         for g in CourseDraft.build_draft(LearningStore(), path_id)["groups"]
         for c in g["candidates"]
-        if c["source_id"] == "la2"
+        if c["source_id"] == env.shelf["math_tb2"].document_id("la2")
     )
     off = await env.api.put(
         f"/api/mastery-paths/topics/{path_id}/draft/candidates/{toggled['id']}",
@@ -128,15 +130,19 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
     await build(path_id, [chapter("M3", "矩阵的秩")])
     before_topic = (await env.api.get(f"/api/mastery-paths/topics/{path_id}")).json()["sources"]
     before_books = CourseDraft.build_draft(LearningStore(), path_id)["course"]["books"]
-    assert "la2" not in {book["document_key"] for book in before_books}, (
-        "a later build must not re-attach what the learner unchecked"
-    )
+    assert env.shelf["math_tb2"].document_id("la2") not in {
+        book["document_id"] for book in before_books
+    }, "a later build must not re-attach what the learner unchecked"
 
     response = await env.api.post(f"/api/courses/{course['course_id']}/confirm")
     assert response.status_code == 200, response.text
     assert response.json()["course"]["path_status"] == "final"
     assert response.json()["course"]["books"] == [
-        {key: value for key, value in book.items() if key in {"kb_name", "document_key", "unresolved"}}
+        {
+            key: value
+            for key, value in book.items()
+            if key in {"kb_name", "document_id", "unresolved"}
+        }
         for book in before_books
     ]
     after_topic = (await env.api.get(f"/api/mastery-paths/topics/{path_id}")).json()["sources"]
@@ -147,17 +153,27 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
 async def test_after_the_first_build_checked_means_attached(env: CourseEnv) -> None:
     path_id = await create_course(env)
     before = candidates_of(path_id)
-    assert before["la"]["checked"] and not before["la"]["attached"]
+    assert (
+        before[env.shelf["math_tb"].document_id("la")]["checked"]
+        and not before[env.shelf["math_tb"].document_id("la")]["attached"]
+    )
     await build(path_id)
     after = candidates_of(path_id)
-    assert after["la"]["checked"] and after["la"]["attached"]
+    assert (
+        after[env.shelf["math_tb"].document_id("la")]["checked"]
+        and after[env.shelf["math_tb"].document_id("la")]["attached"]
+    )
     # Detach behind the card's back: a default must not reappear as checked.
-    source = next(s for s in LearningStore().get_topic(path_id).sources if s.source_id == "la")
+    source = next(
+        s
+        for s in LearningStore().get_topic(path_id).sources
+        if s.source_id == env.shelf["math_tb"].document_id("la")
+    )
     response = await env.api.delete(
         f"/api/mastery-paths/topics/{path_id}/draft/sources/{source.id}"
     )
     assert response.status_code == 200, response.text
-    assert candidates_of(path_id)["la"]["checked"] is False
+    assert candidates_of(path_id)[env.shelf["math_tb"].document_id("la")]["checked"] is False
 
 
 @pytest.mark.asyncio
@@ -180,7 +196,11 @@ async def test_first_build_attaches_exactly_the_pre_build_checked_set(env: Cours
         for s in LearningStore().get_topic(path_id).sources
         if (s.metadata or {}).get("course_draft_candidate")
     }
-    assert attached == before == {"la", "la2"}
+    assert (
+        attached
+        == before
+        == {env.shelf["math_tb"].document_id("la"), env.shelf["math_tb2"].document_id("la2")}
+    )
     assert "eig" not in attached
 
 
@@ -216,7 +236,10 @@ async def test_a_legacy_draft_with_an_outline_does_not_attach_and_can_confirm(
         conn.execute("UPDATE tm_courses SET path_status = 'draft' WHERE path_id = ?", (path_id,))
     await build(path_id)
     assert store.course_for_path(path_id).path_status == "designing"
-    assert not any(s.source_id == "la" for s in LearningStore().get_topic(path_id).sources)
+    assert not any(
+        s.source_id == env.shelf["math_tb"].document_id("la")
+        for s in LearningStore().get_topic(path_id).sources
+    )
     with store._write() as conn:
         conn.execute("UPDATE tm_courses SET path_status = 'draft' WHERE path_id = ?", (path_id,))
     confirmed = await env.api.post(f"/api/courses/{course.course_id}/confirm")
@@ -231,13 +254,16 @@ async def test_status_shows_each_candidates_attached_state(env: CourseEnv) -> No
         i["source"]["source_id"]: i
         for i in (await status_of(path_id))["material_candidates"]["items"]
     }
-    assert before["la"]["checked"] is True and before["la"]["attached"] is False
+    assert (
+        before[env.shelf["math_tb"].document_id("la")]["checked"] is True
+        and before[env.shelf["math_tb"].document_id("la")]["attached"] is False
+    )
     await build(path_id)
     after = {
         i["source"]["source_id"]: i
         for i in (await status_of(path_id))["material_candidates"]["items"]
     }
-    assert after["la"]["attached"] is True
+    assert after[env.shelf["math_tb"].document_id("la")]["attached"] is True
     assert (
         "attached=true is the only proof" in (await status_of(path_id))["material_candidates_note"]
     )
@@ -255,14 +281,14 @@ async def test_a_failed_first_attach_is_retried(env: CourseEnv) -> None:
     )  # the draft GET retries while designing
 
     attached = {(a["kind"], a["source_id"]) for a in draft["attached"]}
-    assert ("file", "la") in attached
+    assert ("file", env.shelf["math_tb"].document_id("la")) in attached
 
 
 @pytest.mark.asyncio
 async def test_retry_attaches_remaining_defaults_after_a_learner_toggle(env: CourseEnv) -> None:
     """Learner choices do not block the retry; they still decide what attaches."""
     path_id = await create_course(env)
-    la2 = candidates_of(path_id)["la2"]
+    la2 = candidates_of(path_id)[env.shelf["math_tb2"].document_id("la2")]
     off = await env.api.put(
         f"/api/mastery-paths/topics/{path_id}/draft/candidates/{la2['id']}", json={"checked": False}
     )
@@ -273,8 +299,12 @@ async def test_retry_attaches_remaining_defaults_after_a_learner_toggle(env: Cou
     draft = CourseDraft.build_draft(LearningStore(), path_id)
 
     attached = {a["source_id"] for a in draft["attached"]}
-    assert "la" in attached, "the remaining default attaches on retry"
-    assert "la2" not in attached, "the learner's uncheck still applies"
+    assert env.shelf["math_tb"].document_id("la") in attached, (
+        "the remaining default attaches on retry"
+    )
+    assert env.shelf["math_tb2"].document_id("la2") not in attached, (
+        "the learner's uncheck still applies"
+    )
     assert CourseDraft._attempts(LearningStore(), path_id) is None
 
 
@@ -291,7 +321,7 @@ async def test_retries_stop_after_three_attempts(
 
     draft = CourseDraft.build_draft(LearningStore(), path_id)
 
-    assert {s["source_id"] for s in draft["attached"]} == attached
+    assert {s["source_id"] for s in draft["attached"]} == {env.document_id(key) for key in attached}
     assert CourseDraft._attempts(LearningStore(), path_id) is None
 
 
@@ -301,7 +331,7 @@ async def test_build_draft_retry_pending_attach_handles_long_candidate_title(
 ) -> None:
     long_title = "Long Textbook Title " * 20
     assert len(long_title) > SOURCE_LABEL_MAX_CHARS
-    shelve(
+    library = shelve(
         env.libraries,
         "long_tb",
         {"long-title.pdf": ("book", long_title, "math")},
@@ -315,29 +345,34 @@ async def test_build_draft_retry_pending_attach_handles_long_candidate_title(
     payload = CourseDraft.build_draft(store, path_id)
 
     assert CourseDraft._attempts(store, path_id) is None
-    [attached] = [s for s in payload["attached"] if s["source_id"] == "long-title.pdf"]
+    [attached] = [
+        s for s in payload["attached"] if s["source_id"] == library.document_id("long-title.pdf")
+    ]
     assert attached["label"] == long_title[:SOURCE_LABEL_MAX_CHARS].strip()
     topic = store.get_topic(path_id)
-    assert any(s.source_id == "long-title.pdf" for s in topic.sources)
+    assert any(s.source_id == library.document_id("long-title.pdf") for s in topic.sources)
 
 
 @pytest.mark.asyncio
 async def test_a_library_revoked_before_the_build_is_not_attached(env: CourseEnv) -> None:
     path_id = await create_course(env)
-    assert candidates_of(path_id)["la"]["checked"]
+    assert candidates_of(path_id)[env.shelf["math_tb"].document_id("la")]["checked"]
     env.libraries.revoke(STUDENT, env.shelf["math_tb"].ref)
 
     await build(path_id)
 
     attached = {s.source_id for s in LearningStore().get_topic(path_id).sources}
-    assert "la" not in attached and "la2" in attached
+    assert (
+        env.shelf["math_tb"].document_id("la") not in attached
+        and env.shelf["math_tb2"].document_id("la2") in attached
+    )
 
 
 @pytest.mark.asyncio
 async def test_a_revoked_library_leaves_the_draft_working(env: CourseEnv) -> None:
     path_id = await create_course(env)
     await build(path_id)
-    la = candidates_of(path_id)["la"]
+    la = candidates_of(path_id)[env.shelf["math_tb"].document_id("la")]
     assert la["attached"]
 
     env.libraries.revoke(STUDENT, env.shelf["math_tb"].ref)
@@ -346,27 +381,38 @@ async def test_a_revoked_library_leaves_the_draft_working(env: CourseEnv) -> Non
     assert response.status_code == 200, response.text
     draft = response.json()
     offered = {c["source_id"] for g in draft["groups"] for c in g["candidates"]}
-    assert "la" not in offered and "la2" in offered
+    assert (
+        env.shelf["math_tb"].document_id("la") not in offered
+        and env.shelf["math_tb2"].document_id("la2") in offered
+    )
     listed = (await status_of(path_id))["material_candidates"]["items"]
     assert "admin:kb:math_tb" not in {item["kb_name"] for item in listed}
     # The outline and the note of what was attached stay; it is no candidate any more.
     assert [m["name"] for m in draft["outline"]] == ["M"]
-    [kept] = [s for s in draft["attached"] if s["source_id"] == "la"]
+    [kept] = [
+        s for s in draft["attached"] if s["source_id"] == env.shelf["math_tb"].document_id("la")
+    ]
     assert (kept["candidate_id"], kept["kb_name"]) == (None, "math_tb")
     toggled = await env.api.put(
         f"/api/mastery-paths/topics/{path_id}/draft/candidates/{la['id']}", json={"checked": True}
     )
     assert toggled.status_code == 404, toggled.text
     picked = await add_book(
-        env, path_id, kb_id="admin:kb:math_tb", document_key="la", title="Again"
+        env,
+        path_id,
+        kb_id="admin:kb:math_tb",
+        document_id=env.shelf["math_tb"].document_id("la"),
+        title="Again",
     )
-    assert picked.status_code == 403, picked.text
+    assert picked.status_code == 404, picked.text
     # It can still be taken off.
     removed = await env.api.delete(
         f"/api/mastery-paths/topics/{path_id}/draft/sources/{kept['id']}"
     )
     assert removed.status_code == 200, removed.text
-    assert "la" not in {s["source_id"] for s in removed.json()["attached"]}
+    assert env.shelf["math_tb"].document_id("la") not in {
+        s["source_id"] for s in removed.json()["attached"]
+    }
 
 
 @pytest.mark.asyncio
@@ -381,11 +427,16 @@ async def test_an_outage_of_the_permission_service_is_not_an_empty_draft(
         assert busy.value.status_code == 503
         # The outline is saved, and the materials follow when the service is back.
         await build(path_id)
-    assert not any(s.source_id == "la" for s in LearningStore().get_topic(path_id).sources)
+    assert not any(
+        s.source_id == env.shelf["math_tb"].document_id("la")
+        for s in LearningStore().get_topic(path_id).sources
+    )
 
     draft = CourseDraft.build_draft(LearningStore(), path_id)
 
-    assert {"la", "la2"} <= {s["source_id"] for s in draft["attached"]}
+    assert {env.shelf["math_tb"].document_id("la"), env.shelf["math_tb2"].document_id("la2")} <= {
+        s["source_id"] for s in draft["attached"]
+    }
 
 
 @pytest.mark.asyncio
@@ -458,17 +509,27 @@ async def test_document_attach_survives_a_candidate_lookup_outage(
     monkeypatch.setattr(catalog, "list_libraries", interrupted_catalog)
 
     response = await add_book(
-        env, path_id, kb_id=env.shelf["mine"].ref, document_key="u1", title="My notes"
+        env,
+        path_id,
+        kb_id=env.shelf["mine"].ref,
+        document_id=env.shelf["mine"].document_id("u1"),
+        title="My notes",
     )
 
     assert response.status_code == 200, response.text
-    assert [s["source_id"] for s in response.json()["attached"]] == ["u1"]
-    sources = [s for s in LearningStore().get_topic(path_id).sources if s.source_id == "u1"]
+    assert [s["source_id"] for s in response.json()["attached"]] == [
+        env.shelf["mine"].document_id("u1")
+    ]
+    sources = [
+        s
+        for s in LearningStore().get_topic(path_id).sources
+        if s.source_id == env.shelf["mine"].document_id("u1")
+    ]
     assert len(sources) == 1
     assert response.json()["course"]["books"] == [
         {
             "kb_name": "user:kb:mine",
-            "document_key": "u1",
+            "document_id": env.shelf["mine"].document_id("u1"),
             "unresolved": False,
             "available": True,
             "unavailable_reason": None,
@@ -491,11 +552,17 @@ async def test_document_attach_propagates_a_candidate_lookup_access_error(
 
     with pytest.raises(AccessError, match="Library access failed") as error:
         await add_book(
-            env, path_id, kb_id=env.shelf["mine"].ref, document_key="u1", title="My notes"
+            env,
+            path_id,
+            kb_id=env.shelf["mine"].ref,
+            document_id=env.shelf["mine"].document_id("u1"),
+            title="My notes",
         )
 
     assert error.value.status_code == status_code
-    assert "u1" not in {s.source_id for s in LearningStore().get_topic(path_id).sources}
+    assert env.shelf["mine"].document_id("u1") not in {
+        s.source_id for s in LearningStore().get_topic(path_id).sources
+    }
 
 
 @pytest.mark.asyncio
@@ -506,18 +573,30 @@ async def test_document_attach_reports_a_permission_outage_without_writing(
     with monkeypatch.context() as outage:
         lose_connection(outage)
         unavailable = await add_book(
-            env, path_id, kb_id=env.shelf["mine"].ref, document_key="u1", title="My notes"
+            env,
+            path_id,
+            kb_id=env.shelf["mine"].ref,
+            document_id=env.shelf["mine"].document_id("u1"),
+            title="My notes",
         )
     assert unavailable.status_code == 503, unavailable.text
-    assert "u1" not in {source.source_id for source in LearningStore().get_topic(path_id).sources}
+    assert env.shelf["mine"].document_id("u1") not in {
+        source.source_id for source in LearningStore().get_topic(path_id).sources
+    }
 
     response = await add_book(
-        env, path_id, kb_id=env.shelf["mine"].ref, document_key="u1", title="My notes"
+        env,
+        path_id,
+        kb_id=env.shelf["mine"].ref,
+        document_id=env.shelf["mine"].document_id("u1"),
+        title="My notes",
     )
 
     assert response.status_code == 200, response.text
     sources = [
-        source for source in LearningStore().get_topic(path_id).sources if source.source_id == "u1"
+        source
+        for source in LearningStore().get_topic(path_id).sources
+        if source.source_id == env.shelf["mine"].document_id("u1")
     ]
     assert len(sources) == 1
 
@@ -541,9 +620,15 @@ async def test_document_attach_propagates_an_unexpected_candidate_lookup_error(
     monkeypatch.setattr(Path, "read_text", broken_read)
     with pytest.raises(RuntimeError, match="synthetic candidate lookup failure"):
         await add_book(
-            env, path_id, kb_id=env.shelf["mine"].ref, document_key="u1", title="My notes"
+            env,
+            path_id,
+            kb_id=env.shelf["mine"].ref,
+            document_id=env.shelf["mine"].document_id("u1"),
+            title="My notes",
         )
-    assert "u1" not in {source.source_id for source in LearningStore().get_topic(path_id).sources}
+    assert env.shelf["mine"].document_id("u1") not in {
+        source.source_id for source in LearningStore().get_topic(path_id).sources
+    }
 
 
 @pytest.mark.asyncio

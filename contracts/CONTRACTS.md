@@ -23,8 +23,8 @@
 | 接口 | 用途 | 提供 | 使用 |
 |---|---|---|---|
 | `tm.turn_request.v10` | 把一轮对话交给讲解 | 讲解 | 后端 |
-| `tm.stream_event.v10` | 讲解边写边返回的事件 | 讲解 | 后端 |
-| `tm.learning_event.v5` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
+| `tm.stream_event.v11` | 讲解边写边返回的事件 | 讲解 | 后端 |
+| `tm.learning_event.v6` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
 | `tm.blueprint.v2` | 讲解内部的计划格式，不跨程序 | 讲解 | 只有导出和测试在用 |
 | `deeptutor.course.v1` | 这一轮属于哪门课，随请求带去 | 学务 | 讲解 |
 | `deeptutor.mastery_snapshot.v4` | 当前课程的学习进度与掌握情况，随请求带去 | 学务 | 讲解 |
@@ -318,7 +318,7 @@
 | `course` | 这一轮的课程，`deeptutor.course.v1`，整块最多 4096 字节 |
 | `mastery_snapshot` | 学习情况，见[下面](#学习情况) |
 | `learner_record` | 学务给规划器的学生记录摘要，见[下面](#学生记录摘要和按编号读取) |
-| `learning_ingest` | `{"schema": "tm.learning_event.v5"}`，表示后端收学习事件；没有就不发 |
+| `learning_ingest` | `{"schema": "tm.learning_event.v6"}`，表示后端收学习事件；没有就不发 |
 | `citation_sources` | `true`，表示后端收 `sources` 事件；没有就不发 |
 
 **附件。** `attachments` 必填，可以为空，最多 20 项，超过时去掉最早的。只带编号和名字，内容由讲解用 `dt.source_text.v3` 去读。
@@ -365,7 +365,7 @@
 
 ### 事件流
 
-`tm.stream_event.v10`，每行一个 JSON：`{"type": ..., "data": ...}`，行里不带版本号。
+`tm.stream_event.v11`，每行一个 JSON：`{"type": ..., "data": ...}`，行里不带版本号。learning_event 数据按 `tm.learning_event.v6` 校验。v9 和 v10 保持为既有契约，不原地修改。
 
 | 事件 | 内容 |
 |---|---|
@@ -417,7 +417,7 @@
 
 ### 学习事件
 
-`tm.learning_event.v5`。讲解只报告这轮发生了什么，记不记、怎么算进度由学务决定；这些事件不改变掌握程度。
+`tm.learning_event.v6`。讲解只报告这轮发生了什么，记不记、怎么算进度由学务决定；这些事件不改变掌握程度。
 
 没挂课程的对话，课外的一轮也报，`course_id` 为 `null`。
 
@@ -443,6 +443,8 @@
 **不给浏览器。** 后端把 `turn_focus` 的事实也附在那条回答上，写摘要时用。里面有对学生表现的描述，读对话的接口都要去掉它。
 
 **看过答案。** `hint_given` 带 `answer_shown` 或 `chapter_answers_seen` 时，学务长期记下学生看过哪道题或哪一章的答案；这一轮后来失败、停止或重来，都不撤销，因为学生已经看到了。看过答案的那道题，以后再答不算独立作答；看过一章的答案不影响计分。带知识点的 `hint_given`，会让本对话里同一知识点后面的作答不算独立。
+
+`chapter_answers_seen` 用 `document_id` 和 `chapter_key` 指定章节。资料编号由证据登记，改名或移动不变；不接收旧的 `document_key` 路径字段。存量学习库必须随资料登记的统一迁移完成编号替换，运行时不猜测或自动转换旧路径。
 
 ## 草案
 

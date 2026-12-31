@@ -7,7 +7,11 @@ import asyncio
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import os
+from pathlib import Path
 import re
+import shutil
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from deeptutor.access.knowledge import (
@@ -32,7 +36,7 @@ class TocEntry:
 
 @dataclass(frozen=True, slots=True)
 class BookEntry:
-    """One visible document, identified by its knowledge base and document key."""
+    """One visible document, identified by its knowledge base and stable document id."""
 
     knowledge_base: str
     document_key: str
@@ -41,6 +45,7 @@ class BookEntry:
     discipline: str | None = None
     authors: tuple[str, ...] = ()
     authors_et_al: bool = False
+    document_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +65,7 @@ class BookInfo:
     """A visible document's title and persisted table of contents."""
 
     knowledge_base: str
+    document_id: str
     document_key: str
     title: str
     toc: tuple[TocEntry, ...]
@@ -299,6 +305,9 @@ def list_books() -> list[BookEntry]:
     Returns:
         Visible documents with bibliographic metadata. Empty libraries are skipped.
     """
+    from deeptutor.knowledge.document_registry import registered_document_ids
+    from deeptutor.services.rag.kb_paths import resolve_kb_dir
+
     books: list[BookEntry] = []
     for row in list_visible_knowledge_bases():
         knowledge_base = str(row.get("id") or "").strip()
@@ -311,11 +320,14 @@ def list_books() -> list[BookEntry]:
         if not document_keys:
             continue
         title_index = _title_index(resource)
+        metadata_file = resolve_kb_dir(resource.base_dir, resource.name) / "metadata.json"
+        ids = registered_document_ids(metadata_file, list(document_keys))
         for document_key in document_keys:
             bib = title_index.get(resource.name, document_key) or {}
             books.append(
                 BookEntry(
                     knowledge_base=knowledge_base,
+                    document_id=ids[document_key],
                     document_key=document_key,
                     title=title_index.title(resource.name, document_key),
                     kind=_optional_text(bib.get("kind")),
@@ -352,17 +364,46 @@ def book_info(kb: str, document_key: str) -> BookInfo | None:
 
     metadata_file = resolve_kb_dir(resource.base_dir, resource.name) / "metadata.json"
     try:
-        doc_key = document_id_for_path(metadata_file, key)
+        document_id = document_id_for_path(metadata_file, key)
     except (KeyError, OSError, ValueError):
+        document_id = ""
         catalog = None
     else:
-        catalog = TreeCatalogBuilder.cached_document_sections(resource, doc_key)
+        catalog = TreeCatalogBuilder.cached_document_sections(resource, document_id)
     return BookInfo(
         knowledge_base=knowledge_base,
+        document_id=document_id,
         document_key=key,
         title=title,
         toc=_toc_entries(catalog),
     )
+
+
+def book_by_id(kb: str, document_id: str) -> BookInfo | None:
+    """Return a visible book by its stable document id, never by its current path."""
+    knowledge_base = str(kb or "").strip()
+    identity = str(document_id or "").strip()
+    if not knowledge_base or not identity:
+        return None
+    if knowledge_base not in _visible_knowledge_base_ids():
+        return None
+    resource = _visible_resource(knowledge_base)
+    if resource is None:
+        return None
+    from deeptutor.knowledge.document_registry import document_path_for_id
+    from deeptutor.services.rag.kb_paths import resolve_kb_dir
+
+    metadata_file = resolve_kb_dir(resource.base_dir, resource.name) / "metadata.json"
+    try:
+        key = document_path_for_id(metadata_file, identity)
+    except (KeyError, OSError, ValueError):
+        return None
+    if key not in _document_keys(knowledge_base):
+        return None
+    book = book_info(knowledge_base, key)
+    # The registry can change between the reverse lookup and the path-based
+    # projection. Never return a different document that now occupies the path.
+    return book if book is not None and book.document_id == identity else None
 
 
 def library_documents(kb: str) -> tuple[str, ...] | None:
@@ -383,6 +424,23 @@ def library_documents(kb: str) -> tuple[str, ...] | None:
     if not knowledge_base or _visible_resource(knowledge_base) is None:
         return None
     return _document_keys(knowledge_base)
+
+
+def library_document_ids(kb: str) -> tuple[str, ...] | None:
+    """Return stable ids for the current account's readable documents in one library."""
+    knowledge_base = str(kb or "").strip()
+    if not knowledge_base:
+        return None
+    resource = _visible_resource(knowledge_base)
+    if resource is None:
+        return None
+    from deeptutor.knowledge.document_registry import registered_document_ids
+    from deeptutor.services.rag.kb_paths import resolve_kb_dir
+
+    keys = _document_keys(knowledge_base)
+    metadata_file = resolve_kb_dir(resource.base_dir, resource.name) / "metadata.json"
+    ids = registered_document_ids(metadata_file, list(keys))
+    return tuple(ids[key] for key in keys)
 
 
 def document_text(kb: str, document_key: str, *, max_chars: int) -> str:
@@ -429,6 +487,97 @@ def document_text(kb: str, document_key: str, *, max_chars: int) -> str:
                 text = executor.submit(asyncio.run, extraction).result()
         if path.suffix.lower() == ".pdf" and text:
             # The indexing parser needs page markers to recognize scans; readers need body text.
+            text = re.sub(r"(?m)^--- Page \d+ ---\n\s*(?=^--- Page \d+ ---|\Z)", "", text).strip()
+        if not text or not text.strip():
+            raise DocumentUnavailable("Document has no extractable text")
+        return text[:max_chars]
+    except DocumentUnavailable:
+        raise
+    except AccessError as exc:
+        if exc.status_code == 503:
+            raise DocumentUnavailable(
+                "Document is temporarily unavailable. Please try again later."
+            ) from exc
+        raise DocumentUnavailable("Document is not available") from exc
+    except Exception as exc:
+        raise DocumentUnavailable("Document could not be read or extracted") from exc
+
+
+def document_text_by_id(kb: str, document_id: str, *, max_chars: int) -> str:
+    """Check access and extract text for a document addressed by stable id."""
+    if max_chars <= 0:
+        raise ValueError("max_chars must be positive")
+    knowledge_base = str(kb or "").strip()
+    identity = str(document_id or "").strip()
+    try:
+        info = book_by_id(knowledge_base, identity)
+        if info is None:
+            raise DocumentUnavailable("Document is not available")
+        resource = resolve_kb(knowledge_base, require_write=False)
+        if resource is None:
+            raise DocumentUnavailable("Document is not available")
+        from deeptutor.knowledge.document_registry import document_id_for_path
+        from deeptutor.services.rag.kb_paths import resolve_kb_dir
+        from deeptutor.utils.document_extractor import extract_text_from_path_isolated
+
+        metadata_file = resolve_kb_dir(resource.base_dir, resource.name) / "metadata.json"
+        path = resolve_kb_document_path(knowledge_base, info.document_key)
+        if path is None:
+            raise DocumentUnavailable("Document is not available")
+        expected = path.stat()
+        # Extract an immutable private snapshot, not a path that another request
+        # may repopulate while the isolated worker is starting.
+        with path.open("rb") as source, TemporaryDirectory(prefix="catalog-document-") as directory:
+            before = os.fstat(source.fileno())
+            if (
+                before.st_dev,
+                before.st_ino,
+                before.st_size,
+                before.st_mtime_ns,
+                before.st_ctime_ns,
+            ) != (
+                expected.st_dev,
+                expected.st_ino,
+                expected.st_size,
+                expected.st_mtime_ns,
+                expected.st_ctime_ns,
+            ) or document_id_for_path(metadata_file, info.document_key) != identity:
+                raise DocumentUnavailable("Document is not available")
+            snapshot = Path(directory) / f"document{path.suffix}"
+            with snapshot.open("wb") as target:
+                shutil.copyfileobj(source, target)
+            copied = os.fstat(source.fileno())
+            if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                copied.st_size,
+                copied.st_mtime_ns,
+                copied.st_ctime_ns,
+            ):
+                raise DocumentUnavailable("Document is not available")
+            extraction = extract_text_from_path_isolated(
+                snapshot, max_chars=max_chars, timeout=60.0
+            )
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                text = asyncio.run(extraction)
+            else:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    text = executor.submit(asyncio.run, extraction).result()
+        after = path.stat()
+        if (
+            document_id_for_path(metadata_file, info.document_key) != identity
+            or book_by_id(knowledge_base, identity) != info
+            or (
+                expected.st_dev,
+                expected.st_ino,
+                expected.st_size,
+                expected.st_mtime_ns,
+                expected.st_ctime_ns,
+            )
+            != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+        ):
+            raise DocumentUnavailable("Document is not available")
+        if path.suffix.lower() == ".pdf" and text:
             text = re.sub(r"(?m)^--- Page \d+ ---\n\s*(?=^--- Page \d+ ---|\Z)", "", text).strip()
         if not text or not text.strip():
             raise DocumentUnavailable("Document has no extractable text")
@@ -528,7 +677,10 @@ __all__ = [
     "TocEntry",
     "VisualSource",
     "book_info",
+    "book_by_id",
     "document_text",
+    "document_text_by_id",
+    "library_document_ids",
     "library_documents",
     "list_books",
     "list_libraries",

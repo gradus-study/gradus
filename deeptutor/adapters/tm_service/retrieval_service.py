@@ -122,26 +122,15 @@ class CourseBookOrdering:
         course is still returned and may still lead.
         """
         keys = {
-            (str(book["kb_name"]), str(book["document_key"]))
+            str(book["document_id"])
             for book in (book_keys or ())
-            if isinstance(book, Mapping)
-            and book.get("kb_name")
-            and book.get("document_key")
-            and not book.get("unresolved")
+            if isinstance(book, Mapping) and book.get("document_id") and not book.get("unresolved")
         }
         if not keys:
             return [dict(source) for source in sources]
 
         def mounted(source: Mapping[str, Any]) -> bool:
-            key = str(source.get("document_key") or source.get("source") or "").strip()
-            source_kb = str(source.get("kb_name") or "").strip()
-            if source_kb:
-                names = {source_kb}
-                if source_kb in {kb_name, kb_id.rsplit(":", 1)[-1]} and kb_id:
-                    names.add(kb_id)
-            else:
-                names = {kb_id, kb_name} - {""}
-            return bool(key) and any((name, key) in keys for name in names)
+            return str(source.get("document_id") or "") in keys
 
         if not any(mounted(source) for source in sources):
             return [dict(source) for source in sources]
@@ -1394,8 +1383,20 @@ class TmRetrievalService:
             roles = MaterialRoles()
         for figure in payload.get("figures", []):
             figure["library_ref"] = route.ref or route.kb_name
+            figure.update(
+                self._project(figure, route.kb_name, figure.get("document_key"), resource)
+            )
             candidate = candidates.get(str(figure.get("asset_id") or ""))
             if candidate is not None:
+                document_id = None
+                if books and candidate.origin != "attachment":
+                    from deeptutor.evidence import catalog
+
+                    knowledge_base = (
+                        str(getattr(resource, "id", "") or "") or route.ref or route.kb_name
+                    )
+                    book = catalog.book_info(knowledge_base, candidate.document_key)
+                    document_id = book.document_id if book is not None else None
                 figure["material_role"] = roles.classify(
                     {
                         "document_key": candidate.document_key,
@@ -1408,19 +1409,12 @@ class TmRetrievalService:
                 if getattr(candidate, "origin", "") == "attachment":
                     figure["source_identity"] = "chat_attachment"
                 elif any(
-                    book.get("document_key") == candidate.document_key
-                    and book.get("kb_name")
-                    in {
-                        route.kb_name,
-                        str(getattr(resource, "id", "") or ""),
-                    }
+                    book.get("document_id")
+                    and book.get("document_id") == document_id
                     and not book.get("unresolved")
                     for book in books
                 ):
                     figure["source_identity"] = "course_material"
-            figure.update(
-                self._project(figure, route.kb_name, figure.get("document_key"), resource)
-            )
         if request_body.include_images:
             # Decoding and encoding are CPU bound; the user scope follows the thread.
             payload["image_fallbacks"] = await asyncio.to_thread(

@@ -59,6 +59,12 @@ def _digest(content: bytes) -> str:
     return sha256(content).hexdigest()
 
 
+def _document_id(library, key: str) -> str:
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    return document_id_for_path(library.folder / "metadata.json", key)
+
+
 def _page_ref(kb: str, key: str, content: bytes, page_index: int = 0, **fields: Any) -> dict:
     """What an earlier lesson kept of a page."""
     ref = SourceRef(
@@ -96,8 +102,18 @@ def test_list_books_uses_only_visible_knowledge_bases(libraries, student):
     libraries.grant(student, visible.ref)
 
     assert catalog.list_books() == [
-        catalog.BookEntry("admin:kb:visible", "algebra.pdf", "Algebra"),
-        catalog.BookEntry("admin:kb:visible", "geometry.pdf", ""),
+        catalog.BookEntry(
+            "admin:kb:visible",
+            "algebra.pdf",
+            "Algebra",
+            document_id=_document_id(visible, "algebra.pdf"),
+        ),
+        catalog.BookEntry(
+            "admin:kb:visible",
+            "geometry.pdf",
+            "",
+            document_id=_document_id(visible, "geometry.pdf"),
+        ),
     ]
 
 
@@ -109,6 +125,272 @@ def test_book_info_returns_none_for_unknown_document(libraries, student):
     assert catalog.book_info(visible.ref, "algebra.pdf") is not None
     assert catalog.book_info(visible.ref, "missing.pdf") is None
     assert catalog.book_info(hidden.ref, "algebra.pdf") is None
+
+
+def test_book_identity_survives_a_registered_rename(libraries, student):
+    from deeptutor.knowledge.document_registry import move_library_document
+
+    visible = libraries.site("visible", {"algebra.pdf": _pdf("a")})
+    libraries.grant(student, visible.ref)
+    before = catalog.list_books()[0]
+    metadata_file = visible.raw.parent / "metadata.json"
+
+    (visible.raw / "algebra.pdf").rename(visible.raw / "renamed.pdf")
+    move_library_document(metadata_file, before.document_id, "renamed.pdf")
+
+    after = catalog.book_by_id(visible.ref, before.document_id)
+    assert after is not None
+    assert after.document_id == before.document_id
+    assert after.document_key == "renamed.pdf"
+    assert catalog.book_by_id(visible.ref, "not-a-document-id") is None
+    assert catalog.library_document_ids(visible.ref) == (before.document_id,)
+
+
+def test_book_by_id_never_returns_the_replacement_at_a_resolved_path(
+    libraries, student, monkeypatch
+):
+    visible = libraries.site("visible", {"old.md": "Original"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("old.md")
+    project = catalog.book_info
+
+    def replace_before_projection(kb, key):
+        visible.move("old.md", "moved.md")
+        visible.add({"old.md": "Replacement"})
+        return project(kb, key)
+
+    monkeypatch.setattr(catalog, "book_info", replace_before_projection)
+    assert catalog.book_by_id(visible.ref, identity) is None
+
+
+@pytest.mark.parametrize("change", ["registry_move", "file_replace", "revoke"])
+def test_document_text_by_id_rejects_changes_during_extraction(
+    libraries, student, monkeypatch, change
+):
+    visible = libraries.site("visible", {"old.md": "Original"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("old.md")
+
+    async def extract(snapshot, **kwargs):
+        assert snapshot.read_text() == "Original"
+        if change == "registry_move":
+            visible.move("old.md", "moved.md")
+            visible.add({"old.md": "Replacement"})
+        elif change == "file_replace":
+            replacement = visible.raw / "replacement.md"
+            replacement.write_text("Replacement")
+            replacement.replace(visible.raw / "old.md")
+        else:
+            libraries.revoke(student, visible.ref)
+        # No potentially mismatched extraction may escape to the caller.
+        return "Original"
+
+    monkeypatch.setattr(
+        "deeptutor.utils.document_extractor.extract_text_from_path_isolated", extract
+    )
+    with pytest.raises(catalog.DocumentUnavailable, match="Document is not available"):
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+
+
+@pytest.mark.parametrize("change", ["hidden", "revoked", "outage"])
+def test_stable_id_reads_observe_current_visibility(libraries, student, monkeypatch, change):
+    visible = libraries.site("visible", {"notes.md": "Synthetic original"})
+    identity = visible.document_id("notes.md")
+    if change != "hidden":
+        libraries.grant(student, visible.ref)
+        assert catalog.book_by_id(visible.ref, identity).document_id == identity
+        if change == "revoked":
+            libraries.revoke(student, visible.ref)
+        else:
+            lose_connection(monkeypatch)
+    if change == "outage":
+        with pytest.raises(AccessError) as error:
+            catalog.book_by_id(visible.ref, identity)
+        assert error.value.status_code == 503
+    else:
+        assert catalog.book_by_id(visible.ref, identity) is None
+    with pytest.raises(
+        catalog.DocumentUnavailable,
+        match=DOCUMENT_BUSY if change == "outage" else DOCUMENT_GONE,
+    ):
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+
+
+def test_stable_id_text_survives_rename_and_does_not_read_same_name_replacement(libraries, student):
+    visible = libraries.site("visible", {"old.md": "Synthetic original"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("old.md")
+    visible.move("old.md", "nested/new.md")
+    visible.add({"old.md": "Synthetic replacement"})
+    assert catalog.document_text_by_id(visible.ref, identity, max_chars=100) == "Synthetic original"
+    assert visible.document_id("old.md") != identity
+
+
+@pytest.mark.parametrize("invalid_field", ["library", "identity"])
+def test_book_by_id_requires_both_library_and_identity(libraries, student, invalid_field):
+    visible = libraries.site("visible", {"notes.md": "Synthetic notes"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("notes.md")
+
+    assert catalog.book_by_id(visible.ref, identity).document_key == "notes.md"
+    if invalid_field == "library":
+        assert catalog.book_by_id("", identity) is None
+    else:
+        assert catalog.book_by_id(visible.ref, " \t") is None
+
+
+def test_book_by_id_omits_a_deleted_file_even_when_its_identity_remains_registered(
+    libraries, student
+):
+    visible = libraries.site("visible", {"notes.md": "Synthetic notes"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("notes.md")
+    assert catalog.book_by_id(visible.ref, identity).document_key == "notes.md"
+
+    (visible.raw / "notes.md").unlink()
+
+    assert visible.document_id("notes.md") == identity
+    assert catalog.book_by_id(visible.ref, identity) is None
+    with pytest.raises(catalog.DocumentUnavailable, match=f"^{DOCUMENT_GONE}$"):
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+
+
+def test_library_document_ids_does_not_treat_blank_reference_as_current_library(libraries, student):
+    mine = libraries.own(student, "mine", {"notes.md": "Synthetic notes"})
+
+    assert catalog.library_document_ids(mine.ref) == (mine.document_id("notes.md"),)
+    assert catalog.library_document_ids(" \t") is None
+
+
+@pytest.mark.parametrize("max_chars", [0, -1])
+def test_document_text_by_id_requires_positive_limit(libraries, student, max_chars):
+    hidden = libraries.site("hidden", {"notes.md": "Synthetic notes"})
+
+    with pytest.raises(ValueError, match="^max_chars must be positive$"):
+        catalog.document_text_by_id(hidden.ref, hidden.document_id("notes.md"), max_chars=max_chars)
+
+
+@pytest.mark.asyncio
+async def test_document_text_by_id_returns_bounded_text_inside_running_event_loop(
+    libraries, student
+):
+    mine = libraries.own(student, "mine", {"notes.txt": "Synthetic document text"})
+
+    assert (
+        catalog.document_text_by_id(mine.ref, mine.document_id("notes.txt"), max_chars=9)
+        == "Synthetic"
+    )
+    assert (mine.raw / "notes.txt").read_text() == "Synthetic document text"
+
+
+def test_document_text_by_id_ignores_empty_pdf_pages_but_preserves_body_page_number(
+    libraries, student
+):
+    mine = libraries.own(student, "mine", {"sample.pdf": _pdf("", "Synthetic body", "")})
+
+    assert (
+        catalog.document_text_by_id(mine.ref, mine.document_id("sample.pdf"), max_chars=100)
+        == "--- Page 2 ---\nSynthetic body"
+    )
+
+
+@pytest.mark.parametrize("text", ["", " \n\t"])
+def test_document_text_by_id_rejects_empty_worker_result(libraries, student, monkeypatch, text):
+    mine = libraries.own(student, "mine", {"notes.txt": "Synthetic document text"})
+
+    async def read(*_args, **_kwargs):
+        return text
+
+    monkeypatch.setattr(isolated_worker, "run_in_isolated_process", read)
+
+    with pytest.raises(catalog.DocumentUnavailable, match="^Document has no extractable text$"):
+        catalog.document_text_by_id(mine.ref, mine.document_id("notes.txt"), max_chars=100)
+    assert (mine.raw / "notes.txt").read_text() == "Synthetic document text"
+
+
+def test_document_text_by_id_rechecks_path_availability_after_resolving_identity(
+    libraries, student, monkeypatch
+):
+    visible = libraries.site("visible", {"notes.txt": "Synthetic document text"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("notes.txt")
+    resolve_path = catalog.resolve_kb_document_path
+
+    def removed(kb, key):
+        (visible.raw / "notes.txt").unlink()
+        return resolve_path(kb, key)
+
+    monkeypatch.setattr(catalog, "resolve_kb_document_path", removed)
+
+    with pytest.raises(catalog.DocumentUnavailable, match=f"^{DOCUMENT_GONE}$"):
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+    assert visible.document_id("notes.txt") == identity
+    assert not (visible.raw / "notes.txt").exists()
+
+
+def test_document_text_by_id_rejects_access_revoked_at_final_path_check(
+    libraries, student, monkeypatch
+):
+    visible = libraries.site("visible", {"notes.txt": "Synthetic document text"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("notes.txt")
+    assert catalog.book_by_id(visible.ref, identity).document_key == "notes.txt"
+    resolve_path = catalog.resolve_kb_document_path
+
+    def revoked(kb, key):
+        libraries.revoke(student, visible.ref)
+        path = resolve_path(kb, key)
+        assert path is None
+        return path
+
+    monkeypatch.setattr(catalog, "resolve_kb_document_path", revoked)
+
+    with pytest.raises(catalog.DocumentUnavailable, match=f"^{DOCUMENT_GONE}$"):
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+    assert (visible.raw / "notes.txt").read_text() == "Synthetic document text"
+    assert catalog.book_by_id(visible.ref, identity) is None
+
+
+@pytest.mark.parametrize(("status_code", "reason"), [(403, DOCUMENT_GONE), (503, DOCUMENT_BUSY)])
+def test_document_text_by_id_preserves_denial_and_outage_at_final_path_check(
+    libraries, student, monkeypatch, status_code, reason
+):
+    visible = libraries.site("visible", {"notes.txt": "Synthetic document text"})
+    libraries.grant(student, visible.ref)
+    identity = visible.document_id("notes.txt")
+    assert catalog.book_by_id(visible.ref, identity).document_key == "notes.txt"
+
+    def refused(_kb, _key):
+        raise AccessError(status_code=status_code, detail=BUSY)
+
+    monkeypatch.setattr(catalog, "resolve_kb_document_path", refused)
+
+    with pytest.raises(catalog.DocumentUnavailable) as caught:
+        catalog.document_text_by_id(visible.ref, identity, max_chars=100)
+    assert str(caught.value) == reason
+    assert isinstance(caught.value.__cause__, AccessError)
+    assert caught.value.__cause__.status_code == status_code
+
+
+def test_document_text_by_id_reports_extraction_failure_without_returning_source_text(
+    libraries, student, monkeypatch
+):
+    mine = libraries.own(student, "mine", {"notes.txt": "Synthetic document text"})
+
+    async def unreadable(*_args, **_kwargs):
+        raise isolated_worker.IsolatedWorkerError(
+            "Synthetic unreadable snapshot", remote_module="builtins", remote_type="PermissionError"
+        )
+
+    monkeypatch.setattr(isolated_worker, "run_in_isolated_process", unreadable)
+
+    with pytest.raises(
+        catalog.DocumentUnavailable, match="^Document could not be read or extracted$"
+    ) as caught:
+        catalog.document_text_by_id(mine.ref, mine.document_id("notes.txt"), max_chars=100)
+    assert isinstance(caught.value.__cause__, OSError)
+    assert str(caught.value.__cause__) == "Synthetic unreadable snapshot"
+    assert (mine.raw / "notes.txt").read_text() == "Synthetic document text"
 
 
 def test_library_documents_returns_keys_for_a_visible_library(libraries, student):
@@ -167,6 +449,7 @@ def test_book_info_projects_persisted_toc_shape(libraries, student):
     # Pages count from 0 here, and from 1 in the outline. A section of a text has no page.
     assert catalog.book_info(visible.ref, "algebra.pdf") == catalog.BookInfo(
         knowledge_base="admin:kb:visible",
+        document_id=_document_id(visible, "algebra.pdf"),
         document_key="algebra.pdf",
         title="Algebra",
         toc=(
@@ -177,6 +460,7 @@ def test_book_info_projects_persisted_toc_shape(libraries, student):
     )
     assert catalog.book_info(visible.ref, "notes.md") == catalog.BookInfo(
         knowledge_base="admin:kb:visible",
+        document_id=_document_id(visible, "notes.md"),
         document_key="notes.md",
         title="",
         toc=(catalog.TocEntry("Summary", 2, None),),
@@ -218,8 +502,21 @@ def test_list_books_populates_bibliographic_metadata(libraries, student, authors
     libraries.grant(student, visible.ref)
 
     assert catalog.list_books() == [
-        catalog.BookEntry("admin:kb:visible", "algebra.pdf", "Algebra", "book", "math", expected),
-        catalog.BookEntry("admin:kb:visible", "no-bib.pdf", ""),
+        catalog.BookEntry(
+            "admin:kb:visible",
+            "algebra.pdf",
+            "Algebra",
+            "book",
+            "math",
+            expected,
+            document_id=_document_id(visible, "algebra.pdf"),
+        ),
+        catalog.BookEntry(
+            "admin:kb:visible",
+            "no-bib.pdf",
+            "",
+            document_id=_document_id(visible, "no-bib.pdf"),
+        ),
     ]
 
 
@@ -776,9 +1073,7 @@ def test_visual_source_renders_page_from_linked_kb(libraries, student, tmp_path)
     assert visual.mime_type == "image/webp"
     assert visual.image.startswith(b"RIFF")
     assert visual.image_url.startswith("/api/knowledge-bases/Visible%20KB/source-page?")
-    assert visual.url == (
-        "/api/knowledge-bases/Visible%20KB/files/synthetic.pdf#page=1"
-    )
+    assert visual.url == ("/api/knowledge-bases/Visible%20KB/files/synthetic.pdf#page=1")
     assert "Synthetic source page" in visual.source_text
     text_part, image_part = visual.model_content
     assert text_part["type"] == "text"

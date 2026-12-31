@@ -10,6 +10,7 @@ from typing import Any
 import uuid
 
 from deeptutor.learning import prompts as learning_prompts
+from deeptutor.learning.course_books import CourseBooks
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -132,7 +133,11 @@ async def _knowledge_base_inventory(kb_ref: str) -> tuple[list[str], int]:
 
         resource = await asyncio.to_thread(resolve_kb, kb_ref)
         books = await asyncio.to_thread(catalog.list_books)
-        documents = [book.document_key for book in books if book.knowledge_base == resource.id]
+        documents = [
+            book.document_id
+            for book in CourseBooks.unique_readable(books).values()
+            if book.knowledge_base == resource.id
+        ]
     except Exception:
         logger.exception("Knowledge-base inventory failed source_id=%s", kb_ref)
         return [], 0
@@ -162,30 +167,35 @@ async def _ground_file_source(source: TopicSource) -> TopicSource:
     if grounded.kind != TopicSourceKind.FILE or not grounded.available:
         return grounded
     metadata = grounded.metadata or {}
-    kb_ref = str(metadata.get("kb_name") or metadata.get("knowledge_base") or "").strip()
-    rel_path = str(metadata.get("path") or grounded.source_id or "").strip()
+    kb_ref = str(metadata.get("kb_name") or "").strip()
+    document_id = grounded.source_id.strip()
     try:
         from deeptutor.evidence import catalog
 
-        # The reference goes through unchanged: the facade authorizes it exactly
-        # as it did for the direct path lookup, including explicit learning sources.
+        books = await asyncio.to_thread(catalog.list_books)
+        book = CourseBooks.unique_readable(books).get(document_id)
+        if book is None:
+            raise catalog.DocumentUnavailable("Document is not available")
+        kb_ref = book.knowledge_base
         text = await asyncio.to_thread(
-            catalog.document_text, kb_ref, rel_path, max_chars=_MAX_SOURCE_EXCERPT
+            catalog.document_text_by_id, kb_ref, document_id, max_chars=_MAX_SOURCE_EXCERPT
         )
         grounded.excerpt = str(text)[:_MAX_SOURCE_EXCERPT]
         grounded.metadata = {
             **metadata,
+            "kb_name": kb_ref,
+            "path": book.document_key,
             "grounded_for_route": True,
             # Named as a one-document inventory so coverage treats a picked
             # file exactly like a library's file: something the route owes an
             # answer for.
-            "documents": [rel_path],
+            "documents": [document_id],
         }
     except Exception:
         logger.exception(
-            "File grounding failed kb=%s path=%s label=%s",
+            "File grounding failed kb=%s document_id=%s label=%s",
             kb_ref,
-            rel_path,
+            document_id,
             grounded.label,
         )
         grounded.available = False
@@ -658,22 +668,14 @@ def _coverage_report(
     sources: list[TopicSource],
     raw_modules: list[Any],
 ) -> dict[str, Any]:
-    """What the route left out, per selected source.
-
-    Matching is on the document names the model was handed, in both
-    directions: a model that answers with ``"lecture03.pdf"`` for a document
-    listed as ``"slides/lecture03.pdf"`` has covered it, and saying otherwise
-    would send the learner regenerating a route that is already complete.
-    """
+    """What the route left out, matched only by exact document identities."""
     covered = _covered_documents(raw_modules)
-    folded = [name.casefold() for name in covered]
     missing: list[dict[str, str]] = []
     total = 0
     for source in sorted(sources, key=lambda item: item.position):
         for name in source_documents(source):
             total += 1
-            needle = name.casefold()
-            if any(needle in item or item in needle for item in folded):
+            if name in covered:
                 continue
             missing.append({"label": source.label, "document": name})
     return {

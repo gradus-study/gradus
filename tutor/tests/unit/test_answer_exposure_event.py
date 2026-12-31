@@ -24,7 +24,7 @@ def _relay() -> LearningEventRelay:
             "messages": [{"role": "user", "content": "x"}],
             "metadata": {
                 "deeptutor": {
-                    "learning_ingest": {"schema": "tm.learning_event.v5"},
+                    "learning_ingest": {"schema": "tm.learning_event.v6"},
                     "course_id": "c",
                 }
             },
@@ -107,3 +107,25 @@ def test_immediate_and_buffered_events_share_one_sequence() -> None:
     )
     (buffered,) = relay.flush()
     assert (first.data["seq"], buffered.data["seq"]) == (0, 1)
+
+
+def test_chapter_exposure_relays_the_stable_document_id_without_a_path() -> None:
+    event = {
+        **SHOWN,
+        "payload": {
+            "kind": "chapter_answers_seen",
+            "document_id": "synthetic-document-1",
+            "chapter_key": "chapter-2",
+        },
+    }
+    relay = _relay()
+    assert relay.add({"type": "learning_event", "data": event})
+    wire = relay.flush()[0].data
+    assert wire["schema"] == "tm.learning_event.v6"
+    assert wire["payload"] == event["payload"]
+    assert relay.add({
+        "type": "learning_event",
+        "data": {**event, "payload": {
+            **event["payload"], "document_key": "old-name.pdf",
+        }},
+    }) is False

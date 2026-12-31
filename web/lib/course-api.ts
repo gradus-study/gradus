@@ -569,7 +569,9 @@ export function removeCourseDraftSource(pathId: string, sourceId: string): Promi
 /** Attach a library book to the course draft when it was picked outside the draft candidates. */
 export function addCourseDraftSource(
   pathId: string,
-  book: { kb_id: string; document_key: string; title?: string },
+  book: Pick<components["schemas"]["DraftSourceRequest"], "kb_id" | "document_id"> & {
+    title?: string;
+  },
 ): Promise<CourseDraft> {
   return courseJson(`${draftPath(pathId)}/sources`, {
     method: "POST",
@@ -581,7 +583,8 @@ export function addCourseDraftSource(
 export interface ReadableLibraryBook {
   kb_id: string;
   kb_name: string;
-  document_key: string;
+  document_id: string;
+  path?: string;
   title: string;
   edition: string;
   authors?: string[];
@@ -618,6 +621,7 @@ export async function listReadableLibraryBooks(): Promise<ReadableLibraryBook[]>
     const payload = await courseJson<{
       items?: {
         book_id?: string;
+        document_id?: string | null;
         kb_id?: string;
         kb_name?: string;
         path?: string | null;
@@ -635,29 +639,30 @@ export async function listReadableLibraryBooks(): Promise<ReadableLibraryBook[]>
     for (const item of items) {
       if (typeof item.kb_id !== "string" || !item.kb_id) continue;
       if (typeof item.kb_name !== "string" || !item.kb_name) continue;
-      const documentKey = typeof item.path === "string" ? item.path : "";
-      const fallbackId = item.book_id || item.file_name || item.title || "";
-      const dedupeKey = documentKey
-        ? `${item.kb_id}\0${documentKey}`
-        : `${item.kb_id}\0\0${fallbackId}`;
-      if (seen.has(dedupeKey)) continue;
-      seen.add(dedupeKey);
+      const documentId = typeof item.document_id === "string" ? item.document_id.trim() : "";
+      const path = typeof item.path === "string" ? item.path : "";
+      if (documentId) {
+        const dedupeKey = `${item.kb_id}\0${documentId}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+      }
       const ocrState = typeof item.ocr?.state === "string" ? item.ocr.state.toLowerCase() : "";
       books.push({
         kb_id: item.kb_id,
         kb_name: item.kb_name,
-        document_key: documentKey,
+        document_id: documentId,
+        path,
         title:
           typeof item.title === "string" && item.title
             ? item.title
-            : documentKey || (typeof item.file_name === "string" ? item.file_name : ""),
+            : path || (typeof item.file_name === "string" ? item.file_name : ""),
         edition: typeof item.edition === "string" ? item.edition : "",
         authors: Array.isArray(item.authors)
           ? item.authors.filter((author): author is string => typeof author === "string")
           : undefined,
         authors_et_al: item.authors_et_al === true,
         page_count: typeof item.page_count === "number" ? item.page_count : null,
-        status: documentKey ? undefined : (UNKEYED_OCR_STATUS_LABELS[ocrState] ?? "Processing"),
+        status: documentId ? undefined : (UNKEYED_OCR_STATUS_LABELS[ocrState] ?? "Processing"),
       });
     }
     offset += items.length;

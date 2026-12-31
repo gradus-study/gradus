@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 from typing_extensions import Annotated
 
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
-LEARNING_EVENT_SCHEMA = "tm.learning_event.v5"
+LEARNING_EVENT_SCHEMA = "tm.learning_event.v6"
 
 # Identity and timing belong to the HTTP edge, not to pipe-produced event data.
 PIPE_KEYS = ("event_type", "phase", "move", "move_subtype", "kp_id", "payload")
@@ -24,7 +24,7 @@ PAYLOAD_KEYS_BY_TYPE = {
         "validator", "outcome", "passed", "attempt_index", "failure_codes", "candidate_moves", "kind", "source",
         "reason", "signal_source", "final_move",
     }),
-    "hint_given": frozenset({"exercise_ids", "document_key", "chapter_key", "kind", "source",
+    "hint_given": frozenset({"exercise_ids", "document_id", "chapter_key", "kind", "source",
                              "hint_level", "reason", "question_id"}),
     "notation_introduced": frozenset({
         "notation_kind", "symbol", "meaning", "term_zh", "term_en", "norm_key",
@@ -160,8 +160,6 @@ DENIED_PAYLOAD_KEY_PATTERN = (
 
 Code = Annotated[StrictStr, Field(pattern=CODE_PATTERN, max_length=MAX_CODE_CHARS)]
 Ident = Annotated[StrictStr, Field(pattern=CODE_PATTERN, max_length=MAX_ID_CHARS)]
-#: A knowledge-base document key: no whitespace or control characters, at most 256 characters.
-DocumentKey = Annotated[StrictStr, Field(pattern=r"^[^\s\x00-\x1f\x7f]{1,256}$", max_length=256)]
 NotationText = Annotated[StrictStr, Field(max_length=MAX_NOTATION_TEXT_CHARS)]
 NotationKind = Literal["symbol", "term"]
 Int32 = Annotated[StrictInt, Field(ge=MIN_INT, le=MAX_INT)]
@@ -244,10 +242,10 @@ class LearningEventPayload(BaseModel):
     candidate_moves: Optional[List[Code]] = Field(default=None, max_length=MAX_CODES)
     #: ``hint_given`` with ``move_subtype`` ``answer_shown``: ``kind`` ``answer_shown`` names the bank
     #: ``item_id`` values whose answer was shown (not served again, later attempts not independent);
-    #: ``kind`` ``chapter_answers_seen`` names a whole chapter (``document_key`` + ``chapter_key``: its items are
+    #: ``kind`` ``chapter_answers_seen`` names a whole chapter (``document_id`` + ``chapter_key``: its items are
     #: not served again as new items, no scoring change).
     exercise_ids: Optional[List[Ident]] = Field(default=None, max_length=MAX_EXERCISE_IDS)
-    document_key: Optional[DocumentKey] = None
+    document_id: Optional[Ident] = None
     chapter_key: Optional[Ident] = None
 
 
@@ -287,7 +285,7 @@ TURN_FOCUS_SCHEMA_RULE = {
 
 class LearningEvent(BaseModel):
     """One ``learning_event`` stream line's ``data``, emitted only when the request declared
-    ``metadata.deeptutor.learning_ingest = {"schema": "tm.learning_event.v5"}``.
+    ``metadata.deeptutor.learning_ingest = {"schema": "tm.learning_event.v6"}``.
 
     Identity fields are compared by the receiver, never trusted. At most 64 valid events per turn. A
     ``move_executed`` event must carry a non-empty ``move``. Unknown envelope keys are dropped.
@@ -355,7 +353,7 @@ class LearningEvent(BaseModel):
         },
     )
 
-    schema_: Annotated[StrictStr, Field(pattern=r"^tm\.learning_event\.v5(\.\d+)*$")] = Field(alias="schema")
+    schema_: Annotated[StrictStr, Field(pattern=r"^tm\.learning_event\.v6(\.\d+)*$")] = Field(alias="schema")
     session_id: Annotated[StrictStr, Field(max_length=MAX_STRING_CHARS)]
     turn_id: Annotated[StrictStr, Field(max_length=MAX_STRING_CHARS)]
     course_id: Optional[Annotated[StrictStr, Field(min_length=1, max_length=MAX_STRING_CHARS)]]

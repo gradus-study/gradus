@@ -104,7 +104,7 @@ async def test_post_commit_scheduling_query_failure_does_not_reclassify_ingest(
     buffer = LearningIngestBuffer.for_request(env.payloads[0], {}, "")
     buffer.accept(
         {
-            "schema": "tm.learning_event.v5",
+            "schema": "tm.learning_event.v6",
             "session_id": env.session["id"],
             "turn_id": first["id"],
             "course_id": None,

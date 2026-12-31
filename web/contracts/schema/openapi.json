@@ -1519,6 +1519,7 @@
         "type": "object"
       },
       "CourseBook": {
+        "additionalProperties": false,
         "properties": {
           "available": {
             "anyOf": [
@@ -1531,8 +1532,9 @@
             ],
             "title": "Available"
           },
-          "document_key": {
-            "title": "Document Key",
+          "document_id": {
+            "minLength": 1,
+            "title": "Document Id",
             "type": "string"
           },
           "kb_name": {
@@ -1569,7 +1571,7 @@
           }
         },
         "required": [
-          "document_key"
+          "document_id"
         ],
         "title": "CourseBook",
         "type": "object"
@@ -1596,14 +1598,7 @@
           },
           "books": {
             "items": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/CourseBook"
-                },
-                {
-                  "type": "string"
-                }
-              ]
+              "$ref": "#/components/schemas/CourseBook"
             },
             "title": "Books",
             "type": "array"
@@ -2303,10 +2298,10 @@
       "DraftSourceRequest": {
         "additionalProperties": false,
         "properties": {
-          "document_key": {
+          "document_id": {
             "maxLength": 300,
             "minLength": 1,
-            "title": "Document Key",
+            "title": "Document Id",
             "type": "string"
           },
           "kb_id": {
@@ -2324,7 +2319,7 @@
         },
         "required": [
           "kb_id",
-          "document_key"
+          "document_id"
         ],
         "title": "DraftSourceRequest",
         "type": "object"

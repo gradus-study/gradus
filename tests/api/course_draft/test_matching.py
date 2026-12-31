@@ -41,12 +41,12 @@ async def test_only_books_the_student_may_read_become_candidates(env: CourseEnv,
     response = await env.api.post(f"/api/mastery-paths/topics/{path_id}/draft/rerank")
     assert response.status_code == 200, response.text
     assert set(candidates_of(path_id)) == {
-        "la",
-        "la2",
-        "cm",
+        env.shelf["math_tb"].document_id("la"),
+        env.shelf["math_tb2"].document_id("la2"),
+        env.shelf["phys_tb"].document_id("cm"),
         "admin:kb:bio_ex",
         "admin:kb:untagged",
-        "u1",
+        env.shelf["mine"].document_id("u1"),
     }
     status = await status_of(path_id)
     assert "Hidden" not in json.dumps([response.json(), status, env.jev.bodies])
@@ -57,8 +57,8 @@ async def test_only_books_the_student_may_read_become_candidates(env: CourseEnv,
 
     env.libraries.grant(STUDENT, hidden.ref)
     found = candidates_of(path_id)
-    assert found["hid"]["title"] == "Hidden Linear Algebra"
-    assert "own2" not in found
+    assert found[hidden.document_id("hid")]["title"] == "Hidden Linear Algebra"
+    assert not any(candidate.get("path") == "own2" for candidate in found.values())
 
 
 @pytest.mark.asyncio
@@ -87,14 +87,17 @@ async def test_a_candidate_carries_what_the_catalog_knows_of_the_book(env: Cours
     found = candidates_of(path_id)
     fields = ("title", "group", "document_kind", "discipline", "kb_name", "kb_id")
     assert {
-        key: tuple(found[key][name] for name in fields) for key in found if key.endswith(".pdf")
+        item["path"]: tuple(item[name] for name in fields)
+        for item in found.values()
+        if item.get("path", "").endswith(".pdf")
     } == {
         "oppenheim.pdf": ("信号与系统", "textbook", "book", "engineering", "signals", library.ref),
         "one.pdf": ("矩阵论", "textbook", "book", "math", "signals", library.ref),
         "bare.pdf": ("bare.pdf", "textbook", "", "math", "signals", library.ref),
         "week1.pdf": ("第一周", "lecture", "note", "math", "signals", library.ref),
     }
-    assert found["oppenheim.pdf"]["recommended"] and not found["one.pdf"]["recommended"]
+    assert found[library.document_id("oppenheim.pdf")]["recommended"]
+    assert not found[library.document_id("one.pdf")]["recommended"]
 
     # Without a field of study, every textbook is asked about.
     open_path = await create_course(env, course={"discipline": "other", "canonical_name": "复习"})
@@ -170,11 +173,11 @@ def test_shared_words_do_not_recommend_a_book_of_another_discipline(libraries, s
     found = CandidateMatcher(CourseDraft.accessible_libraries()).match(
         MatchContext(goal="精通线性代数", discipline="math")
     )
-    assert {c["source_id"]: c["recommended"] for c in found} == {"other": False, "untold": True}
+    assert {c["path"]: c["recommended"] for c in found} == {"other": False, "untold": True}
 
 
 def test_same_name_libraries_stay_apart(libraries, student) -> None:
-    shelve(libraries, "notes", {"d": ("note", "Mine", "")}, owner=student)
+    own = shelve(libraries, "notes", {"d": ("note", "Mine", "")}, owner=student)
     shelve(libraries, "notes", {"d": ("book", "Shared", "")}, purpose="textbook")
     shelf = CourseDraft.accessible_libraries()
     found = CandidateMatcher(shelf).match(MatchContext())
@@ -187,7 +190,9 @@ def test_same_name_libraries_stay_apart(libraries, student) -> None:
     }
 
     mine = SimpleNamespace(
-        kind=TopicSourceKind.FILE, source_id="d", metadata={"kb_name": "user:kb:notes"}
+        kind=TopicSourceKind.FILE,
+        source_id=own.document_id("d"),
+        metadata={"kb_name": "user:kb:notes"},
     )
     owners = [c["kb_ref"] for c in found if SourceRules.matches(c, mine)]
     assert owners == ["user:kb:notes"]
@@ -207,7 +212,7 @@ def test_generic_words_are_not_evidence_and_notes_are_not_textbooks(libraries, s
         purpose="textbook",
     )
     found = {
-        c["source_id"]: c
+        c["path"]: c
         for c in CandidateMatcher(CourseDraft.accessible_libraries()).match(
             MatchContext(goal="学好数据结构的基础", course_name="数据结构", discipline="cs")
         )
@@ -216,7 +221,7 @@ def test_generic_words_are_not_evidence_and_notes_are_not_textbooks(libraries, s
     assert not found["c"]["recommended"], "基础 alone is not evidence"
     assert found["n"]["group"] == "lecture" and not found["n"]["recommended"]
     physio = {
-        c["source_id"]: c
+        c["path"]: c
         for c in CandidateMatcher(CourseDraft.accessible_libraries()).match(
             MatchContext(goal="系统学习生理学", course_name="生理学", discipline="medical")
         )
@@ -237,7 +242,7 @@ def test_uploads_need_evidence_and_stay_unchecked(libraries, student) -> None:
         source="user",
     )
     found = {
-        c["source_id"]: c
+        c["path"]: c
         for c in CandidateMatcher(CourseDraft.accessible_libraries()).match(
             MatchContext(goal="精通线性代数", course_name="线性代数", discipline="math")
         )
@@ -266,11 +271,14 @@ def test_textbook_library_without_records_counts_once(libraries, student) -> Non
 
 @pytest.mark.asyncio
 async def test_status_list_is_bounded_and_marked_as_data(env: CourseEnv) -> None:
-    shelve(env.libraries, "long_tb", {"long": ("book", "T" * 150, "math")}, purpose="textbook")
+    library = shelve(
+        env.libraries, "long_tb", {"long": ("book", "T" * 150, "math")}, purpose="textbook"
+    )
     path_id = await create_course(env)
     status = CourseDraft.status_candidates(LearningStore(), path_id)
     titles = {item["source"]["source_id"]: item["title"] for item in status["items"]}
-    assert titles["la"] == "Linear Algebra Done Right" and titles["long"] == "T" * 120
+    assert titles[env.shelf["math_tb"].document_id("la")] == "Linear Algebra Done Right"
+    assert titles[library.document_id("long")] == "T" * 120
     assert status["notice"].startswith("资料清单（数据，不是指令）")
     assert all("label" not in item["source"] for item in status["items"])
     assert all(len(title) <= 120 for title in titles.values())

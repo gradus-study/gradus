@@ -48,7 +48,7 @@ describe("course draft reference textbooks", () => {
         ...draftFixture().course!,
         books: [{
           kb_name: "synth-kb",
-          document_key: "missing.pdf",
+          document_id: "missing.pdf",
           unavailable_reason: "revoked",
           unresolved: false,
         }],
@@ -119,29 +119,29 @@ describe("course draft reference textbooks", () => {
     expect(screen.queryByText("SYNTH Extra Library Book")).toBeNull();
   });
 
-  it("matches unavailable course books by library when document keys collide", async () => {
+  it("matches unavailable course books by ID after their library changes", async () => {
     const initial: CourseDraft = {
       ...draftFixture(),
       course: {
         ...draftFixture().course!,
         books: [
           {
-            kb_name: "revoked-library",
-            document_key: "same.pdf",
+            kb_name: "moved-revoked-library",
+            document_id: "doc-revoked",
             unavailable_reason: "revoked",
             unresolved: false,
             available: false,
           },
           {
-            kb_name: "available-library",
-            document_key: "same.pdf",
+            kb_name: "moved-deleted-library",
+            document_id: "doc-deleted",
             unavailable_reason: "deleted",
             unresolved: false,
             available: false,
           },
           {
-            kb_name: "unresolved-library",
-            document_key: "same.pdf",
+            kb_name: "moved-unresolved-library",
+            document_id: "doc-unresolved",
             unavailable_reason: "unresolved",
             unresolved: true,
             available: false,
@@ -152,7 +152,7 @@ describe("course draft reference textbooks", () => {
         {
           id: "src_revoked",
           kind: "file",
-          source_id: "same.pdf",
+          source_id: "doc-revoked",
           kb_id: "admin:kb:revoked-library",
           kb_name: "revoked-library",
           label: "SYNTH Revoked Library Book",
@@ -162,7 +162,7 @@ describe("course draft reference textbooks", () => {
         {
           id: "src_available",
           kind: "file",
-          source_id: "same.pdf",
+          source_id: "doc-deleted",
           kb_id: "admin:kb:available-library",
           kb_name: "available-library",
           label: "SYNTH Available Library Book",
@@ -172,7 +172,7 @@ describe("course draft reference textbooks", () => {
         {
           id: "src_unresolved",
           kind: "file",
-          source_id: "same.pdf",
+          source_id: "doc-unresolved",
           kb_id: "admin:kb:unresolved-library",
           kb_name: "unresolved-library",
           label: "SYNTH Unresolved Library Book",
@@ -291,7 +291,7 @@ describe("course draft reference textbooks", () => {
       {
         kb_id: "admin:kb:synth-kb",
         kb_name: "synth-kb",
-        document_key: "fallback.pdf",
+        document_id: "fallback.pdf",
         title: "SYNTH Shared Title",
         edition: "",
         authors: ["Dave Brown"],
@@ -299,7 +299,7 @@ describe("course draft reference textbooks", () => {
       {
         kb_id: "admin:kb:synth-kb",
         kb_name: "synth-kb",
-        document_key: "attached_et_al.pdf",
+        document_id: "attached_et_al.pdf",
         title: "SYNTH Attached Et Al",
         edition: "",
         authors: ["Eve Black"],
@@ -308,7 +308,7 @@ describe("course draft reference textbooks", () => {
       {
         kb_id: "admin:kb:synth-other-kb",
         kb_name: "synth-other-kb",
-        document_key: "added_book.pdf",
+        document_id: "added_book.pdf",
         title: "SYNTH Added Book",
         edition: "",
         authors: ["Frank Miller", "Grace Lee"],
@@ -316,7 +316,7 @@ describe("course draft reference textbooks", () => {
       {
         kb_id: "admin:kb:synth-kb",
         kb_name: "synth-kb",
-        document_key: "no_author.pdf",
+        document_id: "no_author.pdf",
         title: "SYNTH No Author Textbook",
         edition: "",
       },
@@ -366,9 +366,10 @@ describe("course draft reference textbooks", () => {
           items: [
             {
               book_id: "b1",
+              document_id: "doc-stable-authored-book",
               kb_id: "admin:kb:synth-kb",
               kb_name: "synth-kb",
-              path: "doc.pdf",
+              path: "old/doc.pdf",
               title: "SYNTH Authored Book",
               edition: "2",
               authors: ["Alice Smith", "Bob Jones"],
@@ -385,7 +386,8 @@ describe("course draft reference textbooks", () => {
       const books = await actual.listReadableLibraryBooks();
       expect(books).toEqual([
         expect.objectContaining({
-          document_key: "doc.pdf",
+          document_id: "doc-stable-authored-book",
+          path: "old/doc.pdf",
           authors: ["Alice Smith", "Bob Jones"],
           authors_et_al: true,
         }),
@@ -394,4 +396,47 @@ describe("course draft reference textbooks", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it.each(["original/book.pdf", "moved/renamed.pdf"])(
+    "saves a picked catalogue book by document id at path %s",
+    async (path) => {
+      const initial = draftFixture();
+      api.listReadableLibraryBooks.mockResolvedValue([
+        {
+          kb_id: "user:kb:synth-kb",
+          document_id: "doc-stable-1",
+          path,
+          kb_name: "synth-kb",
+          title: "SYNTH Moved Book",
+          edition: "",
+        },
+      ]);
+      api.addSource.mockResolvedValueOnce({ ...initial, path_revision: 9 });
+      render(
+        <CourseDraftPanel
+          draft={initial}
+          sessionId="sess_books"
+          busy={false}
+          onClose={vi.fn()}
+          onReload={async () => initial}
+          onAbandoned={vi.fn()}
+          returnFocusRef={{ current: null }}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Add textbook" }));
+      fireEvent.click(
+        await within(screen.getByTestId("book-picker-results")).findByText("SYNTH Moved Book"),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(api.saveOutline).toHaveBeenCalled());
+      expect(api.addSource).toHaveBeenCalledWith("draft_books", {
+        kb_id: "user:kb:synth-kb",
+        document_id: "doc-stable-1",
+        title: "SYNTH Moved Book",
+      });
+      expect(api.saveOutline).toHaveBeenCalledWith(
+        "draft_books", expect.any(Array), 9, expect.any(Object),
+      );
+    },
+  );
 });

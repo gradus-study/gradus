@@ -15,7 +15,7 @@ from test_tm_bridge import model_backend, service_files  # noqa: F401
 
 from tm.services import dialogue_turn
 
-INGEST = {"learning_ingest": {"schema": "tm.learning_event.v5"}, "course_id": "crs-syn"}
+INGEST = {"learning_ingest": {"schema": "tm.learning_event.v6"}, "course_id": "crs-syn"}
 
 
 def _course(state: str = "in_progress") -> dict[str, Any]:
@@ -56,7 +56,7 @@ def _run(
     )
     events = [e["data"] for e in turn.events if e["type"] == "learning_event"]
     for event in events:
-        assert errors(CONTRACTS / "tm.learning_event.v5.json", "event", event) == []
+        assert errors(CONTRACTS / "tm.learning_event.v6.json", "event", event) == []
     return turn, [e for e in events if e["event_type"] == "turn_focus"], script
 
 
@@ -115,8 +115,8 @@ def test_asking_the_same_again_reports_the_new_plan_only(service_files) -> None:
 
 
 @pytest.mark.parametrize("deeptutor", [
-    {"learning_ingest": {"schema": "tm.learning_event.v5"}},
-    {"learning_ingest": {"schema": "tm.learning_event.v5"}, "mastery_snapshot": V3.unavailable()},
+    {"learning_ingest": {"schema": "tm.learning_event.v6"}},
+    {"learning_ingest": {"schema": "tm.learning_event.v6"}, "mastery_snapshot": V3.unavailable()},
 ])
 def test_without_a_course_a_delivered_turn_reports_an_empty_focus(service_files, deeptutor) -> None:  # noqa: F811
     turn, (event,), script = _run(service_files, plan(), deeptutor=deeptutor)
@@ -129,7 +129,7 @@ def test_without_a_course_a_delivered_turn_reports_an_empty_focus(service_files,
 
 
 def test_without_a_course_a_failed_turn_reports_no_focus(service_files) -> None:  # noqa: F811
-    deeptutor = {"learning_ingest": {"schema": "tm.learning_event.v5"}}
+    deeptutor = {"learning_ingest": {"schema": "tm.learning_event.v6"}}
     script = Script([plan()], search=False, writer=[""])
     turn, events, _ = _run(service_files, None, script=script, deeptutor=deeptutor)
     assert events == [] and "error" in turn.types
@@ -138,7 +138,7 @@ def test_without_a_course_a_failed_turn_reports_no_focus(service_files) -> None:
 def test_without_a_course_a_cancelled_turn_reports_no_focus(service_files) -> None:  # noqa: F811
     import teaching_pipe
 
-    deeptutor = {"learning_ingest": {"schema": "tm.learning_event.v5"}}
+    deeptutor = {"learning_ingest": {"schema": "tm.learning_event.v6"}}
     write_turn, original = dialogue_turn.write_turn, teaching_pipe.Pipe._check_cancelled
     state = {"cancelled": False}
 

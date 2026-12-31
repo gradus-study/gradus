@@ -72,14 +72,22 @@ async def test_rerank_libraries_authors_and_ranker(env: CourseEnv) -> None:
     assert len(env.jev.bodies) == 1, "all questions in one request by default"
     assert draft["ranker"] == "jev"
     cands = {c["source_id"]: c for g in draft["groups"] for c in g["candidates"]}
-    assert cands["la"]["recommended"] and cands["la"]["jev_p"] == 0.9
-    assert cands["la2"]["recommended"] is False and cands["la2"]["jev_p"] == 0.0
+    assert (
+        cands[env.shelf["math_tb"].document_id("la")]["recommended"]
+        and cands[env.shelf["math_tb"].document_id("la")]["jev_p"] == 0.9
+    )
+    assert (
+        cands[env.shelf["math_tb2"].document_id("la2")]["recommended"] is False
+        and cands[env.shelf["math_tb2"].document_id("la2")]["jev_p"] == 0.0
+    )
     assert cands["admin:kb:untagged"]["recommended"] is False, (
         "library-level candidates follow JEV too"
     )
     status = await status_of(path_id)
     item = next(
-        i for i in status["material_candidates"]["items"] if i["source"]["source_id"] == "la"
+        i
+        for i in status["material_candidates"]["items"]
+        if i["source"]["source_id"] == env.shelf["math_tb"].document_id("la")
     )
     assert item["jev_p"] == 0.9 and item["recommended"] is True
 
@@ -162,8 +170,14 @@ async def test_a_failed_batch_keeps_the_answered_ones(env: CourseEnv, monkeypatc
     status = await CourseDraft.ensure_jev(LearningStore(), path_id)
     assert status == "partial" and len(seen) > 1
     cands = candidates_of(path_id)
-    assert cands["la"]["jev_p"] == 0.9 and cands["la"]["recommended"]
-    assert cands["la2"]["ranked_by"] == "jev_unanswered" and not cands["la2"]["recommended"]
+    assert (
+        cands[env.shelf["math_tb"].document_id("la")]["jev_p"] == 0.9
+        and cands[env.shelf["math_tb"].document_id("la")]["recommended"]
+    )
+    assert (
+        cands[env.shelf["math_tb2"].document_id("la2")]["ranked_by"] == "jev_unanswered"
+        and not cands[env.shelf["math_tb2"].document_id("la2")]["recommended"]
+    )
     assert CourseDraft._JEV_FAILED_AT.get(path_id) is not None
 
 
@@ -195,10 +209,10 @@ async def test_overall_deadline(env: CourseEnv, monkeypatch) -> None:
     assert await CourseDraft.ensure_jev(LearningStore(), path_id) == "partial"
     assert received_deadlines == [course_draft.DEFAULT_JEV_DEADLINE_S]
     candidates = candidates_of(path_id)
-    assert candidates["la"]["jev_p"] == 0.9
-    assert candidates["la"]["ranked_by"] == "jev"
-    assert candidates["la2"]["ranked_by"] == "jev_unanswered"
-    assert not candidates["la2"]["recommended"]
+    assert candidates[env.shelf["math_tb"].document_id("la")]["jev_p"] == 0.9
+    assert candidates[env.shelf["math_tb"].document_id("la")]["ranked_by"] == "jev"
+    assert candidates[env.shelf["math_tb2"].document_id("la2")]["ranked_by"] == "jev_unanswered"
+    assert not candidates[env.shelf["math_tb2"].document_id("la2")]["recommended"]
 
 
 @pytest.mark.asyncio
