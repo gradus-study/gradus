@@ -174,7 +174,7 @@ it('keeps a rejected revision locally and recovers it independently after reload
   expect(saveRequests()).toHaveLength(1)
 })
 
-it('restores a same-revision draft and flushes it before a workspace switch', async () => {
+it('restores a same-revision draft and autosaves it', async () => {
   browserStorage.writeRaw(
     'local',
     draftKey,
@@ -193,13 +193,7 @@ it('restores a same-revision draft and flushes it before a workspace switch', as
   render(<NoteWorkspace docId={page.id} />)
   const editor = await noteEditor()
   expect(composerText(editor)).toBe('Recovered **Markdown**')
-  const pending: Promise<void>[] = []
-  await act(async () => {
-    window.dispatchEvent(new CustomEvent('deeptutor:before-workspace-switch', { detail: pending }))
-    await Promise.all(pending)
-  })
-  expect(pending).toHaveLength(1)
-  expect(saveRequests()).toHaveLength(1)
+  await waitFor(() => expect(saveRequests()).toHaveLength(1))
   expect(saveRequests()[0].json()).toEqual({
     title: page.title,
     content: 'Recovered **Markdown**',

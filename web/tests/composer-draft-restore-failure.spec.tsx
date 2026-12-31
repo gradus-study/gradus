@@ -132,18 +132,6 @@ function Harness({ onSend = () => {} }: { onSend?: (content: string) => void }) 
   );
 }
 
-function switchWorkspace(): Promise<void>[] {
-  const pending: Promise<void>[] = [];
-  act(() => {
-    window.dispatchEvent(
-      new CustomEvent<Promise<void>[]>("deeptutor:before-workspace-switch", {
-        detail: pending,
-      }),
-    );
-  });
-  return pending;
-}
-
 /**
  * Type into the input the composer is showing right now.
  *
@@ -155,46 +143,43 @@ function typeIntoComposer(value: string): void {
 }
 
 
-it("keeps the workspace switch usable when restore failed and nothing new was typed", async () => {
+it("keeps the stored draft on unmount when restore failed and nothing new was typed", async () => {
   readsFail = true;
   records.set(keyOf(), draft("stored draft"));
-  render(<Harness />);
+  const { unmount } = render(<Harness />);
   await settle();
 
-  const pending = switchWorkspace();
-
-  await expect(Promise.all(pending)).resolves.toBeDefined();
+  unmount();
   await settle();
   expect(writes).toEqual([]);
   expect(records.get(keyOf())).toEqual(draft("stored draft"));
 });
 
-it("saves newly typed text merged with the stored draft when switching after a failed restore", async () => {
+it("merges newly typed text with the stored draft on unmount after a failed restore", async () => {
   next.readonly = [unavailable()];
   records.set(keyOf(), draft("stored draft"));
-  render(<Harness />);
+  const { unmount } = render(<Harness />);
   await settle();
 
   replaceComposerText(screen.getByRole("textbox"), "typed after failure");
-  const pending = switchWorkspace();
-
-  await expect(Promise.all(pending)).resolves.toBeDefined();
+  unmount();
+  await settle();
   expect(writes).toEqual([{ key: keyOf(), value: draft("stored draft\ntyped after failure") }]);
 });
 
-it("keeps typed text on a retried switch after the first merge save failed", async () => {
+it("retries saving typed text on unmount after an autosave merge failed", async () => {
+  vi.useFakeTimers();
   next.readonly = [unavailable()];
   next.readwrite = [new Error("QuotaExceededError")];
-  render(<Harness />);
-  await settle();
+  const { unmount } = render(<Harness />);
+  await settleTimers();
 
   replaceComposerText(screen.getByRole("textbox"), "typed after failure");
-  let pending = switchWorkspace();
-  await expect(Promise.all(pending)).rejects.toBeDefined();
+  await settleTimers(600);
   expect(records.has(keyOf())).toBe(false);
 
-  pending = switchWorkspace();
-  await expect(Promise.all(pending)).resolves.toBeDefined();
+  unmount();
+  await settleTimers();
   expect(writes).toEqual([{ key: keyOf(), value: draft("typed after failure") }]);
 });
 
@@ -204,26 +189,23 @@ it("keeps typed text when the stored draft has attachments but no text", async (
   ];
   next.readonly = [unavailable()];
   records.set(keyOf(), draft("", storedAttachments));
-  render(<Harness />);
+  const { unmount } = render(<Harness />);
   await settle();
 
   replaceComposerText(screen.getByRole("textbox"), "typed after failure");
-  const pending = switchWorkspace();
-
-  await expect(Promise.all(pending)).resolves.toBeDefined();
+  unmount();
+  await settle();
   expect(writes).toEqual([{ key: keyOf(), value: draft("typed after failure", storedAttachments) }]);
 });
 
-it("rejects the switch when a re-read of the stored draft still fails after new input", async () => {
+it("does not overwrite the stored draft when its re-read on unmount still fails after new input", async () => {
   readsFail = true;
   records.set(keyOf(), draft("stored draft"));
-  render(<Harness />);
+  const { unmount } = render(<Harness />);
   await settle();
 
   replaceComposerText(screen.getByRole("textbox"), "typed after failure");
-  const pending = switchWorkspace();
-
-  await expect(Promise.all(pending)).rejects.toBeDefined();
+  unmount();
   await settle();
   expect(writes).toEqual([]);
   expect(records.get(keyOf())).toEqual(draft("stored draft"));
@@ -244,17 +226,6 @@ it("does not clear the stored draft when the user sends text after a failed rest
   await settle();
   expect(writes).toEqual([]);
   expect(records.get(keyOf())).toEqual(draft("stored draft"));
-});
-
-it("still saves the composer content on workspace switch after a successful restore", async () => {
-  render(<Harness />);
-  await settle();
-
-  replaceComposerText(screen.getByRole("textbox"), "saved on switch");
-  const pending = switchWorkspace();
-
-  await expect(Promise.all(pending)).resolves.toBeDefined();
-  expect(records.get(keyOf())).toEqual(draft("saved on switch"));
 });
 
 it("autosaves typed text after a short pause", async () => {
@@ -321,24 +292,20 @@ it("merges text typed before the stored draft finishes loading", async () => {
   expect(composerText(screen.getByRole("textbox"))).toBe("stored draft\ntyped early");
 });
 
-it("does not duplicate the stored draft when autosave and a workspace switch both merge", async () => {
+it("does not duplicate the stored draft when autosave is followed by unmount", async () => {
   vi.useFakeTimers();
   next.readonly = [unavailable()];
   records.set(keyOf(), draft("stored draft"));
-  render(<Harness />);
+  const { unmount } = render(<Harness />);
   await settleTimers();
 
   replaceComposerText(screen.getByRole("textbox"), "typed after failure");
   await settleTimers(600);
   expect(records.get(keyOf())).toEqual(draft("stored draft\ntyped after failure"));
 
-  const pending = switchWorkspace();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(30);
-    await Promise.all(pending);
-  });
+  unmount();
+  await settleTimers();
   expect(writes).toEqual([
-    { key: keyOf(), value: draft("stored draft\ntyped after failure") },
     { key: keyOf(), value: draft("stored draft\ntyped after failure") },
   ]);
 });
@@ -404,7 +371,7 @@ it("serializes send cleanup after an in-flight autosave", async () => {
   ]);
 });
 
-it("serializes workspace-switch persistence after autosave", async () => {
+it("serializes unmount persistence after autosave", async () => {
   vi.useFakeTimers();
   const save = held();
   next.readwrite = [save.outcome];
@@ -413,46 +380,29 @@ it("serializes workspace-switch persistence after autosave", async () => {
   typeIntoComposer("old text");
   await settleTimers(600);
   typeIntoComposer("new text");
-  const pending = switchWorkspace();
+  unmount();
   await settleTimers();
-  // Both writes must run in order; an older autosave may not replace the switch's latest draft.
+  // An older autosave must not replace the latest draft saved on unmount.
   await act(async () => {
     save.release();
     await vi.advanceTimersByTimeAsync(30);
-    await Promise.all(pending);
   });
   expect(records.get(keyOf())).toEqual(draft("new text"));
   expect(writes.map(({ value }) => value)).toEqual([draft("old text"), draft("new text")]);
-  unmount();
 });
 
-it("does not resurrect the source after a workspace draft transfer", async () => {
-  const { unmount } = render(<Harness />);
-  await settle();
-  replaceComposerText(screen.getByRole("textbox"), "move this");
-  await act(async () => { await Promise.all(switchWorkspace()); });
-  expect(records.get(keyOf())).toEqual(draft("move this"));
-  // useWorkspaceBinding's beforeNavigate transfers the saved source and then deletes it.
-  records.delete(keyOf());
-  unmount();
-  await settle();
-  expect(records.has(keyOf())).toBe(false);
-});
-
-it("keeps input typed while a workspace-switch save is pending", async () => {
+it("keeps input typed while an autosave is pending", async () => {
   vi.useFakeTimers();
   const save = held();
   next.readwrite = [save.outcome];
   const { unmount } = render(<Harness />);
   await settleTimers();
-  typeIntoComposer("before switch");
-  const pending = switchWorkspace();
-  await settleTimers();
+  typeIntoComposer("before autosave");
+  await settleTimers(600);
   typeIntoComposer("typed during save");
   await act(async () => {
     save.release();
     await vi.advanceTimersByTimeAsync(30);
-    await Promise.all(pending);
   });
   unmount();
   await settleTimers();
