@@ -167,6 +167,15 @@ python -m pytest -q tests/checks/test_session_storage.py
 这两项检查都不需要真实学生数据；默认建库授权的 `--apply` 例外，它只应在
 已确认目标环境和变更范围后运行。
 
+资料库检索服务上线或迁入后，在已载入部署环境配置的 `app` 容器里运行冒烟检查。
+脚本只经后端客户端调用检索服务，不直接读取索引或数据库；课本库加
+`--require-vectors`，任一库失败时退出码为 1：
+
+```bash
+python scripts/library_search_smoke.py
+python scripts/library_search_smoke.py --require-vectors <课本库标签>
+```
+
 ## 排查
 
 - 后端卡住：主循环停顿超过 `GRADUS_LOOP_LAG_DUMP_SECONDS`（默认 5）秒时，日志里有调用栈。停顿超过 `GRADUS_LEASE_MAX_LOOP_STALL_SECONDS`（默认 120）秒，这个进程就不再续占正在跑的轮次。
