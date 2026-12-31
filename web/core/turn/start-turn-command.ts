@@ -82,8 +82,6 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     // authors towards, or explicitly none.
     create_target: input.createTarget ?? null,
     mastery_path_lease_managed: input.masteryPathLeaseManaged ?? false,
-    mastery_answer: input.masteryAnswer ?? null,
-    mastery_skip: input.masterySkip ?? null,
     ...(input.parentMessageId !== undefined
       ? { parent_message_id: input.parentMessageId }
       : {}),

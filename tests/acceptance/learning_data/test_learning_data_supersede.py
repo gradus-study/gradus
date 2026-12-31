@@ -3,8 +3,7 @@
 Interface assumptions beyond harness.py B5-B9:
   P1  Fixture rows (tm_events producer 'dt', event_type 'attempt_graded' or 'practice_requested') are inserted directly
       with supersede_keep set as the cascade expects. These tests check the cascade, not the grading point.
-  P2  The projection tests record the card answer through record_answered_card(). The DT-produced attempt_graded row for a
-      real grading call is covered by the implementation tests, not here.
+  P2  Projection tests seed stored historical answers and evidence, without a live grading call.
   P3  The regenerate call is env.turns.runtime.regenerate_last_turn(session_id) returning (session, turn); the new
       turn is drained with env.turns.drain(turn_id).
   P4  The failure test makes the TM stream send an error event after a learning_event. The turn is then a failed turn.
@@ -30,8 +29,8 @@ from tests.acceptance.learning_data.harness import (
     projection_sha256,
     q,
     q1,
-    record_answered_card,
     run_tm_turn,
+    seed_historical_answer,
     status_line,
 )
 
@@ -84,7 +83,7 @@ async def _regenerate(env: CourseEnv, sid: str) -> str:
     return regen["id"]
 
 
-async def test_regeneration_voids_ai_events_and_keeps_answered_card_rows(course_env: CourseEnv, monkeypatch):
+async def test_regeneration_voids_ai_events_notation_and_marks_misconception_for_recompute(course_env: CourseEnv, monkeypatch):
     env = course_env
     bound = await bound_turn(env)
     sid, tid, cid, pid = bound["session_id"], bound["turn_id"], bound["course_id"], bound["path_id"]
@@ -153,7 +152,7 @@ async def test_regeneration_leaves_answered_card_and_projection_byte_identical(c
     bound = await bound_turn(env)
     sid, tid, cid, pid = bound["session_id"], bound["turn_id"], bound["course_id"], bound["path_id"]
     await run_tm_turn(monkeypatch, env, tid, _script(sid, tid, learning_line(sid, tid, cid, 0, "move_executed")))
-    record_answered_card(env, pid, "q-1", KP, is_correct=True)  # B8
+    seed_historical_answer(env, pid, session_id=sid, turn_id=tid)  # B8
     import sqlite3
 
     con = sqlite3.connect(env.db_path)
@@ -194,8 +193,8 @@ async def test_wrong_reply_regenerate_and_understood_leave_mastery_and_misconcep
     bound = await bound_turn(env)
     sid, tid, cid, pid = bound["session_id"], bound["turn_id"], bound["course_id"], bound["path_id"]
 
-    # 1. baseline: a card answered, the first turn ingested
-    record_answered_card(env, pid, "q-1", KP, is_correct=True)
+    # 1. baseline: historical answer stored, the first turn ingested
+    seed_historical_answer(env, pid, session_id=sid, turn_id=tid)
     p0 = projection_sha256(env, pid)
     await run_tm_turn(
         monkeypatch,

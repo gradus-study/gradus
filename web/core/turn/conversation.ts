@@ -17,7 +17,6 @@ import {
 } from "./conversation-status";
 import { keepSame } from "./keep-same";
 import type { MasteryMode } from "./mastery-mode";
-import { collectMasteryQuestions } from "./mastery-question";
 import {
   createMessageList, questionKey, type LiveProposals, type Message, type TutorQuestion,
 } from "./messages";
@@ -76,10 +75,6 @@ export interface Conversation {
    *  problem is reported. `gone`: it does not wait for one any more. `unconfirmed`: this may have
    *  arrived or not, or another answer is on its way; it can be given again. */
   replyToTutor(card: TutorQuestion, answers: AskUserAnswer[]): Promise<Reply>;
-  /** One text, or one for each part of the question. False while a turn runs. */
-  answerPractice(questionId: string, answer: string | AskUserAnswer[]): Promise<boolean>;
-  /** `words` say in the conversation what the student did. */
-  skipPractice(questionId: string, words: string): Promise<boolean>;
   /** Not while a turn runs, and only in learning mode. */
   switchLearningMode(mode: MasteryMode): Promise<boolean>;
   /** Confirm the outline of a research, as the student has changed it. */
@@ -410,27 +405,6 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     if (isAnswering(here())) await flow.stop();
   }
 
-  async function answerPractice(
-    questionId: string, answer: string | AskUserAnswer[],
-  ): Promise<boolean> {
-    const session = here();
-    if (!session) return false;
-    const parts = typeof answer === "string" ? [] : answer;
-    const all = messagesInView(session)
-      .map(({ events }) => collectMasteryQuestions(events).get(questionId)?.questions)
-      .findLast(Boolean) ?? [];
-    const text = typeof answer === "string" ? answer.trim() : parts.map((part) =>
-      `${all.findIndex((item) => item.questionId === part.questionId) + 1}. ${part.text}`)
-      .join("\n");
-    if (!text) return false;
-    const masteryAnswer = {
-      question_id: questionId, text,
-      ...(parts.length
-        ? { answers: Object.fromEntries(parts.map((part) => [part.questionId, part.text])) } : {}),
-    };
-    return sendNow(text, () => flow.send(text, undefined, undefined, undefined, { masteryAnswer }));
-  }
-
   async function changeMode({ sessionId, masteryPathId }: SessionEntry, mode: MasteryMode) {
     let [pathId, agreed] = [masteryPathId, mode];
     if (sessionId) {
@@ -566,10 +540,6 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       return id !== undefined && flow.discardUnsent(id);
     },
     replyToTutor: async ({ turnId }, answers) => here() ? reply({ answers, turnId }) : "gone",
-    answerPractice,
-    skipPractice: (questionId, words) => sendNow(words, () => flow.send(
-      words, undefined, undefined, undefined, { masterySkip: { question_id: questionId } },
-    )),
     switchLearningMode,
     startResearch,
     async showSteps(messageKey) {

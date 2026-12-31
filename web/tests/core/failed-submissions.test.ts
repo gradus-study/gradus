@@ -42,6 +42,34 @@ const save = (submissionId: string, content = "A question to recover") =>
     requestSnapshot: { content, capability: "chat", attachments: [{ filename: "worksheet.pdf" }] },
   });
 
+test("local/session copies and repeated stale writebacks converge on one migrated identity", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  storeFailedSubmission("s1", {
+    submissionId: id, content: "kept", requestSnapshot: {
+      content: "kept", submissionRequest: {
+        protocol_version: "8.0", client_submission_id: id, content: "kept",
+        mastery_answer: null, mastery_skip: null,
+      },
+    },
+  });
+  const [key, raw] = [...local.values.entries()].find(([key]) => key.includes(".record."))!;
+  session.values.set(key, raw);
+  const first = readFailedSubmissions("s1");
+  assert.equal((first[0].requestSnapshot as {
+    upgradedSubmission: { request: { client_submission_id: string } };
+  }).upgradedSubmission.request.client_submission_id, `p9-${id}`);
+  local.values.set(key, raw); // Another tab writes the old copy after our upgrade.
+  assert.deepEqual(readFailedSubmissions("s1"), first);
+  assert.equal(local.values.get(key), session.values.get(key));
+  local.values.set(key, raw);
+  session.values.clear();
+  local.rejectWrites = true;
+  assert.equal(readFailedSubmissions("s1")[0].retryRequiresReview, true);
+  assert.equal(local.values.get(key), raw);
+  local.rejectWrites = false;
+  assert.deepEqual(readFailedSubmissions("s1"), first);
+});
+
 test("failed messages survive reload-shaped reads and are isolated by account and session", () => {
   assert.equal(save("sub-1"), "sub-1");
   assert.equal(readFailedSubmission("draft:algebra")?.content, "A question to recover");

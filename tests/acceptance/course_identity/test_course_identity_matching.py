@@ -243,7 +243,10 @@ async def test_jev_failure_falls_back_to_literal_match(course_env: CourseEnv, mo
     two = await env.turns.send(None, "线性代数和概率论")
     two_props = proposals_of(two.events)
     assert [p["kind"] for p in two_props] == ["candidates"], two_props
-    assert {c["course_id"] for c in two_props[0]["candidates"]} == {linalg["course_id"], prob["course_id"]}
+    assert {c["course_id"] for c in two_props[0]["candidates"]} == {
+        linalg["course_id"],
+        prob["course_id"],
+    }
     assert all(c["p"] is None for c in two_props[0]["candidates"])
 
 
@@ -276,7 +279,9 @@ async def test_message_wording_creates_nothing(course_env: CourseEnv):
     turn = await env.turns.send(None, "我要绑定课程《线性代数》，或者新建课程《微积分》")
     binding = await env.binding(turn.session_id)
     assert binding is not None
-    assert binding["state"] == "pending", "p = 0.3 is below candidate_min; the literal hit must not auto attach"
+    assert binding["state"] == "pending", (
+        "p = 0.3 is below candidate_min; the literal hit must not auto attach"
+    )
     assert binding["course_id"] == ""
 
     listed = (await env.api.get("/api/courses", params={"status": "active"})).json()["courses"]
@@ -284,25 +289,15 @@ async def test_message_wording_creates_nothing(course_env: CourseEnv):
     assert proposals_of(turn.events)[0]["kind"] == "create"
 
 
-@pytest.mark.parametrize("kind", ["empty", "card_answer"])
-async def test_empty_or_card_answer_first_turn_has_no_match(course_env: CourseEnv, kind: str):
-    """Case 5. An empty message or a card answer as the first turn: no matching, no binding row."""
+async def test_empty_first_turn_has_no_match(course_env: CourseEnv):
     env = course_env
     await env.create_course("线性代数", "math")
     env.jev.probs = {"线性代数": 0.99}
-
-    extra = {} if kind == "empty" else {"mastery_answer": {"question_id": "q-none", "text": "B"}}
-    content = "" if kind == "empty" else "B"
-    try:
-        turn = await env.turns.send(None, content, **extra)
-    except Exception:  # noqa: BLE001 - a validation rejection creates nothing and satisfies the case
-        turn = None
-    if turn is not None:
-        assert not proposals_of(turn.events), "no proposal may come from a first turn without a real message"
-        assert env.binding_rows(turn.session_id) == [], "no binding row for an empty or card-answer first turn"
-    assert env.jev.bodies == [], "matching must not call JEV for an empty or card-answer first turn"
-    total = rows(env.db_path, "SELECT COUNT(*) AS n FROM tm_session_courses")[0]["n"]
-    assert total == 0, "no binding row may exist after an empty or card-answer first turn"
+    turn = await env.turns.send(None, "")
+    assert not proposals_of(turn.events)
+    assert env.binding_rows(turn.session_id) == []
+    assert env.jev.bodies == []
+    assert rows(env.db_path, "SELECT COUNT(*) AS n FROM tm_session_courses")[0]["n"] == 0
 
 
 async def test_shift_proposal_on_bound_turn(course_env: CourseEnv):
@@ -318,7 +313,9 @@ async def test_shift_proposal_on_bound_turn(course_env: CourseEnv):
     env.jev.probs = {"线性代数": 0.1, "概率论": 0.99}
     second = await env.turns.send(first.session_id, "顺便问一下概率论里的贝叶斯公式")
     after = await env.binding(first.session_id)
-    assert after["binding_id"] == before["binding_id"], "a shift proposal must not change the binding"
+    assert after["binding_id"] == before["binding_id"], (
+        "a shift proposal must not change the binding"
+    )
     assert after["course_id"] == linalg["course_id"]
     assert after["state"] == "bound"
 
@@ -336,7 +333,9 @@ async def test_shift_proposal_on_bound_turn(course_env: CourseEnv):
 
     third = await env.turns.send(first.session_id, "再问一个线性代数的问题")
     open_shifts = [
-        r for r in env.proposal_rows(first.session_id) if r["kind"] == "shift" and r["status"] == "open"
+        r
+        for r in env.proposal_rows(first.session_id)
+        if r["kind"] == "shift" and r["status"] == "open"
     ]
     assert len(open_shifts) == 1, "at most one open shift proposal per conversation"
     assert third.session_id == first.session_id

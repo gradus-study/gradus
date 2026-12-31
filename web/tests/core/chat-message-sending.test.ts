@@ -36,7 +36,7 @@ test("nothing done in an old conversation reaches the open one, or the server", 
   const results = [
     old.ask({ text: "Lost" }), old.editQuestion(key, "Lost"), old.deleteQuestion(key),
     old.sendUnsent(key), old.discardUnsent(key), old.replyToTutor({ ...question, questions: [], answers: [] }, []),
-    old.answerPractice("q", "4"), old.skipPractice("q", "Skip"), old.switchLearningMode("review"),
+    old.switchLearningMode("review"),
     old.startResearch(`answer:${key}`, poles), old.stop(), old.answerAgain(), old.rename("Lost"),
     old.showSteps(`answer:${key}`),
   ];
@@ -48,7 +48,7 @@ test("nothing done in an old conversation reaches the open one, or the server", 
   old.tookReturned();
   await pass(1_000);
   assert.deepEqual(await Promise.all(results), [
-    nothing, false, false, false, false, "gone", false, false, false, false,
+    nothing, false, false, false, false, "gone", false, false,
     undefined, undefined, undefined, undefined,
   ]);
   shown().forEach((value, index) => assert.equal(value, before[index]));

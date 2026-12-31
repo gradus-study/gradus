@@ -280,9 +280,8 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     conversations,
     reader,
     steps,
-    // Skipping a practice question sends words that the student has not written.
     send: (...message) => room.whenFree(
-      () => sender.send(...message), false, !message[4]?.masterySkip,
+      () => sender.send(...message), false, true,
     ),
     edit,
     forgetEdit() {

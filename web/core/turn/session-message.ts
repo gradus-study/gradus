@@ -4,6 +4,13 @@
 import type { LLMSelection, StreamEvent } from "./protocol";
 import type { MessageTraceMetadata } from "./trace-memory";
 
+/** Recovery must either wait for a live turn or stop for manual verification. */
+export class SubmissionRecoveryError extends Error {
+  constructor(readonly reason: "pending" | "review") {
+    super(`Submission recovery ${reason}`);
+  }
+}
+
 /** A message as the server stores it. */
 export interface SessionMessage {
   id: number;
@@ -140,7 +147,7 @@ export interface SessionDetail {
 
 /** What the server answers when it has put a new message in the place of an unsent one. */
 export type SubmissionReplacementReceipt = {
-  status: "started"; session_id: string; submission_id: string;
+  status: "started" | "adopted"; session_id: string; submission_id: string;
   turn: { id: string; status: string };
 };
 

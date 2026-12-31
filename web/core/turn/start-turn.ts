@@ -3,8 +3,6 @@
 // Derived from DeepTutor: web/features/chat/model/start-turn.ts.
 import type {
   LLMSelection,
-  MasteryCardAnswer,
-  MasteryCardSkip,
   StartTurnCommand,
 } from "@/contracts/generated/turn-protocol";
 
@@ -34,8 +32,6 @@ export interface StartTurnInput {
    *  preserve the session's value. */
   createTarget?: string | null;
   masteryPathLeaseManaged?: boolean;
-  masteryAnswer?: MasteryCardAnswer | null;
-  masterySkip?: MasteryCardSkip | null;
   parentMessageId?: number | null;
   /** The saved user message this turn replaces. Only an edit or a retry sets
    *  it: it discards the turns after that message. */

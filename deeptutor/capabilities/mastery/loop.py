@@ -1,17 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Mastery path loop-capability hooks.
-
-A posed question ends its turn (see
-:meth:`MasteryLoopCapability.final_text_override`), which is what removed this
-module's most tangled machinery. A mastery question used to travel on the
-generic ``ask_user`` pause channel, so every clarifying card the tutor raised
-had to be inspected and rewritten in case it was really a quiz, and the
-learner's reply to any card had to be considered as a possible answer to the
-open question. Both were guesses about which card was which, made in the wrong
-place. Now the engine poses its own card and answers arrive as ordinary
-messages committed at turn start, so ``ask_user`` is left alone: in this mode
-it is only ever a clarifying question.
-"""
+"""Loop hooks for course outline tools and source reading."""
 
 from __future__ import annotations
 
@@ -166,6 +154,7 @@ class MasteryLoopCapability:
             updated["_session_id"] = str(context.session_id or "").strip()
             updated["_turn_id"] = str(context.metadata.get("turn_id") or "").strip()
             if tool_name == "mastery_build":
+
                 def build_result(success: bool) -> None:
                     state["last_build_success"] = bool(success)
 
@@ -191,8 +180,6 @@ class MasteryLoopCapability:
                     context.extension("agent_loop").get("model_call_id") or ""
                 )
 
-            if tool_name == "mastery_grade":
-                updated["_learner_message"] = context.user_message or ""
             if tool_name in _PATH_BINDING_TOOLS:
                 # The narrowest possible handle on the turn: "point it at this
                 # path". A tool that can switch paths has to change what the
@@ -318,148 +305,8 @@ class MasteryLoopCapability:
         return block
 
     def pre_loop_seed(self, context: UnifiedContext) -> str:
-        """Hand over whatever this turn already settled on the open card.
-
-        A card answer is graded when the turn starts, so by the time the tutor
-        reads anything the gate has ruled and the learner can already see the
-        verdict on their card. Without this the tutor would open the turn
-        looking at a bare "C" with no open question to match it to — and the
-        engine would have nothing left to grade, since it is already done.
-
-        So the ruling is stated here as fact, and what is left for the tutor is
-        the part only it can do: say what this attempt shows and carry on. A
-        declined question is the same story with no verdict in it.
-        """
-        if not self.is_active(context):
-            return ""
-        skipped = self._skip_seed(context)
-        graded = self._grade_seed(context)
-        return "\n\n".join(part for part in (skipped, graded) if part)
-
-    def skip_kb_seed(self, context: UnifiedContext) -> bool:
-        """Don't pre-search the knowledge base with a card answer.
-
-        The message of a card turn is the learner's pick ("A", "True") or a
-        declined question, not a question to look up. The engine grades it
-        against the stored key, and the tutor can still call ``rag`` with the
-        actual question if it needs the material.
-        """
-        if not self.is_active(context):
-            return False
-        meta = context.metadata
-        grade = meta.get("mastery_card_grade")
-        skip = meta.get("mastery_card_skip")
-        return bool(
-            meta.get("mastery_card_answered")
-            or (isinstance(grade, dict) and grade)
-            or (isinstance(skip, dict) and skip.get("skipped"))
-        )
-
-    def _skip_seed(self, context: UnifiedContext) -> str:
-        """State that the learner's declined question is already gone.
-
-        Without this the tutor reads "let's skip this question" and reaches for
-        ``mastery_skip_question`` — which now finds nothing open and reports so,
-        costing a round to learn what the runtime already did. Worse, a tutor
-        that does not know the question is gone tends to re-pose it.
-        """
-        skip = context.metadata.get("mastery_card_skip")
-        if not isinstance(skip, dict) or not skip.get("skipped"):
-            return ""
-        return (
-            "[Mastery] The learner declined the open question and the engine has "
-            "already dropped it — do not call mastery_skip_question, and do not "
-            "pose that same question again. Nothing was graded and no mastery "
-            "credit was given, so the objective's gate is exactly where it was. "
-            "Answer whatever they asked, then continue the objective from "
-            "mastery_status.next — with a different question when you are ready "
-            "to ask one."
-        )
-
-    def _grade_seed(self, context: UnifiedContext) -> str:
-        grade = context.metadata.get("mastery_card_grade")
-        if not isinstance(grade, dict) or not grade:
-            return ""
-        result = grade.get("result") if isinstance(grade.get("result"), dict) else {}
-
-        def verdict(item):
-            typed = item.get("result")
-            return (
-                typed
-                if isinstance(typed, str)
-                and typed in {"correct", "partial", "incorrect", "ungraded"}
-                else (
-                    "ungraded"
-                    if item.get("is_correct") is None
-                    else "correct"
-                    if item.get("is_correct")
-                    else "incorrect"
-                )
-            )
-
-        results = result.get("results")
-        if isinstance(results, list) and results:
-            parts = [
-                f"{item.get('question_id', '')}: "
-                f"{verdict(item)}; final={item.get('final', True)}; "
-                f"objective {item.get('knowledge_point_id', '')}; "
-                f"mastered={bool(item.get('mastered'))}; feedback={item.get('feedback', '')}"
-                for item in results
-                if isinstance(item, dict)
-            ]
-            complete = result.get("complete", grade.get("complete", True)) is not False
-            status = (
-                "The question group was already graded by the engine. "
-                if complete
-                else "Only the submitted group replies were graded by the engine. "
-                "These children still need an answer or clarification: "
-                + ", ".join(result.get("remaining_question_ids", []))
-                + ". "
-                "Preserve final siblings. Clarify nonfinal replies and then assess the learner's explicit revision. "
-                "Explain reported gaps, but never infer confusion from an unanswered "
-                "item or invent its reply. "
-            )
-            return (
-                "[Mastery] "
-                + status
-                + "Do not regrade final replies or repeat their answer keys. Each result belongs "
-                "only to its own objective; the parent group gives no extra credit. "
-                "Address the specific gap, then use the fresh status for the next step.\n"
-                + "\n".join(parts)
-            )
-        outcome = verdict(
-            {**result, "is_correct": result.get("is_correct", grade.get("is_correct"))}
-        )
-        learner_answer = str(result.get("learner_answer") or "").strip()
-        learner_body = str(result.get("learner_body") or "").strip()
-        picked = f"{learner_answer}: {learner_body}" if learner_body else learner_answer
-        lines = [
-            "[Mastery] The learner answered the open question on its card and the "
-            f"engine reports: {outcome}" + (f' (they answered "{picked}")' if picked else "") + ".",
-            str(result.get("feedback") or ""),
-        ]
-        if result.get("final") is False or outcome == "ungraded":
-            lines.append(
-                "This is not a final grade and created no mastery penalty. Ask for the needed clarification, preserve the same question, and assess an explicit revised learner answer. Do not infer a wrong answer or replace this question automatically."
-            )
-            return "\n".join(line for line in lines if line)
-        lines.append(
-            "The engine already graded this reply; do not call mastery_grade. The card shows the saved final result. Do not repeat the answer key or grade this reply again."
-        )
-        if grade.get("mastered"):
-            lines.append(
-                "This cleared the objective's gate. Say what the attempt showed, "
-                "then continue with mastery_status.next."
-            )
-        else:
-            lines.append(
-                "The gate is not cleared yet. Say what the attempt showed, teach "
-                "the gap if there is one, and continue with an explanation or a "
-                "follow-up question in prose. Do not write a practice question "
-                "yourself: practice questions come only from the question "
-                "bank via mastery_quiz."
-            )
-        return "\n".join(lines)
+        """No additional seed is needed beyond the current outline status."""
+        return ""
 
 
 def _path_binder(context: UnifiedContext) -> Callable[[str], None]:

@@ -6,22 +6,10 @@
 import { browserStorage } from "../storage";
 import { randomUuid } from "../random-uuid";
 import { recoveryPrincipal } from "../account/recovery-principal";
+import { upgradeGradingSubmission } from "./upgrade-grading-submissions";
+import type { FailedSubmissionRecord, FailedSubmissionSnapshot } from "./failed-submission-record";
 
-/** Read back from the browser, where an older page may have written it, so its shape is not certain. */
-export type FailedSubmissionSnapshot = unknown;
-
-export interface FailedSubmissionRecord {
-  content: string;
-  capability: string;
-  requestSnapshot: FailedSubmissionSnapshot;
-  savedAt: number;
-  /** Also sent to the server and stored on its user row. */
-  submissionId?: string;
-  /** Present on records written by early versions of this feature. */
-  priorMatchingUserIds?: string[];
-  /** The text survived, but its request context could not be stored. */
-  retryRequiresReview?: boolean;
-}
+export type { FailedSubmissionRecord, FailedSubmissionSnapshot } from "./failed-submission-record";
 
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -80,7 +68,15 @@ function storedRecords(scope: "local" | "session", sessionId: string): FailedSub
       const parsed: unknown = JSON.parse(raw);
       if (!isRecord(parsed) || !parsed.submissionId ||
           key !== recordKey(sessionId, parsed.submissionId)) return [];
-      return [parsed];
+      const upgraded = upgradeGradingSubmission(parsed);
+      if (upgraded === parsed) return [parsed];
+      // A failed write must not allow a half-migrated request onto the wire.
+      // Keep the old full copy intact, and block sending until it can be saved.
+      if (browserStorage.readRaw(scope, key) !== raw ||
+          !browserStorage.writeRaw(scope, key, JSON.stringify(upgraded))) {
+        return [{ ...parsed, retryRequiresReview: true }];
+      }
+      return [upgraded];
     } catch {
       return [];
     }
@@ -251,6 +247,7 @@ export function storeFailedSubmission(
     requestSnapshot: FailedSubmissionSnapshot;
     submissionId?: string;
     priorMatchingUserIds?: string[];
+    retryRequiresReview?: boolean;
   },
 ): string | null {
   if (recoveryPrincipal() === null || !sessionId || !hasSubmissionPayload(submission.content, submission.requestSnapshot)) return null;
@@ -266,6 +263,7 @@ export function storeFailedSubmission(
     ),
     submissionId,
     priorMatchingUserIds: submission.priorMatchingUserIds ?? [],
+    ...(submission.retryRequiresReview ? { retryRequiresReview: true } : {}),
   };
   return persistRecord(sessionId, record) ? submissionId : null;
 }
@@ -298,8 +296,11 @@ export function readFailedSubmissions(sessionId: string, includeSuperseded = fal
   }
   const records = [...byId.values()];
   const replacedIds = new Set(records.flatMap((record) => {
-    const snapshot = record.requestSnapshot as { replacesSubmissionId?: string } | null;
-    return snapshot?.replacesSubmissionId ? [snapshot.replacesSubmissionId] : [];
+    const snapshot = record.requestSnapshot as {
+      replacesSubmissionId?: string; upgradedSubmission?: { predecessorId?: string };
+    } | null;
+    const predecessor = snapshot?.replacesSubmissionId ?? snapshot?.upgradedSubmission?.predecessorId;
+    return predecessor ? [predecessor] : [];
   }));
   return records.filter((record) => includeSuperseded || !replacedIds.has(record.submissionId!))
     .sort((left, right) => left.savedAt - right.savedAt);
@@ -341,6 +342,31 @@ export function moveFailedSubmissions(
     visible.push(record.submissionId);
   }
   return visible;
+}
+
+/** Retire a saved successor and its causal ancestors, never unrelated pending messages.
+ * Ancestors go first so a storage failure cannot reveal an older wording on refresh. */
+export function clearFailedSubmissionChain(sessionId: string, submissionId: string): boolean {
+  const records = readFailedSubmissions(sessionId, true);
+  const visited = new Set<string>();
+  const clear = (id: string): boolean => {
+    if (visited.has(id)) return true;
+    visited.add(id);
+    const snapshot = records.find((record) => record.submissionId === id)?.requestSnapshot as {
+      replacesSubmissionId?: string;
+      replacementRootSubmissionId?: string;
+      upgradedSubmission?: { predecessorId?: string };
+    } | undefined;
+    for (const ancestor of [
+      snapshot?.replacesSubmissionId,
+      snapshot?.replacementRootSubmissionId,
+      snapshot?.upgradedSubmission?.predecessorId,
+    ]) {
+      if (ancestor && !clear(ancestor)) return false;
+    }
+    return clearFailedSubmission(sessionId, id);
+  };
+  return clear(submissionId);
 }
 
 /** Remove one causal record; return whether its retirement was recorded. */

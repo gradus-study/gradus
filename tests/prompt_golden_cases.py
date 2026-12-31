@@ -182,40 +182,10 @@ def library_search_cases() -> dict[str, str]:
     return cases
 
 
-def _learning_question(
-    prompt: str = "计算 ____ 的值。",
-    expected_answer: str = "42",
-    accepted_answers: list[str] | None = None,
-):
-    return SimpleNamespace(
-        prompt=prompt,
-        expected_answer=expected_answer,
-        accepted_answers=accepted_answers or [],
-    )
 
 
 def learning_cases() -> dict[str, str]:
     cases: dict[str, str] = {}
-
-    from deeptutor.learning import fill_blank_jev
-
-    leaves = [
-        _learning_question(),
-        _learning_question("化简 ____。", "x+1", ["1+x"]),
-    ]
-    for label, batch in (("single", leaves[:1]), ("multi", leaves)):
-        chunks = fill_blank_jev.route_chunks(batch)
-        chunk_leaves, state = chunks[0]
-        cases[f"learning_fill_blank_route_{label}"] = _json_body(
-            {
-                "model": "jev-fixture",
-                "state": state,
-                "questions": fill_blank_jev.route_questions_spec(len(chunk_leaves)),
-            }
-        )
-    cases["learning_fill_blank_grade"] = _json_body(
-        fill_blank_jev.grade_body(leaves[0], "42", ask_multi=True, model="jev-fixture") or {}
-    )
 
     from deeptutor.learning.course_binding import CourseNamePrompt
 
@@ -320,110 +290,6 @@ def learning_cases() -> dict[str, str]:
         reset_scoped_llm_config(scope)
     cases["learning_outline_classifier_system"] = outline_capture["system"]
     cases["learning_outline_classifier_user"] = outline_capture["prompt"]
-
-    from deeptutor.learning import lesson_evidence, semantic_assessment
-
-    class CapturedPrompt(Exception):
-        pass
-
-    async def capture_semantic(coro, module_name: str) -> str:
-        original_request = semantic_assessment._request
-
-        async def capture_request(config, instruction, payload, **kwargs):
-            raise CapturedPrompt(instruction)
-
-        semantic_assessment._request = capture_request
-        try:
-            await coro()
-        except CapturedPrompt as exc:
-            return str(exc)
-        finally:
-            semantic_assessment._request = original_request
-        raise AssertionError(f"{module_name} did not build a prompt")
-
-    judge_items = [
-        {
-            "question_id": "q1",
-            "prompt": "计算 ____ 的值。",
-            "expected_answer": "42",
-            "answer": "42",
-        }
-    ]
-    cases["learning_semantic_judge_plain"] = asyncio.run(
-        capture_semantic(
-            lambda: semantic_assessment.judge_answers(None, judge_items),
-            "semantic judge",
-        )
-    )
-    cases["learning_semantic_judge_reason"] = asyncio.run(
-        capture_semantic(
-            lambda: semantic_assessment.judge_answers(
-                None, [{**judge_items[0], "fallback_reason": "not_fill_blank"}]
-            ),
-            "semantic judge with reason",
-        )
-    )
-
-    async def bind_capture(count: int) -> str:
-        original_route = semantic_assessment.route_questions
-        original_validate = lesson_evidence.validate_evidence
-
-        async def no_route(questions):
-            return None
-
-        def no_validate(*args, **kwargs):
-            return None
-
-        semantic_assessment.route_questions = no_route
-        lesson_evidence.validate_evidence = no_validate
-        try:
-            questions = [
-                SimpleNamespace(
-                    question_id=f"q{index}",
-                    knowledge_point_id="kp1",
-                    module_id="m1",
-                    provenance={},
-                    source_evidence={},
-                    prompt=f"问题 {index}",
-                    question_type="short",
-                    expected_answer="42",
-                    explanation="",
-                    accepted_answers=[],
-                    choice_map={},
-                )
-                for index in range(1, count + 1)
-            ]
-            store = SimpleNamespace(list_interactions=lambda path_id: [])
-            progress = SimpleNamespace(
-                lesson_evidence={
-                    "kp1": {
-                        "sources": [
-                            {
-                                "ref": {
-                                    "kb_ref": "kb",
-                                    "document_key": "doc",
-                                    "source_digest": "digest",
-                                    "page_index": 0,
-                                },
-                                "text": "问题 1 的答案 42",
-                                "quote": "答案 42",
-                            }
-                        ]
-                    }
-                },
-                book_id="book-1",
-                current_stage="review",
-            )
-            return await capture_semantic(
-                lambda: semantic_assessment.bind_questions(store, progress, questions, None),
-                "semantic bind",
-            )
-        finally:
-            semantic_assessment.route_questions = original_route
-            lesson_evidence.validate_evidence = original_validate
-
-    cases["learning_semantic_bind_single"] = asyncio.run(bind_capture(1))
-    cases["learning_semantic_bind_multi"] = asyncio.run(bind_capture(2))
 
     from deeptutor.learning.exercise_index import (
         AnswerRegion,

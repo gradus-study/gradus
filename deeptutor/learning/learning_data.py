@@ -5,17 +5,14 @@
 an open connection so ``CourseStore.commit_turn``, ``correct`` and ``resolve`` run them inside their own
 transaction.
 
-Nothing here writes ``QuizAttempt`` or ``LearningEvidence``: teaching events and
-``tm_attempt_meta`` are side records of what DT already graded, never the source of mastery. There is one
-projection over ``mastery_paths``: a freshly ingested ``turn_focus`` event advances the course cursor and the
-taught marks (``deeptutor.learning.turn_focus``) inside the same transaction as the event insert. Mastery θ
-still changes only through grading; no other ``mastery_*`` state is touched.
+Historical attempt metadata remains readable and participates in deletion and re-keying.
+A freshly ingested ``turn_focus`` advances the course cursor and taught marks in
+this same transaction; condition mastery is handled by its own background jobs.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -61,19 +58,6 @@ class DtEvent:
     kp_id: str = ""
     task_id: str = ""
     supersede_keep: bool = False
-
-
-@dataclass(slots=True)
-class AttemptRecord:
-    """One graded card answer (one leaf of a group card) as ``tm_attempt_meta`` stores it."""
-
-    question_id: str
-    interaction_id: str
-    kp_id: str
-    result: str
-    independent_hint: bool | None = None
-    question_snapshot: dict[str, Any] | None = None
-    exercise_id: str = ""
 
 
 @dataclass(slots=True)
@@ -242,56 +226,6 @@ class LearningDataStore:
             workspace_id=workspace_id,
             fallback=fallback,
             supersession=supersession,
-        )
-
-    def record_attempts(
-        self,
-        *,
-        session_id: str,
-        turn_id: str,
-        path_id: str,
-        attempts: list[AttemptRecord],
-        user_id: str,
-        workspace_id: str,
-        fallback: Mapping[str, Any] | None = None,
-        supersession: Mapping[str, Any] | None = None,
-    ) -> int:
-        """``tm_attempt_meta`` rows and ``attempt_graded`` events for graded card answers (best-effort caller).
-
-        ``attempts`` are the graded leaves of one interaction. ``attempt_index`` counts the attempts on the
-        same path and knowledge point *before* this interaction (the grade already appended this
-        interaction's own attempts to ``quiz_attempts``) plus the leaf's ordinal among this interaction's leaves
-        on that knowledge point.
-        """
-        return self._application.record_attempts(
-            session_id=session_id,
-            turn_id=turn_id,
-            path_id=path_id,
-            attempts=attempts,
-            user_id=user_id,
-            workspace_id=workspace_id,
-            fallback=fallback,
-            supersession=supersession,
-        )
-
-    def record_exercise_skips(
-        self,
-        *,
-        path_id: str,
-        session_id: str,
-        turn_id: str,
-        skipped: list[AttemptRecord],
-    ) -> int:
-        """``tm_attempt_meta`` rows for bank cards the learner skipped (best-effort caller).
-
-        A skipped card counts as seen: ``seen_exercise_ids`` reads these rows, so the item is not served again as
-        a new card. The row carries ``exercise_id`` but no grade, independence or attempt index, and no
-        ``attempt_graded`` event is written (a skip is not an attempt). It needs no course record, so a native
-        mastery session is covered as well. Consumers counting attempts in ``tm_attempt_meta`` must filter
-        ``attempt_index IS NOT NULL``: skip rows are not attempts. ``skipped`` entries without an ``exercise_id`` are ignored.
-        """
-        return self._application.record_exercise_skips(
-            path_id=path_id, session_id=session_id, turn_id=turn_id, skipped=skipped
         )
 
     def _apply_supersession_refs(
@@ -568,193 +502,6 @@ class LearningDataReader:
         return projected
 
 
-class DtLearningEvents:
-    """DT-produced events of one teaching turn, written best-effort after DT's own commit."""
-
-    def __init__(
-        self,
-        *,
-        session_id: str,
-        turn_id: str,
-        course_block: Mapping[str, Any] | None,
-        superseded_turn_id: str = "",
-        abandoned: Mapping[str, Any] | None = None,
-    ) -> None:
-        self._session_id = str(session_id or "")
-        self._turn_id = str(turn_id or "")
-        self._block = dict(course_block) if isinstance(course_block, Mapping) else None
-        refs = abandoned if isinstance(abandoned, Mapping) else {}
-        # The writers re-apply the turn-start supersession (idempotent) in their own transaction.
-        self._supersession = {
-            "superseded_turn_id": str(superseded_turn_id or ""),
-            "message_ids": list(refs.get("message_ids") or []),
-            "turn_ids": list(refs.get("turn_ids") or []),
-        }
-
-    @property
-    def active(self) -> bool:
-        """Only a teaching turn (a context with a course block) records teaching events."""
-        return self._block is not None and bool(self._turn_id)
-
-    @staticmethod
-    def _identity() -> tuple[str, str]:
-        from deeptutor.access.account import get_current_user
-        from deeptutor.services.workspace.context import current_workspace_id
-
-        return str(getattr(get_current_user(), "id", "") or ""), current_workspace_id()
-
-    async def _run(self, label: str, call: Any) -> None:
-        try:
-            await asyncio.to_thread(call)
-        except Exception:  # noqa: BLE001 - teaching data never fails the turn or the grade
-            logger.warning("%s for turn %s was not recorded", label, self._turn_id, exc_info=True)
-
-    async def events(self, events: list[DtEvent]) -> None:
-        if not self.active or not events:
-            return
-        user_id, workspace_id = self._identity()
-        await self._run(
-            "DT learning events",
-            lambda: LearningDataStore().record_dt_events(
-                session_id=self._session_id,
-                turn_id=self._turn_id,
-                events=events,
-                user_id=user_id,
-                workspace_id=workspace_id,
-                fallback=self._block,
-                supersession=self._supersession,
-            ),
-        )
-
-    async def card_skipped(self, *, question_id: str) -> None:
-        await self.events(
-            [
-                DtEvent(
-                    event_type="card_skipped", key=question_id, payload={"question_id": question_id}
-                )
-            ]
-        )
-
-    async def attempt_graded(
-        self, *, path_id: str, grade: Mapping[str, Any], interaction_id: str
-    ) -> None:
-        """``attempt_graded`` and ``tm_attempt_meta`` for a card answer DT graded before the tutor ran."""
-        if (
-            not self.active
-            or not path_id
-            or not isinstance(grade, Mapping)
-            or grade.get("replayed")
-        ):
-            return
-        user_id, workspace_id = self._identity()
-
-        def _write() -> None:
-            from deeptutor.learning.storage import LearningStore
-
-            store = LearningStore()
-            attempts = self.attempts_from_grade(store, path_id, grade, interaction_id)
-            LearningDataStore(store).record_attempts(
-                session_id=self._session_id,
-                turn_id=self._turn_id,
-                path_id=path_id,
-                attempts=attempts,
-                user_id=user_id,
-                workspace_id=workspace_id,
-                fallback=self._block,
-                supersession=self._supersession,
-            )
-
-        await self._run("attempt_graded", _write)
-
-    @classmethod
-    def attempts_from_grade(
-        cls, store: Any, path_id: str, grade: Mapping[str, Any], interaction_id: str
-    ) -> list[AttemptRecord]:
-        """One record per graded question (each leaf of a group card). Answer keys are never copied."""
-        interaction_id = str(interaction_id or grade.get("question_id") or "")
-        question = None
-        try:
-            interaction = store.get_interaction(path_id, interaction_id) if interaction_id else None
-            question = getattr(interaction, "question", None)
-        except Exception:  # noqa: BLE001 - the snapshot is optional
-            question = None
-        result = grade.get("result")
-        leaves: list[Mapping[str, Any]] = []
-        if isinstance(result, Mapping) and isinstance(result.get("results"), list):
-            leaves = [leaf for leaf in result["results"] if isinstance(leaf, Mapping)]
-        if not leaves:
-            leaves = [
-                {
-                    "question_id": grade.get("question_id"),
-                    "knowledge_point_id": grade.get("knowledge_point_id"),
-                    "result": result.get("result") if isinstance(result, Mapping) else "",
-                    "is_correct": grade.get("is_correct"),
-                    "independent": result.get("independent")
-                    if isinstance(result, Mapping)
-                    else None,
-                }
-            ]
-        records: list[AttemptRecord] = []
-        for leaf in leaves:
-            question_id = str(leaf.get("question_id") or "")
-            if not question_id:
-                continue
-            outcome = str(leaf.get("result") or "")
-            if not outcome and isinstance(leaf.get("is_correct"), bool):
-                outcome = "correct" if leaf["is_correct"] else "incorrect"
-            snapshot, exercise_id = cls._snapshot(question, question_id)
-            independent = leaf.get("independent")
-            records.append(
-                AttemptRecord(
-                    question_id=question_id,
-                    interaction_id=interaction_id,
-                    kp_id=str(
-                        leaf.get("knowledge_point_id") or grade.get("knowledge_point_id") or ""
-                    ),
-                    result=outcome,
-                    independent_hint=independent if isinstance(independent, bool) else None,
-                    question_snapshot=snapshot,
-                    exercise_id=exercise_id,
-                )
-            )
-        return records
-
-    @staticmethod
-    def _snapshot(question: Any, question_id: str) -> tuple[dict[str, Any] | None, str]:
-        """A live question's text and options; a bank item only by its id."""
-        if question is None:
-            return None, ""
-        target = question
-        for leaf in getattr(question, "questions", None) or []:
-            if getattr(leaf, "question_id", "") == question_id:
-                target = leaf
-                break
-        provenance = getattr(target, "provenance", None) or {}
-        exercise_id = (
-            str(provenance.get("exercise_id") or "") if isinstance(provenance, Mapping) else ""
-        )
-        if exercise_id:
-            return None, exercise_id
-        options = []
-        for option in getattr(target, "options", None) or []:
-            options.append(
-                {
-                    "label": str(getattr(option, "label", "") or ""),
-                    "body": str(getattr(option, "body", "") or ""),
-                }
-            )
-        return (
-            {
-                "question_id": str(getattr(target, "question_id", "") or question_id),
-                "knowledge_point_id": str(getattr(target, "knowledge_point_id", "") or ""),
-                "question_type": str(getattr(target, "question_type", "") or ""),
-                "prompt": str(getattr(target, "prompt", "") or ""),
-                "options": options,
-            },
-            "",
-        )
-
-
 class AbandonedBranch:
     """Editing an earlier message abandons the turns below it; their events are superseded.
 
@@ -791,9 +538,7 @@ class AbandonedBranch:
 
 __all__ = [
     "AbandonedBranch",
-    "AttemptRecord",
     "DtEvent",
-    "DtLearningEvents",
     "IngestResult",
     "LearningDataReader",
     "LearningDataStore",

@@ -104,12 +104,11 @@ import {
   type MessageSegment,
 } from "@/core/turn/message-segments";
 import {
-  collectMasteryAnswerRejections,
+  collectMasteryAnswers,
   collectMasteryGrades,
   collectMasterySkips,
   extractMasteryQuestion,
   type MasteryGradeResult,
-  type MasteryAnswerRejection,
   type MasteryQuestion,
 } from "@/lib/mastery-question";
 import { SetupCredentialCard } from "@/components/chat/home/SetupCredentialCard";
@@ -212,6 +211,7 @@ interface ChatMessageItem {
   trace?: MessageTraceMetadata;
   attachments?: MessageAttachment[];
   requestSnapshot?: MessageRequestSnapshot;
+  historicalMasteryAnswer?: { questionId: string; text: string; answers?: Record<string, string> };
   parentMessageId?: number | null;
   /** The server never accepted this submission (#1594) — rendered as an
    *  unsent message, not an ordinary sent one. */
@@ -660,14 +660,11 @@ export const AssistantMessage = memo(function AssistantMessage({
   language,
   onConfirmOutline,
   onSubmitUserReply,
-  onAnswerMasteryQuestion,
-  onSkipMasteryQuestion,
-  onChallengeMasteryQuestion,
   researchRequestSnapshot,
   onTraceToggle,
   masteryGrades,
   masterySkips,
-  masteryAnswerRejections,
+  masteryAnswers,
 }: {
   msg: {
     id?: number;
@@ -687,7 +684,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   /** Every question the learner dropped, by id — collected the same way and
    *  for the same reason: the skip lands on a later turn than the card. */
   masterySkips?: Set<string>;
-  masteryAnswerRejections?: Map<string, MasteryAnswerRejection>;
+  masteryAnswers?: Map<string, string>;
   outlineStatus?: "editing" | "researching" | "done" | "failed";
   sessionId?: string | null;
   language?: string;
@@ -718,24 +715,6 @@ export const AssistantMessage = memo(function AssistantMessage({
           turnId?: string;
         },
   ) => void | boolean | Promise<void | boolean>;
-  /**
-   * Answer a mastery question card. Unlike ``onSubmitUserReply`` this does
-   * NOT resume a paused turn — posing a mastery question ends its turn, so
-   * the answer starts the next one, exactly as typing it would. That is what
-   * keeps the learner free to answer, ask something else, or come back later.
-   */
-  onAnswerMasteryQuestion?: (answer: {
-    questionId: string;
-    text: string;
-    answers?: Array<{ questionId: string; text: string }>;
-  }) => void | boolean | Promise<void | boolean>;
-  /** Drop a question the learner does not want to answer. Same turn-starting
-   *  shape as answering it, because the engine holds one open question per
-   *  path: without this the tutor's next question is this same one again. */
-  onSkipMasteryQuestion?: (
-    questionId: string,
-  ) => void | boolean | Promise<void | boolean>;
-  onChallengeMasteryQuestion?: (questionId: string) => void | boolean | Promise<void | boolean>;
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
@@ -775,9 +754,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     }) => (onSubmitUserReply ? onSubmitUserReply(reply) : false),
     [onSubmitUserReply],
   );
-  // The card is answered by sending the next message, so "already answered"
-  // cannot come from a resolved pause any more — the turn that posed it is
-  // long over. The verdict is the durable signal, and it survives a reload.
+  // Historical cards and verdicts survive reloads.
   const renderMasteryCard = useCallback(
     (question: MasteryQuestion) => {
       const grade = masteryGrades?.get(question.questionId) ?? null;
@@ -787,31 +764,16 @@ export const AssistantMessage = memo(function AssistantMessage({
           key={question.questionId}
           question={question}
           grade={grade}
-          answered={Boolean(grade) && grade?.complete !== false && grade?.final !== false}
           skipped={masterySkips?.has(question.questionId) ?? false}
-          submittedAnswer={grade?.learnerAnswer ?? ""}
-          rejectionKey={!grade || grade.complete === false || grade.final === false ? masteryAnswerRejections?.get(question.questionId)?.retryKey : undefined}
-          onSubmit={({ text, answers }) =>
-            onAnswerMasteryQuestion
-              ? onAnswerMasteryQuestion({
-                  questionId: question.questionId,
-                  text: String(text ?? ""),
-                  ...(question.questionType === "group" ? { answers } : {}),
-                })
-              : false
-          }
-          onSkip={onSkipMasteryQuestion}
-          onChallenge={onChallengeMasteryQuestion}
+          submittedAnswer={grade?.learnerAnswer || masteryAnswers?.get(question.questionId) || ""}
+          submittedAnswers={masteryAnswers}
         />
       );
     },
     [
       masteryGrades,
       masterySkips,
-      masteryAnswerRejections,
-      onAnswerMasteryQuestion,
-      onSkipMasteryQuestion,
-  onChallengeMasteryQuestion,
+      masteryAnswers,
     ],
   );
   // Set by ``request_credential`` when a configuration step needs a secret the
@@ -1982,9 +1944,6 @@ export const ChatMessageList = memo(function ChatMessageList({
   availableKbNames,
   kbDisplayNames,
   onSubmitUserReply,
-  onAnswerMasteryQuestion,
-  onSkipMasteryQuestion,
-  onChallengeMasteryQuestion,
   showModeBadge = true,
   onLoadMessageTrace,
   onReleaseMessageTrace,
@@ -2050,21 +2009,6 @@ export const ChatMessageList = memo(function ChatMessageList({
           turnId?: string;
         },
   ) => void | boolean | Promise<void | boolean>;
-  /**
-   * Answer a mastery question card by starting the next turn (see
-   * ``AssistantMessage``). Separate from ``onSubmitUserReply`` because these
-   * cards outlive their turn by design.
-   */
-  onAnswerMasteryQuestion?: (answer: {
-    questionId: string;
-    text: string;
-    answers?: Array<{ questionId: string; text: string }>;
-  }) => void | boolean | Promise<void | boolean>;
-  /** Drop a question instead of answering it; also starts a turn. */
-  onSkipMasteryQuestion?: (
-    questionId: string,
-  ) => void | boolean | Promise<void | boolean>;
-  onChallengeMasteryQuestion?: (questionId: string) => void | boolean | Promise<void | boolean>;
   /** Names of KBs confirmed to exist. Omitted when the KB list is unavailable. */
   availableKbNames?: Set<string>;
   /** Qualified KB ref -> display name, from the same catalog the composer
@@ -2166,12 +2110,9 @@ export const ChatMessageList = memo(function ChatMessageList({
     () => collectMasteryGrades(visibleMessages),
     [visibleMessages],
   );
+  const masteryAnswers = useMemo(() => collectMasteryAnswers(visibleMessages), [visibleMessages]);
   const masterySkips = useMemo(
     () => collectMasterySkips(visibleMessages),
-    [visibleMessages],
-  );
-  const masteryAnswerRejections = useMemo(
-    () => collectMasteryAnswerRejections(visibleMessages),
     [visibleMessages],
   );
 
@@ -2666,16 +2607,13 @@ export const ChatMessageList = memo(function ChatMessageList({
                   language={language}
                   onConfirmOutline={onConfirmOutline}
                   onSubmitUserReply={onSubmitUserReply}
-                  onAnswerMasteryQuestion={onAnswerMasteryQuestion}
-                  onSkipMasteryQuestion={onSkipMasteryQuestion}
-                  onChallengeMasteryQuestion={onChallengeMasteryQuestion}
                   researchRequestSnapshot={
                     pairedUserMessage?.requestSnapshot ?? null
                   }
                   onTraceToggle={handleTraceToggle}
                   masteryGrades={masteryGrades}
                   masterySkips={masterySkips}
-                  masteryAnswerRejections={masteryAnswerRejections}
+                  masteryAnswers={masteryAnswers}
                 />
               </div>
               {sessionId && courseProposalsByRow.has(i) ? (

@@ -180,7 +180,7 @@ async def test_a_retry_streams_its_progress_and_is_paid_once(start, recognition,
     assert progress[0]["metadata"]["phase"] == "pending"
     assert progress[-1]["metadata"]["phase"] == "parsed"
     for event in progress:
-        assert (event["protocol_version"], event["turn_id"]) == ("8.0", chat.turn_id)
+        assert (event["protocol_version"], event["turn_id"]) == ("9.0", chat.turn_id)
         assert event["metadata"]["request_id"] == "retry-1"
     status = await chat.status()
     assert (status["request_id"], status["state"], status["page_count"]) == ("retry-1", "parsed", 3)

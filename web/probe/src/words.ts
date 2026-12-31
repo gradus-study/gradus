@@ -10,6 +10,8 @@ export const problems: Record<TurnProblem["code"], string> = {
   connectionLost: "连接断了，这次回答没有写完。", unreachable: "连不上服务器。",
   filesNotUploaded: "附件没有传上去，这条没有发出。", filesRefused: "服务器没有收下附件，这条没有发出。",
   unsentNotSaved: "浏览器没能存下这条的副本。", unsentNotMoved: "没发出去的话留在了“新对话”里。",
+  submissionRecoveryPending: "上一次发送还在核对，副本已保留，请稍等后重试。",
+  submissionRecoveryReview: "无法自动重试。请先复制保存，核对对话中是否已有记录，再请维护者协助确认后重发。",
   otherVersionNotStopped: "另一版停不下来，这条没有发出。", editNotSent: "改过的问题没有发出，回到那个对话还在。",
   deleteFailed: "没有删掉。", replyUnconfirmed: "不知道回答有没有送到，可以再发一次。",
   alreadyAnswered: "这个问题已经有别的回答了，这句没有发出。", learningModeNotChanged: "没有切换成功。",

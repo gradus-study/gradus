@@ -57,7 +57,7 @@ async function receive(type: string, content: string, metadata: Json = {}) {
     Socket.all.at(-1)!.dispatchEvent(
       new MessageEvent('message', {
         data: JSON.stringify({
-          protocol_version: '8.0',
+          protocol_version: '9.0',
           type,
           source: 'chat',
           stage: 'responding',

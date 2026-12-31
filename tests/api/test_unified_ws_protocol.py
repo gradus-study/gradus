@@ -62,7 +62,7 @@ def test_ws_asks_an_outdated_page_to_refresh_in_a_frame_it_can_read(protocol_cli
     }
     with client.websocket_connect("/ws") as socket:
         # A page drops frames of any version but its own, so it gets its own back.
-        for version in ("6.0", "7.0"):
+        for version in ("6.0", "7.0", "8.0"):
             socket.send_json({"type": "ping", "protocol_version": version})
             assert socket.receive_json() == {**refused, "protocol_version": version}
         # Nothing but a plain version number is repeated.
@@ -91,14 +91,14 @@ def test_ws_refresh_notice_uses_the_interface_language(
 def test_ws_versions_heartbeats_active_state_and_command_ack(protocol_client) -> None:
     client, turns = protocol_client
     with client.websocket_connect("/ws") as socket:
-        socket.send_json({"type": "ping", "protocol_version": "8.0"})
-        assert socket.receive_json() == {"type": "pong", "protocol_version": "8.0"}
+        socket.send_json({"type": "ping", "protocol_version": "9.0"})
+        assert socket.receive_json() == {"type": "pong", "protocol_version": "9.0"}
 
         socket.send_json(
             {
                 "type": "check_active_turn",
                 "session_id": "session-1",
-                "protocol_version": "8.0",
+                "protocol_version": "9.0",
             }
         )
         assert socket.receive_json() == {
@@ -106,7 +106,7 @@ def test_ws_versions_heartbeats_active_state_and_command_ack(protocol_client) ->
             "turn_id": "turn-1",
             "status": "recovering",
             "owner_id": "worker-b",
-            "protocol_version": "8.0",
+            "protocol_version": "9.0",
         }
 
         socket.send_json(
@@ -114,7 +114,7 @@ def test_ws_versions_heartbeats_active_state_and_command_ack(protocol_client) ->
                 "type": "cancel_turn",
                 "turn_id": "turn-1",
                 "command_id": "cancel-1",
-                "protocol_version": "8.0",
+                "protocol_version": "9.0",
             }
         )
         assert socket.receive_json() == {
@@ -125,7 +125,7 @@ def test_ws_versions_heartbeats_active_state_and_command_ack(protocol_client) ->
             "turn_id": "turn-1",
             "error_code": "",
             "message": "",
-            "protocol_version": "8.0",
+            "protocol_version": "9.0",
         }
 
     assert turns.cancelled == [("turn-1", "cancel-1")]
@@ -138,14 +138,14 @@ def test_ws_requires_command_ids_for_retryable_mutations(protocol_client) -> Non
             {
                 "type": "cancel_turn",
                 "turn_id": "turn-1",
-                "protocol_version": "8.0",
+                "protocol_version": "9.0",
             }
         )
         frame = socket.receive_json()
 
     assert frame["type"] == "protocol_error"
     assert frame["error_code"] == "invalid_command"
-    assert frame["protocol_version"] == "8.0"
+    assert frame["protocol_version"] == "9.0"
     assert turns.cancelled == []
 
 
@@ -324,7 +324,7 @@ def test_ws_regenerate_rejects_malformed_or_retired_overrides(protocol_client, o
         socket.send_json(
             {
                 "type": "regenerate",
-                "protocol_version": "8.0",
+                "protocol_version": "9.0",
                 "session_id": "sess-1",
                 "message_id": 2,
                 "newest_seen_message_id": 2,
@@ -336,7 +336,7 @@ def test_ws_regenerate_rejects_malformed_or_retired_overrides(protocol_client, o
         assert frame["error_code"] == "regenerate_rejected"
         assert frame["message"].startswith("Unsupported option:")
         assert frame["session_id"] == "sess-1"
-        socket.send_json({"type": "ping", "protocol_version": "8.0"})
+        socket.send_json({"type": "ping", "protocol_version": "9.0"})
         assert socket.receive_json()["type"] == "pong"
 
     turns._resolve.assert_not_called()
@@ -347,7 +347,7 @@ def test_ws_regenerate_must_name_the_message_it_replaces(protocol_client) -> Non
     with client.websocket_connect("/ws") as socket:
         for named in ({}, {"message_id": 2}, {"newest_seen_message_id": 2}):
             socket.send_json(
-                {"type": "regenerate", "protocol_version": "8.0", "session_id": "s", **named}
+                {"type": "regenerate", "protocol_version": "9.0", "session_id": "s", **named}
             )
             assert socket.receive_json()["error_code"] == "invalid_command"
 
@@ -358,7 +358,7 @@ def test_ws_edit_must_say_how_far_the_page_has_seen(protocol_client) -> None:
         socket.send_json(
             {
                 "type": "start_turn",
-                "protocol_version": "8.0",
+                "protocol_version": "9.0",
                 "content": "hi",
                 "session_id": "s",
                 "edited_message_id": 1,
@@ -375,7 +375,7 @@ def test_ws_names_the_files_a_message_cannot_have(protocol_client) -> None:
         raise AttachmentUnavailable(payload["attachments"])
 
     turns.start_turn = start_turn
-    command = {"type": "start_turn", "protocol_version": "8.0", "content": "hi"}
+    command = {"type": "start_turn", "protocol_version": "9.0", "content": "hi"}
     with client.websocket_connect("/ws") as socket:
         socket.send_json({**command, "attachments": [item]})
         frame = socket.receive_json()
@@ -416,7 +416,7 @@ def test_ws_says_in_the_learners_language_why_a_turn_was_refused(
     turns.regenerate_last_turn = regenerate_last_turn
     regenerate = {
         "type": "regenerate",
-        "protocol_version": "8.0",
+        "protocol_version": "9.0",
         "session_id": "sess-1",
         "message_id": 2,
         "newest_seen_message_id": 3,
@@ -425,7 +425,7 @@ def test_ws_says_in_the_learners_language_why_a_turn_was_refused(
         socket.send_json(
             {
                 "type": "start_turn",
-                "protocol_version": "8.0",
+                "protocol_version": "9.0",
                 "content": "hi",
                 "session_id": "sess-1",
             }
@@ -436,7 +436,7 @@ def test_ws_says_in_the_learners_language_why_a_turn_was_refused(
         socket.send_json(
             {
                 "type": "start_turn",
-                "protocol_version": "8.0",
+                "protocol_version": "9.0",
                 "content": "hi",
                 "session_id": "sess-1",
                 "edited_message_id": 1,
@@ -486,7 +486,7 @@ def test_ws_failures_carry_a_reference_instead_of_the_exception_text(
 
     with caplog.at_level(logging.ERROR, logger=unified_ws.__name__):
         with client.websocket_connect("/ws") as socket:
-            socket.send_json({**command, "protocol_version": "8.0"})
+            socket.send_json({**command, "protocol_version": "9.0"})
             frame = socket.receive_json()
 
     assert (frame["error_code"], frame["retryable"]) == (error_code, True)

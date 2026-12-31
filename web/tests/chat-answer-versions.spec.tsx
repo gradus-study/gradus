@@ -51,17 +51,6 @@ function showVersions(first: Parameters<typeof list>, handlers: Partial<ListProp
 const option = () => screen.getByRole("button", { name: /The first/ });
 const submit = () => screen.getByRole("button", { name: "Submit" });
 
-it("does not hand in what was written for the question of another version", async () => {
-  const answer = vi.fn(() => true);
-  const user = userEvent.setup();
-  const show = showVersions([[poses("t1", "q1")], 2], { onAnswerMasteryQuestion: answer });
-  await user.type(await screen.findByRole("textbox"), "Because of one");
-  show([poses("t2", "q2")], 3);
-
-  expect(screen.getByRole("textbox")).toHaveValue("");
-  expect(submit()).toBeDisabled();
-});
-
 it("does not submit what was picked in another version", async () => {
   const reply = vi.fn(async () => true);
   const user = userEvent.setup();

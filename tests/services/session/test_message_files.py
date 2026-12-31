@@ -260,6 +260,52 @@ def mark_failed(lesson: Lesson, turn_id: str) -> None:  # noqa: F811
         db.execute("UPDATE turns SET status='failed' WHERE id=?", (turn_id,))
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner", ["predecessor", "other-message", "other-session"])
+async def test_recovered_edit_reuses_only_its_verified_predecessors_upload(
+    lesson: Lesson, owner: str,  # noqa: F811
+) -> None:
+    service = submissions(lesson)
+    file = photo("recovery-file")
+    payload = lesson.turns.payload(None, "A", client_submission_id="A")
+    payload["attachments"] = [file] if owner == "predecessor" else []
+    session, original = await service.start_turn(payload)
+    await lesson.turns.drain(original["id"])
+    lesson.sid = session["id"]
+    if owner != "predecessor":
+        elsewhere = lesson.turns.payload(
+            None if owner == "other-session" else lesson.sid, "other", client_submission_id="X",
+        )
+        elsewhere["attachments"] = [file]
+        _, turn = await service.start_turn(elsewhere)
+        await lesson.turns.drain(turn["id"])
+    before = await lesson.messages()
+    recovery = lesson.turns.payload(lesson.sid, "B", client_submission_id="C")
+    recovery.update(attachments=[file], edited_message_id=before[0]["id"])
+    if owner != "predecessor":
+        with pytest.raises(AttachmentUnavailable) as refused:
+            await service.replace_submission(
+                "B", recovery, start=True, intent="retry", predecessor_id="A",
+            )
+        assert refused.value.items == [file]
+        assert await lesson.messages() == before
+        return
+    receipt = await service.replace_submission(
+        "B", recovery, start=True, intent="retry", predecessor_id="A",
+    )
+    await lesson.turns.drain(receipt["turn"]["id"])
+    after = await lesson.messages()
+    assert after[:len(before)] == before
+    assert [name_of(item["id"]) for item in after[-2]["attachments"]] == ["recovery-file"]
+    assert ages(lesson.body(receipt["turn"]["id"])) == [("recovery-file", 0)]
+    replay = await service.replace_submission(
+        "B", recovery, start=True, intent="retry", predecessor_id="A",
+    )
+    assert replay["status"] == "adopted"
+    assert replay["turn"]["id"] == receipt["turn"]["id"]
+    assert await lesson.messages() == after
+
+
 async def edit_that_stops(
     lesson: Lesson,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

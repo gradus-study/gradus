@@ -378,18 +378,6 @@ export async function redoProgress(bookId: string) {
   return res.json();
 }
 
-/** Drop an outstanding question, keeping every mastery level already earned. */
-export async function skipPendingQuestion(bookId: string) {
-  const res = await apiFetch(
-    apiUrl(
-      `/api/mastery-paths/progress/${encodeURIComponent(bookId)}/skip-question`,
-    ),
-    { method: "POST" },
-  );
-  if (!res.ok) throw new Error(`Failed to skip question: ${res.status}`);
-  return res.json();
-}
-
 export async function importFromBook(
   bookId: string,
   chapters: { title: string; knowledge_points: string[] }[],

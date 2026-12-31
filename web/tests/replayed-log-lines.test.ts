@@ -18,7 +18,7 @@ import {
 import type { ProtocolVersion } from "../contracts/generated/turn-protocol";
 import replays from "./fixtures/replayed-log-lines.json";
 
-const PROTOCOL_VERSION: ProtocolVersion = "8.0";
+const PROTOCOL_VERSION: ProtocolVersion = "9.0";
 
 function replay(frames: unknown[], resumeAt: number) {
   const listeners = new Map<string, (event: { data: unknown }) => void>();

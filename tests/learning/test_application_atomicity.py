@@ -7,7 +7,7 @@ from deeptutor.learning.application import LearningApplication
 from deeptutor.learning.course_models import CourseProposal
 from deeptutor.learning.course_repository import CourseRepository
 from deeptutor.learning.course_store import BindingDraft, CourseStore
-from deeptutor.learning.learning_data import AttemptRecord, LearningDataStore
+from deeptutor.learning.learning_data import LearningDataStore
 from deeptutor.learning.learning_ingest import IngestRequest
 from deeptutor.learning.models import KnowledgePoint, LearningModule
 from deeptutor.learning.path_repository import PathRepository
@@ -45,9 +45,18 @@ def fail_after(monkeypatch, owner, method):
 
 def event(course, seq, event_type="move_executed", **payload):
     if event_type == "turn_focus":
-        payload = {"points": [{"kp_id": "point", "relation": payload["relation"],
-            "coverage": "complete", "learner_said": "An answer",
-            "taught": "A synthetic explanation"}], "navigation": payload["navigation"]}
+        payload = {
+            "points": [
+                {
+                    "kp_id": "point",
+                    "relation": payload["relation"],
+                    "coverage": "complete",
+                    "learner_said": "An answer",
+                    "taught": "A synthetic explanation",
+                }
+            ],
+            "navigation": payload["navigation"],
+        }
     return {
         "schema": "tm.learning_event.v6",
         "session_id": "session",
@@ -100,19 +109,13 @@ def world(tmp_path):
     )
     data = LearningDataStore(store)
     assert data.ingest(request(course, [event(course, 0)])).status == "ok"
-    data.record_attempts(
-        session_id="session",
-        turn_id="first",
-        path_id=course.path_id,
-        attempts=[
-            AttemptRecord(
-                question_id="question", interaction_id="card", kp_id="point", result="correct"
-            )
-        ],
-        user_id="student",
-        workspace_id="",
-    )
     with store._connect() as conn:
+        # Historical attempt rows remain part of the atomic rekey/delete cascade.
+        conn.execute(
+            "INSERT INTO tm_attempt_meta (attempt_ref,path_id,course_id,session_id,turn_id,kp_id) "
+            "VALUES ('old-attempt', ?, ?, 'session', 'first', 'point')",
+            (course.path_id, course.course_id),
+        )
         anchor = str(conn.execute("SELECT id FROM tm_events WHERE seq=0").fetchone()[0])
         conn.execute(
             "INSERT INTO tm_notation "
@@ -132,44 +135,6 @@ def world(tmp_path):
         )
     courses.finish_turn("first")
     return store, courses, course, binding
-
-
-@pytest.mark.parametrize("adopt", [False, True])
-def test_create_and_adopt_roll_back_path_identity_membership_and_backfill(
-    tmp_path, monkeypatch, adopt
-):
-    store = LearningStore(tmp_path)
-    if adopt:
-        store.bind_session("legacy", "session", owns_path=True)
-    courses = CourseStore(store)
-    courses.commit_turn(
-        session_id="session",
-        turn_id="unbound",
-        mode="study",
-        draft=BindingDraft(state="pending", source="jev_auto"),
-        proposal=None,
-        jev=None,
-    )
-    LearningDataStore(store).record_attempts(
-        session_id="session",
-        turn_id="unbound",
-        path_id="legacy" if adopt else "",
-        attempts=[AttemptRecord(question_id="q", interaction_id="i", kp_id="k", result="correct")],
-        user_id="student",
-        workspace_id="",
-    )
-    courses.finish_turn("unbound")
-    before = snapshot(store)
-    fail_after(monkeypatch, CourseRepository, "_settle_proposals")
-    with pytest.raises(RuntimeError, match="injected final write"):
-        courses.create_course(
-            canonical_name="Algebra",
-            discipline="math",
-            aliases=["Linear algebra"],
-            session_id="session",
-            adopt_path_id="legacy" if adopt else "",
-        )
-    assert snapshot(store) == before
 
 
 def test_rekey_rolls_back_events_attempts_notation_and_misconception_merge(world, monkeypatch):
@@ -202,7 +167,9 @@ def test_detach_rolls_back_void_materialization_purge_marker_and_scratch_cascade
     before = snapshot(store)
     fail_after(monkeypatch, PathRepository, "path_detach_session_delete_paths")
     with pytest.raises(RuntimeError, match="injected final write"):
-        store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="session")
+        store.detach_session(
+            user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="session"
+        )
     assert snapshot(store) == before
 
 
@@ -273,5 +240,41 @@ def test_first_turn_match_rolls_back_binding_record_and_proposal(world, monkeypa
             draft=BindingDraft(state="pending", source="jev_auto") if new_binding else None,
             proposal=proposal,
             jev={},
+        )
+    assert snapshot(store) == before
+
+
+@pytest.mark.parametrize("adopt", [False, True])
+def test_create_and_adopt_roll_back_path_identity_membership_and_backfill(
+    tmp_path, monkeypatch, adopt
+):
+    store = LearningStore(tmp_path)
+    if adopt:
+        store.bind_session("legacy", "session", owns_path=True)
+    courses = CourseStore(store)
+    courses.commit_turn(
+        session_id="session",
+        turn_id="unbound",
+        mode="study",
+        draft=BindingDraft(state="pending", source="jev_auto"),
+        proposal=None,
+        jev=None,
+    )
+    with store._connect() as conn:
+        conn.execute(
+            "INSERT INTO tm_attempt_meta (attempt_ref,path_id,session_id,turn_id,kp_id) "
+            "VALUES ('legacy-attempt', ?, 'session', 'unbound', 'k')",
+            ("legacy" if adopt else "",),
+        )
+    courses.finish_turn("unbound")
+    before = snapshot(store)
+    fail_after(monkeypatch, CourseRepository, "_settle_proposals")
+    with pytest.raises(RuntimeError, match="injected final write"):
+        courses.create_course(
+            canonical_name="Algebra",
+            discipline="math",
+            aliases=["Linear algebra"],
+            session_id="session",
+            adopt_path_id="legacy" if adopt else "",
         )
     assert snapshot(store) == before

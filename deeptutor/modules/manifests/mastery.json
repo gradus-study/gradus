@@ -30,8 +30,6 @@
         ],
         "tools_used": [
           "mastery_status",
-          "mastery_grade",
-          "mastery_skip_question",
           "mastery_build",
           "mastery_mode",
           "mastery_profile",
@@ -73,14 +71,6 @@
     "mastery_status": {
       "class_path": "deeptutor.capabilities.mastery.tools:MasteryStatusTool",
       "order": 44
-    },
-    "mastery_grade": {
-      "class_path": "deeptutor.capabilities.mastery.tools:MasteryGradeTool",
-      "order": 48
-    },
-    "mastery_skip_question": {
-      "class_path": "deeptutor.capabilities.mastery.tools:MasterySkipQuestionTool",
-      "order": 49
     },
     "mastery_build": {
       "class_path": "deeptutor.capabilities.mastery.tools:MasteryBuildTool",

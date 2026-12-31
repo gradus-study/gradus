@@ -14,10 +14,7 @@ import pytest
 
 from deeptutor.capabilities.mastery.tools import (
     MasteryBuildTool,
-    MasteryGradeTool,
     MasteryReviseTool,
-    MasterySkipQuestionTool,
-    MasteryStatusTool,
 )
 from deeptutor.learning.models import (
     ErrorRecord,
@@ -34,8 +31,6 @@ from deeptutor.learning.models import (
     RepetitionState,
     ReviewTask,
 )
-from deeptutor.learning.policy import is_assessed_mastered, is_mastered, next_objective
-from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 
@@ -482,10 +477,6 @@ async def test_targeted_revise_resets_only_the_rewritten_waypoint(path_id):
 
 
 # ── 6. defer advances without faking mastery ───────────────────────────────
-
-
-
-
 
 
 def test_legacy_quiz_attempt_without_voided_stays_counted():
