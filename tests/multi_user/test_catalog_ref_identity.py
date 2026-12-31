@@ -27,12 +27,26 @@ def _library(name: str, files: dict[str, str]) -> dict[str, str]:
     return register_documents(folder / "metadata.json", list(files))
 
 
-def test_explicit_learning_source_outside_the_workspace_selection_grounds(as_user, explicit_admin):
+def test_explicit_learning_source_outside_the_workspace_selection_grounds(
+    as_user, explicit_admin, tmp_path, monkeypatch
+):
     from deeptutor.learning.models import TopicSource, TopicSourceKind
     from deeptutor.learning.topic_generation import _ground_file_source
+    from tests._support.document_registry import register_documents
 
+    monkeypatch.setenv("DEEPTUTOR_LINKED_FOLDER_ROOTS", str(tmp_path))
     with as_user("alice"):
-        document_ids = _library("notes", {"lesson.md": "Type I and Type II error."})
+        manager = current_kb_manager()
+        external = tmp_path / "linked-notes-fixture"
+        external.mkdir(parents=True)
+        (external / "lesson.md").write_text("Type I and Type II error.", encoding="utf-8")
+        manager.register_linked_kb("notes", str(external), "library_search")
+        # Linked manifests enumerate the external root, including its registry
+        # and lock. Register the complete inventory, not just the selected file.
+        document_ids = register_documents(
+            external / "metadata.json",
+            ["lesson.md", "metadata.json", "metadata.json.lock"],
+        )
         source = qualified_kb_id("notes")
         with workspace_context(), learning_source_access([source]):
             assert source == "account:kb:notes"

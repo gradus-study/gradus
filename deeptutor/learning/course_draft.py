@@ -344,11 +344,11 @@ class CandidateMatcher:
     @classmethod
     def _documents(cls, library: Library, books: list[catalog.BookEntry]) -> list[_Doc]:
         """The library's visible books with their cataloged bibliographic fields."""
-        from deeptutor.learning.course_books import unique_readable_books
+        from deeptutor.learning.course_books import CourseBooks
 
         catalog_books = {
             book.document_id: book
-            for book in unique_readable_books(books).values()
+            for book in CourseBooks.unique_readable(books).values()
             if book.knowledge_base == (library.ref or SourceRules.canonical_kb(library.name))
         }
         return [
@@ -374,11 +374,11 @@ class CandidateMatcher:
 
     @classmethod
     def documents_keys(cls, library: Library) -> set[str]:
-        from deeptutor.learning.course_books import unique_readable_books
+        from deeptutor.learning.course_books import CourseBooks
 
         return {
             book.document_id
-            for book in unique_readable_books(catalog.list_books()).values()
+            for book in CourseBooks.unique_readable(catalog.list_books()).values()
             if book.knowledge_base == (library.ref or SourceRules.canonical_kb(library.name))
         }
 
@@ -823,11 +823,11 @@ class SourceRules:
             library = library_for(item["source_id"])
             return None if library is None else {**item, "source_id": library.kb_ref}
         if kind == "file":
-            from deeptutor.learning.course_books import unique_readable_books
+            from deeptutor.learning.course_books import CourseBooks
 
             books = [
                 book
-                for book in unique_readable_books(catalog.list_books()).values()
+                for book in CourseBooks.unique_readable(catalog.list_books()).values()
                 if book.document_id == item["source_id"]
                 and library_for(book.knowledge_base) is not None
             ]

@@ -8,22 +8,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
-def unique_readable_books(books: Iterable[Any]) -> dict[str, Any]:
-    """Keep only identities with exactly one entry in the visible catalog."""
-    unique: dict[str, Any] = {}
-    ambiguous: set[str] = set()
-    for book in books:
-        identity = book.document_id
-        if not identity or identity in ambiguous:
-            continue
-        if identity in unique:
-            del unique[identity]
-            ambiguous.add(identity)
-        else:
-            unique[identity] = book
-    return unique
-
-
 class CourseMaterialMigrationRequired(ValueError):
     """Stored path references cannot be read as stable document identities."""
 
@@ -56,7 +40,7 @@ class CourseBookAvailability:
         }
         self.locations = {
             identity: book.knowledge_base
-            for identity, book in unique_readable_books(catalog.list_books()).items()
+            for identity, book in CourseBooks.unique_readable(catalog.list_books()).items()
         }
 
     def status(self, kb: str | None, key: str | None) -> dict[str, Any]:
@@ -88,6 +72,22 @@ class CourseBookAvailability:
 
 
 class CourseBooks:
+    @staticmethod
+    def unique_readable(books: Iterable[Any]) -> dict[str, Any]:
+        """Keep only identities with exactly one entry in the visible catalog."""
+        unique: dict[str, Any] = {}
+        ambiguous: set[str] = set()
+        for book in books:
+            identity = book.document_id
+            if not identity or identity in ambiguous:
+                continue
+            if identity in unique:
+                del unique[identity]
+                ambiguous.add(identity)
+            else:
+                unique[identity] = book
+        return unique
+
     @staticmethod
     def entries(values: Iterable[Any], *, limit: int = 64) -> list[dict[str, Any]]:
         """Normalize stable references; legacy paths require an explicit migration."""
