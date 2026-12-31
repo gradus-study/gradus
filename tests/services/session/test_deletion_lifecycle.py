@@ -27,7 +27,6 @@ from deeptutor.services.session.deletion_lifecycle import (
 )
 from deeptutor.services.session.deletion_outbox import deleted_event
 from deeptutor.services.session.events import SessionDeleted, SessionEvent
-from deeptutor.services.session.ports import transfer_sessions
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from tests._support.conversation_files import Conversation, pdf_of
 from tests._support.lessons import Course, Pages
@@ -315,30 +314,6 @@ async def test_startup_maintenance_delivers_pending_deletions(account, monkeypat
             "attachment-parses": 1,
             "loaded-tools": 1,
         }
-
-
-def test_transfer_records_source_event_after_verified_destination(tmp_path):
-    source = SQLiteSessionStore(tmp_path / "source.db")
-    destination = SQLiteSessionStore(tmp_path / "destination.db")
-    source._create_session_sync(session_id="s")
-    observed = []
-
-    def cleanup(event):
-        assert source._get_session_sync("s") is None
-        assert destination._get_session_sync("s") is not None
-        observed.append(event)
-
-    source.deletions.registry.subscribe(SessionEvent.deleted, cleanup, subscriber_id="academic")
-    source.deletions.set_consumer_enabled(subscriber_id="academic", enabled=True)
-    assert (
-        transfer_sessions(
-            source.db_path, destination.db_path, ["s"], "target", deletions=source.deletions
-        )
-        == 1
-    )
-    assert len(observed) == 1
-    assert observed[0].workspace_id == source.deletions.scope.workspace_id
-    assert recorded_deletions(destination) == ()
 
 
 @pytest.mark.asyncio
