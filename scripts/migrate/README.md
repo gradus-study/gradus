@@ -145,7 +145,11 @@ The private JSON format is `gradus-private-library-id-map`, `version: 1`:
 The exporter checks database integrity, the completion marker, schema versions,
 absence of staged imports/journals/unresolved moves/alternate catalog locations,
 mapping uniqueness and exact coverage, original chunk rows, and target document,
-passage, ownership and content-fingerprint consistency. It hashes and compares
+passage, ownership and content-fingerprint consistency. Each document mapping
+must have at least one passage whose persisted mapping independently confirms
+the source-to-target document ownership; documents with no passages are refused
+because their mapping cannot be independently established. A truly empty
+library with no documents and no passages remains valid. It hashes and compares
 input file identities and bytes again immediately before publication. Offline
 operation is mandatory: this check does not lock out arbitrary concurrent writers
 or protect against a writer starting after the final check.

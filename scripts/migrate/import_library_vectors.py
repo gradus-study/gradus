@@ -970,6 +970,9 @@ def _verified_export_rows(
         raise ValueError("Target documents do not match.")
     columns = "id, document_key, locator_kind, page_index, section, content"
     original = source.execute(f"SELECT {columns} FROM chunks ORDER BY id").fetchall()
+    documents_with_passages = {row[1] for row in original}
+    if documents - documents_with_passages:
+        raise ValueError("A document mapping has no passage ownership evidence.")
     source_columns = [
         '"' + row[1].replace('"', '""') + '"' for row in source.execute("PRAGMA table_info(chunks)")
     ]

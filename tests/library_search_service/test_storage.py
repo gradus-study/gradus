@@ -2429,10 +2429,63 @@ def test_id_map_export_refuses_source_deduplication(tmp_path: Path) -> None:
 def test_id_map_export_rejects_invalid_label_without_creating_inputs(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Invalid library label"):
         importer.export_id_map(
-            tmp_path / "absent-source", tmp_path / "absent-target", "../escape",
+            tmp_path / "absent-source",
+            tmp_path / "absent-target",
+            "../escape",
             tmp_path / "private.json",
         )
     assert list(tmp_path.iterdir()) == []
+
+
+def test_id_map_export_rejects_swapped_mappings_for_empty_documents(tmp_path: Path) -> None:
+    version = _backend_export(tmp_path / "backend")
+    database = version / FULLTEXT_DATABASE
+    with closing(sqlite3.connect(database)) as connection, connection:
+        connection.executemany(
+            "INSERT INTO library_documents(document_key, vector_enabled) VALUES (?, 0)",
+            [("empty-a",), ("empty-b",)],
+        )
+    root = tmp_path / "service"
+    import_library(version, root, "library", dry_run=False)
+    catalog = root / importer.SERVICE_CATALOG
+    with closing(sqlite3.connect(database)) as connection:
+        assert connection.execute(
+            "SELECT c.document_key, p.document_key, p.chunk_id FROM chunks c "
+            "JOIN library_passages p ON p.internal_chunk_id=c.id"
+        ).fetchall() == [("doc-a", "doc-a", "stable-doc-a")]
+    document_ids = read_migration_id_map(root, "library")["document"]
+    with closing(sqlite3.connect(root / "library.sqlite3")) as connection:
+        assert connection.execute("SELECT document_key FROM library_passages").fetchall() == [
+            (document_ids["doc-a"],)
+        ]
+        assert connection.execute("SELECT count(*) FROM library_documents").fetchone() == (3,)
+    with closing(sqlite3.connect(catalog)) as connection, connection:
+        first, second = connection.execute(
+            "SELECT old_id, new_id FROM library_id_map "
+            "WHERE library_label='library' AND entity_kind='document' "
+            "AND old_id IN ('empty-a', 'empty-b') ORDER BY old_id"
+        ).fetchall()
+        assert [row[0] for row in (first, second)] == ["empty-a", "empty-b"]
+        connection.execute(
+            "UPDATE library_id_map SET new_id='temporary-id' "
+            "WHERE library_label='library' AND entity_kind='document' AND old_id=?",
+            (first[0],),
+        )
+        connection.execute(
+            "UPDATE library_id_map SET new_id=? "
+            "WHERE library_label='library' AND entity_kind='document' AND old_id=?",
+            (first[1], second[0]),
+        )
+        connection.execute(
+            "UPDATE library_id_map SET new_id=? "
+            "WHERE library_label='library' AND entity_kind='document' AND old_id=?",
+            (second[1], first[0]),
+        )
+    before = (_tree_bytes(version), _tree_bytes(root))
+    with pytest.raises(ValueError, match="no passage ownership evidence"):
+        importer.export_id_map(version, root, "library", tmp_path / "private.json")
+    assert not (tmp_path / "private.json").exists()
+    assert (_tree_bytes(version), _tree_bytes(root)) == before
 
 
 @pytest.mark.parametrize("race", ["input", "output"])
