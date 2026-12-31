@@ -46,7 +46,6 @@ export type ProviderChoice = {
   default_model?: string;
   api_formats?: string[];
   default_api_format?: string;
-  auth_mode?: "api_key" | "oauth";
 };
 
 function isCommon(value: string) {
@@ -142,7 +141,6 @@ export function providerChoices(
       default_model: option.default_model,
       api_formats: option.api_formats,
       default_api_format: option.default_api_format,
-      auth_mode: option.auth_mode,
       services: PROVIDER_SERVICES.filter(
         (service) =>
           providers[service]?.some(

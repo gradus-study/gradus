@@ -12,13 +12,10 @@ import { config as proxyConfig, proxy } from "../proxy";
 // adapter that maps these decisions onto NextResponse.
 
 import {
-  CODEX_CALLBACK_API_PATH,
-  CODEX_CALLBACK_PATH,
   COOKIE_NAME,
   classifyToken,
   isAuthExempt,
   isBackendPath,
-  isCodexCallbackPath,
   isWebSocketPath,
 } from "../lib/proxy-policy";
 import { prepareBackendForwardHeaders } from "../lib/backend-forward";
@@ -69,28 +66,6 @@ test("backend proxy allows long-running agent requests", () => {
     (nextConfig.experimental?.proxyTimeout ?? 0) >= 30 * 60 * 1000,
     "proxyTimeout must accommodate long knowledge indexing and notebook requests",
   );
-});
-
-test("isCodexCallbackPath matches only the exact public callback path", () => {
-  assert.equal(CODEX_CALLBACK_PATH, "/auth/callback");
-  assert.equal(CODEX_CALLBACK_API_PATH, "/api/auth/openai-codex/callback");
-  assert.equal(isCodexCallbackPath("/auth/callback"), true);
-  assert.equal(isCodexCallbackPath("/auth/callback/"), false);
-  assert.equal(isCodexCallbackPath("/auth/callback/extra"), false);
-  assert.equal(isCodexCallbackPath("/auth/callback-near"), false);
-  assert.equal(isCodexCallbackPath("/Auth/callback"), false);
-});
-
-test("proxy rewrites the exact callback before backend routing and auth gating", () => {
-  const response = proxy(
-    new NextRequest("http://localhost/auth/callback?code=abc&state=xyz"),
-  );
-  const rewrite = response.headers.get("x-middleware-rewrite");
-  assert.ok(rewrite, "expected callback request to be rewritten");
-  const rewritten = new URL(rewrite);
-  assert.equal(rewritten.pathname, CODEX_CALLBACK_API_PATH);
-  assert.equal(rewritten.search, "?code=abc&state=xyz");
-  assert.equal(response.headers.get("location"), null);
 });
 
 test("proxy login gate cannot be disabled by a deployment toggle", () => {

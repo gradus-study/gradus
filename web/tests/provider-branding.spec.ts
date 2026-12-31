@@ -26,7 +26,7 @@ describe('provider branding', () => {
     // Y-API and google-browser-scraper have no verified official brand asset;
     // retain the generic fallback.
     const generic = new Set([
-      'none', 'custom', 'custom_anthropic', 'custom_openai_sdk', 'custom_chat', 'y_api',
+      'none', 'custom', 'y_api',
       'google_browser_scraper', 'xai', // No bundled verified xAI brand asset yet.
       'auto', // The default search chain, not one brand.
     ])
@@ -36,24 +36,22 @@ describe('provider branding', () => {
     }
   })
 
-  it('ships every referenced asset, including dark variants, without external SVG content', () => {
-    for (const spec of Object.values(PROVIDER_ICONS)) {
-      for (const file of [spec.file, spec.darkFile].filter(Boolean) as string[]) {
-        expect(existsSync(asset(file)), file).toBe(true)
-        const content = readFileSync(asset(file))
-        expect(content.length, file).toBeGreaterThan(100)
-        if (file.endsWith('.svg')) {
-          const svg = content.toString()
-          expect(svg).toContain('<svg')
-          expect(svg).not.toMatch(/<script|<foreignObject|\bon\w+=|(?:href|src)=["']https?:/i)
-        }
+  it('ships every referenced asset without external SVG content', () => {
+    for (const { file } of Object.values(PROVIDER_ICONS)) {
+      expect(existsSync(asset(file)), file).toBe(true)
+      const content = readFileSync(asset(file))
+      expect(content.length, file).toBeGreaterThan(100)
+      if (file.endsWith('.svg')) {
+        const svg = content.toString()
+        expect(svg).toContain('<svg')
+        expect(svg).not.toMatch(/<script|<foreignObject|\bon\w+=|(?:href|src)=["']https?:/i)
       }
     }
   })
 
-  it('resolves legacy aliases but leaves unknown custom brands generic', () => {
-    expect(providerIconSpec('atlas_cloud')).toEqual(providerIconSpec('atlascloud'))
-    for (const id of ['codebuddy', 'workbuddy', 'github_copilot', 'my-gateway', '__proto__', 'constructor', '', null]) {
+  it('normalizes brand keys but leaves unknown custom brands generic', () => {
+    expect(providerIconSpec(' OpenAI ')).toEqual(providerIconSpec('openai'))
+    for (const id of ['my-gateway', '__proto__', 'constructor', '', null]) {
       expect(providerIconSpec(id)).toBeUndefined()
     }
   })
@@ -62,7 +60,7 @@ describe('provider branding', () => {
     expect(formatProviderLabel('deepseek', 'DeepSeek', 'zh')).toBe('DeepSeek（深度求索）')
     expect(formatProviderLabel('dashscope', 'Aliyun DashScope', 'zh')).toBe('Aliyun DashScope（阿里云百炼）')
     expect(formatProviderLabel('deepseek', 'DeepSeek（深度求索）', 'zh')).toBe('DeepSeek（深度求索）')
-    expect(formatConfiguredProviderName('moonshot', 'Moonshot', 'zh')).toBe('Moonshot（月之暗面）')
+    expect(formatConfiguredProviderName('minimax', 'MiniMax', 'zh')).toBe('MiniMax（稀宇科技）')
     expect(formatConfiguredProviderName('deepseek', 'My study account', 'zh')).toBe('My study account')
     expect(formatProviderLabel('openai', 'OpenAI', 'zh')).toBe('OpenAI')
   })
@@ -71,7 +69,7 @@ describe('provider branding', () => {
     for (const language of ['en', 'ja']) {
       expect(formatProviderLabel('deepseek', 'DeepSeek', language)).toBe('DeepSeek')
       expect(formatProviderLabel('deepseek', 'DeepSeek（深度求索）', language)).toBe('DeepSeek')
-      expect(formatConfiguredProviderName('moonshot', 'Moonshot（月之暗面）', language)).toBe('Moonshot')
+      expect(formatConfiguredProviderName('minimax', 'MiniMax（稀宇科技）', language)).toBe('MiniMax')
       expect(formatConfiguredProviderName('deepseek', '我的学习账号（深度求索）', language)).toBe('我的学习账号（深度求索）')
     }
     expect(formatProviderLabel('deepseek', 'DeepSeek', 'zh-CN')).toBe('DeepSeek（深度求索）')

@@ -250,7 +250,6 @@ export type ProviderOption = {
   default_dim?: string;
   default_model?: string;
   default_voice?: string;
-  auth_mode?: "api_key" | "oauth";
   supports_wire_api_selection?: boolean;
   // LLM-shaped services: which API formats a profile may pick, the one a new
   // profile starts on, and the vendor endpoint per format where it differs.
