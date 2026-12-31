@@ -17,6 +17,7 @@ import { normalizeMessageContent } from "./message-content";
 import type { LLMSelection } from "./protocol";
 import type { SessionMessage } from "./session-message";
 import { normalizeWorkspaceMode } from "./workspace-mode";
+import { capabilityConfig } from "./start-turn-command";
 
 const DRAFT_NOTICE_KINDS = new Set<DraftNotice["kind"]>([
   "draft_edit_summary",
@@ -119,6 +120,17 @@ function hydrateRequestSnapshot(
     metadata?.request_snapshot ?? metadata?.requestSnapshot,
   );
   if (!stored) return undefined;
+  const knownFields = new Set([
+    "content", "capability", "workspaceMode", "workspace_mode", "enabledTools",
+    "knowledgeBases", "language", "attachments", "config", "historyReferences",
+    "questionNotebookReferences", "persona", "bookReferences", "llmSelection",
+    "masteryPathId", "mastery_path_id", "capabilityOnce", "capabilityRoute",
+    "createTarget", "masterySessionMode", "workspaceId", "skills", "mcp", "autoRoute",
+    "masteryAnswer", "masterySkip",
+  ]);
+  for (const key of Object.keys(stored)) {
+    if (!knownFields.has(key)) throw new TypeError(`Unsupported request snapshot field: ${key}`);
+  }
 
   const snapshot: MessageRequestSnapshot = {
     content: typeof stored.content === "string" ? stored.content : content,
@@ -137,20 +149,15 @@ function hydrateRequestSnapshot(
   };
 
   const config: Record<string, unknown> = { ...(asRecord(stored.config) ?? {}) };
-  for (const key of [
-    "note_document_id",
-    "note_generation",
-    "consult_partner_id",
-    "partner_discussion_group_id",
-    "partner_group_references",
-    "answer_by",
-    "subagent_consult_budget",
-  ]) {
-    delete config[key];
+  for (const key of ["note_document_id", "note_generation"]) delete config[key];
+  capabilityConfig({
+    capability: snapshot.capability,
+    capabilityConfig: config,
+  });
+  const historyReferences = asStringArray(stored.historyReferences);
+  if (historyReferences.some((reference) => reference.startsWith("partner:"))) {
+    throw new TypeError("Unsupported history reference: partner-prefixed references are retired");
   }
-  const historyReferences = asStringArray(stored.historyReferences).filter(
-    (reference) => !reference.startsWith("partner:"),
-  );
   const questionNotebookReferences = asQuestionReferences(
     stored.questionNotebookReferences,
   );

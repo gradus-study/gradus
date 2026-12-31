@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Tool Registry
 =============
@@ -18,7 +19,6 @@ from deeptutor.plugins.entry_points import load_entry_point_group
 from deeptutor.tools.builtin_specs import (
     BUILTIN_TOOL_NAMES,
     BUILTIN_TOOL_SPEC_BY_NAME,
-    TOOL_ALIASES,
     BuiltinToolSpec,
 )
 from deeptutor.tools.prompting import compose_prompt_text
@@ -101,20 +101,14 @@ class ToolRegistry:
         name: str,
         kwargs: dict[str, Any] | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        if name in self._tools:
-            return name, dict(kwargs or {})
-
-        resolved_name, default_kwargs = TOOL_ALIASES.get(name, (name, {}))
-        merged_kwargs = {**default_kwargs, **(kwargs or {})}
-
-        return resolved_name, merged_kwargs
+        return name, dict(kwargs or {})
 
     def resolve_request(
         self,
         name: str,
         kwargs: dict[str, Any] | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        """Return the canonical tool name and alias-defaulted arguments."""
+        """Retain the exact requested tool name and arguments."""
         return self._resolve_request(name, kwargs)
 
     def get(self, name: str) -> BaseTool | None:

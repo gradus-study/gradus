@@ -19,6 +19,7 @@ RETIRED_OPTIONS = [
     {"answer_by": "subagent:Codex"},
     {"subagent_consult_budget": 3},
     {"history_references": ["partner:p1:web:s1"]},
+    {"unknown_option": None},
 ]
 
 
@@ -39,16 +40,23 @@ async def test_retired_request_rejected_before_store_resolution(option, operatio
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("location", ["metadata", "config_overrides"])
 @pytest.mark.parametrize(
     "field",
-    ["consult_partner_id", "partner_discussion_group_id", "answer_by", "subagent_consult_budget"],
+    [
+        "consult_partner_id",
+        "partner_discussion_group_id",
+        "partner_group_references",
+        "answer_by",
+        "subagent_consult_budget",
+    ],
 )
-async def test_direct_engine_request_uses_terminal_error_frames(field):
+async def test_direct_engine_request_uses_terminal_error_frames(field, location):
     value = 2 if field == "subagent_consult_budget" else "retired-id"
     context = UnifiedContext(
         user_message="Hello",
         runtime=TurnRuntimeContext(),
-        metadata={field: value},
+        **{location: {field: value}},
     )
     orchestrator = object.__new__(ChatOrchestrator)
     events = [event async for event in orchestrator.handle(context)]
@@ -67,19 +75,51 @@ def test_ordinary_history_references_remain_supported():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("location", ["metadata", "config_overrides"])
 @pytest.mark.parametrize(
     "option",
     [
         {"partner_group_references": [{"group_id": "g1", "session_key": "s1"}]},
+        {"partner_group_references": []},
         {"history_references": ["partner:p1:web:s1"]},
     ],
 )
-async def test_saved_retired_references_use_terminal_error_frames(option):
-    context = UnifiedContext(user_message="Hello", metadata=option)
+async def test_saved_retired_references_use_terminal_error_frames(option, location):
+    context = UnifiedContext(user_message="Hello", **{location: option})
     orchestrator = object.__new__(ChatOrchestrator)
     events = [event async for event in orchestrator.handle(context)]
     assert [event.type for event in events] == [StreamEventType.ERROR, StreamEventType.DONE]
     assert "Unsupported option" in events[0].content
+    assert events[-1].metadata["status"] == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location", ["metadata", "config_overrides"])
+@pytest.mark.parametrize("option", [{"unknown_option": None}, {"stub_mode": "ok"}])
+async def test_unknown_runtime_config_is_rejected_before_execution(location, option):
+    orchestrator = object.__new__(ChatOrchestrator)
+    context = UnifiedContext(user_message="Hello", **{location: option})
+
+    events = [event async for event in orchestrator.handle(context)]
+
+    assert events[0].type == StreamEventType.ERROR
+    assert next(iter(option)) in events[0].content
+    assert events[-1].metadata["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_unknown_capability_config_is_rejected_before_execution():
+    orchestrator = object.__new__(ChatOrchestrator)
+    context = UnifiedContext(
+        user_message="Hello",
+        active_capability="future_capability",
+        config_overrides={"unknown_option": None},
+    )
+
+    events = [event async for event in orchestrator.handle(context)]
+
+    assert events[0].type == StreamEventType.ERROR
+    assert "unknown_option" in events[0].content
     assert events[-1].metadata["status"] == "failed"
 
 
@@ -95,6 +135,10 @@ async def test_saved_retired_references_use_terminal_error_frames(option):
         {"config": False},
         {"history_references": "partner:p1:s1"},
         {"history_references": b"partner:p1:s1"},
+        {"history_references": 42},
+        {"history_references": {"partner:p1:s1"}},
+        {"history_references": ["partner:p1:s1", 42]},
+        {"historyReferences": ["  partner:p1:s1  "]},
         {"config": {"history_references": b"partner:p1:s1"}},
         {"answer_by": "  partner:p1  "},
         {"config": {"answer_by": "  partner:p1  "}},

@@ -13,7 +13,7 @@ from tests.agents.chat.test_agent_loop import _llm_chunk, _Registry, _run, _Scri
 
 
 @pytest.mark.asyncio
-async def test_stored_lesson_packet_is_not_sent_to_the_model(monkeypatch):
+async def test_stored_lesson_packet_fails_replay_validation(monkeypatch):
     client = _ScriptedChatClient([[_llm_chunk(content="An outline.")]])
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = _Registry()
@@ -28,22 +28,20 @@ async def test_stored_lesson_packet_is_not_sent_to_the_model(monkeypatch):
         ]
 
     monkeypatch.setattr(pipeline, "project_model_request", project, raising=False)
-    await _run(pipeline, UnifiedContext(session_id="synthetic", user_message="Plan a course"))
-    assert client.call_count == 1
-    sent = json.dumps(client.calls[0]["messages"])
-    assert "old source packet" not in sent
-    assert "Plan a course" in sent
+    with pytest.raises(ValueError, match="_lesson_packet"):
+        await _run(pipeline, UnifiedContext(session_id="synthetic", user_message="Plan a course"))
+    assert client.call_count == 0
 
 
-def test_durable_packet_marker_survives_normalization():
-    record = normalize_model_turn(
-        {
-            "version": 1,
-            "messages": [
-                {"role": "user", "content": "Teach"},
-                {"role": "user", "content": "old source packet", "_lesson_packet": True},
-                {"role": "assistant", "content": "Explanation"},
-            ],
-        }
-    )
-    assert record["messages"][1]["_lesson_packet"] is True
+def test_durable_packet_marker_is_rejected_during_normalization():
+    with pytest.raises(ValueError, match="_lesson_packet"):
+        normalize_model_turn(
+            {
+                "version": 1,
+                "messages": [
+                    {"role": "user", "content": "Teach"},
+                    {"role": "user", "content": "old source packet", "_lesson_packet": True},
+                    {"role": "assistant", "content": "Explanation"},
+                ],
+            }
+        )

@@ -668,17 +668,14 @@ class AgentLoop:
         project = getattr(self.pipeline, "project_model_request", None)
         if project is not None:
             request_messages = project(request_messages)
+        from deeptutor.services.session.model_history import validate_model_message
+
+        for message in request_messages:
+            validate_model_message(message)
         projected_messages = deduplicate_user_images(
             [
-                {
-                    key: value
-                    for key, value in message.items()
-                    if key not in {"_context_snapshot", "_lesson_packet"}
-                }
+                {key: value for key, value in message.items() if key != "_context_snapshot"}
                 for message in request_messages
-                # Lesson packets from retired lesson preparation may survive in
-                # stored history; they never reach the model again.
-                if not message.get("_lesson_packet")
             ]
         )
         await self.pipeline._guard_context_window(

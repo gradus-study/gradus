@@ -14,7 +14,6 @@ from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.orchestrator import ChatOrchestrator
 from deeptutor.runtime.stream_bus import StreamBus
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -93,6 +92,16 @@ class TestOrchestratorRouting:
         ctx = UnifiedContext(
             user_message="ping",
             active_capability="echo",
+            metadata={
+                "turn_id": "turn-echo",
+                "history_budget": 1000,
+                "history_token_count": 12,
+                "conversation_summary": "Earlier discussion.",
+                "history_references": ["chat-session"],
+                "course": {"path_id": "path-a"},
+                "source_index": {},
+                "mastery_mode": False,
+            },
         )
         events: list[StreamEvent] = []
         async for event in orch.handle(ctx):
