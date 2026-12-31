@@ -446,13 +446,20 @@ def titles(payload: dict) -> set[str]:
     return {item["title"] for item in payload["items"]}
 
 
-def test_legacy_course_books_resolve_only_in_owner_visible_libraries(catalog):
+def test_course_books_keep_explicit_document_ids_for_same_named_libraries(catalog):
+    from deeptutor.learning.course_books import CourseMaterialMigrationRequired
     from deeptutor.learning.course_store import CourseStore
     from deeptutor.learning.storage import LearningStore
     from deeptutor.multi_user.knowledge_access import current_kb_base_dir
 
     for name in ("shared-x", "shared-y"):
         (catalog.root / name / "raw" / "same.pdf").write_bytes(b"synthetic")
+    shared_x_id = register_documents(catalog.root / "shared-x" / "metadata.json", ["same.pdf"])[
+        "same.pdf"
+    ]
+    shared_y_id = register_documents(catalog.root / "shared-y" / "metadata.json", ["same.pdf"])[
+        "same.pdf"
+    ]
     token = set_current_user(catalog.alice)
     try:
         private = current_kb_base_dir() / "alice-private" / "raw"
@@ -464,18 +471,37 @@ def test_legacy_course_books_resolve_only_in_owner_visible_libraries(catalog):
     try:
         private = current_kb_base_dir() / "bob-private" / "raw"
         (private / "unique.pdf").write_bytes(b"synthetic")
+        bob_unique_id = register_documents(
+            current_kb_base_dir() / "bob-private" / "metadata.json", ["unique.pdf"]
+        )["unique.pdf"]
         store = CourseStore(LearningStore(catalog.tmp / "synthetic-learning"))
+        for legacy in (
+            ["same.pdf", "unique.pdf", "only-alice.pdf"],
+            [{"kb_name": "user:kb:bob-private", "document_key": "unique.pdf"}],
+        ):
+            with pytest.raises(CourseMaterialMigrationRequired, match="document_id migration"):
+                store.create_course(
+                    canonical_name="Synthetic",
+                    discipline="math",
+                    user_id=catalog.bob.id,
+                    books=legacy,
+                )
+            assert store.list_courses() == []
         course, _, _ = store.create_course(
             canonical_name="Synthetic",
             discipline="math",
             user_id=catalog.bob.id,
-            books=["same.pdf", "unique.pdf", "only-alice.pdf"],
+            books=[
+                {"kb_name": "admin:kb:shared-x", "document_id": shared_x_id},
+                {"kb_name": "admin:kb:shared-y", "document_id": shared_y_id},
+                {"kb_name": "user:kb:bob-private", "document_id": bob_unique_id},
+            ],
         )
         books = store.get_course(course.course_id).model_dump()["books"]
         assert books == [
-            {"kb_name": None, "document_key": "same.pdf", "unresolved": True},
-            {"kb_name": "user:kb:bob-private", "document_key": "unique.pdf", "unresolved": False},
-            {"kb_name": None, "document_key": "only-alice.pdf", "unresolved": True},
+            {"kb_name": "admin:kb:shared-x", "document_id": shared_x_id, "unresolved": False},
+            {"kb_name": "admin:kb:shared-y", "document_id": shared_y_id, "unresolved": False},
+            {"kb_name": "user:kb:bob-private", "document_id": bob_unique_id, "unresolved": False},
         ]
     finally:
         reset_current_user(token)

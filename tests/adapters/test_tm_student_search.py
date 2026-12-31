@@ -272,15 +272,19 @@ def test_files_too_short_to_search_are_still_named(chat):
 
 
 def test_an_own_file_of_the_course_is_course_material(chat):
-    chat.own("bob", "notes", {"lecture.md": LECTURE})
-    chat.books.append({"kb_name": "account:kb:notes", "document_key": "lecture.md"})
+    library = chat.own("bob", "notes", {"lecture.md": LECTURE})
+    chat.books.append(
+        {"kb_name": "account:kb:notes", "document_id": library.document_id("lecture.md")}
+    )
     assert found(ask(chat)) == [("course_material", "lecture.md")]
 
 
 @pytest.mark.parametrize("kind", ["from_student", "reference"])
 def test_a_course_book_of_the_textbook_library_is_not_the_own_file_of_that_name(chat, kind):
     chat.own("bob", "textbooks", {"book.md": LECTURE})
-    chat.books.append({"kb_name": "textbooks", "document_key": "book.md"})
+    chat.books.append(
+        {"kb_name": "textbooks", "document_id": chat.textbook_library.document_id("book.md")}
+    )
     own = [row for row in chat.ask(material_kind=kind)["sources"] if row["text"] == LECTURE]
     assert [row["source_identity"] for row in own] == ["own_material"]
 
