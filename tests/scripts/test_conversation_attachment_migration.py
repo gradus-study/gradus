@@ -1507,8 +1507,19 @@ def test_service_locations_must_stay_inside_the_completely_backed_up_tree(world,
     assert snapshot(world["root"].parent) == before
 
 
-def test_shared_textbook_and_owned_material_passages_use_their_explicit_export_maps(world):
-    metadata = world["root"] / "knowledge_bases/textbooks/metadata.json"
+@pytest.mark.parametrize(
+    ("kb_name", "shared_name", "colliding"),
+    [
+        ("admin:kb:textbooks", "textbooks", False),
+        ("textbooks", "textbooks", True),
+        ("synthetic", "synthetic", True),
+    ],
+    ids=["explicit-public-name", "bare-public-name-collision", "owned-name-wins-collision"],
+)
+def test_shared_textbook_and_owned_material_passages_use_their_explicit_export_maps(
+    world, kb_name, shared_name, colliding
+):
+    metadata = world["root"] / "knowledge_bases" / shared_name / "metadata.json"
     metadata.parent.mkdir(parents=True)
     metadata.write_text(
         json.dumps(
@@ -1559,12 +1570,12 @@ def test_shared_textbook_and_owned_material_passages_use_their_explicit_export_m
                 "mappings": [
                     {
                         "entity_kind": "document",
-                        "old_id": "old-textbook",
+                        "old_id": "old-book" if colliding else "old-textbook",
                         "new_id": "current-textbook",
                     },
                     {
                         "entity_kind": "passage",
-                        "old_id": "old-textbook-paragraph",
+                        "old_id": "old-paragraph" if colliding else "old-textbook-paragraph",
                         "new_id": "current-textbook-paragraph",
                     },
                 ],
@@ -1572,13 +1583,24 @@ def test_shared_textbook_and_owned_material_passages_use_their_explicit_export_m
         )
     )
     with closing(sqlite3.connect(world["database"])) as db, db:
+        if colliding:
+            for table, columns in (
+                ("messages", ("metadata_json", "events_json")),
+                ("turn_events", ("metadata_json",)),
+            ):
+                for column in columns:
+                    db.execute(
+                        f"UPDATE {table} SET {column}="
+                        f"replace(replace({column},'old-book','current-book'),"
+                        "'old-paragraph','current-paragraph')"
+                    )
         value = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
         value["sources"].append(
             {
                 "type": "rag",
-                "kb_name": "admin:kb:textbooks",
-                "document_key": "old-textbook",
-                "chunk_id": "old-textbook-paragraph",
+                "kb_name": kb_name,
+                "document_key": "old-book" if colliding else "old-textbook",
+                "chunk_id": "old-paragraph" if colliding else "old-textbook-paragraph",
             }
         )
         db.execute("UPDATE messages SET metadata_json=?", (json.dumps(value),))
@@ -1605,11 +1627,12 @@ def test_shared_textbook_and_owned_material_passages_use_their_explicit_export_m
         ]
     assert sources[1]["document_id"] == "current-book"
     assert sources[1]["chunk_ids"] == ["current-paragraph"]
+    owned = kb_name == "synthetic"
     assert sources[2] == {
         "type": "rag",
-        "kb_name": "admin:kb:textbooks",
-        "document_id": "current-textbook",
-        "chunk_id": "current-textbook-paragraph",
+        "kb_name": kb_name,
+        "document_id": "current-book" if owned else "current-textbook",
+        "chunk_id": "current-paragraph" if owned else "current-textbook-paragraph",
     }
 
 

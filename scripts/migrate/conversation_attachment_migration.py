@@ -155,6 +155,13 @@ class Plan:
     library_documents: dict[str, dict[str, str]] = field(default_factory=dict)
     library_maps: dict[str, dict[str, set[str]]] = field(default_factory=dict)
 
+    def _library_registration(self, kb_name: str | None) -> dict[str, str]:
+        if kb_name in self.library_documents:
+            return self.library_documents[kb_name]
+        if isinstance(kb_name, str) and not kb_name.startswith(("user:kb:", "admin:kb:")):
+            return self.library_documents.get("admin:kb:" + kb_name, {})
+        return {}
+
     def mapped(
         self, identity: str, location: str, *, passage: bool = False, label: str | None = None
     ) -> str:
@@ -314,8 +321,8 @@ class Plan:
                 "document_key" not in value or has_passages,
                 f"{location}: run library_reference_migration first for registered document references",
             )
-            if value.get("kb_name") in self.library_documents:
-                scoped = self.library_documents[value["kb_name"]]
+            scoped = self._library_registration(value.get("kb_name"))
+            if scoped:
                 scoped_label = next(
                     (
                         self.documents[document][0]
@@ -325,7 +332,7 @@ class Plan:
                     None,
                 )
             if identity not in self.documents and has_passages:
-                scoped = self.library_documents.get(value.get("kb_name"), {})
+                scoped = self._library_registration(value.get("kb_name"))
                 identity = scoped.get(identity, identity)
             if identity not in self.documents:
                 identity = self.mapped(identity, location, label=scoped_label)
