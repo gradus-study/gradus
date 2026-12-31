@@ -14,7 +14,7 @@ NT_DOC = "doc-nt-4e"
 REAL_REQUEST = "讲讲斐波那契数列与线性递推。"
 
 def _chunk(chunk_id: str, doc: str | None, page: int | None, page_index: int | None, text: str, **extra: Any):
-    row = {"chunk_id": chunk_id, "document_key": doc, "page": page, "page_index": page_index,
+    row = {"chunk_id": chunk_id, "document_id": doc, "page": page, "page_index": page_index,
            "title": "A Friendly Introduction", "chunk_type": "定理陈述", "text": text,
            "score": 0.8, "jev_score": 2.0, "source_identity": "course_material",
            "material_role": "none", "library_ref": "kb-nt"}
@@ -57,7 +57,7 @@ def _dt(*, chunks=None, archives=None, attachments=None):
             rows = CHUNKS if chunks is None else chunks(body) if callable(chunks) else chunks
             if isinstance(rows, dict):
                 return rows
-            return {"schema_version": "dt.retrieval_search.v5",
+            return {"schema_version": "dt.retrieval_search.v6",
                     "requested_top_k": 10, "returned_count": len(rows),
                     "sources": [dict(r) for r in rows], "outcome": "results" if rows else "weak",
                     "reason_code": "retrieved" if rows else "no_sources", "notes": []}

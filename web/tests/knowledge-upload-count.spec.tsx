@@ -121,7 +121,7 @@ describe("the uploaded notice", () => {
         {
           filename: "a.pdf",
           book_id: null,
-          document_key: null,
+          path: null,
           title: "a.pdf",
           state: "ready",
         },

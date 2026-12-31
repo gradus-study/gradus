@@ -620,7 +620,7 @@ export async function listReadableLibraryBooks(): Promise<ReadableLibraryBook[]>
         book_id?: string;
         kb_id?: string;
         kb_name?: string;
-        document_key?: string | null;
+        path?: string | null;
         file_name?: string;
         title?: string;
         edition?: string | null;
@@ -635,7 +635,7 @@ export async function listReadableLibraryBooks(): Promise<ReadableLibraryBook[]>
     for (const item of items) {
       if (typeof item.kb_id !== "string" || !item.kb_id) continue;
       if (typeof item.kb_name !== "string" || !item.kb_name) continue;
-      const documentKey = typeof item.document_key === "string" ? item.document_key : "";
+      const documentKey = typeof item.path === "string" ? item.path : "";
       const fallbackId = item.book_id || item.file_name || item.title || "";
       const dedupeKey = documentKey
         ? `${item.kb_id}\0${documentKey}`

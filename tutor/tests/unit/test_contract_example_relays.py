@@ -21,7 +21,7 @@ def test_move_examples_match_published_bytes_through_the_real_relay():
         path = root / f"tm.learning_event.v5/event.{event['event_type']}.json"
         assert examples.render_example(event) == path.read_text(encoding="utf-8")
     stream = {"type": "learning_event", "data": events[-1]}
-    path = root / "tm.stream_event.v9/event.learning_event.json"
+    path = root / "tm.stream_event.v10/event.learning_event.json"
     assert examples.render_example(stream) == path.read_text(encoding="utf-8")
     assert json.loads(path.read_text(encoding="utf-8")) == stream
 

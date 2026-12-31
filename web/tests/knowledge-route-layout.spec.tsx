@@ -54,7 +54,7 @@ describe("the knowledge page route", () => {
             kb_name: "Mine",
             kb_source: "user",
             file_name: "mine.pdf",
-            document_key: "raw/mine.pdf",
+            path: "raw/mine.pdf",
             title: "My Book",
           }),
           rawBook({
@@ -63,7 +63,7 @@ describe("the knowledge page route", () => {
             kb_name: "Notes",
             kb_source: "user",
             file_name: "control.pdf",
-            document_key: "raw/control.pdf",
+            path: "raw/control.pdf",
           }),
         ],
         libraries: [
@@ -239,7 +239,7 @@ describe("the knowledge page route", () => {
             kb_name: "Mine",
             kb_source: "user",
             file_name: "mine.pdf",
-            document_key: "raw/mine.pdf",
+            path: "raw/mine.pdf",
             title: "My Book",
           }),
           rawBook({
@@ -248,7 +248,7 @@ describe("the knowledge page route", () => {
             kb_name: "Notes",
             kb_source: "user",
             file_name: "control.pdf",
-            document_key: "raw/control.pdf",
+            path: "raw/control.pdf",
           }),
         ],
         libraries: [

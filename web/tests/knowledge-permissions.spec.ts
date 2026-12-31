@@ -45,7 +45,7 @@ describe("LibraryPermissions", () => {
     const permissions = new LibraryPermissions(library("own"), false);
     const book = KnowledgeCatalog.fromResponse(
       rawCatalog({
-        items: [rawBook({ kb_id: "user:kb:mine", document_key: "raw/a.pdf" })],
+        items: [rawBook({ kb_id: "user:kb:mine", path: "raw/a.pdf" })],
       }),
       { isAdmin: false },
     ).items[0];
@@ -84,7 +84,7 @@ describe("LibraryPermissions", () => {
     const permissions = new LibraryPermissions(library("own"), false);
     const book = KnowledgeCatalog.fromResponse(
       rawCatalog({
-        items: [rawBook({ kb_id: "user:kb:mine", document_key: null })],
+        items: [rawBook({ kb_id: "user:kb:mine", path: null })],
       }),
       { isAdmin: false },
     ).items[0];
@@ -128,7 +128,7 @@ describe("LibraryPermissions", () => {
           }),
           rawBook({
             book_id: "unstored",
-            document_key: null,
+            path: null,
           }),
           rawBook({
             book_id: "empty",

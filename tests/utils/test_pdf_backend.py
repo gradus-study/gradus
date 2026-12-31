@@ -432,6 +432,13 @@ def test_bib_backend_metadata_and_partial_text(sample, tmp_path, monkeypatch, lo
     source = tmp_path / "books" / "raw" / filename
     source.parent.mkdir(parents=True)
     source.write_bytes(sample)
+    metadata = source.parent.parent / "metadata.json"
+    metadata.write_text(
+        json.dumps({"library_search_label": "synthetic-pdf-backend"}), encoding="utf-8"
+    )
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(metadata, filename)
     library = MagicMock(PdfiumError=ValueError)
     monkeypatch.setitem(sys.modules, "pypdfium2", library)
     document = library.PdfDocument.return_value
@@ -456,7 +463,10 @@ def test_bib_backend_metadata_and_partial_text(sample, tmp_path, monkeypatch, lo
         ValueError("unreadable page"),
     ]
     result = write_bib(job, lookup=BibLookup(cache=None), clock=SimClock(0), allow_network=False)
-    entry = json.loads((tmp_path / "books" / "doc_meta.json").read_text())[filename]
+    from deeptutor.knowledge.document_registry import document_id_for_path
+
+    document_id = document_id_for_path(metadata, filename)
+    entry = json.loads((tmp_path / "books" / "doc_meta.json").read_text())[document_id]
     assert entry["bib"]["title"] == "Synthetic title"
     assert "9780306406157" in json.dumps(entry["bib"])
     assert result == "pending"

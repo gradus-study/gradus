@@ -58,7 +58,7 @@ function tmSourcesEvents() {
             type: "rag",
             title: "Synthetic Algebra",
             kb_name: "kb-a",
-            document_key: "doc-synthetic-b",
+            document_id: "doc-synthetic-b",
             page: 40,
             chunk_id: "chunk-0101",
           },
@@ -67,7 +67,7 @@ function tmSourcesEvents() {
             type: "rag",
             title: "Synthetic Calculus",
             kb_name: "kb-a",
-            document_key: "doc-synthetic-a",
+            document_id: "doc-synthetic-a",
             page: 12,
             chunk_id: "chunk-0001",
             chunk_ids: ["chunk-0001", "chunk-0002"],
@@ -81,14 +81,14 @@ function tmSourcesEvents() {
 }
 
 const calculus: ReaderTabTarget = {
-  bookId: encodeReaderBookId("kb-a", "doc-synthetic-a"),
+  bookId: encodeReaderBookId("kb-a", "doc-synthetic-a", "doc-synthetic-a"),
   pageId: "12",
   citedPageId: "12",
   label: "Synthetic Calculus",
 };
 
 const algebra: ReaderTabTarget = {
-  bookId: encodeReaderBookId("kb-a", "doc-synthetic-b"),
+  bookId: encodeReaderBookId("kb-a", "doc-synthetic-b", "doc-synthetic-b"),
   pageId: "40",
   citedPageId: "40",
   label: "Synthetic Algebra",

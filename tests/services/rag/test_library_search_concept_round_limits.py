@@ -17,7 +17,7 @@ from typing import Any
 from pydantic import ValidationError
 import pytest
 
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.adapters.tm_service.retrieval_service import (
     KbSearchPort,
     TmRetrievalService,
@@ -210,9 +210,9 @@ class _Searcher(KbSearchPort):
         return {"sources": sources, "retrieval": {}}
 
 
-def _request(**extra: Any) -> RetrievalSearchV5Request:
-    return RetrievalSearchV5Request(
-        schema_version="dt.retrieval_search.v5",
+def _request(**extra: Any) -> RetrievalSearchV6Request:
+    return RetrievalSearchV6Request(
+        schema_version="dt.retrieval_search.v6",
         material_kind="reference",
         grant="g",
         user_id="u",
@@ -223,12 +223,15 @@ def _request(**extra: Any) -> RetrievalSearchV5Request:
     )
 
 
-def test_prefer_document_keys_falls_back_to_the_unscoped_search() -> None:
+def test_prefer_document_ids_falls_back_to_the_unscoped_search(monkeypatch) -> None:
     service = TmRetrievalService.__new__(TmRetrievalService)
     service._searcher = _Searcher([])
+    monkeypatch.setattr(
+        service, "_paths_for_document_ids", lambda _resource, document_ids: document_ids
+    )
     result = asyncio.run(
         service._search_selected(
-            _request(prefer_document_keys=["a.md"], exclude_chunk_ids=["c1"]), "kb", 10, None
+            _request(prefer_document_ids=["id-a"], exclude_chunk_ids=["c1"]), "kb", 10, None
         )
     )
     assert [sorted(call) for call in service._searcher.calls] == [
@@ -238,18 +241,21 @@ def test_prefer_document_keys_falls_back_to_the_unscoped_search() -> None:
     assert result["retrieval"]["book_scope_fallback"] is True
     kept = TmRetrievalService.__new__(TmRetrievalService)
     kept._searcher = _Searcher([{"chunk_id": "y"}])
+    monkeypatch.setattr(
+        kept, "_paths_for_document_ids", lambda _resource, document_ids: document_ids
+    )
     result = asyncio.run(
-        kept._search_selected(_request(prefer_document_keys=["a.md"]), "kb", 10, None)
+        kept._search_selected(_request(prefer_document_ids=["id-a"]), "kb", 10, None)
     )
     assert len(kept._searcher.calls) == 1 and "book_scope_fallback" not in result["retrieval"]
 
 
 def test_wire_fields_have_per_item_caps() -> None:
-    _request(exclude_chunk_ids=["a" * 256], prefer_document_keys=["b" * 256])
+    _request(exclude_chunk_ids=["a" * 256], prefer_document_ids=["b" * 256])
     with pytest.raises(ValidationError):
         _request(exclude_chunk_ids=["a" * 257])
     with pytest.raises(ValidationError):
-        _request(prefer_document_keys=["b" * 257])
+        _request(prefer_document_ids=["b" * 257])
 
 
 def test_exclusion_covers_windows_and_the_final_sources(tmp_path: Path) -> None:

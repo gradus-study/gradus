@@ -301,7 +301,7 @@ def _bridge_factory(url: str, timeout: float = 1.0) -> DeepTutorBridgeFactory:
 
 def _success_payload(count: int) -> dict[str, Any]:
     return {
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "outcome": "results" if count else "weak",
         "reason_code": "retrieved" if count else "no_sources",
         "notes": [],
@@ -367,13 +367,13 @@ class TestBridgeSourceContract:
                 "chunk_id": "chunk-meta",
                 "text": "正文",
                 "page_index": "06",
-                "source": "fallback-book.pdf",
+                "document_id": "fallback-document-id",
                 "chunk_types": ["定义", "定义", "例题"],
             }
         )
         assert source is not None
         assert source.page_index == 6
-        assert source.document_key == "fallback-book.pdf"
+        assert source.document_key == "fallback-document-id"
         assert source.chunk_types == ("定义", "例题")
         assert source.chunk_type == "定义"
         assert source.text == "正文"
@@ -1255,7 +1255,7 @@ _FIG_RESPONSE = {
     "figures": [
         {
             "asset_id": "a" * 64,
-            "document_key": "book.pdf",
+            "document_id": "book-document-id",
             "library_ref": "kb-math",
             "page": 12,
             "label": "图1-1",

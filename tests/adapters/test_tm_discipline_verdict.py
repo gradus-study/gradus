@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 import pytest
 
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.adapters.tm_service.retrieval_service import (
     DisciplineVerdict,
     FigureRetrievalRequest,
@@ -62,7 +62,7 @@ MAINS = ("math", "cs", "engineering", "physics", "chemistry", "medical", "other"
 # ---- schema and examples -------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["dt.retrieval_search.v5", "dt.retrieval_figures.v4"])
+@pytest.mark.parametrize("name", ["dt.retrieval_search.v6", "dt.retrieval_figures.v4"])
 def test_schema_declares_the_discipline_verdict_and_drops_the_old_fields(name: str) -> None:
     doc = json.loads((CONTRACTS / f"{name}.json").read_text(encoding="utf-8"))
     verdict = doc["$defs"]["DisciplineVerdict"]
@@ -72,7 +72,7 @@ def test_schema_declares_the_discipline_verdict_and_drops_the_old_fields(name: s
     assert verdict["properties"]["source"]["enum"] == ["course", "jev", "keyword", "none"]
     assert "enum" in json.dumps(verdict["properties"]["sub"])
     request = doc["$defs"][
-        "RetrievalSearchV5Request" if "search" in name else "FigureRetrievalRequest"
+        "RetrievalSearchV6Request" if "search" in name else "FigureRetrievalRequest"
     ]
     assert "discipline" in request["properties"] and "discipline" not in request.get("required", [])
     if "search" in name:
@@ -85,10 +85,10 @@ def test_schema_declares_the_discipline_verdict_and_drops_the_old_fields(name: s
 @pytest.mark.parametrize(
     ("schema", "example", "definition"),
     [
-        ("dt.retrieval_search.v5", "request.discipline", "RetrievalSearchV5Request"),
+        ("dt.retrieval_search.v6", "request.discipline", "RetrievalSearchV6Request"),
         ("dt.retrieval_figures.v4", "request.discipline", "FigureRetrievalRequest"),
         ("dt.retrieval_figures.v4", "request.discipline_other", "FigureRetrievalRequest"),
-        ("dt.retrieval_search.v5", "response.discipline", "RetrievalSearchV5Response"),
+        ("dt.retrieval_search.v6", "response.discipline", "RetrievalSearchV6Response"),
         ("dt.retrieval_figures.v4", "response.discipline", "RetrievalFiguresResponse"),
         ("dt.retrieval_figures.v4", "response.discipline_other", "RetrievalFiguresResponse"),
     ],
@@ -97,10 +97,10 @@ def test_discipline_examples_validate_against_the_schema(
     schema: str, example: str, definition: str
 ) -> None:
     doc = json.loads((CONTRACTS / f"{schema}.json").read_text(encoding="utf-8"))
-    if schema == "dt.retrieval_search.v5":
-        from tests.contracts.retrieval_search_v5_examples import build_retrieval_search_v5_examples
+    if schema == "dt.retrieval_search.v6":
+        from tests.contracts.retrieval_search_v6_examples import build_retrieval_search_v6_examples
 
-        payload = build_retrieval_search_v5_examples()[f"{schema}/{example}.json"]
+        payload = build_retrieval_search_v6_examples()[f"{schema}/{example}.json"]
     else:
         payload = json.loads(
             (CONTRACTS / "examples" / schema / f"{example}.json").read_text(encoding="utf-8")
@@ -147,7 +147,7 @@ def test_verdict_rejects_nonfinite_confidence_on_models(bad_confidence: float) -
     with pytest.raises(ValidationError):
         DisciplineVerdict.model_validate(verdict)
     with pytest.raises(ValidationError):
-        RetrievalSearchV5Request.model_validate(_search(discipline=verdict))
+        RetrievalSearchV6Request.model_validate(_search(discipline=verdict))
     with pytest.raises(ValidationError):
         FigureRetrievalRequest.model_validate(figures_body("g", discipline=verdict))
 
@@ -178,7 +178,7 @@ def test_medical_accepts_a_sub_and_legacy_inputs_are_dropped_or_rejected() -> No
         DisciplineVerdict(main="medical", sub="anatomy", source="jev", confidence=0.7).sub
         == "anatomy"
     )
-    old = RetrievalSearchV5Request.model_validate(
+    old = RetrievalSearchV6Request.model_validate(
         _search(learner_hint={"course_discipline": "math"})
     )
     assert old.discipline is None and old.learner_hint is not None
@@ -198,7 +198,7 @@ def test_medical_accepts_a_sub_and_legacy_inputs_are_dropped_or_rejected() -> No
     )
 
 
-@pytest.mark.parametrize("name", ["dt.retrieval_search.v5", "dt.retrieval_figures.v4"])
+@pytest.mark.parametrize("name", ["dt.retrieval_search.v6", "dt.retrieval_figures.v4"])
 def test_schema_enforces_sub_only_with_medical_main(name: str) -> None:
     from jsonschema import ValidationError as JsonSchemaValidationError
 

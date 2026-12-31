@@ -6,16 +6,12 @@
   "max_source_locator_chars": 2048,
   "max_source_rows": 200,
   "max_source_title_chars": 120,
-  "source_document_key_fields": [
-    "document_key",
-    "documentKey",
-    "source",
-    "source_path"
+  "source_document_id_fields": [
+    "document_id"
   ],
   "source_fields": [
     "attachment",
-    "documentKey",
-    "document_key",
+    "document_id",
     "file_name",
     "kb_name",
     "kind",
@@ -24,8 +20,6 @@
     "page_index",
     "page_label",
     "page_number",
-    "source",
-    "source_path",
     "title",
     "type",
     "url"

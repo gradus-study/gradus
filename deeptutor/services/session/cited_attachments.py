@@ -27,7 +27,7 @@ MARKER_FIELD = "attachment"
 
 
 def cited_attachment_id(row: Any) -> str | None:
-    key = row.get("document_key") if isinstance(row, dict) else None
+    key = row.get("document_id") if isinstance(row, dict) else None
     match = _KEY.fullmatch(key) if isinstance(key, str) else None
     return match[1] if match else None
 

@@ -38,7 +38,7 @@ def test_concept_coverage_is_internal_for_every_plan_status(status: str | None) 
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["schema_version"] == "dt.retrieval_search.v5"
+    assert body["schema_version"] == "dt.retrieval_search.v6"
     assert (body["outcome"], body["reason_code"]) == ("results", "retrieved")
     assert body["sources"][0]["chunk_id"] == "c1"
     assert {"retrieval", "trace", "concept_coverage"}.isdisjoint(body)

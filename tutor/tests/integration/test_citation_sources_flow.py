@@ -55,7 +55,7 @@ def test_a_declared_turn_streams_the_cited_rows_after_the_text_and_before_done(s
     # The writer cites [1] once.
     assert [r["n"] for r in rows] == in_text == [1]
     (row,) = rows
-    assert row["type"] == "rag" and row["kb_name"] == "kb-nt" and row["document_key"] == NT_DOC
+    assert row["type"] == "rag" and row["kb_name"] == "kb-nt" and row["document_id"] == NT_DOC
     assert isinstance(row["page"], int) and row["page"] >= 1 and row["chunk_id"]
     first_reference = next(line for line in references.splitlines() if line.startswith("::ref[") and '{n="1"}' in line)
     assert str(row["page"]) in first_reference

@@ -77,17 +77,17 @@ def _ref_lines(out):
 
 def _kb(chunk_id, dk, page=3, book="线性代数"):
     src = book if page is None else "%s, p.%s" % (book, page)
-    return {"src": src, "chunk_id": chunk_id, "document_key": dk, "page": page,
+    return {"src": src, "chunk_id": chunk_id, "document_id": dk, "page": page,
             "title": book, "book_title": book, "bib": None}
 
 
 def _web(chunk_id, url):
-    return {"src": "web|" + url, "chunk_id": chunk_id, "document_key": None, "page": None,
+    return {"src": "web|" + url, "chunk_id": chunk_id, "document_id": None, "page": None,
             "title": "", "book_title": "", "bib": None}
 
 
 def _bib(chunk_id, dk, page, bib):
-    return {"src": "", "chunk_id": chunk_id, "document_key": dk, "page": page,
+    return {"src": "", "chunk_id": chunk_id, "document_id": dk, "page": page,
             "title": "", "book_title": "", "bib": bib}
 
 
@@ -236,9 +236,9 @@ def test_cite_groups_content():
     groups = owner._cite_groups
     assert set(groups) == {1, 2, 3}
     assert groups[1] == {"members": ["c-2", "c-1"], "pages": [3, 3],
-                         "document_key": "dk-A", "kind": "kb"}
+                         "document_id": "dk-A", "kind": "kb"}
     assert groups[3] == {"members": ["c-4"], "pages": [5],
-                         "document_key": "dk-B", "kind": "kb"}
+                         "document_id": "dk-B", "kind": "kb"}
     assert groups[2]["members"] == ["c-3"]
     assert groups[2]["kind"] == "web"
 

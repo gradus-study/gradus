@@ -1,6 +1,7 @@
 """Registered roles and paired candidates over a real, synthetic question-bank database."""
 
 import asyncio
+import json
 import sqlite3
 
 import pytest
@@ -9,7 +10,7 @@ from deeptutor.learning.qbank import material_roles
 from deeptutor.learning.qbank.material_roles import MaterialRoles
 from deeptutor.learning.qbank.store import QuestionBankStore
 from tests.adapters.test_tm_retrieval_endpoint import purpose_kb  # noqa: F401
-from tests.adapters.test_tm_retrieval_search_v5_runtime import harness  # noqa: F401
+from tests.adapters.test_tm_retrieval_search_v6_runtime import harness  # noqa: F401
 
 
 @pytest.fixture
@@ -98,9 +99,10 @@ def test_malformed_chunk_ids_registration_is_skipped(registrations, caplog):
         roles = MaterialRoles.load("kb-a")
 
     assert roles.problems == []
-    assert roles.classify(
-        {"document_key": "questions.pdf", "page_index": 3, "chunk_id": "q"}, "kb-a"
-    ) == "none"
+    assert (
+        roles.classify({"document_key": "questions.pdf", "page_index": 3, "chunk_id": "q"}, "kb-a")
+        == "none"
+    )
     assert "Skipping malformed exercise problem" in caplog.text
 
 
@@ -129,6 +131,7 @@ def test_window_containing_registered_question_and_answer(registrations):
 def test_registered_pair_consumes_one_final_slot(harness, registrations, answer_first):
     question = {
         "chunk_id": "q",
+        "document_id": "id-question",
         "document_key": "questions.pdf",
         "page_index": 3,
         "text": "Question body",
@@ -136,6 +139,7 @@ def test_registered_pair_consumes_one_final_slot(harness, registrations, answer_
     }
     answer = {
         "chunk_id": "a",
+        "document_id": "id-answer",
         "document_key": "answers.pdf",
         "page_index": 7,
         "text": "Answer body",
@@ -164,6 +168,7 @@ def test_unregistered_correspondence_is_not_merged(harness, registrations):
         "sources": [
             {
                 "chunk_id": "q",
+                "document_id": "id-question",
                 "document_key": "questions.pdf",
                 "page_index": 3,
                 "text": "Similar text",
@@ -171,6 +176,7 @@ def test_unregistered_correspondence_is_not_merged(harness, registrations):
             },
             {
                 "chunk_id": "a",
+                "document_id": "id-answer",
                 "document_key": "answers.pdf",
                 "page_index": 8,
                 "text": "Similar text",
@@ -187,6 +193,7 @@ def test_all_fragments_of_registered_pair_share_one_candidate(registrations):
     rows = [
         {
             "chunk_id": "q",
+            "document_id": "id-question",
             "document_key": "questions.pdf",
             "page_index": 3,
             "text": "Question",
@@ -194,6 +201,7 @@ def test_all_fragments_of_registered_pair_share_one_candidate(registrations):
         },
         {
             "chunk_id": "a1",
+            "document_id": "id-answer",
             "document_key": "answers.pdf",
             "page_index": 7,
             "text": "Answer first half",
@@ -201,6 +209,7 @@ def test_all_fragments_of_registered_pair_share_one_candidate(registrations):
         },
         {
             "chunk_id": "a2",
+            "document_id": "id-answer",
             "document_key": "answers.pdf",
             "page_index": 7,
             "text": "Answer second half",
@@ -217,6 +226,7 @@ def test_premerged_provider_candidate_keeps_both_roles(harness, registrations):
         "sources": [
             {
                 "chunk_id": "q",
+                "document_id": "id-question",
                 "document_key": "questions.pdf",
                 "page_index": 3,
                 "text": "Question and its already merged answer",
@@ -231,12 +241,22 @@ def test_premerged_provider_candidate_keeps_both_roles(harness, registrations):
 
 
 def test_scope_does_not_pull_registered_answer_outside_results(harness, registrations):
-    from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+    from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 
+    metadata_path = harness.resource.base_dir / "kb-a" / "metadata.json"
+    metadata = json.loads(metadata_path.read_text())
+    metadata["library_search_documents"].update(
+        {
+            "id-question": {"document_id": "id-question", "path": "questions.pdf"},
+            "id-answer": {"document_id": "id-answer", "path": "answers.pdf"},
+        }
+    )
+    metadata_path.write_text(json.dumps(metadata))
     harness.search.return_value = {
         "sources": [
             {
                 "chunk_id": "q",
+                "document_id": "id-question",
                 "document_key": "questions.pdf",
                 "page_index": 3,
                 "text": "Question",
@@ -244,6 +264,7 @@ def test_scope_does_not_pull_registered_answer_outside_results(harness, registra
             },
             {
                 "chunk_id": "a",
+                "document_id": "id-answer",
                 "document_key": "answers.pdf",
                 "page_index": 7,
                 "text": "Private answer",
@@ -252,10 +273,10 @@ def test_scope_does_not_pull_registered_answer_outside_results(harness, registra
         ],
         "retrieval": {"qgate": {"status": "passed"}},
     }
-    request = RetrievalSearchV5Request.model_validate(
+    request = RetrievalSearchV6Request.model_validate(
         {
             **harness.request.model_dump(),
-            "scope": {"document_keys": ["questions.pdf"]},
+            "scope": {"document_ids": ["id-question"]},
         }
     )
     response = asyncio.run(harness.service.handle(request))

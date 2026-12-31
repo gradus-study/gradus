@@ -9,11 +9,13 @@ import threading
 
 import pytest
 
+from deeptutor.knowledge.document_registry import document_id_for_path
 from deeptutor.learning.course_models import CourseVocabulary
 from deeptutor.services.ocr_incremental import ingest
 from deeptutor.services.ocr_incremental.discipline_label import DisciplineLabeler
 from deeptutor.services.ocr_incremental.runner import IncrementalBatchRunner
 from deeptutor.services.ocr_incremental.steps import ProductionSteps
+from tests._support.document_metadata import write_document_metadata
 from tests.services.ocr_incremental.test_replacement_and_retries import (
     FakeEngine,
     eng,
@@ -31,7 +33,10 @@ from tests.services.ocr_incremental.test_replacement_and_retries import (
     ("reply", "expected"),
     [
         ('{"main": "math", "fine": "Linear Algebra"}', ("math", "linear_algebra")),
-        ('Sure: {"main": "Mathematics", "fine": "analysis"}', ("math", "analysis")),  # alias via the course matcher
+        (
+            'Sure: {"main": "Mathematics", "fine": "analysis"}',
+            ("math", "analysis"),
+        ),  # alias via the course matcher
         ('{"main": "other", "fine": "economics"}', ("other", "economics")),
         ('{"main": "medical", "fine": ""}', ("medical", "")),
         ('{"main": "astrology", "fine": "stars"}', ("", "")),  # not one of the seven: stays empty
@@ -59,13 +64,22 @@ def test_labeler_failure_leaves_the_book_unlabelled(tmp_path):
         raise RuntimeError("model down")
 
     assert DisciplineLabeler(boom).label("a.pdf", "kb1", tmp_path / "missing.json") == ("", "")
-    assert DisciplineLabeler(lambda _p: '{"main": "cs", "fine": "os"}').label("a.pdf", "kb1", tmp_path / "x") == ("cs", "os")
+    assert DisciplineLabeler(lambda _p: '{"main": "cs", "fine": "os"}').label(
+        "a.pdf", "kb1", tmp_path / "x"
+    ) == ("cs", "os")
 
 
 def test_prompt_carries_the_file_name_and_front_matter_only(tmp_path):
     pages = tmp_path / "ocr_pages.json"
     pages.write_text(
-        json.dumps({"pages": [{"elements": [{"text": "Signals and Systems"}, {"text": "Contents"}]}, {"elements": []}]}),
+        json.dumps(
+            {
+                "pages": [
+                    {"elements": [{"text": "Signals and Systems"}, {"text": "Contents"}]},
+                    {"elements": []},
+                ]
+            }
+        ),
         encoding="utf-8",
     )
     text = DisciplineLabeler.front_text(pages)
@@ -78,8 +92,13 @@ def test_prompt_carries_the_file_name_and_front_matter_only(tmp_path):
 def test_runner_label_uses_the_labeler_and_never_raises(tmp_path):
     runner = IncrementalBatchRunner.__new__(IncrementalBatchRunner)
     runner.discipline_labeler = None
-    assert runner._label("a.pdf", "kb1", tmp_path, "x") == ("", "")  # no labeler: the old empty label
-    runner.discipline_labeler = DisciplineLabeler(lambda _p: '{"main": "physics", "fine": "optics"}')
+    assert runner._label("a.pdf", "kb1", tmp_path, "x") == (
+        "",
+        "",
+    )  # no labeler: the old empty label
+    runner.discipline_labeler = DisciplineLabeler(
+        lambda _p: '{"main": "physics", "fine": "optics"}'
+    )
     assert runner._label("a.pdf", "kb1", tmp_path, "x") == ("physics", "optics")
 
     class Broken:
@@ -106,7 +125,9 @@ def test_a_model_configured_after_the_runner_is_built_labels_the_next_book(tmp_p
 
     monkeypatch.setattr(llm, "get_llm_client", get_client)
     runner = IncrementalBatchRunner.__new__(IncrementalBatchRunner)
-    runner.discipline_labeler = DisciplineLabeler.build()  # installed before any model is configured
+    runner.discipline_labeler = (
+        DisciplineLabeler.build()
+    )  # installed before any model is configured
     assert runner._label("a.pdf", "kb1", tmp_path, "x") == ("", "")
     configured = True
     assert runner._label("a.pdf", "kb1", tmp_path, "x") == ("math", "analysis")
@@ -133,7 +154,9 @@ def test_a_client_swap_is_used_by_the_next_label(tmp_path, monkeypatch):
 def test_an_already_labelled_book_is_not_asked_again(tmp_path):
     base = kb(tmp_path)
     path = base / "kb1" / "doc_meta.json"
-    path.write_text(json.dumps({"a.pdf": {"discipline": "physics", "fine_discipline": "optics"}}))
+    ids = write_document_metadata(
+        base / "kb1", {"a.pdf": {"discipline": "physics", "fine_discipline": "optics"}}
+    )
     calls = []
 
     def complete(prompt):
@@ -144,7 +167,7 @@ def test_an_already_labelled_book_is_not_asked_again(tmp_path):
     runner.discipline_labeler = DisciplineLabeler(complete)
     assert runner._label("a.pdf", "kb1", base, tmp_path / "x") == ("physics", "optics")
     assert calls == []  # a retry or re-index of a labelled book spends no model call
-    path.write_text(json.dumps({"a.pdf": {"discipline": ""}}))
+    path.write_text(json.dumps({ids["a.pdf"]: {"discipline": ""}}))
     assert runner._label("a.pdf", "kb1", base, tmp_path / "x") == ("cs", "os")
     assert len(calls) == 1  # an entry that was left empty is filled
 
@@ -153,23 +176,27 @@ def test_a_replacement_reuses_the_replaced_books_label(tmp_path):
     """Review: write_doc_meta carries the replaced entry's label over, so asking the model is waste."""
     base = kb(tmp_path)
     path = base / "kb1" / "doc_meta.json"
-    path.write_text(json.dumps({"old.pdf": {"discipline": "physics", "fine_discipline": "optics"}}))
+    ids = write_document_metadata(
+        base / "kb1", {"old.pdf": {"discipline": "physics", "fine_discipline": "optics"}}
+    )
     calls: list[str] = []
 
     runner = IncrementalBatchRunner.__new__(IncrementalBatchRunner)
     runner.discipline_labeler = DisciplineLabeler(
         lambda prompt: calls.append(prompt) or '{"main": "cs", "fine": "os"}'
     )
-    assert runner._label(
-        "new.pdf", "kb1", base, tmp_path / "x", reuse_name="old.pdf"
-    ) == ("physics", "optics")
+    assert runner._label("new.pdf", "kb1", base, tmp_path / "x", reuse_name="old.pdf") == (
+        "physics",
+        "optics",
+    )
     assert calls == []
 
     # An unlabelled replaced entry still asks once, so a legacy replacement can get a label.
-    path.write_text(json.dumps({"old.pdf": {"discipline": ""}}))
-    assert runner._label(
-        "new.pdf", "kb1", base, tmp_path / "x", reuse_name="old.pdf"
-    ) == ("cs", "os")
+    path.write_text(json.dumps({ids["old.pdf"]: {"discipline": ""}}))
+    assert runner._label("new.pdf", "kb1", base, tmp_path / "x", reuse_name="old.pdf") == (
+        "cs",
+        "os",
+    )
     assert len(calls) == 1
 
 
@@ -196,9 +223,7 @@ def test_a_replacement_label_future_carries_the_replaced_name(tmp_path):
         replaces="old-id",
         replaces_name="old.pdf",
     )
-    runner._label_futures(
-        {"sha1": [replaced_by]}, {}, {"sha1": tmp_path / "p1"}, {}, Pool()
-    )
+    runner._label_futures({"sha1": [replaced_by]}, {}, {"sha1": tmp_path / "p1"}, {}, Pool())
     assert submitted[0][1][-1] == "old.pdf"
 
 
@@ -231,8 +256,11 @@ def test_a_book_is_ingested_before_a_later_ocr_interrupts_the_batch(tmp_path):
         write_manifest=base_steps.write_manifest,
     )
     runner = runner_mod.IncrementalBatchRunner(
-        [StoppingSecond(), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=steps, stop=lambda: stopping["now"],
+        [StoppingSecond(), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=steps,
+        stop=lambda: stopping["now"],
     )
     runner.discipline_labeler = DisciplineLabeler(lambda _prompt: '{"main": "math", "fine": "x"}')
 
@@ -254,12 +282,15 @@ def test_same_content_is_labelled_once_through_several_files(tmp_path):
             return "math", "x"
 
     runner = runner_mod.IncrementalBatchRunner(
-        [FakeEngine("ovisocr3"), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=noop_steps(),
+        [FakeEngine("ovisocr3"), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(),
     )
     runner.discipline_labeler = Counting()
     assert runner.run_batch([qfile("f1", "kb1", a), qfile("f2", "kb1", a, name="b.pdf")]) == {
-        "f1": None, "f2": None,
+        "f1": None,
+        "f2": None,
     }
     assert calls == ["a.pdf"]  # one model call for the one book, whatever the number of files
 
@@ -290,12 +321,15 @@ def test_labels_of_several_books_are_submitted_together_and_run_concurrently(tmp
 
     labeler = Concurrent()
     runner = runner_mod.IncrementalBatchRunner(
-        [FakeEngine("ovisocr3"), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=noop_steps(),
+        [FakeEngine("ovisocr3"), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(),
     )
     runner.discipline_labeler = labeler
     assert runner.run_batch([qfile("f1", "kb1", a), qfile("f2", "kb1", b)]) == {
-        "f1": None, "f2": None,
+        "f1": None,
+        "f2": None,
     }
     assert labeler.peak == 2
 
@@ -307,22 +341,20 @@ def test_a_deleted_kb_does_not_hold_the_label_pool_for_later_books(tmp_path):
     loop will never run; a later book's label future is then queued behind them and its ingest
     waits forever.
     """
-    pdfs = [
-        make_pdf(tmp_path / f"{name}.pdf", 1, name)
-        for name in ("a", "b", "c", "d", "e")
-    ]
+    pdfs = [make_pdf(tmp_path / f"{name}.pdf", 1, name) for name in ("a", "b", "c", "d", "e")]
     for number in range(1, 6):
         (tmp_path / "kbs" / f"kb{number}").mkdir(parents=True)
     deleted: set[str] = set()
     stop = threading.Event()
     runner = runner_mod.IncrementalBatchRunner(
-        [FakeEngine("ovisocr3"), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=noop_steps(),
-        cancelled=lambda file_id: file_id in deleted, stop=stop.is_set,
+        [FakeEngine("ovisocr3"), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(),
+        cancelled=lambda file_id: file_id in deleted,
+        stop=stop.is_set,
     )
-    runner.discipline_labeler = DisciplineLabeler(
-        lambda _prompt: '{"main": "math", "fine": "x"}'
-    )
+    runner.discipline_labeler = DisciplineLabeler(lambda _prompt: '{"main": "math", "fine": "x"}')
 
     label_futures = runner._label_futures
 
@@ -344,9 +376,7 @@ def test_a_deleted_kb_does_not_hold_the_label_pool_for_later_books(tmp_path):
         finally:
             stop.set()  # only matters when the assertion above fires
 
-    assert results == {f"f{number}": runner_mod.CANCELLED for number in range(1, 5)} | {
-        "f5": None
-    }
+    assert results == {f"f{number}": runner_mod.CANCELLED for number in range(1, 5)} | {"f5": None}
 
 
 def test_a_stopped_batch_starts_no_more_paid_label_calls(tmp_path):
@@ -399,8 +429,11 @@ def test_a_stop_while_a_label_runs_returns_without_waiting_for_it(tmp_path):
             return "math", "x"
 
     runner = runner_mod.IncrementalBatchRunner(
-        [FakeEngine("ovisocr3"), eng.ManualEngine()], kb_base=tmp_path / "kbs",
-        work_root=tmp_path / "work", steps=noop_steps(), stop=lambda: stopping["now"],
+        [FakeEngine("ovisocr3"), eng.ManualEngine()],
+        kb_base=tmp_path / "kbs",
+        work_root=tmp_path / "work",
+        steps=noop_steps(),
+        stop=lambda: stopping["now"],
     )
     runner.discipline_labeler = SlowLabel()
 
@@ -423,24 +456,28 @@ def test_doc_meta_gets_main_and_fine_and_a_retry_fills_an_empty_label(tmp_path):
     job = job_for(base, pdf, "a.pdf", fine_discipline="optics")
     job.discipline = "physics"
     ProductionSteps().write_doc_meta(job)
-    entry = json.loads((base / "kb1" / ingest.DOC_META_FILENAME).read_text())["a.pdf"]
+    document_id = document_id_for_path(base / "kb1" / "metadata.json", "a.pdf")
+    entry = json.loads((base / "kb1" / ingest.DOC_META_FILENAME).read_text())[document_id]
     assert entry["discipline"] == "physics" and entry["fine_discipline"] == "optics"
 
     # an existing label is never overwritten by a later job (a re-index passes none)
     again = job_for(base, pdf, "a.pdf")
     ProductionSteps().write_doc_meta(again)
-    assert json.loads((base / "kb1" / ingest.DOC_META_FILENAME).read_text())["a.pdf"]["discipline"] == "physics"
+    assert (
+        json.loads((base / "kb1" / ingest.DOC_META_FILENAME).read_text())[document_id]["discipline"]
+        == "physics"
+    )
 
     # an entry that was left empty is filled by the next labelled job
     path = base / "kb1" / ingest.DOC_META_FILENAME
     meta = json.loads(path.read_text())
-    meta["a.pdf"]["discipline"] = ""
-    meta["a.pdf"].pop("fine_discipline")
+    meta[document_id]["discipline"] = ""
+    meta[document_id].pop("fine_discipline")
     path.write_text(json.dumps(meta), encoding="utf-8")
     job2 = job_for(base, pdf, "a.pdf", fine_discipline="mechanics")
     job2.discipline = "physics"
     ProductionSteps().write_doc_meta(job2)
-    entry = json.loads(path.read_text())["a.pdf"]
+    entry = json.loads(path.read_text())[document_id]
     assert entry["discipline"] == "physics" and entry["fine_discipline"] == "mechanics"
 
 
@@ -448,7 +485,9 @@ def test_the_plan_carries_the_fine_label_and_a_retry_fills_a_missing_one(tmp_pat
     base = kb(tmp_path)
     pdf = make_pdf(base / "kb1" / "raw" / "a.pdf", 1, "alpha")
     plan = tmp_path / "plan.json"
-    plan.write_text(json.dumps({"schema": "kb_plan", "version": 1, "kbs": {"kb1": {"documents": []}}}))
+    plan.write_text(
+        json.dumps({"schema": "kb_plan", "version": 1, "kbs": {"kb1": {"documents": []}}})
+    )
     job = job_for(base, pdf, "a.pdf", fine_discipline="optics", kb_key="kb1")
     job.discipline = "physics"
     ProductionSteps(plan_path=plan).write_doc_meta(job)
@@ -458,8 +497,9 @@ def test_the_plan_carries_the_fine_label_and_a_retry_fills_a_missing_one(tmp_pat
     # A retry that fills an empty label also updates the existing plan entry.
     meta_path = base / "kb1" / ingest.DOC_META_FILENAME
     meta = json.loads(meta_path.read_text())
-    meta["a.pdf"]["discipline"] = ""
-    meta["a.pdf"].pop("fine_discipline")
+    document_id = document_id_for_path(base / "kb1" / "metadata.json", "a.pdf")
+    meta[document_id]["discipline"] = ""
+    meta[document_id].pop("fine_discipline")
     meta_path.write_text(json.dumps(meta), encoding="utf-8")
     payload = json.loads(plan.read_text())
     payload["kbs"]["kb1"]["documents"][0]["discipline"] = ""

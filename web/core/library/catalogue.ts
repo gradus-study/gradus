@@ -40,11 +40,11 @@ export interface Part {
 type Schemas = components["schemas"];
 
 function bookOf(row: Schemas["CatalogBookModel"]): Book | null {
-  const record = row.document_key && row.ocr.state !== "excluded" ? catalogRecord(row) : null;
+  const record = row.document_id && row.ocr.state !== "excluded" ? catalogRecord(row) : null;
   if (!record) return null;
-  const { kbName, documentKey, title, authors, pageCount, isRecognizing } = record;
+  const { kbName, documentKey, documentId, title, authors, pageCount, isRecognizing } = record;
   return {
-    id: encodeReaderBookId(kbName, documentKey),
+    id: encodeReaderBookId(kbName, documentKey, documentId ?? undefined),
     // A document without a title of its own is named by its path in the library.
     title: title === documentKey ? documentKey.split("/").pop()! : title,
     authors: authors.filter((name) => !isNoAuthor(name)),
@@ -68,7 +68,7 @@ export async function readCatalogue(
   return {
     rows: items.map((row) => ({
       id: row.book_id, library: row.kb_id, book: bookOf(row),
-      isComing: !row.document_key && (row.ocr.state === "queued" || row.ocr.state === "running"),
+      isComing: !row.document_id && (row.ocr.state === "queued" || row.ocr.state === "running"),
     })),
     total,
     unread: libraries.filter(({ available }) => available === false).map(({ kb_id: id, name }) => ({ id, name })),

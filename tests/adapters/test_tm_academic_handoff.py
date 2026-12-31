@@ -174,7 +174,7 @@ async def test_turn_request_declares_handoff_permission_from_backend_setting(
 
 @pytest.mark.asyncio
 async def test_the_contract_example_is_accepted(monkeypatch):
-    lines = example("tm.stream_event.v9", "turn.handoff.json")
+    lines = example("tm.stream_event.v10", "turn.handoff.json")
     _teaching(monkeypatch, *lines)
     client = _academic(monkeypatch, "Done.")
     context = _context()

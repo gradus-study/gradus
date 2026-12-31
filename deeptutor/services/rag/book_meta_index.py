@@ -49,9 +49,9 @@ class BookMetaIndex:
             self._cache[str(path)] = (mtime, bibs)
             return bibs
 
-    def get(self, kb: str, document_key: str) -> dict[str, Any] | None:
-        return self._bibs(kb).get(str(document_key))
+    def get(self, kb: str, document_id: str) -> dict[str, Any] | None:
+        return self._bibs(kb).get(str(document_id))
 
-    def title(self, kb: str, document_key: str) -> str:
-        bib = self.get(kb, document_key)
+    def title(self, kb: str, document_id: str) -> str:
+        bib = self.get(kb, document_id)
         return str(bib.get("display_label") or "") if bib else ""

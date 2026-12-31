@@ -94,6 +94,7 @@ class FakeCourseBooks:
 def _source(chunk_id: str, document_key: str, jev: float) -> dict[str, Any]:
     return {
         "chunk_id": chunk_id,
+        "document_id": document_key,
         "text": "Synthetic course material.",
         "document_key": document_key,
         "kb_name": "kb-a",
@@ -111,6 +112,7 @@ def _row(
 ) -> dict[str, Any]:
     row: dict[str, Any] = {
         "chunk_id": chunk_id,
+        "document_id": document_key,
         "document_key": document_key,
         "kb_name": "kb-a",
         "score": jev / 3 if jev is not None else None,
@@ -158,7 +160,7 @@ def _ticket() -> str:
 
 def _body() -> dict[str, Any]:
     return {
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "material_kind": "reference",
         "grant": _ticket(),
         "user_id": "test-admin",
@@ -180,7 +182,7 @@ def _search(
         json=_body(),
     )
     assert response.status_code == 200, response.text
-    return [source["document_key"] for source in response.json()["sources"]]
+    return [source["document_id"] for source in response.json()["sources"]]
 
 
 def test_mounted_book_leads_at_equal_relevance() -> None:
@@ -199,8 +201,8 @@ def test_mounted_book_leads_at_equal_relevance() -> None:
     )
     assert response.status_code == 200
     sources = response.json()["sources"]
-    assert [source["document_key"] for source in sources] == [COURSE_DOC, OTHER_DOC]
-    assert {source["document_key"]: source["source_identity"] for source in sources} == {
+    assert [source["document_id"] for source in sources] == [COURSE_DOC, OTHER_DOC]
+    assert {source["document_id"]: source["source_identity"] for source in sources} == {
         COURSE_DOC: "course_material",
         OTHER_DOC: "public_reference",
     }
@@ -222,7 +224,7 @@ def test_secondary_label_weight_survives_the_course_reordering() -> None:
 
     assert response.status_code == 200, response.text
     sources = response.json()["sources"]
-    assert [source["document_key"] for source in sources] == [
+    assert [source["document_id"] for source in sources] == [
         OTHER_DOC,
         "secondary-label-book.md",
         COURSE_DOC,
@@ -607,7 +609,7 @@ def test_learning_store_connect_applies_busy_timeout(tmp_path: Path) -> None:
 
 
 def test_a_web_final_is_never_reordered() -> None:
-    from deeptutor.adapters.tm_service.retrieval_search_v5_runtime import (
+    from deeptutor.adapters.tm_service.retrieval_search_v6_runtime import (
         classify_kb_search,
         finalize_search_response,
     )
@@ -633,4 +635,4 @@ def test_a_web_final_is_never_reordered() -> None:
         web_note=None,
         threshold=0.5,
     )
-    assert [source.document_key for source in response.sources] == [OTHER_DOC, COURSE_DOC]
+    assert [source.document_id for source in response.sources] == [OTHER_DOC, COURSE_DOC]

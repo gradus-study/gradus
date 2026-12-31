@@ -554,6 +554,7 @@ export class KnowledgeBookRows {
       kbId: file.kbId,
       kbName: libraryName,
       kbSource: file.kbId.startsWith("user:") ? "user" : "admin",
+      documentId: null,
       documentKey: null,
       fileName: file.displayName,
       sha256: file.sha256 || null,

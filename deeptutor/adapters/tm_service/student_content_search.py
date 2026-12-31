@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from .given_passages import UNREAD_NOTE, read_given_texts
 from .own_materials import SEARCH_TIERS, OwnMaterials, drop_copies, measure_own_rows
-from .retrieval_search_v5_runtime import (
+from .retrieval_search_v6_runtime import (
     classify_kb_search,
     classify_search_failure,
     course_books,
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from deeptutor.services.rag import AttachmentSearchState
 
     from .retrieval_grant import RetrievalGrant
-    from .retrieval_search_v5_contract import RetrievalSearchV5Request, RetrievalSearchV5Response
+    from .retrieval_search_v6_contract import RetrievalSearchV6Request, RetrievalSearchV6Response
     from .retrieval_service import TmRetrievalService
 
 logger = logging.getLogger(__name__)
@@ -44,10 +44,10 @@ FIRST_STEP_SHARE = 0.6
 
 async def search_what_the_student_has(
     service: TmRetrievalService,
-    request_body: RetrievalSearchV5Request,
+    request_body: RetrievalSearchV6Request,
     grant: RetrievalGrant,
     top_k: int,
-) -> RetrievalSearchV5Response:
+) -> RetrievalSearchV6Response:
     """Passages of what the student sent; without a match there, also of their own libraries.
 
     A student who says "my notes" does not say whether they sent them now or saved them earlier.
@@ -140,14 +140,14 @@ async def _find_own_materials(
 
 def _joined(
     query: str,
-    sent: RetrievalSearchV5Response,
+    sent: RetrievalSearchV6Response,
     own: OwnMaterials,
     own_rows: Sequence[dict[str, Any]],
     notes: Sequence[str],
     *,
     top_k: int,
     held: bool,
-) -> RetrievalSearchV5Response:
+) -> RetrievalSearchV6Response:
     """One answer: the passages the student sent go first, and leave the others half the places."""
     if (
         own.failure
@@ -198,8 +198,8 @@ async def search_student_content(
     exclude_chunk_ids: Sequence[str] = (),
     exclude_hashes: Collection[str] = (),
     seconds: float = TOTAL_SECONDS,
-) -> RetrievalSearchV5Response:
-    """Passages of this authorized conversation's libraries, including moved files, best first.
+) -> RetrievalSearchV6Response:
+    """Passages of the long files that the student sent on the branch of this turn, best first.
 
     The question's own words find the passages in its language; those in another language are all
     candidates, up to a limit (``other_language``). A reranker measures them, so no query is written, no figure is
@@ -232,7 +232,14 @@ async def search_student_content(
         logger.warning("Student content search failed: %s", type(exc).__name__)
         return classify_search_failure(phase="search", error=exc)
     sources = [
-        source_item({**row, "source_identity": "from_student", "material_role": "none"})
+        source_item(
+            {
+                **row,
+                "document_id": row["attachment_id"],
+                "source_identity": "from_student",
+                "material_role": "none",
+            }
+        )
         for row in rows[:top_k]
     ]
     threshold = match_threshold()

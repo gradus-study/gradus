@@ -108,15 +108,15 @@ def test_schema_files_are_draft_2020_12_and_versioned_by_id(name: str) -> None:
 def test_search_request_and_real_response_match_schema_and_carry_version() -> None:
     body = {
         **search_body(_ticket()),
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "material_kind": "reference",
     }
-    assert errors(CONTRACTS / "dt.retrieval_search.v5.json", "request", body) == []
+    assert errors(CONTRACTS / "dt.retrieval_search.v6.json", "request", body) == []
     response = _client().post(SEARCH, headers=_headers(), json=body)
     assert response.status_code == 200
     payload = response.json()
-    assert payload["schema_version"] == "dt.retrieval_search.v5"
-    assert errors(CONTRACTS / "dt.retrieval_search.v5.json", "response", payload) == []
+    assert payload["schema_version"] == "dt.retrieval_search.v6"
+    assert errors(CONTRACTS / "dt.retrieval_search.v6.json", "response", payload) == []
 
 
 @pytest.mark.parametrize("version", [None, 1, {}, "dt.retrieval_search.v1", "future"])
@@ -126,7 +126,7 @@ def test_search_requires_exact_explicit_version(version: Any) -> None:
         body.pop("schema_version")
     else:
         body["schema_version"] = version
-    assert errors(CONTRACTS / "dt.retrieval_search.v5.json", "request", body)
+    assert errors(CONTRACTS / "dt.retrieval_search.v6.json", "request", body)
     bad = _client().post(SEARCH, headers=_headers(), json=body)
     assert bad.status_code == 400
     assert bad.json()["error"]["code"] == (
@@ -285,13 +285,13 @@ def test_the_figures_response_example_carries_the_version_like_the_real_endpoint
 
 
 def test_source_and_figure_items_require_what_tm_reads() -> None:
-    search = load_schema(CONTRACTS / "dt.retrieval_search.v5.json")
+    search = load_schema(CONTRACTS / "dt.retrieval_search.v6.json")
     assert {"chunk_id", "text", "source_identity", "material_role"} <= set(
         search["$defs"]["RetrievalSourceItem"]["required"]
     )
-    path = CONTRACTS / "dt.retrieval_search.v5.json"
+    path = CONTRACTS / "dt.retrieval_search.v6.json"
     base = {
-        "schema_version": "dt.retrieval_search.v5",
+        "schema_version": "dt.retrieval_search.v6",
         "outcome": "results",
         "reason_code": "retrieved",
         "notes": [],

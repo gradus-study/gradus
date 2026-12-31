@@ -24,11 +24,13 @@ vi.mock('next/navigation', () => ({
 
 const categories = [{ id: 'learning', label: 'My learning', icon: MessageCircle, href: '/learning' }]
 const BOOK_SEARCH_DELAY = 250
+const LINEAR_DOCUMENT_ID = 'doc-linear-algebra'
 const LINEAR = rawBook({
   title: 'Linear Algebra',
   authors: ['Gilbert Strang'],
   kb_name: 'Textbooks',
-  document_key: 'books/linear.pdf',
+  path: 'books/linear.pdf',
+  document_id: LINEAR_DOCUMENT_ID,
 })
 
 function session(id: string, title: string): SessionSummary {
@@ -143,7 +145,7 @@ it('finds a book by title and opens its reader route', async () => {
 
   expect(close.onClose).toHaveBeenCalledTimes(1)
   expect(nav.push).toHaveBeenCalledWith(
-    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf')}`,
+    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf', LINEAR_DOCUMENT_ID)}`,
   )
 })
 
@@ -188,7 +190,7 @@ it('ignores a stale response when a newer query has already answered', async () 
       jsonResponse(
         rawCatalog({
           total: 1,
-          items: [rawBook({ title: 'Stale result', document_key: 'books/stale.pdf', ocr: { state: 'done' } })],
+          items: [rawBook({ title: 'Stale result', path: 'books/stale.pdf', ocr: { state: 'done' } })],
         }),
       ),
     )
@@ -243,7 +245,7 @@ it('retires an older request as soon as a cache hit writes its rows', async () =
     jsonResponse(
       rawCatalog({
         total: 1,
-        items: [rawBook({ title: 'Stale result', document_key: 'books/stale.pdf' })],
+        items: [rawBook({ title: 'Stale result', path: 'books/stale.pdf' })],
       }),
     ),
   )
@@ -280,7 +282,7 @@ it('keeps the active row by identity when the Books group arrives above it', asy
   fireEvent.keyDown(input, { key: 'Enter' })
   expect(nav.push).toHaveBeenCalledWith('/chat/s2')
   expect(nav.push).not.toHaveBeenCalledWith(
-    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf')}`,
+    `/learning/reader/${encodeReaderBookId('Textbooks', 'books/linear.pdf', LINEAR_DOCUMENT_ID)}`,
   )
 })
 

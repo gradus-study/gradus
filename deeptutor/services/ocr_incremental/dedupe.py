@@ -51,11 +51,9 @@ class DuplicateRefMerger:
     """Merge refs into an existing book's ``doc_meta.json`` entry (runner Pass 0b(a))."""
 
     @staticmethod
-    def merge_into_doc_meta(
-        kb_dir: Path, kb_base: Path, raw_name: str, refs: list[dict]
-    ) -> None:
-        """Append ``refs`` to ``doc_meta.json[raw_name]["upload_refs"]`` (deduplicated by
-        ``(file_id, filename)``); no other key and no other file is changed."""
+    def merge_into_doc_meta(kb_dir: Path, kb_base: Path, raw_name: str, refs: list[dict]) -> None:
+        """Append refs to the registered document's metadata, deduplicated by
+        ``(file_id, filename)``; no other entry or file is changed."""
         from deeptutor.services.rag.book_meta_publish import doc_meta_lock
 
         from .ingest import DOC_META_FILENAME
@@ -63,6 +61,9 @@ class DuplicateRefMerger:
         new = [dict(r) for r in refs if isinstance(r, dict)]
         if not new or not Path(kb_dir).is_dir():
             return
+        from deeptutor.knowledge.document_registry import document_id_for_path
+
+        document_id = document_id_for_path(Path(kb_dir) / "metadata.json", raw_name)
         path = Path(kb_dir) / DOC_META_FILENAME
         with doc_meta_lock(kb_base):
             try:
@@ -71,7 +72,7 @@ class DuplicateRefMerger:
                 meta = {}
             if not isinstance(meta, dict):
                 raise ValueError("doc_meta.json does not hold an object")
-            entry = meta.get(raw_name)
+            entry = meta.get(document_id)
             entry = dict(entry) if isinstance(entry, dict) else {}
             current = UploadRefs.read(entry, where=f"doc_meta[{raw_name!r}]")
             seen = {(r.get("file_id"), r.get("filename")) for r in current}
@@ -86,7 +87,7 @@ class DuplicateRefMerger:
             if not changed:
                 return
             UploadRefs.write(entry, current)
-            meta[raw_name] = entry
+            meta[document_id] = entry
             from .merge import atomic_write_json
 
             atomic_write_json(path, meta, indent=2)

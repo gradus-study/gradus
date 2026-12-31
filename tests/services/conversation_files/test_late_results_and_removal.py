@@ -12,7 +12,7 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
     RetrievalGrantSigner,
     RetrievalGrantVerifier,
 )
-from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
+from deeptutor.adapters.tm_service.retrieval_search_v6_contract import RetrievalSearchV6Request
 from deeptutor.adapters.tm_service.retrieval_service import (
     LibrarySearchKbSearcher,
     TmRetrievalService,
@@ -201,8 +201,8 @@ async def test_the_tutor_finds_passages_of_a_long_file_of_the_turn(start, explic
     response = await TmRetrievalService(
         RetrievalGrantVerifier(secret), LibrarySearchKbSearcher()
     ).handle(
-        RetrievalSearchV5Request(
-            schema_version="dt.retrieval_search.v5",
+        RetrievalSearchV6Request(
+            schema_version="dt.retrieval_search.v6",
             material_kind="from_student",
             user_id=explicit_account.id,
             workspace="",
