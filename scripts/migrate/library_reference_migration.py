@@ -109,6 +109,28 @@ def delegated_source(row: dict[str, Any], attachment_ids: set[str]) -> bool:
     )
 
 
+def attachment_progress_event(value: Any) -> bool:
+    """Recognize attachment progress metadata, not source or document references."""
+    return (
+        isinstance(value, dict)
+        and {"attachment_id", "filename", "phase"} <= value.keys()
+        and value.keys()
+        <= {
+            "attachment_id",
+            "filename",
+            "phase",
+            "failure",
+            "request_id",
+            "session_id",
+            "unread_pages",
+        }
+        and all(
+            isinstance(value[key], str) and value[key]
+            for key in ("attachment_id", "filename", "phase")
+        )
+    )
+
+
 @dataclass
 class Resolver:
     """Only the selected account's explicitly inventoried, registered libraries."""
@@ -132,7 +154,7 @@ class Resolver:
         _require(isinstance(row, dict), "source rows must be objects")
         if delegated_source(row, self.attachment_ids):
             return row
-        if row.get("type") == "web":
+        if row.get("type") in {"web", "workspace_item"}:
             self.audit(row)
             return row
         _require(row.get("type") == "rag", "unsupported source kind")
@@ -203,8 +225,10 @@ class Resolver:
             for item in value:
                 self.audit(item)
 
-    def metadata(self, value: Any) -> dict[str, Any]:
+    def metadata(self, value: Any, *, turn_event: bool = False) -> dict[str, Any]:
         _require(isinstance(value, dict), "metadata must be an object")
+        if turn_event and attachment_progress_event(value):
+            return value
         value = dict(value)
         if "sources" in value:
             _require(
@@ -246,7 +270,11 @@ class Resolver:
             _require(normalize_model_turn(turn) is not None, "model protocol would be incomplete")
             value["model_turn"] = turn
         self.audit(
-            {key: item for key, item in value.items() if key not in {"sources", "model_turn"}}
+            {
+                key: item
+                for key, item in value.items()
+                if key not in {"sources", "model_turn", "tm_turn_points"}
+            }
         )
         return value
 
@@ -427,7 +455,7 @@ def _plan(database: Path, before: bytes, resolver: Resolver) -> bytes:
                 )
         for row_id, raw in db.execute("SELECT id, metadata_json FROM turn_events").fetchall():
             value = _json(raw or "{}")
-            updated = resolver.metadata(value)
+            updated = resolver.metadata(value, turn_event=True)
             if updated != value:
                 statements.append(
                     (
