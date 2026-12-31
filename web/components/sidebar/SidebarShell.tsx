@@ -31,7 +31,7 @@ import { useSidebarResize } from "@/hooks/useSidebarResize";
 import { CategoryBody, CategoryTabs, useCategoryNavigation } from "@/components/sidebar/CategoryNavigation";
 import { isLearningSession } from "@/lib/navigation";
 import Tooltip from "@/shared/ui/Tooltip";
-import { Wordmark } from "@/components/layout/Wordmark";
+import { PRODUCT_NAME, Wordmark } from "@/components/layout/Wordmark";
 import { AppMenu } from "@/components/sidebar/AppMenu";
 import { SHORTCUTS, matchesShortcut } from "@/lib/shortcuts";
 import { handleShortcutHelpKey } from "@/lib/shortcut-help";

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AdminLink } from '@/components/auth/AdminLink'
 import { LogoutButton } from '@/components/auth/LogoutButton'
@@ -51,8 +51,14 @@ it.each([false, true])('keeps settings and real account links in the menu (compa
   expect(within(menu).getByRole('menuitem', { name: 'Admin' })).toHaveAttribute('href', '/admin/users')
   expect(within(menu).getByText('Web v9.8.7')).toHaveAttribute('title', 'Gradus Web v9.8.7')
   expect(within(menu).getByRole('menuitem', { name: 'Settings' })).toHaveFocus()
-  fireEvent.keyDown(document, { key: 'ArrowDown' })
+  // Focusing Profile starts the real Tooltip's lazy import. Keep its entire
+  // resolution inside act before moving focus away and unmounting the menu.
+  await act(async () => {
+    fireEvent.keyDown(document, { key: 'ArrowDown' })
+    await vi.dynamicImportSettled()
+  })
   expect(within(menu).getByRole('menuitem', { name: /Learner/ })).toHaveFocus()
+  expect(document.querySelector('[role="tooltip"][data-side]')).toHaveTextContent('My profile')
   fireEvent.keyDown(document, { key: 'ArrowDown' })
   expect(within(menu).getByRole('menuitem', { name: 'Admin' })).toHaveFocus()
   fireEvent.keyDown(document, { key: 'ArrowDown' })
