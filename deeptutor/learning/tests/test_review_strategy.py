@@ -19,7 +19,6 @@ from deeptutor.learning.models import (
 from deeptutor.learning.review_strategy import (
     BUILTIN_TEMPLATE_IDS,
     builtin_templates,
-    scheduler_for_path,
     scheduler_for_progress,
 )
 from deeptutor.learning.scheduler import INTERVAL_SEQUENCES, SpacedRepetitionScheduler
@@ -231,20 +230,6 @@ def test_scheduler_for_progress_follows_binding_snapshot():
     assert scheduler.interval_sequences[KnowledgeType.MEMORY] == [
         float(i) for i in template.intervals[KnowledgeType.MEMORY]
     ]
-
-
-def test_scheduler_for_path_loads_the_bound_strategy(tmp_path, path_id):
-    store = LearningStore(root=tmp_path)
-    template = ReviewStrategyTemplate(
-        template_id="custom-cram", name="Cram", intervals=_valid_intervals()
-    )
-    store.save_review_strategy(template)
-    progress = store.load(path_id)
-    progress.review_strategy = template.as_binding(bound_at=1_700_000_000.0)
-    store.save(progress)
-
-    scheduler = scheduler_for_path(LearningStore(root=tmp_path), path_id)
-    assert scheduler.interval_sequences[KnowledgeType.CONCEPT] == [2.0, 6.0, 14.0, 28.0]
 
 
 def test_legacy_progress_without_binding_keeps_default_behaviour(tmp_path):

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { Bot } from "lucide-react";
 import { providerIconSpec } from "@/lib/provider-branding";
 
@@ -28,19 +29,8 @@ export default function ProviderIcon({
         width={size}
         height={size}
         draggable={false}
-        className={`h-full w-full select-none object-contain ${spec.darkFile ? "dark:hidden" : spec.mono ? "dark:invert" : ""}`}
+        className={`h-full w-full select-none object-contain ${spec.mono ? "dark:invert" : ""}`}
       />
-      {spec.darkFile && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={`/provider-icons/${spec.darkFile}`}
-          alt=""
-          width={size}
-          height={size}
-          draggable={false}
-          className="hidden h-full w-full select-none object-contain dark:block"
-        />
-      )}
     </span>
   );
 }

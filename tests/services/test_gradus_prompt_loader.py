@@ -94,7 +94,6 @@ def test_gradus_modules_do_not_read_a_pack_while_importing() -> None:
             import deeptutor.learning.course_binding
             import deeptutor.learning.course_draft
             import deeptutor.learning.course_matcher
-            import deeptutor.learning.exercise_index
             import deeptutor.learning.fill_blank_jev
             import deeptutor.learning.outline_classifier
             import deeptutor.services.jev.client

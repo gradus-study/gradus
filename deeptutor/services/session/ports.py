@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, Required, TypeAlias, TypedDict
 
 from deeptutor.services.session.workspace_models import WorkspaceError as WorkspaceError
 
 if TYPE_CHECKING:
-    from .deletion_outbox import SQLiteSessionDeletionOutbox
     from .port_adapters import SessionPorts
     from .protocol import SessionStoreProtocol
     from .summary_client import SessionSummaryClient
@@ -556,20 +554,6 @@ def session_reader_factory(account=None) -> SessionReaderFactory:
     from .reader_factory import AccountSessionReaderFactory
 
     return AccountSessionReaderFactory(account)
-
-
-def transfer_sessions(
-    source: Path,
-    destination: Path,
-    session_ids: Iterable[str],
-    workspace_id: str,
-    *,
-    deletions: SQLiteSessionDeletionOutbox | None = None,
-) -> int:
-    """Copy and verify transcript IDs before owner deletion."""
-    from .transfer import transfer_sessions as transfer
-
-    return transfer(source, destination, session_ids, workspace_id, deletions=deletions)
 
 
 async def session_snapshots(reader: SessionReadPort | None = None) -> tuple[SessionSummary, ...]:

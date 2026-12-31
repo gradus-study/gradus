@@ -4,10 +4,9 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
 from functools import wraps
 import inspect
-from typing import Any, AsyncIterator
+from typing import Any
 
 from deeptutor.core.turn_request import TurnRequest
 
@@ -15,16 +14,6 @@ from .container import get_application_container
 
 
 def _in_account(method):
-    if inspect.isasyncgenfunction(method):
-
-        @wraps(method)
-        async def stream(self, *args, **kwargs):
-            with self._account_context():
-                async for item in method(self, *args, **kwargs):
-                    yield item
-
-        return stream
-
     @wraps(method)
     async def call(self, *args, **kwargs):
         with self._account_context():
@@ -48,15 +37,6 @@ def _in_app_workspace(method):
                 return method(self, *args, **kwargs)
 
     return call
-
-
-@dataclass(slots=True)
-class CapabilityAvailability:
-    """Availability result for optional capabilities."""
-
-    name: str
-    available: bool
-    install_hint: str = ""
 
 
 class DeepTutorApp:
@@ -104,39 +84,6 @@ class DeepTutorApp:
         available = ", ".join(sorted(manifest["name"] for manifest in manifests))
         raise ValueError(f"Unknown capability `{requested}`. Available: {available}")
 
-    def get_capability_contracts(self) -> list[dict[str, Any]]:
-        contracts = []
-        for manifest in self.capabilities.get_manifests():
-            contracts.append(
-                {
-                    **manifest,
-                    "availability": asdict(self.get_capability_availability(manifest["name"])),
-                }
-            )
-        return contracts
-
-    def get_capability_contract(self, value: str) -> dict[str, Any]:
-        resolved = self.resolve_capability(value)
-        for manifest in self.capabilities.get_manifests():
-            if manifest["name"] == resolved:
-                return {
-                    **manifest,
-                    "availability": asdict(self.get_capability_availability(resolved)),
-                }
-        raise ValueError(f"Capability not found: {resolved}")
-
-    def get_capability_availability(self, capability: str) -> CapabilityAvailability:
-        resolved = self.resolve_capability(capability)
-        from deeptutor.modules.catalog import contribution_owner, module_statuses
-
-        owner = contribution_owner("capabilities", resolved)
-        status = next(row for row in module_statuses() if row["id"] == owner)
-        return CapabilityAvailability(
-            name=resolved,
-            available=status["ready"],
-            install_hint="; ".join(status["issues"]) if not status["ready"] else "",
-        )
-
     @_in_account
     async def start_turn(
         self, request: TurnRequest | dict[str, Any]
@@ -154,15 +101,6 @@ class DeepTutorApp:
         )
         self._turn_workspaces[result[1]["id"]] = ""
         return result
-
-    @_in_account
-    async def stream_turn(self, turn_id: str, after_seq: int = 0) -> AsyncIterator[dict[str, Any]]:
-        await self.container.start()
-        from deeptutor.multi_user.paths import workspace_context
-
-        with workspace_context():
-            async for item in self.turns.subscribe_turn(turn_id, after_seq=after_seq):
-                yield item
 
     @_in_account
     async def cancel_turn(self, turn_id: str) -> bool:

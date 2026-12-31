@@ -15,6 +15,7 @@ import stat
 import sys
 import tempfile
 from typing import Any
+from urllib.parse import quote
 
 from deeptutor.services.session.model_history import normalize_model_turn
 from scripts.migrate.library_reference_preflight import (
@@ -83,6 +84,31 @@ def _finite(raw: str) -> float:
     return value
 
 
+def delegated_source(row: dict[str, Any], attachment_ids: set[str]) -> bool:
+    """Leave attachment and passage source rows to the attachment migration."""
+    identity = row.get("document_id")
+    return (
+        (isinstance(identity, str) and identity in attachment_ids)
+        or row.get("type") == "attachment"
+        or bool(
+            {
+                "attachment",
+                "attachment_id",
+                "chunk_id",
+                "chunkId",
+                "chunk_ids",
+                "passage_id",
+                "passage_ids",
+            }
+            & row.keys()
+        )
+        or any(
+            isinstance(row.get(key), str) and row[key].startswith("attachment:")
+            for key in ("document_key", "document_id")
+        )
+    )
+
+
 @dataclass
 class Resolver:
     """Only the selected account's explicitly inventoried, registered libraries."""
@@ -90,6 +116,7 @@ class Resolver:
     prefix: str
     documents: dict[str, dict[str, str]]
     allowed: dict[str, set[str]]
+    attachment_ids: set[str] = field(default_factory=set)
     counts: dict[str, int] = field(
         default_factory=lambda: {
             "references_before": 0,
@@ -103,17 +130,12 @@ class Resolver:
 
     def source(self, row: Any) -> dict[str, Any]:
         _require(isinstance(row, dict), "source rows must be objects")
+        if delegated_source(row, self.attachment_ids):
+            return row
         if row.get("type") == "web":
             self.audit(row)
             return row
         _require(row.get("type") == "rag", "unsupported source kind")
-        _require(
-            not (
-                {"attachment", "attachment_id", "chunk_id", "chunkId", "chunk_ids", "passage_id"}
-                & row.keys()
-            ),
-            "attachments and passage references need a separately approved migration",
-        )
         kb = row.get("kb_name")
         _require(isinstance(kb, str) and bool(kb), "source has no explicit library")
         name = kb.removeprefix(self.prefix)
@@ -123,13 +145,6 @@ class Resolver:
             "shared and foreign library scopes are unsupported",
         )
         old, current = row.get("document_key"), row.get("document_id")
-        _require(
-            not any(
-                isinstance(identity, str) and identity.startswith("attachment:")
-                for identity in (old, current)
-            ),
-            "attachment identities need a separately approved migration",
-        )
         _require(
             ("document_key" in row) != ("document_id" in row),
             "source must have exactly one document identity",
@@ -289,9 +304,24 @@ def _inputs(
         }
         allowed[metadata.parent.name] = set(source.document_keys)
     prefix = "admin:kb:" if account_id == "local-admin" else "user:kb:"
+    attachment_ids = set()
+    catalog = account / "evidence" / f"account-{quote(account_id, safe='')}" / "attachments.sqlite"
+    _canonical(catalog)
+    if catalog.exists():
+        for suffix in ("-wal", "-shm", "-journal"):
+            _require(not Path(f"{catalog}{suffix}").exists(), "checkpoint attachment catalog first")
+        snapshots[catalog] = _read(catalog)
+        with closing(sqlite3.connect(f"{catalog.as_uri()}?mode=ro&immutable=1", uri=True)) as db:
+            for identity, owner, workspace in db.execute(
+                "SELECT document_id,owner_id,workspace_id FROM documents"
+            ):
+                _require(
+                    owner == account_id and workspace == "", "attachment catalog scope mismatch"
+                )
+                attachment_ids.add(identity)
     _preflight_sources(inventory, sources, raw)
     _unchanged(snapshots)
-    return database, Resolver(prefix, documents, allowed), snapshots
+    return database, Resolver(prefix, documents, allowed, attachment_ids), snapshots
 
 
 def _unchanged(snapshots: dict[Path, bytes]) -> None:
@@ -299,7 +329,7 @@ def _unchanged(snapshots: dict[Path, bytes]) -> None:
         _require(_read(path) == raw, "migration input changed")
 
 
-def _count_persisted_references(db: sqlite3.Connection) -> int:
+def _count_persisted_references(db: sqlite3.Connection, attachment_ids: set[str]) -> int:
     """Count actual target rows independently of the transformation's counters."""
     metadata = [
         _json(raw or "{}")
@@ -311,6 +341,8 @@ def _count_persisted_references(db: sqlite3.Connection) -> int:
     count = 0
     for value in metadata:
         for source in value.get("sources", []):
+            if delegated_source(source, attachment_ids):
+                continue
             if source.get("type") == "rag":
                 _require(
                     "document_key" not in source
@@ -363,7 +395,7 @@ def _plan(database: Path, before: bytes, resolver: Resolver) -> bytes:
         for row_id, metadata, events, attachments in db.execute(
             "SELECT id, metadata_json, events_json, attachments_json FROM messages"
         ).fetchall():
-            _require(_json(attachments or "[]") == [], "attachments need separate migration")
+            _require(isinstance(_json(attachments or "[]"), list), "attachments must be a list")
             value = _json(metadata or "{}")
             updated = resolver.metadata(value)
             if updated != value:
@@ -410,7 +442,9 @@ def _plan(database: Path, before: bytes, resolver: Resolver) -> bytes:
             _require(cursor.rowcount == 1, "migration target is not unique")
         db.commit()
         resolver.counts["cells_changed"] = len(statements)
-        resolver.counts["references_after"] = _count_persisted_references(db)
+        resolver.counts["references_after"] = _count_persisted_references(
+            db, resolver.attachment_ids
+        )
         _require(
             resolver.counts["references_before"] == resolver.counts["references_after"],
             "reference counts changed",
@@ -552,8 +586,9 @@ def migrate(
     uses the registration preflight format with account-qualified source IDs.
     A new private ``backup`` directory holds exact before/after states and a receipt.
     ``apply`` requires ``offline`` acknowledgement; ``reverse`` selects the original
-    state and can be previewed without ``apply``. Unknown scopes, attachments,
-    passages, malformed/ambiguous references and changed inputs raise MigrationError.
+    state and can be previewed without ``apply``. Attachment and passage source rows
+    pass through unchanged. Unknown scopes, malformed/ambiguous registered references
+    and changed inputs raise MigrationError.
     """
     _require(
         not apply or offline, "writes require explicit confirmation that all writers are stopped"

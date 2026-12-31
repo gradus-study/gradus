@@ -228,9 +228,6 @@ def test_nonempty_or_mistyped_partner_fields_refuse_the_entire_account(stored, n
 @pytest.mark.parametrize(
     "field,value",
     [
-        ("chunk_id", "old-passage"),
-        ("chunk_ids", ["old-passage"]),
-        ("attachment", {"missing": True}),
         ("document_id", "conflicting-id"),
     ],
 )
@@ -299,10 +296,9 @@ def test_detects_input_changes_before_database_publication(stored, monkeypatch):
         ("preferences_json", {"workspace_id": "archived-workspace"}, "sessions"),
         ("metadata_json", {"sources": {"rag": [], "web": []}}, "messages"),
         ("metadata_json", {"unknown": {"document_key": "folder/book.pdf"}}, "messages"),
-        ("attachments_json", [{"attachment_id": "old-file"}], "messages"),
     ],
 )
-def test_archives_attachments_and_unrecognized_storage_shapes_are_not_silently_skipped(
+def test_archives_and_unrecognized_storage_shapes_are_not_silently_skipped(
     stored, column, value, table
 ):
     change(stored, column, value, table)
@@ -341,19 +337,49 @@ def test_cli_error_is_redacted_and_has_no_stdout_or_traceback(stored, capsys, mo
 
 
 @pytest.mark.parametrize("identity", ["document_key", "document_id"])
-def test_registered_attachment_identity_is_still_refused(stored, identity):
-    payload = json.loads(stored["metadata"].read_text())
-    payload["library_search_documents"]["folder/book.pdf"]["document_id"] = "attachment:synthetic"
-    stored["metadata"].write_text(json.dumps(payload))
-    inventory = json.loads(stored["inventory"].read_text())
-    inventory["sources"][0]["document_keys"] = ["attachment:synthetic"]
-    stored["inventory"].write_text(json.dumps(inventory))
+def test_registered_attachment_identity_passes_through_unchanged(stored, identity):
     source = {key: value for key, value in stored["source"].items() if key != "document_key"}
     change(stored, "metadata_json", {"sources": [{**source, identity: "attachment:synthetic"}]})
-    before = snapshot(stored["root"].parent)
-    with pytest.raises(migration.MigrationError, match="attachment"):
-        run(stored, apply=True, offline=True)
-    assert snapshot(stored["root"].parent) == before
+    run(stored, apply=True, offline=True)
+    with closing(sqlite3.connect(stored["db"])) as db:
+        metadata = json.loads(db.execute("SELECT metadata_json FROM messages").fetchone()[0])
+    assert metadata == {"sources": [{**source, identity: "attachment:synthetic"}]}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"chunk_id": "old-passage"},
+        {"chunkId": "old-passage"},
+        {"chunk_ids": ["old-passage"]},
+        {"passage_id": "old-passage"},
+        {"passage_ids": ["old-passage"]},
+        {"attachment": {"id": "old-file"}},
+        {"attachment_id": "old-file"},
+        {"document_id": "current-document", "chunk_id": "current-passage"},
+    ],
+)
+def test_attachment_and_passage_payloads_are_unchanged_while_retired_fields_are_cleaned(
+    stored, extra
+):
+    source = {**stored["source"], **extra}
+    attachments = [{"attachment_id": "old-file", "filename": "synthetic.pdf"}]
+    change(stored, "metadata_json", {"sources": [source]})
+    change(stored, "events_json", [{"type": "sources", "metadata": {"sources": [source]}}])
+    change(stored, "metadata_json", {"sources": [source]}, table="turn_events")
+    change(stored, "attachments_json", attachments)
+    result = run(stored, apply=True, offline=True)
+    assert result["partner_keys_removed"] == 1
+    assert result["document_keys_changed"] == 0
+    with closing(sqlite3.connect(stored["db"])) as db:
+        metadata, events, encoded = db.execute(
+            "SELECT metadata_json,events_json,attachments_json FROM messages"
+        ).fetchone()
+        trace = db.execute("SELECT metadata_json FROM turn_events").fetchone()[0]
+    assert json.loads(metadata)["sources"] == [source]
+    assert json.loads(events)[0]["metadata"]["sources"] == [source]
+    assert json.loads(trace)["sources"] == [source]
+    assert json.loads(encoded) == attachments
 
 
 @pytest.mark.parametrize("location", ["source", "packet", "turn", "message"])

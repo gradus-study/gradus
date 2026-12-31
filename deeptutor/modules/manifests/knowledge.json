@@ -175,7 +175,6 @@
   ],
   "executables": [],
   "http_paths": [
-    "/api/kb-catalog",
-    "/api/settings/workspace/knowledge-bases"
+    "/api/kb-catalog"
   ]
 }

@@ -345,10 +345,14 @@ def search_tool_definition(protocol: str) -> Dict[str, Any]:
 
 def learner_record_tool_definition(protocol: str) -> Dict[str, Any]:
     return _tool(protocol, LEARNER_RECORD_TOOL_NAME,
-                 "Open a mastery entry, trait or conversation by its `ref` from this turn’s learner record. For a conversation, "
-                 "`page` starts at 1; if `has_more` is true, request the next page with the same "
-                 "`ref`. You have three calls per turn, separate from `read_earlier_turn`. "
-                 "Failed calls, repeats and additional pages each count.", {
+                 "Open one row of this turn's <learner_record> by its ref. An m ref returns each condition "
+                 "with the student's quoted words as evidence, their dates and the conversation they came "
+                 "from. A t ref returns the full trait with its evidence. A c ref returns that conversation "
+                 "turn by turn (the student's words and a short summary of the tutor's reply), 20 turns per "
+                 "page starting at page 1, with has_more. Self-reports have no detail to open. Only refs "
+                 "printed in this turn's record open; others, or records the student has since deleted, "
+                 "return not found. A failed call does not stop the turn. At most three calls per turn, "
+                 "counted apart from read_earlier_turn; failed calls, repeats and each further page count.", {
         "type": "object", "additionalProperties": False, "required": ["ref"],
         "properties": {"ref": {"type": "string", "pattern": r"^[mtc][0-9]{1,3}$"},
                        "page": {"type": "integer", "minimum": 1}}})

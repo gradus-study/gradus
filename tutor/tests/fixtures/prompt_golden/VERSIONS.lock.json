@@ -1,7 +1,7 @@
 {
   "dialogue/planner/core": {
-    "sha256": "73fbe2d056ba16d591df74c9190ba9d40562d6239d8228997217478308c6ac31",
-    "version": 65
+    "sha256": "8faabac2b8884995fd0c7504fdd71f26c05d2d4f7ca496ca6dcc554a8e48a882",
+    "version": 66
   },
   "dialogue/planner/handoff": {
     "sha256": "68615e83c1fcda4b3e3eef14604f34e4202e3d56299a58939658f29da36ccc32",

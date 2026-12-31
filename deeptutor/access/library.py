@@ -143,20 +143,15 @@ def library_lock(resource: str):
 def library_registration(manager, name: str):
     """Clear policies from an earlier incarnation before registering a name."""
     from deeptutor.access.knowledge_resources import qualified_kb_id
-    from deeptutor.multi_user.paths import current_workspace_id
 
-    from .knowledge import account_kb_manager, admin_kb_base_dir
+    from .knowledge import admin_kb_base_dir
 
     actor = current_principal()
     root = manager.base_dir.resolve()
     if root == admin_kb_base_dir().resolve():
         resource = "admin:kb:" + name
     else:
-        # The manager decides the scope: account-level stores (such as library
-        # copies) are registered outside the request's active workspace.
-        account_level = root == account_kb_manager().base_dir.resolve()
-        workspace = "" if account_level else current_workspace_id()
-        resource = _policy_resource(qualified_kb_id(name, workspace), actor)
+        resource = _policy_resource(qualified_kb_id(name), actor)
     with library_lock(resource):
         if name in manager.list_knowledge_bases():
             raise ValueError(f"Knowledge base '{name}' already exists")
@@ -310,7 +305,6 @@ def deleting_registered_slash_library(manager, name: str):
     """Lock and clear access for a slash name already verified in the caller's catalog."""
     from deeptutor.access.knowledge import admin_kb_base_dir, current_kb_manager
     from deeptutor.access.knowledge_resources import qualified_kb_id
-    from deeptutor.multi_user.paths import current_workspace_id
 
     actor = current_principal()
     if manager is not current_kb_manager():
@@ -324,7 +318,7 @@ def deleting_registered_slash_library(manager, name: str):
     if root == admin_kb_base_dir().resolve():
         resource = "admin:kb:" + name
     else:
-        resource = _policy_resource(qualified_kb_id(name, current_workspace_id()), actor)
+        resource = _policy_resource(qualified_kb_id(name), actor)
     with library_lock(resource):
         yield lambda: _delete_library_access_locked(resource, actor)
 

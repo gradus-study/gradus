@@ -1812,6 +1812,8 @@ class _TeachingOperations:
             course_goal=(
                 course_goal if course_goal is not None else topic.metadata.goal if topic else ""
             ),
+            # An off-course point keeps the scope it was named with; a course point has its chapter.
+            point_scope=point.learning_objective if progress.off_course else "",
         )
         if outcome not in ("ok", "needs_rewrite") or not ObjectiveConditions.enabled():
             return
@@ -2008,6 +2010,7 @@ class _TeachingOperations:
             prerequisites=[names[p] for p in point.prerequisite_ids if p in names],
             course_goal=topic.metadata.goal if topic else "",
             student_request=request,
+            point_scope=point.learning_objective if progress.off_course else "",
         )
         if outcome != "ok":
             return {

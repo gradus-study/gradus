@@ -382,6 +382,47 @@ async def test_two_fast_turns_are_serial_and_running_job_drains_new_arrivals(lea
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("second_turn_at", "expected"),
+    [
+        # 2026-12-29 23:59:59 in Asia/Shanghai: still the first day.
+        (1798559999.0, "partially_mastered"),
+        # 2026-12-30 00:00:00 in Asia/Shanghai: the next day starts here.
+        (1798560000.0, "mastered"),
+        (1798560001.0, "mastered"),
+    ],
+    ids=["before-midnight", "at-midnight", "after-midnight"],
+)
+async def test_second_day_starts_at_local_midnight_in_one_conversation(
+    learning_turn, monkeypatch, second_turn_at, expected
+):
+    import time
+
+    # Production pins TZ (deploy/prod/compose.yaml); the day of a turn is its local date there.
+    monkeypatch.setenv("TZ", "Asia/Shanghai")
+    time.tzset()
+    try:
+        store, course, send, (script, _) = learning_turn
+        # 2026-12-29 08:00:00 in Asia/Shanghai.
+        now = [1798502400.0]
+        monkeypatch.setattr(time, "time", lambda: now[0])
+        script({"conditions": CONDITIONS}, PASS)
+        records = LearningService(store).condition_records
+        for index, at in enumerate((now[0], second_turn_at)):
+            now[0] = at
+            quote = f"第{index}次从首项开始比较"
+            send.responses.append(output(quote))
+            await send(quote)
+            await wait_for_conditions()
+        point = saved_point(store, course)
+        mastery = records.read_mastery("loops", point.objective_conditions_version).mastery
+        assert mastery == expected, rows(store, "condition_records")
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("two_sessions", [False, True])
 async def test_mastery_requires_a_second_session_or_day(learning_turn, monkeypatch, two_sessions):
     import time

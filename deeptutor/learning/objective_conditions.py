@@ -39,13 +39,15 @@ class ObjectiveConditions:
         course_goal: str,
         book_excerpt: str = "",
         student_request: str = "",
+        point_scope: str = "",
     ) -> ObjectiveConditionsResult:
         """Fill a point in place for the caller's existing learning-store transaction.
 
         Disabled or failed writes leave the point unchanged. Successful conditions are
         reused unless student_request asks for an edit; 待改 (needs rewrite) conditions
         are retried on the next call. The caller supplies any authorized book excerpt;
-        this module never accesses evidence.
+        this module never accesses evidence. ``point_scope`` is the scope an off-course point
+        was created with; it sets the depth where there is no chapter or course goal.
         Each step uses its task model when one is configured, otherwise the default model.
         """
         if not cls.enabled():
@@ -59,6 +61,7 @@ class ObjectiveConditions:
 
         values = {
             "point_name": point.name,
+            "point_scope": point_scope,
             "course_name": course_name,
             "chapter": chapter,
             "prerequisites": "\n".join(prerequisites),

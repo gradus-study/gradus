@@ -1,5 +1,5 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""HTTP behavior of the account and workspace skill API."""
+"""HTTP behavior of the account skill API."""
 
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -271,14 +271,26 @@ def test_builtin_skill_is_visible_but_ordinary_account_cannot_modify_it(client):
     assert item.get(f"/api/skills/{builtin}", headers=_headers("alice")).json() == detail.json()
 
 
-def test_skill_workspace_stores_and_reads_only_from_the_selected_workspace(client):
-    item, _isolated_root = client
+def test_skills_store_and_read_from_the_account_default_directory(client):
+    item, isolated_root = client
     created = item.post(
         "/api/skills/create",
         headers=_headers("alice"),
         json=_skill(name="workspace-only", content="Workspace body"),
     )
     assert created.status_code == 200, created.text
+    manifest = (
+        isolated_root
+        / "data"
+        / "users"
+        / "alice"
+        / "user"
+        / "workspace"
+        / "skills"
+        / "workspace-only"
+        / "SKILL.md"
+    )
+    assert "Workspace body" in manifest.read_text(encoding="utf-8")
     detail = item.get(
         "/api/skills/workspace-only",
         headers=_headers("alice"),
@@ -292,8 +304,8 @@ def test_skill_workspace_stores_and_reads_only_from_the_selected_workspace(clien
     assert "workspace-only" in names()
 
 
-def test_skill_workspace_cannot_be_used_by_another_account(client):
-    item, _isolated_root = client
+def test_skill_workspace_parameter_rejects_nonempty_id(client):
+    item, isolated_root = client
     created = item.post(
         "/api/skills/create",
         headers=_headers("alice"),
@@ -301,6 +313,8 @@ def test_skill_workspace_cannot_be_used_by_another_account(client):
         json=_skill(name="private-workspace", content="Alice content"),
     )
     assert created.status_code == 400
+    assert created.json() == {"detail": "Workspace selection parameters are no longer supported."}
+    assert not list(isolated_root.rglob("private-workspace"))
 
 
 def test_skill_create_and_rename_conflicts_keep_the_original_content(client):

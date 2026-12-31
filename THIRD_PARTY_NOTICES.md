@@ -439,11 +439,8 @@ belong to their owners, and the MIT license of Gradus does not cover them.
 
 - `web/public/provider-icons/`: the SVG files come from
   [LobeHub icons](https://github.com/lobehub/lobe-icons), MIT, Copyright (c) 2023 LobeHub, see
-  `LICENSE.lobehub` in that directory. The exceptions are the llama.cpp logo below and the files that
+  `LICENSE.lobehub` in that directory. The exceptions are the files that
   `sources.json` lists as official website assets, each with its address.
-- `web/public/provider-icons/llama-cpp.svg`, `llama-cpp-dark.svg`: the llama.cpp logo, CC BY-NC 4.0. The
-  owner also allows its use to identify the product. See `LICENSE.llama-brand` and
-  `llama-BRAND-USAGE.txt` in that directory.
 - `web/lib/brand-icons.generated.ts`: paths from [Simple Icons](https://github.com/simple-icons/simple-icons),
   CC0-1.0.
 - `web/public/agent-icons/`: each project's own icon; its `README.md` names the source of each file.

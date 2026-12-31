@@ -233,7 +233,7 @@ sequenceDiagram
 | `user/settings/` | 设置和供应商密钥，JSON 和 YAML | 后端 |
 | `user/chat_history.db` | 对话、消息、轮次和事件 | 对话记录 |
 | `user/workspace/` | 默认工作区：学习记录 `learning/mastery/mastery.sqlite3`，收藏、笔记（`co-writer/documents/`）和生成的文件 | 学习记录归学务，笔记归账号与权限 |
-| `user/.runtime/` | 运行状态，如工作区登记 `workspaces.sqlite3` | 后端 |
+| `user/.runtime/` | 运行状态，如删除会话时用来互斥的 `workspaces.sqlite3` | 后端 |
 | `user/ocr/` | 附件的识别任务、结果和花费 | 文字识别客户端 |
 | `user/usage.sqlite3` | 模型用量 | 后端 |
 | `users/<账号 ID>/` | 其他账号的数据，里面有自己的 `user/`、`knowledge_bases/` 等，结构和 `data/` 相同 | |

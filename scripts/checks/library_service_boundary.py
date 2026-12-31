@@ -31,6 +31,7 @@ CONTRACT_EXPORTS = {
 }
 MIGRATION_SERVICE_IMPORTS = {
     "scripts/migrate/import_library_vectors.py",
+    "scripts/migrate/conversation_attachment_migration.py",
 }
 TEST_SERVICE_ROOT = "tests/library_search_service/"
 FULLTEXT_SQLITE_FILENAME = "fulltext_index.sqlite3"
@@ -112,13 +113,16 @@ def violations(root: Path) -> list[str]:
                     )
                     or (
                         relative in MIGRATION_SERVICE_IMPORTS
-                        and imported.startswith("library_search_service.storage.")
+                        and (
+                            imported.startswith("library_search_service.storage.")
+                            or imported == "library_search_service.contracts"
+                        )
                     )
                 )
                 if package == "library_search_service" and not allowed:
                     failures.append(
                         f"失败：{relative}:{line} 导入了 library_search_service。"
-                        "脚本与后端测试只能导入契约；仅 scripts/migrate/import_library_vectors.py "
+                        "脚本与后端测试只能导入契约；仅已登记的一次性迁移脚本 "
                         "可导入 storage/ 完成一次性迁移，服务行为测试放在 "
                         "tests/library_search_service/，其他调用请改用 lib.* HTTP 接口。"
                     )

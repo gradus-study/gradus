@@ -28,30 +28,20 @@ def registrations(tmp_path, monkeypatch):
         answer_page_index_ranges=[[90, 99]],
         enabled=True,
     )
-    store.replace_exercise_index(
-        "s",
-        header={"status": "ready"},
-        chapters=[
-            {
-                "chapter_key": "1",
-                "page_start": 1,
-                "page_end": 20,
-                "status": "ok",
-            }
-        ],
-        problems=[
-            {
-                "chapter_key": "1",
-                "ordinal": 1,
-                "number": "1",
-                "stem": "Question",
-                "page_start": 3,
-                "page_end": 3,
-                "chunk_ids": ["q"],
-                "answer_page": 7,
-            }
-        ],
-    )
+    # Indexes built before the exercise cards were retired are still read for page roles.
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO qb_exercise_index (source_id, status, updated_at) VALUES ('s', 'ready', 0)"
+        )
+        conn.execute(
+            "INSERT INTO qb_exercise_chapters (source_id, chapter_key, page_start, page_end, status) "
+            "VALUES ('s', '1', 1, 20, 'ok')"
+        )
+        conn.execute(
+            "INSERT INTO qb_exercise_problems (source_id, chapter_key, ordinal, number, page_start, "
+            "page_end, chunk_ids_json, stem, answer_page) "
+            "VALUES ('s', '1', 1, '1', 3, 3, '[\"q\"]', 'Question', 7)"
+        )
     monkeypatch.setattr(material_roles, "default_db_path", lambda: path)
     return MaterialRoles.load("kb-a")
 

@@ -9,14 +9,10 @@ contexts:
       - deeptutor/adapters/tm_service/snapshot.py
       - deeptutor/adapters/tm_service/learner_record_detail.py
       - deeptutor/adapters/tm_service/learner_record.py
-      - deeptutor/adapters/tm_service/practice.py
       - deeptutor/adapters/tm_service/capability.py
       - deeptutor/services/persona/**
-      - tutor/plugin/tm/services/practice.py
     exclude:
       - deeptutor/learning/qbank/**
-      - deeptutor/learning/exercise_index.py
-      - deeptutor/learning/lesson_evidence.py
   证据:
     paths:
       - library_search_service/**
@@ -34,8 +30,6 @@ contexts:
       - deeptutor/adapters/tm_service/citation_sources.py
       - deeptutor/adapters/tm_service/source_*.py
       - deeptutor/learning/qbank/**
-      - deeptutor/learning/exercise_index.py
-      - deeptutor/learning/lesson_evidence.py
       - deeptutor/services/kb_catalog/**
       - deeptutor/knowledge/**
       - deeptutor/services/parsing/**
@@ -44,7 +38,6 @@ contexts:
     paths:
       - tutor/**
     exclude:
-      - tutor/plugin/tm/services/practice.py
       - tutor/plugin/tm/infra/model_gateway.py
       - tutor/plugin/tm/infra/judge.py
       - tutor/tests/unit/test_model_gateway*.py

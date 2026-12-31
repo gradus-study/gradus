@@ -299,8 +299,10 @@ async def test_unbound_turn_reaches_records_conditions_judgement_and_trait_index
     ]
     assert "<course_name>\n\n</course_name>" in env.extraction[0]["prompt"]
     assert "<course_name>\n\n" in env.condition_calls[0][1]["prompt"]
+    # Without a chapter or course goal, the scope named with the point sets the conditions' depth.
+    assert "<point_scope>\n遍历非空整数列表\n</point_scope>" in env.condition_calls[0][1]["prompt"]
     system = env.extraction[0]["system_prompt"]
-    assert "An empty course name means this conversation has no course or outline" in system
+    assert "When the course name is empty, the conversation has no course" in system
     assert "<!--" not in system and "src:" not in system
     await env.send()
     await env.drain()

@@ -45,7 +45,6 @@ class WorkspaceScope:
     workspace_id: str
     account_root: Path
     content_root: Path
-    archived: bool = False
 
 
 _scope: ContextVar[WorkspaceScope | None] = ContextVar("content_workspace_scope", default=None)
