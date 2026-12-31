@@ -150,6 +150,10 @@ async def test_hard_delete_drops_recovery_links_but_retains_minimal_replay_fence
         assert {r[0] for r in conn.execute("SELECT * FROM retired_submission_ids")} == {"A", "B", "C"}
     with pytest.raises(RuntimeError, match="deleted"):
         await store.retry_submission("B", "C", "new", predecessor_id="A")
+    with pytest.raises(RuntimeError, match="deleted"):
+        await store.reserve_submission("C", "new")
+    with pytest.raises(RuntimeError, match="deleted"):
+        await store.replace_submission("A", "D", "new")
 
 
 async def test_legacy_null_turn_is_unknown_not_permission_to_replay(tmp_path):
@@ -182,3 +186,121 @@ async def test_retry_cannot_cross_conversations_or_workspaces(tmp_path, monkeypa
     with pytest.raises(RuntimeError, match="workspace"):
         await store.retry_submission("A", "C", "new", sid)
     assert sid != other
+
+
+@pytest.mark.parametrize("original, replacement, predecessor", [
+    ("A", "A", None), ("B", "C", "B"), ("B", "C", "C"),
+])
+async def test_recovery_rejects_identity_cycles_without_creating_a_conversation(
+    tmp_path, original, replacement, predecessor,
+):
+    store = SQLiteSessionStore(tmp_path / "retry.db")
+    with pytest.raises(RuntimeError, match="distinct submission IDs"):
+        await store.retry_submission(original, replacement, "new", predecessor_id=predecessor)
+    assert await store.list_sessions() == []
+
+
+@pytest.mark.parametrize("state", ["unknown", "deleted"])
+@pytest.mark.parametrize("operation", ["reserve", "replace", "begin", "retry"])
+async def test_uncertain_legacy_admission_cannot_be_replayed_or_edited(tmp_path, state, operation):
+    store = SQLiteSessionStore(tmp_path / "retry.db")
+    sid = await store.reserve_submission("A", "old")
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("UPDATE turn_submissions SET admission_state=?", (state,))
+    with pytest.raises(RuntimeError, match="deleted or its admission is unknown"):
+        if operation == "reserve":
+            await store.reserve_submission("A", "old", sid)
+        elif operation == "replace":
+            await store.replace_submission("A", "B", "new", sid)
+        elif operation == "begin":
+            await store.begin_turn(sid, submission_id="A")
+        else:
+            await store.retry_submission("A", "C", "new", sid)
+    assert await store.get_messages(sid) == []
+    assert await store.submission_turn("A") is None
+    assert await store.submission_turn("B") is None
+    assert await store.submission_turn("C") is None
+
+
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+async def test_failed_recovery_before_user_persistence_can_restart_bound_successor(tmp_path, state):
+    store = SQLiteSessionStore(tmp_path / "retry.db")
+    receipt = await store.retry_submission("B", "C", "new")
+    sid = receipt["session_id"]
+    first = await store.begin_turn(sid, submission_id="C")
+    await store.transition_turn(first["id"], state, expected_status="running")
+    assert await store.retry_submission("B", "C", "new", sid) == receipt
+    second = await store.begin_turn(sid, submission_id="C")
+    assert second["id"] != first["id"]
+    user = await store.add_message(
+        sid, "user", "Preserved words",
+        metadata={"client_submission_id": "C", "turn_id": second["id"]},
+    )
+    await store.transition_turn(second["id"], "completed", expected_status="running")
+    replay = await store.retry_submission("B", "C", "new", sid)
+    assert replay["status"] == "admitted"
+    assert replay["turn"]["id"] == second["id"]
+    assert [row["id"] for row in await store.get_messages(sid)] == [user]
+
+
+async def test_recovery_cannot_claim_an_unrelated_reserved_successor(tmp_path):
+    store = SQLiteSessionStore(tmp_path / "retry.db")
+    sid = await store.reserve_submission("C", "existing")
+    with pytest.raises(RuntimeError, match="replacement ID is already in use"):
+        await store.retry_submission("B", "C", "new", sid)
+    assert await store.reserve_submission("C", "existing", sid) == sid
+    # The failed recovery transaction must not claim B or its causal chain.
+    receipt = await store.retry_submission("B", "D", "new", sid)
+    assert receipt == {"status": "reserved", "session_id": sid, "submission_id": "D"}
+    assert await store.get_messages(sid) == []
+
+
+async def test_recovery_cannot_join_submissions_from_different_conversations(tmp_path):
+    store = SQLiteSessionStore(tmp_path / "retry.db")
+    first = await store.reserve_submission("B", "old")
+    second = await store.reserve_submission("A", "other")
+    with pytest.raises(RuntimeError, match="different conversations"):
+        await store.retry_submission("B", "C", "new", predecessor_id="A")
+    assert await store.reserve_submission("B", "old", first) == first
+    assert await store.reserve_submission("A", "other", second) == second
+    assert await store.get_messages(first) == await store.get_messages(second) == []
+
+
+@pytest.mark.parametrize("superseded", ["B", "A"])
+async def test_recovery_refuses_an_edit_that_already_lost_to_another_wording(tmp_path, superseded):
+    store = SQLiteSessionStore(tmp_path / "retry.db")
+    sid = await store.reserve_submission(superseded, "old")
+    await store.replace_submission(superseded, "D", "different wording", sid)
+    error = "superseded by another request" if superseded == "B" else "superseded by another wording"
+    with pytest.raises(RuntimeError, match=error):
+        await store.retry_submission(
+            "B", "C", "new", sid, predecessor_id="A" if superseded == "A" else None,
+        )
+    assert await store.reserve_submission("D", "different wording", sid) == sid
+    assert await store.get_messages(sid) == []
+    with sqlite3.connect(store.db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM submission_recoveries").fetchone()[0] == 0
+
+
+async def test_recovery_does_not_create_a_successor_in_a_missing_conversation(tmp_path):
+    store = SQLiteSessionStore(tmp_path / "retry.db")
+    with pytest.raises(RuntimeError, match="Restore the original conversation"):
+        await store.retry_submission("B", "C", "new", "missing-conversation")
+    assert await store.list_sessions() == []
+
+
+async def test_never_sent_recovery_cannot_use_another_workspaces_conversation(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from deeptutor.services.workspace import context
+
+    scope = {"id": "one"}
+    monkeypatch.setattr(context, "get_workspace_scope", lambda: SimpleNamespace(workspace_id=scope["id"]))
+    store = SQLiteSessionStore(tmp_path / "retry.db")
+    sid = await store.reserve_submission("A", "old")
+    scope["id"] = "two"
+    with pytest.raises(RuntimeError, match="conversation belongs to another workspace"):
+        await store.retry_submission("B", "C", "new", sid)
+    assert await store.get_messages(sid) == []
+    scope["id"] = "one"
+    assert await store.reserve_submission("A", "old", sid) == sid

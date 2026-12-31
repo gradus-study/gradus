@@ -289,6 +289,13 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     }
     // Only once the server has answered is it certain that no earlier wording will run.
     const forgetReplaced = () => {
+      if (snapshot.replacementIntent === "retry") {
+        // Sibling edits can share a root without belonging to this recovery.
+        // Keep their text even when the server has accepted this wording.
+        clearFailedSubmissionChain(storageKey, replaces);
+        if (rootId !== submissionId) clearFailedSubmissionChain(storageKey, rootId);
+        return;
+      }
       const wordings = readFailedSubmissions(storageKey, true).filter(rewords(rootId))
         .flatMap((record) => record.submissionId || []);
       for (const id of new Set([rootId, replaces, ...wordings])) {
@@ -336,8 +343,9 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       return true;
     } catch (error) {
       if (isVoid()) return true;
-      if (snapshot.replacementIntent === "retry" && error instanceof SubmissionRecoveryError) {
-        if (error.reason === "review") {
+      if (snapshot.replacementIntent === "retry" &&
+          (error instanceof SubmissionRecoveryError || error instanceof AttachmentsRefusedError)) {
+        if (error instanceof AttachmentsRefusedError || error.reason === "review") {
           storeFailedSubmission(storageKey, {
             content, capability: request.capability, requestSnapshot: snapshot,
             submissionId, retryRequiresReview: true,

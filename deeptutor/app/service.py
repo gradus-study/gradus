@@ -153,7 +153,11 @@ class TurnApplicationService:
                 raise RuntimeError("The admitted message is not yet available for editing.")
         session, turn = await self.start_turn(wire)
         return {
-            "status": "started",
+            "status": (
+                "adopted"
+                if intent == "retry" and turn["status"] not in self._ACTIVE_TURN_STATUSES
+                else "started"
+            ),
             "session_id": session["id"],
             "submission_id": request.client_submission_id,
             "turn": turn,

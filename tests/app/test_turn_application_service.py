@@ -59,6 +59,8 @@ def submission_service(monkeypatch, tmp_path):
     class Orchestrator:
         async def handle(self, context):
             calls["count"] += 1
+            if calls.get("cancel"):
+                raise asyncio.CancelledError
             if calls["fail"]:
                 from deeptutor.services.llm.exceptions import LLMProviderTransportError
 
@@ -309,14 +311,15 @@ async def test_reserved_edit_replays_exact_request_after_lost_receipt(submission
 
 
 @pytest.mark.asyncio
-async def test_retry_adopts_saved_original_without_cancellation_or_duplicate(submission_service):
+@pytest.mark.parametrize("start", [False, True])
+async def test_retry_adopts_saved_original_without_cancellation_or_duplicate(submission_service, start):
     service, store, _, _, calls = submission_service
     session, turn = await service.start_turn({"content": "A", "client_submission_id": "A"})
     [event async for event in service.subscribe_turn(turn["id"])]
     before = await store.get_messages(session["id"])
     payload = {"content": "A", "client_submission_id": "C", "session_id": session["id"]}
-    receipt = await service.replace_submission("A", payload, start=True, intent="retry")
-    assert receipt["status"] == "adopted"
+    receipt = await service.replace_submission("A", payload, start=start, intent="retry")
+    assert receipt["status"] == ("adopted" if start else "admitted")
     assert receipt["submission_id"] == "A"
     assert receipt["turn"]["id"] == turn["id"]
     assert await store.get_messages(session["id"]) == before
@@ -339,6 +342,86 @@ async def test_retry_without_saved_user_starts_successor_once(submission_service
     assert replay["turn"]["id"] == receipt["turn"]["id"]
     assert [row["content"] for row in await store.get_messages(sid) if row["role"] == "user"] == ["kept"]
     assert calls["count"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+async def test_concurrent_retry_adopts_saved_terminal_successor_at_final_admission(
+    submission_service, monkeypatch, state,
+):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from deeptutor.api.routers import sessions
+
+    service, store, _, registry, calls = submission_service
+    calls["fail"] = state == "failed"
+    calls["cancel"] = state == "cancelled"
+    sid = await store.reserve_submission("B", "old")
+    reserved = asyncio.Event()
+    both_admitting = asyncio.Event()
+    release_delayed = asyncio.Event()
+    reservations = 0
+    admissions = 0
+    real_retry = store.retry_submission
+    runtime = registry.get(store)
+    real_start = runtime.start_turn
+
+    async def reserve_together(*args, **kwargs):
+        nonlocal reservations
+        receipt = await real_retry(*args, **kwargs)
+        assert receipt["status"] == "reserved"
+        reservations += 1
+        if reservations == 2:
+            reserved.set()
+        await reserved.wait()
+        return receipt
+
+    async def admit_in_order(*args, **kwargs):
+        nonlocal admissions
+        admissions += 1
+        if admissions == 1:
+            await both_admitting.wait()
+        else:
+            both_admitting.set()
+            await release_delayed.wait()
+        return await real_start(*args, **kwargs)
+
+    monkeypatch.setattr(store, "retry_submission", reserve_together)
+    monkeypatch.setattr(runtime, "start_turn", admit_in_order)
+    monkeypatch.setattr(sessions, "_turn_application_service", lambda: service)
+    app = FastAPI()
+    app.include_router(sessions.router, prefix="/api/sessions")
+    payload = {"original_submission_id": "B", "request": {
+        "content": "Kept question", "session_id": sid, "client_submission_id": "C",
+    }}
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        tasks = {asyncio.create_task(client.post("/api/sessions/submission-retry", json=payload))
+                 for _ in range(2)}
+        try:
+            await asyncio.wait_for(both_admitting.wait(), 5)
+            done, waiting = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            first = done.pop().result()
+            assert first.status_code == 200, first.text
+            original = first.json()["turn"]
+            [event async for event in service.subscribe_turn(original["id"])]
+            assert (await store.get_turn(original["id"]))["status"] == state
+            before = await store.get_messages(sid)
+            assert [row["content"] for row in before if row["role"] == "user"] == ["Kept question"]
+            release_delayed.set()
+            delayed = await asyncio.wait_for(waiting.pop(), 5)
+            assert delayed.status_code == 200, delayed.text
+            assert delayed.json()["turn"]["id"] == original["id"]
+            assert delayed.json()["status"] == "adopted"
+            assert delayed.json()["turn"]["status"] == state
+            assert await store.get_messages(sid) == before
+            assert (await store.submission_turn("C"))["id"] == original["id"]
+            assert calls["count"] == 1
+        finally:
+            release_delayed.set()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @pytest.mark.asyncio
@@ -389,6 +472,47 @@ async def test_retry_route_is_distinct_and_unsupported_store_preserves_request(s
             })
             assert strict.status_code == 422
     assert calls["count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_retry_http_refuses_missing_attachment_without_starting_or_changing_history(
+    submission_service, monkeypatch,
+):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from deeptutor.api.routers import sessions
+    from deeptutor.services.i18n import t
+
+    service, store, _, _, calls = submission_service
+    session, turn = await service.start_turn({"content": "A", "client_submission_id": "A"})
+    [event async for event in service.subscribe_turn(turn["id"])]
+    before = await store.get_messages(session["id"])
+    monkeypatch.setattr(sessions, "_turn_application_service", lambda: service)
+    app = FastAPI()
+    app.include_router(sessions.router, prefix="/api/sessions")
+    missing = {"type": "upload", "upload_id": "0" * 32}
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        for _ in range(2):
+            response = await client.post("/api/sessions/submission-retry", json={
+                "original_submission_id": "B",
+                "predecessor_submission_id": "A",
+                "request": {
+                    "content": "Unsaved edit", "session_id": session["id"],
+                    "client_submission_id": "C", "edited_message_id": before[0]["id"],
+                    "attachments": [missing],
+                },
+            })
+            assert response.status_code == 409
+            assert response.json() == {"detail": {
+                "code": "attachment_unavailable",
+                "message": t("api.attachment_unavailable"),
+                "attachments": [missing],
+            }}
+    assert await store.get_messages(session["id"]) == before
+    assert await store.submission_turn("C") is None
+    assert (await store.get_turn(turn["id"]))["status"] == "completed"
+    assert calls["count"] == 1
 
 
 @pytest.mark.asyncio

@@ -359,3 +359,58 @@ test("draft adoption moves only visible copies, not another tab's interleaved wr
   assert.deepEqual(commands("start_turn"), []);
   setup.leave();
 });
+
+for (const outcome of ["started", "adopted"] as const) {
+  test(`a ${outcome} edit recovery keeps another tab's competing wording of the same root`, async () => {
+    const D = "44444444-4444-4444-8444-444444444444";
+    let answer!: (value: SubmissionReplacementReceipt) => void;
+    const setup = page({ server: {
+      replaceSubmission: (original) => original === D
+        ? Promise.reject(new SubmissionRecoveryError("review"))
+        : new Promise((resolve) => { answer = resolve; }),
+    } });
+    keep(true);
+    const at = setup.chat.open("s1");
+    await pass(0);
+    const waiting = at.sendUnsent(at.messages.get().at(-1)!.key);
+    await pass(0);
+    const command = (id: string, content: string) => ({
+      type: "start_turn", protocol_version: "8.0", client_submission_id: id,
+      session_id: "s1", content, mastery_answer: null, mastery_skip: null,
+    });
+    storeFailedSubmission("s1", {
+      submissionId: D, content: "Different unsent wording", requestSnapshot: {
+        content: "Different unsent wording", capability: "chat", language: "en",
+        enabledTools: [], knowledgeBases: [], replacesSubmissionId: A,
+        replacementRootSubmissionId: A,
+        submissionRequest: command(A, "Earlier"),
+        replacementRequest: { ...command(D, "Different unsent wording"), edited_message_id: 1 },
+      },
+    });
+    const admittedId = outcome === "adopted" ? B : `p9-${B}`;
+    setup.rows.s1 = detail("s1", [{
+      ...saved(3, "user", "Recovered", 2), metadata: { client_submission_id: admittedId },
+    }]);
+    answer({ status: outcome, session_id: "s1", submission_id: admittedId,
+      turn: { id: "accepted", status: outcome === "started" ? "running" : "completed" } });
+    assert.equal(await waiting, true);
+    const competitor = readFailedSubmissions("s1", true).find((copy) => copy.submissionId === D);
+    assert.equal(competitor?.content, "Different unsent wording");
+    assert.equal(readFailedSubmissions("s1", true).some((copy) =>
+      copy.submissionId === A || copy.submissionId === B), false);
+    setup.leave();
+    const refreshed = page({ server: {
+      replaceSubmission: async () => { throw new SubmissionRecoveryError("review"); },
+    } });
+    refreshed.rows.s1 = setup.rows.s1;
+    const restored = refreshed.chat.open("s1");
+    await pass(0);
+    const other = restored.messages.get().find((row) => row.text === "Different unsent wording")!;
+    assert.ok(other, "the competing text must survive a refresh");
+    assert.equal(await restored.sendUnsent(other.key), false);
+    assert.equal(readFailedSubmissions("s1").at(-1)?.content, "Different unsent wording");
+    assert.equal(readFailedSubmissions("s1").at(-1)?.retryRequiresReview, true);
+    assert.deepEqual(commands("start_turn"), []);
+    refreshed.leave();
+  });
+}

@@ -1,11 +1,13 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
 import { jsonResponse } from "@/tests/helpers/boundary";
 import { recordToasts } from "@/tests/helpers/toasts";
+import { composerText } from "@/tests/helpers/composer-editor";
 import {
-  cleanupChatPage, commands, openChat, saveSession, saved, server, setupChatPage,
+  cleanupChatPage, commands, goTo, openChat, saveSession, saved, sendFromComposer,
+  server, setupChatPage,
 } from "./helpers/chat-page";
 
 vi.mock("next/navigation", async (importOriginal) =>
@@ -32,7 +34,8 @@ function keep(edit: boolean) {
     enabledTools: [], knowledgeBases: [],
     attachments: [{ type: "file", id: upload, filename: "notes.pdf", upload: true }],
     submissionRequest: request(edit ? A : B),
-    ...(edit ? { replacesSubmissionId: A, replacementRequest: request(B) } : {}),
+    ...(edit ? { replacesSubmissionId: A,
+      replacementRequest: { ...request(B), edited_message_id: 1 } } : {}),
   };
   if (edit) storeFailedSubmission("s1", {
     submissionId: A, content: "Earlier wording",
@@ -102,6 +105,58 @@ it.each(["pending", "review_required"])(
     expect(commands("start_turn")).toEqual([]);
   },
 );
+
+it("an expired recovery attachment stays review-only across refresh and cannot restore an old edit", async () => {
+  keep(true);
+  saveSession("s1", [saved(1, "user", "Saved original")]);
+  const ordinaryFetch = globalThis.fetch;
+  const retries: unknown[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/api/sessions/submission-retry")) {
+      retries.push(JSON.parse(String(init?.body)));
+      return jsonResponse({ detail: {
+        code: "attachment_unavailable", attachments: [{ type: "upload", upload_id: upload }],
+      } }, 409);
+    }
+    return ordinaryFetch(input, init);
+  });
+  const mounted = await openChat("s1");
+  fireEvent.click(await screen.findByRole("button", { name: "Resend" }));
+  await screen.findByText(reviewText);
+  expect(readFailedSubmissions("s1").at(-1)).toMatchObject({
+    submissionId: `p9-${B}`, content: "My preserved words", retryRequiresReview: true,
+    requestSnapshot: { attachments: [{ id: upload }] },
+  });
+  expect(composerText(screen.getByRole("textbox"))).toBe("");
+  expect(commands("start_turn")).toEqual([]);
+  mounted.unmount();
+  await openChat("s1");
+  await screen.findByText(reviewText);
+  expect(composerText(screen.getByRole("textbox"))).toBe("");
+  expect(screen.queryByRole("button", { name: "Resend" })).toBeNull();
+  // After checking the saved conversation, the student explicitly chooses a
+  // fresh conversation. The unresolved recovery remains in the original.
+  await goTo(null);
+  await act(async () => {
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["x"], "replacement.pdf", { type: "application/pdf" })] },
+    });
+  });
+  await screen.findByRole("button", { name: "Remove replacement.pdf" });
+  await sendFromComposer("Checked history; send a fresh message");
+  await waitFor(() => expect(commands("start_turn")).toHaveLength(1));
+  expect(commands("start_turn")[0]).toMatchObject({
+    content: "Checked history; send a fresh message",
+    attachments: [{ type: "upload", upload_id: "u-replacement.pdf" }],
+  });
+  expect(commands("start_turn")[0].edited_message_id).toBeUndefined();
+  expect(commands("start_turn")[0].superseded_turn_id).toBeNull();
+  expect(commands("start_turn")[0].regenerated_from_message_id).toBeNull();
+  expect(commands("start_turn")[0].regenerate).toBe(false);
+  expect(retries).toHaveLength(1);
+  expect(readFailedSubmissions("s1", true).find((copy) => copy.submissionId === `p9-${B}`))
+    .toMatchObject({ content: "My preserved words", retryRequiresReview: true });
+});
 
 it.each(["failed", "cancelled"] as const)(
   "ordinary v9 Resend refreshes a saved %s turn when newer messages exist", async (status) => {

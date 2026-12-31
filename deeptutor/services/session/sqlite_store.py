@@ -1927,6 +1927,16 @@ class SQLiteSessionStore:
                             (session_id, submission_id),
                         ).fetchone()
                         if user is not None:
+                            # Recovery can race after both callers reserve the
+                            # same successor. Its durable intent still forbids
+                            # regenerating a saved failed or cancelled turn.
+                            recovery = conn.execute(
+                                "SELECT 1 FROM submission_recoveries "
+                                "WHERE replacement_id=? AND intent='retry'",
+                                (submission_id,),
+                            ).fetchone()
+                            if recovery is not None:
+                                return {**self._serialize_turn(old), SUBMISSION_REPLAY_FIELD: True}
                             replay_fields = {
                                 SUBMISSION_USER_FIELD: user["id"],
                                 SUBMISSION_ASSISTANT_FIELD: old["assistant_message_id"],

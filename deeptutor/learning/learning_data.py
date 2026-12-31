@@ -257,10 +257,8 @@ class LearningDataStore:
 
         return LearningApplication.apply_supersession(
             conn,
-            user_id=user_id,
-            workspace_id=workspace_id,
-            message_ids=message_ids,
-            change_event_id=change_event_id,
+            user_id=user_id, workspace_id=workspace_id,
+            message_ids=message_ids, change_event_id=change_event_id,
             session_id=session_id,
             turn_id=turn_id,
             superseded_turn_id=superseded_turn_id,
@@ -274,14 +272,8 @@ class LearningDataStore:
 
     @classmethod
     def void_deleted_turns(
-        cls,
-        conn: sqlite3.Connection,
-        *,
-        session_id: str,
-        turn_ids: Iterable[str],
-        user_id: str,
-        workspace_id: str,
-        message_ids: Iterable[str] = (),
+        cls, conn: sqlite3.Connection, *, session_id: str, turn_ids: Iterable[str],
+        user_id: str, workspace_id: str, message_ids: Iterable[str] = (),
         change_event_id: str = "",
     ) -> list[str]:
         """The student deleted these turns: their AI-derived events are voided and the course is rebuilt.
@@ -292,13 +284,9 @@ class LearningDataStore:
         from deeptutor.learning.application import LearningApplication
 
         return LearningApplication.void_deleted_turns(
-            conn,
-            session_id=session_id,
-            turn_ids=turn_ids,
-            user_id=user_id,
-            workspace_id=workspace_id,
-            message_ids=message_ids,
-            change_event_id=change_event_id,
+            conn, session_id=session_id, turn_ids=turn_ids,
+            user_id=user_id, workspace_id=workspace_id,
+            message_ids=message_ids, change_event_id=change_event_id,
         )
 
     def delete_turns(self, *, session_id: str, turn_ids: Iterable[str]) -> list[str]:
@@ -307,21 +295,13 @@ class LearningDataStore:
 
     @classmethod
     def void_failed_turn(
-        cls,
-        conn: sqlite3.Connection,
-        *,
-        turn_id: str,
-        status: str,
-        user_id: str,
-        workspace_id: str,
+        cls, conn: sqlite3.Connection, *, turn_id: str, status: str,
+        user_id: str, workspace_id: str,
     ) -> int:
         from deeptutor.learning.application import LearningApplication
 
         return LearningApplication.void_failed_turn(
-            conn,
-            turn_id=turn_id,
-            status=status,
-            user_id=user_id,
+            conn, turn_id=turn_id, status=status, user_id=user_id,
             workspace_id=workspace_id,
         )
 
