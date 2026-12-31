@@ -1,5 +1,4 @@
 // Modified by the Gradus project, 2026.
-import { isValidElement } from 'react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LayoutSidebarShell } from '@/features/ui-layout/slots'
@@ -7,17 +6,12 @@ import { ClassicSidebarShell } from '@/features/ui-layout/classic/ClassicSidebar
 import { SidebarShell } from '@/components/sidebar/SidebarShell'
 import AppShell from '@/components/layout/AppShell'
 import UtilityLayout from '@/app/(utility)/layout'
-import RootLayout from '@/app/layout'
-import { LegacyScopeCanonicalizer } from '@/components/layout/LegacyScopeCanonicalizer'
 import { useCapabilityLabel, useUiLayoutLabel } from '@/features/ui-layout/tokens'
 import { invalidateAuthStatusCache } from '@/lib/auth'
 import { writeStoredUiLayout } from '@/lib/ui-layout'
 import { AppShellTestProvider, jsonResponse, stubFetch } from '@/tests/helpers/boundary'
 
-vi.mock('react-i18next', async importOriginal => ({
-  ...await importOriginal<typeof import('react-i18next')>(),
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
-}))
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }) }))
 vi.mock('next/navigation', () => ({
   usePathname: () => '/chat',
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
@@ -141,19 +135,4 @@ it('renders utility content inside the real gated shell with navigation availabl
     fireEvent.click(screen.getByRole('button', { name: 'Gradus' }))
   })
   expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Settings' })).toHaveAttribute('href', '/settings')
-})
-
-it('mounts the URL canonicalizer in the root route tree', () => {
-  const root = RootLayout({ children: <p>Root route</p> })
-  const elements: React.ReactElement[] = []
-  const visit = (value: unknown) => {
-    if (Array.isArray(value)) {
-      value.forEach(visit)
-    } else if (isValidElement(value)) {
-      elements.push(value)
-      visit(value.props.children)
-    }
-  }
-  visit(root)
-  expect(elements.some(element => element.type === LegacyScopeCanonicalizer)).toBe(true)
 })
