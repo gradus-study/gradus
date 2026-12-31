@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Customizable review interval strategies for mastery paths (#1908).
 
 A strategy template names one interval sequence per knowledge type, where
