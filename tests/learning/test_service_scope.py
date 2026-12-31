@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 """Learning-service cache scope behavior."""
 
 from __future__ import annotations

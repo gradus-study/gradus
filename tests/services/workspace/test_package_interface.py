@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 """Tests for the lazy public interface of the workspace package."""
 
 from __future__ import annotations
