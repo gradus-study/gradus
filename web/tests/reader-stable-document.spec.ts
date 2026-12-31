@@ -152,7 +152,7 @@ it('opens renamed library slides by document id without a path lookup', async ()
 
 it.each([
   { documentId: 'looks-like-slides.pptx', path: 'book.PDF', mime: 'application/pdf', pdf: true },
-  { documentId: 'looks-like-pdf.pdf', path: 'book.epub', mime: 'application/pdf', pdf: false },
+  { documentId: 'looks-like-pdf.pdf', path: 'book.epub', mime: 'application/pdf', pdf: true },
   { documentId: 'looks-like-pdf.pdf', path: '', mime: 'application/octet-stream', pdf: false },
   { documentId: 'opaque-document', path: '', mime: 'application/pdf', pdf: true },
 ])('uses display metadata or the original MIME type, not the id: $documentId / $path / $mime',

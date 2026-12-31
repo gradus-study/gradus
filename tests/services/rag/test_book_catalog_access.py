@@ -84,9 +84,10 @@ def test_a_library_of_the_same_name_shows_each_account_its_own_book(
 def test_a_knowledge_base_without_an_index_is_the_generic_422(
     libraries, route, explicit_account
 ) -> None:
-    libraries.site(KB)
+    books = libraries.site(KB, {"not-indexed.md": "synthetic"})
+    document_id = books.document_id("not-indexed.md")
 
-    response = route.get(explicit_account, KB, "not-indexed")
+    response = route.get(explicit_account, KB, document_id)
 
     assert response.status_code == 422
     assert response.json()["detail"] == KbRecordView.GENERIC_CATALOG_ERROR

@@ -151,6 +151,29 @@ def test_source_allowlist_and_output_traversal(monkeypatch, tmp_path: Path) -> N
     assert traversal.value.status_code == 404
 
 
+def test_library_preview_resolves_the_registered_document_id(monkeypatch, tmp_path: Path) -> None:
+    from deeptutor.api.routers import knowledge
+
+    source = tmp_path / "renamed" / "deck.pptx"
+    source.parent.mkdir()
+    source.write_bytes(b"presentation")
+    seen: list[tuple[str, str]] = []
+
+    def resolve(kb_name: str, document_id: str):
+        seen.append((kb_name, document_id))
+        return tmp_path, source, "renamed/deck.pptx"
+
+    monkeypatch.setattr(knowledge, "_resolve_kb_dir_and_document_file_or_404", resolve)
+    target, filename = file_preview._resolve_authorized_file(
+        "/api/knowledge-bases/shared/documents/doc-stable-1/file",
+        {"resource_library": ["true"]},
+    )
+
+    assert target == source
+    assert filename == "deck.pptx"
+    assert seen == [("shared", "doc-stable-1")]
+
+
 def test_get_and_post_return_pdf(monkeypatch, tmp_path: Path) -> None:
     source = tmp_path / "report.docx"
     source.write_bytes(b"office")

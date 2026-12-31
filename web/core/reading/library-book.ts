@@ -412,6 +412,8 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
   private static readonly REFLOW_BUSY_WAIT_MS = 1_000;
 
   private readonly catalog = new Map<string, Promise<CatalogBookRecord | null>>();
+  /** Settled catalogue rows are reused during one open, then refreshed on reopen. */
+  private readonly settledCatalog = new Set<string>();
   private readonly slides = new Map<string, AttachmentReaderDataSource>();
   private readonly bookCatalogs = new Map<string, Promise<ReaderCatalogToc | null>>();
   /** Books whose last catalog attempt failed in a way a retry can fix. */
@@ -440,10 +442,16 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
   ): Promise<CatalogBookRecord | null> {
     let pending = this.catalog.get(bookId);
     if (!pending) {
-      pending = this.loadCatalog(ref, signal).catch((error: unknown) => {
-        this.catalog.delete(bookId);
-        throw error;
-      });
+      pending = this.loadCatalog(ref, signal)
+        .then((record) => {
+          this.settledCatalog.add(bookId);
+          return record;
+        })
+        .catch((error: unknown) => {
+          this.catalog.delete(bookId);
+          this.settledCatalog.delete(bookId);
+          throw error;
+        });
       this.catalog.set(bookId, pending);
     }
     return pending;
@@ -569,8 +577,12 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
 
   async getBook(bookId: string, signal?: AbortSignal): Promise<ReaderBook> {
     const ref = this.bookRef(bookId);
-    // Asked on every opening: the catalogue row is kept for the session, so it
-    // may name a book that was deleted since.
+    // Refresh metadata on reopen, while retaining one in-flight request for
+    // callers that enter the same source concurrently.
+    if (this.settledCatalog.has(bookId)) {
+      this.catalog.delete(bookId);
+      this.settledCatalog.delete(bookId);
+    }
     const book = await this.record(bookId, ref, signal);
     if (!book) {
         const probe = await this.loadAvailability(ref, ref.documentId);
@@ -606,7 +618,7 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
       isRecognizing: book?.isRecognizing,
       // Only a PDF has an original the PDF.js view can present; every other
       // raw type keeps the page-image view (and its fallbacks).
-      originalPdfUrl: isPdfDocumentKey(documentKey) || (!documentKey && isPdf)
+      originalPdfUrl: isPdf
         ? rawFileUrl(ref.kbName, documentId, openingIndex)
         : null,
       hasOpeningIndex: Boolean(openingIndex),
@@ -615,6 +627,7 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
 
   async isStillRecognizing(bookId: string, signal?: AbortSignal): Promise<boolean> {
     this.catalog.delete(bookId);
+    this.settledCatalog.delete(bookId);
     return (await this.record(bookId, this.bookRef(bookId), signal))?.isRecognizing === true;
   }
 

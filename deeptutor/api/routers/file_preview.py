@@ -100,14 +100,18 @@ def _resolve_authorized_file(path: str, query: dict[str, list[str]]) -> tuple[Pa
             raise HTTPException(status_code=404, detail="Preview source not found") from exc
         return target, item.filename
 
-    if match := re.fullmatch(r"/api/knowledge-bases/([^/]+)/files/(.+)", path):
+    if match := re.fullmatch(
+        r"/api/knowledge-bases/([^/]+)/documents/([^/]+)/file", path
+    ):
         from deeptutor.access.knowledge_resources import library_request
-        from deeptutor.api.routers.knowledge import _resolve_kb_raw_file_or_404
+        from deeptutor.api.routers.knowledge import _resolve_kb_dir_and_document_file_or_404
 
         library = query.get("resource_library", ["false"])[0]
         token = library_request.set(library == "true")
         try:
-            target = _resolve_kb_raw_file_or_404(match.group(1), match.group(2))
+            _kb_dir, target, _document_key = _resolve_kb_dir_and_document_file_or_404(
+                match.group(1), match.group(2)
+            )
         finally:
             library_request.reset(token)
         return target, target.name

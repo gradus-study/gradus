@@ -67,6 +67,82 @@ describe("reader adapters", () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it("refreshes a reopened source and merges concurrent metadata loads", async () => {
+    let resolveFirst!: (record: {
+      kbName: string;
+      documentKey: string;
+      documentId: string;
+      title: string;
+      authors: string[];
+      language: string | null;
+      pageCount: number | null;
+    }) => void;
+    const load = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        kbName: "math kb",
+        documentKey: "unit/renamed.pdf",
+        documentId: "doc-refresh-1",
+        title: "Renamed PDF",
+        authors: [],
+        language: null,
+        pageCount: 8,
+      })
+      .mockResolvedValueOnce({
+        kbName: "math kb",
+        documentKey: "unit/renamed.docx",
+        documentId: "doc-refresh-1",
+        title: "Renamed presentation",
+        authors: [],
+        language: null,
+        pageCount: 3,
+      });
+    const availability = vi
+      .fn()
+      .mockResolvedValueOnce({ isPdf: true, openingIndex: "latest" })
+      .mockResolvedValueOnce({ isPdf: true, openingIndex: "latest" })
+      .mockResolvedValueOnce({ isPdf: true, openingIndex: "latest" })
+      .mockResolvedValueOnce({ isPdf: false });
+    const source = new ExistingApiReaderDataSource(
+      load,
+      undefined,
+      undefined,
+      availability,
+    );
+    const bookId = encodeReaderBookId("math kb", "doc-refresh-1");
+
+    const first = source.getBook(bookId);
+    const concurrent = source.getBook(bookId);
+    resolveFirst({
+      kbName: "math kb",
+      documentKey: "unit/original.pdf",
+      documentId: "doc-refresh-1",
+      title: "Original",
+      authors: [],
+      language: null,
+      pageCount: 12,
+    });
+    expect((await first).title).toBe("Original");
+    expect((await concurrent).title).toBe("Original");
+    expect(load).toHaveBeenCalledTimes(1);
+
+    const renamed = await source.getBook(bookId);
+    expect(renamed.title).toBe("Renamed PDF");
+    expect(renamed.originalPdfUrl).toContain("doc-refresh-1");
+    expect(load).toHaveBeenCalledTimes(2);
+
+    const changedType = await source.getBook(bookId);
+    expect(changedType.title).toBe("Renamed presentation");
+    expect(changedType.originalPdfUrl).toBeNull();
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
   it("finds a catalogue row in the backend's response shape", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL) => ({
       ok: true,
