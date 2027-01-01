@@ -36,7 +36,7 @@ _CATALOG_VERSION = 3
 _CATALOG_FILENAME = "p1b11d_tree_catalog.json"
 # A reader's complete table of contents is one file per document, named by a
 # hash of the document key so a key is never joined to a path.
-_DOCUMENT_CATALOG_VERSION = 1
+_DOCUMENT_CATALOG_VERSION = 2
 _DOCUMENT_CATALOG_PREFIX = "p1b11d_document_catalog_"
 _MAX_SECTIONS = 80
 # A reader's table of contents may need thousands of entries; this is only a
@@ -2775,10 +2775,10 @@ class TreeCatalogBuilder:
 
     @classmethod
     def _document_row(cls, kb_dir: Path, document_key: str) -> dict[str, Any] | None:
-        """The digest, name and locator shape of one indexed document.
+        """Return the current source digest for one indexed document.
 
-        A single indexed row is enough to decide whether a persisted TOC is
-        still current; the full chunk read stays on the build path only.
+        The inventory is sufficient for freshness checks; passage metadata is
+        read only when the catalog itself is built.
         """
         kb_dir = Path(kb_dir)
         entries = [
@@ -2789,18 +2789,8 @@ class TreeCatalogBuilder:
         if not entries:
             return None
         version = entries[0]["versions"][0]
-        passages = read_document_passages(
-            kb_dir, str(document_key), source_digest=str(version["source_digest"])
-        )
-        if not passages:
-            return None
         return {
             "source_digest": str(version["source_digest"]),
-            "file_name": str(passages[0]["file_name"]),
-            "markdown": any(
-                str(row["locator_kind"]) == "section" and str(row["section"] or "").strip()
-                for row in passages
-            ),
         }
 
     @classmethod
@@ -2809,6 +2799,9 @@ class TreeCatalogBuilder:
         resource: Any,
         document_key: str,
         paths: tuple[Path, Path, Path] | None = None,
+        *,
+        markdown: bool,
+        inventory_row: Mapping[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Every freshness input of one document's persisted TOC, or ``None``.
 
@@ -2820,7 +2813,7 @@ class TreeCatalogBuilder:
         """
         kb_root, _storage_dir, cache_root = paths or cls._paths(resource)
         kb_dir = cls._kb_dir(resource) or Path(kb_root)
-        row = cls._document_row(kb_dir, document_key)
+        row = inventory_row or cls._document_row(kb_dir, document_key)
         if row is None:
             return None
         record = read_parse_signatures(cls._parse_storage_dir(kb_dir)).get(str(document_key)) or {}
@@ -2831,7 +2824,7 @@ class TreeCatalogBuilder:
             parser_signature = str(record.get("parser_signature") or "")
         parse_state = (
             None
-            if row["markdown"]
+            if markdown
             else cls._parse_state(
                 cache_root,
                 {
@@ -2844,7 +2837,7 @@ class TreeCatalogBuilder:
         return {
             "document_key": str(document_key),
             "source_digest": row["source_digest"],
-            "file_name": row["file_name"],
+            "markdown": markdown,
             "parser_signature": parser_signature,
             "parse_state": parse_state,
         }
@@ -2974,6 +2967,7 @@ class TreeCatalogBuilder:
             or payload.get("rule_version") != _CATALOG_RULE_VERSION
             or payload.get("document_key") != state["document_key"]
             or payload.get("source_digest") != state["source_digest"]
+            or payload.get("markdown") is not state["markdown"]
             or str(payload.get("parser_signature") or "") != state["parser_signature"]
             or payload.get("parse_state") != state["parse_state"]
         ):
@@ -3000,7 +2994,27 @@ class TreeCatalogBuilder:
         """
         try:
             paths = cls._paths(resource)
-            state = cls.document_catalog_state(resource, document_key, paths)
+            path = cls._document_catalog_path(paths[1], document_key)
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+            if not isinstance(payload, Mapping):
+                return None
+            kb_dir = cls._kb_dir(resource) or Path(paths[0])
+            row = cls._document_row(kb_dir, document_key)
+            if row is None or payload.get("source_digest") != row["source_digest"]:
+                return None
+            markdown = payload.get("markdown")
+            if not isinstance(markdown, bool):
+                return None
+            state = cls.document_catalog_state(
+                resource,
+                document_key,
+                paths,
+                markdown=markdown,
+                inventory_row=row,
+            )
             if state is None:
                 return None
             return cls._load_document_catalog(paths[1], state)
@@ -3032,7 +3046,15 @@ class TreeCatalogBuilder:
         """Persist one built TOC atomically; a write failure is not an error."""
         try:
             paths = cls._paths(resource)
-            state = cls.document_catalog_state(resource, catalog.document.document_key, paths)
+            # The build path records no parse-cache fingerprint exactly for
+            # section-located (markdown) documents, so this mirrors its choice.
+            markdown = catalog.document.parse_state is None
+            state = cls.document_catalog_state(
+                resource,
+                catalog.document.document_key,
+                paths,
+                markdown=markdown,
+            )
             if (
                 state is None
                 or state["source_digest"] != catalog.document.source_digest
@@ -3048,6 +3070,7 @@ class TreeCatalogBuilder:
                 "rule_version": _CATALOG_RULE_VERSION,
                 "document_key": state["document_key"],
                 "source_digest": state["source_digest"],
+                "markdown": state["markdown"],
                 "parser_signature": state["parser_signature"],
                 "parse_state": state["parse_state"],
                 "truncated": bool(catalog.truncated),
