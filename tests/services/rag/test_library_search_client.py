@@ -359,6 +359,42 @@ async def test_read_documents_passages_batch_empty_paginated_and_http_error(monk
         await read_documents_passages_batch("lib", ["doc-2"])
 
 
+@pytest.mark.asyncio
+async def test_read_documents_passages_batch_stops_when_a_truncated_page_has_no_cursor(
+    monkeypatch,
+) -> None:
+    """A page that says more rows follow but gives no cursor fails instead of looping."""
+    from deeptutor.services.rag.library_search_client import read_documents_passages_batch
+
+    response_template = example("read", "response.passages")
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            200,
+            json={
+                **response_template,
+                "source_digest": "digest-1",
+                "passages": [response_template["passages"][0]],
+                "truncated": True,
+                "next_start_ordinal": None,
+            },
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(
+        "deeptutor.services.rag.library_search_client.from_env", lambda **_kwargs: client
+    )
+
+    with pytest.raises(LibrarySearchServiceError, match="read_cursor_missing"):
+        await read_documents_passages_batch("lib", ["doc-1"])
+    assert calls == 1
+
+
 @pytest.mark.parametrize(
     ("previous", "next_cursor", "direction"),
     [(4, 4, "forward"), (4, 3, "forward"), (4, 4, "backward"), (4, 5, "backward")],
