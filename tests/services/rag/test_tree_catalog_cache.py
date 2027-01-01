@@ -190,6 +190,44 @@ def test_document_sections_persists_and_reuses_the_complete_catalog(library, boo
     assert _titles(_kept(library))[0] == "只在文件里"
 
 
+def test_cached_document_freshness_does_not_read_passages(library, book, monkeypatch) -> None:
+    from deeptutor.services.rag import library_search_readers
+
+    assert _open(library) is not None
+    requests: list[dict[str, Any]] = []
+    client = library_search_readers.from_env()
+
+    class RecordingClient:
+        async def read(self, request):
+            requests.append(request)
+            return await client.read(request)
+
+    monkeypatch.setattr(library_search_readers, "from_env", lambda: RecordingClient())
+
+    assert _kept(library) is not None
+    assert sum(request["kind"] == "document_passages" for request in requests) == 0
+
+
+def test_inventory_digest_change_misses_the_document_catalog(library, book, monkeypatch) -> None:
+    assert _open(library) is not None
+    original = book_catalog.read_document_inventory
+
+    def changed(directory):
+        return [
+            {
+                **item,
+                "versions": [
+                    {**item["versions"][0], "source_digest": "a-different-synthetic-digest"}
+                ],
+            }
+            for item in original(directory)
+        ]
+
+    monkeypatch.setattr(book_catalog, "read_document_inventory", changed)
+
+    assert _kept(library) is None
+
+
 def test_a_persisted_catalog_is_never_served_to_another_library(
     libraries, library, book, make_user
 ) -> None:
