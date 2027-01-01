@@ -10,7 +10,10 @@ from typing import Any
 
 import pytest
 
-from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+from deeptutor.services.rag.library_search_client import (
+    LibrarySearchCursorError,
+    LibrarySearchServiceError,
+)
 from deeptutor.services.rag.library_search_readers import (
     ServiceVisualBlockReader,
     read_document_inventory,
@@ -73,6 +76,89 @@ async def test_all_held_contents_and_passage_hashes_edge_cases(tmp_path: Path, m
         frozenset(),
         False,
     )
+
+
+def test_read_document_passages_rejects_a_non_advancing_cursor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    library.mkdir()
+    (library / "metadata.json").write_text(
+        json.dumps({"library_search_label": "synthetic-library"}), encoding="utf-8"
+    )
+
+    class Client:
+        calls = 0
+
+        async def read(self, _payload: dict[str, Any]) -> dict[str, Any]:
+            self.calls += 1
+            return {
+                "source_digest": "digest-1",
+                "passages": [],
+                "truncated": True,
+                "next_start_ordinal": 0,
+            }
+
+    monkeypatch.setattr("deeptutor.services.rag.library_search_readers.from_env", lambda: Client())
+    with pytest.raises(LibrarySearchCursorError, match="read_cursor_not_advancing"):
+        read_document_passages(library, "doc-1")
+
+
+def test_read_document_passages_returns_all_pages_without_duplicates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    library.mkdir()
+    (library / "metadata.json").write_text(
+        json.dumps({"library_search_label": "synthetic-library"}), encoding="utf-8"
+    )
+    starts: list[int | None] = []
+
+    def passage(ordinal: int) -> dict[str, Any]:
+        return {
+            "row_id": ordinal + 1,
+            "document_key": "doc-1",
+            "passage": {
+                "chunk_id": f"chunk-{ordinal}",
+                "file_name": "synthetic.pdf",
+                "source_digest": "digest-1",
+                "page": ordinal + 1,
+                "page_label": str(ordinal + 1),
+                "page_index": ordinal,
+                "section": None,
+                "locator_kind": "page",
+                "text": f"synthetic passage {ordinal}",
+                "block_ids": [],
+                "page_source": None,
+                "alignment_score": None,
+                "alignment_method": None,
+                "reference_text": "",
+                "ordinal": ordinal,
+            },
+        }
+
+    class Client:
+        async def read(self, payload: dict[str, Any]) -> dict[str, Any]:
+            starts.append(payload["start_ordinal"])
+            if payload["start_ordinal"] is None:
+                return {
+                    "source_digest": "digest-1",
+                    "passages": [passage(0), passage(1)],
+                    "truncated": True,
+                    "next_start_ordinal": 2,
+                }
+            return {
+                "source_digest": "digest-1",
+                "passages": [passage(2), passage(3)],
+                "truncated": False,
+                "next_start_ordinal": None,
+            }
+
+    monkeypatch.setattr("deeptutor.services.rag.library_search_readers.from_env", lambda: Client())
+    rows = read_document_passages(library, "doc-1")
+    assert [row["chunk_id"] for row in rows] == [f"chunk-{index}" for index in range(4)]
+    assert len({row["chunk_id"] for row in rows}) == 4
+    assert starts == [None, 2]
 
 
 async def _async_value(value: Any) -> Any:

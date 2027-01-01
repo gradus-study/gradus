@@ -15,6 +15,7 @@ from deeptutor.knowledge.document_registry import (
 from deeptutor.services.rag.library_search_client import (
     LibrarySearchClient,
     LibrarySearchContractMismatchError,
+    LibrarySearchCursorError,
     LibrarySearchServiceError,
     from_env,
     project_passage,
@@ -328,7 +329,7 @@ async def test_read_documents_passages_batch_empty_paginated_and_http_error(monk
                     "source_digest": "digest-1",
                     "passages": [base_passage],
                     "truncated": True,
-                    "next_start_ordinal": 0,
+                    "next_start_ordinal": 1,
                 },
             )
         if calls == 2:
@@ -356,6 +357,19 @@ async def test_read_documents_passages_batch_empty_paginated_and_http_error(monk
 
     with pytest.raises(LibrarySearchServiceError, match="read_http_500"):
         await read_documents_passages_batch("lib", ["doc-2"])
+
+
+@pytest.mark.parametrize(
+    ("previous", "next_cursor", "direction"),
+    [(4, 4, "forward"), (4, 3, "forward"), (4, 4, "backward"), (4, 5, "backward")],
+)
+def test_advance_read_cursor_rejects_non_advancing_cursor(
+    previous: int, next_cursor: int, direction: str
+) -> None:
+    from deeptutor.services.rag.library_search_client import advance_read_cursor
+
+    with pytest.raises(LibrarySearchCursorError, match="read_cursor_not_advancing"):
+        advance_read_cursor(previous, next_cursor, direction=direction)
 
 
 @pytest.mark.asyncio

@@ -86,6 +86,42 @@ def _request(registry: LibraryRegistry, payload: dict[str, object]):
     )
 
 
+def test_document_passages_paginate_with_inclusive_cursors_in_both_directions(
+    tmp_path: Path,
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    _populate(registry, {"doc-a": 7}, multiple_versions=False)
+
+    for direction in ("forward", "backward"):
+        cursor: int | None = None
+        passages = []
+        cursors: list[int | None] = []
+        for _ in range(4):
+            response = _request(
+                registry,
+                {
+                    "kind": "document_passages",
+                    "library_id": "synthetic",
+                    "document_key": "doc-a",
+                    "source_digest": "version-a",
+                    "start_ordinal": cursor,
+                    "direction": direction,
+                    "limit": 3,
+                },
+            )
+            passages.extend(response.passages)
+            cursors.append(response.next_start_ordinal)
+            if not response.truncated:
+                break
+            cursor = response.next_start_ordinal
+        assert [item.passage.ordinal for item in passages] == (
+            list(range(7)) if direction == "forward" else list(range(6, -1, -1))
+        )
+        assert len({item.passage.chunk_id for item in passages}) == 7
+        assert cursors[-1] is None
+        assert cursors == ([3, 6, None] if direction == "forward" else [3, 0, None])
+
+
 def test_passage_read_ordinals_match_the_previous_sql_on_filtered_pages_and_ties(
     tmp_path: Path,
 ) -> None:

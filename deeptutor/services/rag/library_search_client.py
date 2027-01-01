@@ -28,6 +28,24 @@ class LibrarySearchTimeoutError(LibrarySearchServiceError, TimeoutError):
     """The library search service did not answer before the caller's deadline."""
 
 
+class LibrarySearchCursorError(LibrarySearchServiceError):
+    """A paginated read returned a cursor that cannot advance the scan."""
+
+
+def advance_read_cursor(
+    previous: int | None, next_cursor: object, *, direction: str = "forward"
+) -> int:
+    """Validate and return the next inclusive ordinal cursor."""
+    if type(next_cursor) is not int:
+        raise LibrarySearchCursorError("read_cursor_missing")
+    if previous is not None and (
+        (direction == "forward" and next_cursor <= previous)
+        or (direction == "backward" and next_cursor >= previous)
+    ):
+        raise LibrarySearchCursorError("read_cursor_not_advancing")
+    return next_cursor
+
+
 _ROOT = Path(__file__).resolve().parents[3]
 _SCHEMA_VERSIONS = {
     "search": "v2",
@@ -67,8 +85,7 @@ def _validate(name: str, role: str, value: Any) -> dict[str, Any]:
     ):
         actual_version = value.get("schema_version")
         raise LibrarySearchContractMismatchError(
-            "contract_version_mismatch: "
-            f"{name} expected {expected_version} got {actual_version}"
+            f"contract_version_mismatch: {name} expected {expected_version} got {actual_version}"
         )
     target = {
         "$defs": schema["$defs"],
@@ -346,7 +363,7 @@ async def read_documents_passages_batch(
                             doc_rows.append(row)
                     if not body["truncated"]:
                         return doc_rows
-                    cursor = int(body["next_start_ordinal"]) + 1
+                    cursor = advance_read_cursor(cursor, body["next_start_ordinal"])
 
         for doc_rows in await asyncio.gather(*(fetch_one(key) for key in document_keys)):
             found_rows.extend(doc_rows)
