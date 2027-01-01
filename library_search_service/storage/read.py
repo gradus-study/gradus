@@ -394,11 +394,9 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
                 params.append(item.page_index_end)
             if item.start_ordinal is not None:
                 clauses.append(
-                    "(ordinal + 1 <= ?)"
-                    if item.direction == "backward"
-                    else "(version_count - ordinal >= ?)"
+                    "(ordinal <= ?)" if item.direction == "backward" else "(ordinal >= ?)"
                 )
-                params.append(item.start_ordinal + 1)
+                params.append(item.start_ordinal)
             if item.section_contains:
                 clauses.append(
                     "("
@@ -425,7 +423,11 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
             ).fetchall()
             truncated = len(rows) > item.limit
             rows = rows[: item.limit]
-            next_ordinal = int(rows[-1]["ordinal"]) if truncated and rows else None
+            if truncated and rows:
+                last_ordinal = int(rows[-1]["ordinal"])
+                next_ordinal = last_ordinal + 1 if item.direction == "forward" else last_ordinal - 1
+            else:
+                next_ordinal = None
             return ReadResponse(
                 passages=[_passage(row) for row in rows],
                 visual_blocks=[],

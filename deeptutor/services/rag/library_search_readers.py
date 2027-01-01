@@ -17,6 +17,7 @@ from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.services.file_io import shared_path_lock
 from deeptutor.services.rag.library_search_client import (
     LibrarySearchServiceError,
+    advance_read_cursor,
     from_env,
     read_documents_passages_batch,
 )
@@ -202,7 +203,7 @@ def read_document_passages(
             rows.extend(passage_row(item) for item in response["passages"])
             if not response["truncated"]:
                 return rows
-            cursor = int(response["next_start_ordinal"]) + 1
+            cursor = advance_read_cursor(cursor, response["next_start_ordinal"])
 
     return _run(read())
 
@@ -250,7 +251,7 @@ def read_document_page_count(
                     highest = page if highest is None else max(highest, page)
             if not response["truncated"]:
                 return highest
-            cursor = int(response["next_start_ordinal"]) + 1
+            cursor = advance_read_cursor(cursor, response["next_start_ordinal"])
 
     try:
         return _run(read())
